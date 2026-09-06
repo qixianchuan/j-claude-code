@@ -20,6 +20,8 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Agent loop 主循环(FR-01/02/03,ADR-001/002/003):
@@ -171,12 +173,139 @@ public final class AgentLoop {
             }
             toolTurns++;
 
-            // 执行本轮的多个工具调用(结果收集后作为一条 user 消息喂回)
-            List<ContentBlock> resultBlocks = new ArrayList<>();
-            for (ContentBlock.ToolUse toolUse : turn.toolUses()) {
-                resultBlocks.add(executeTool(toolUse));
-            }
+            // 执行本轮的多个工具调用(FR-17/notes/31:只读工具并行,写工具串行;结果按原顺序收集)
+            List<ContentBlock> resultBlocks = executeBatch(turn.toolUses());
             session.add(new Message(Role.USER, resultBlocks));
+        }
+    }
+
+    /**
+     * 批量执行单轮多个工具调用(FR-17 并行执行,notes/31 D1~D4):
+     * - 主线程先逐条裁决权限(deny/ask 交互);ask 条目不入并行批,回退串行询问执行(D4);
+     * - 只读工具 / Bash 只读命令 → 虚拟线程并发执行(D1);写工具主线程串行(副作用/mtime 竞争);
+     * - 结果按 toolUses 原顺序回填(D2,与官方"id 配对"兼容);单条失败回 is_error 不中断整批(D3)。
+     */
+    private List<ContentBlock> executeBatch(List<ContentBlock.ToolUse> toolUses) throws InterruptedException {
+        int n = toolUses.size();
+        ContentBlock[] results = new ContentBlock[n];
+        List<Integer> parallelIdx = new ArrayList<>();
+        List<ContentBlock.ToolUse> parallelUses = new ArrayList<>();
+
+        for (int i = 0; i < n; i++) {
+            ContentBlock.ToolUse tu = toolUses.get(i);
+            ContentBlock preflight = preflightTool(tu); // 未注册/deny/ask拒绝 → 直接结果;null = 可执行
+            if (preflight != null) {
+                results[i] = preflight;
+                continue;
+            }
+            if (isParallelSafe(tu)) {
+                parallelIdx.add(i);
+                parallelUses.add(tu);
+            } else {
+                results[i] = invokeTool(tu); // 写工具/非安全项:主线程串行,保持顺序
+            }
+        }
+        if (!parallelUses.isEmpty()) {
+            try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
+                List<java.util.concurrent.Future<ContentBlock>> futures = new ArrayList<>();
+                for (ContentBlock.ToolUse tu : parallelUses) {
+                    futures.add(pool.submit(() -> invokeTool(tu)));
+                }
+                for (int k = 0; k < parallelUses.size(); k++) {
+                    try {
+                        results[parallelIdx.get(k)] = futures.get(k).get();
+                    } catch (java.util.concurrent.ExecutionException e) {
+                        results[parallelIdx.get(k)] = ContentBlock.ToolResult.error(
+                                parallelUses.get(k).id(), "工具执行出错: " + rootMessage(e));
+                    }
+                }
+            }
+        }
+        List<ContentBlock> ordered = new ArrayList<>(n);
+        for (ContentBlock r : results) {
+            ordered.add(r);
+        }
+        return ordered;
+    }
+
+    /**
+     * 执行前裁决(ADR-003):未注册 → 错误;deny → 错误;ask → 交互(approver),拒绝 → 错误。
+     *
+     * @return 直接结论(错误结果)或 null(= 通过裁决,进入 invoke)
+     */
+    private ContentBlock preflightTool(ContentBlock.ToolUse toolUse) {
+        Tool tool = tools.get(toolUse.name());
+        if (tool == null) {
+            observer.onToolStart(toolUse.name(), toolUse.input());
+            observer.onToolEnd(toolUse.name(), toolUse.id(), false, "未注册的工具");
+            return ContentBlock.ToolResult.error(toolUse.id(), "未知工具: " + toolUse.name() + "(未注册)");
+        }
+        String primary = primaryValue(toolUse.name(), toolUse.input());
+        PermissionGate.Verdict verdict = gate.check(toolUse.name(), primary, tool.spec().readOnly(), true);
+        if (verdict == PermissionGate.Verdict.DENIED) {
+            observer.onToolStart(toolUse.name(), toolUse.input());
+            observer.onToolEnd(toolUse.name(), toolUse.id(), false, "命中 deny 规则");
+            return ContentBlock.ToolResult.error(toolUse.id(), "权限拒绝:命中 deny 规则。");
+        }
+        if (verdict == PermissionGate.Verdict.ASK) {
+            Approver.PermissionChoice choice = approveWithMemory(tool, toolUse.name(), primary, toolUse.input());
+            if (choice == Approver.PermissionChoice.DENY) {
+                observer.onToolStart(toolUse.name(), toolUse.input());
+                observer.onToolEnd(toolUse.name(), toolUse.id(), false, "用户拒绝");
+                return ContentBlock.ToolResult.error(toolUse.id(), "用户拒绝了该操作。请换一种不越权的方式。");
+            }
+        }
+        return null;
+    }
+
+    /** 并行安全判定(notes/31 D1):只读工具或 Bash 只读命令 → 可并发;写工具/交互工具 → 串行。 */
+    private boolean isParallelSafe(ContentBlock.ToolUse toolUse) {
+        Tool tool = tools.get(toolUse.name());
+        if (tool == null) {
+            return false;
+        }
+        if (tool.spec().readOnly()) {
+            return true;
+        }
+        // Bash 读命令按命令级判定(内置只读集,PermissionGate)
+        if (toolUse.name().equals("Bash")) {
+            String primary = primaryValue(toolUse.name(), toolUse.input());
+            return PermissionGate.isReadOnlyCommand(primary == null ? "" : primary);
+        }
+        return false;
+    }
+
+    /** 执行单个工具调用(裁决已通过);工具内 ask 走 gate + approver 回调(notes/13 D5)。 */
+    private ContentBlock invokeTool(ContentBlock.ToolUse toolUse) {
+        Tool tool = tools.get(toolUse.name());
+        observer.onToolStart(toolUse.name(), toolUse.input());
+        try {
+            ToolContext toolContext = new ToolContext(cwd, fileState,
+                    (toolName, toolInput, reason) -> {
+                        String pv = primaryValue(toolName, toolInput);
+                        PermissionGate.Verdict dynamic = gate.check(toolName, pv, tool.spec().readOnly(), false);
+                        if (dynamic == PermissionGate.Verdict.ALLOWED) {
+                            return true;
+                        }
+                        if (dynamic == PermissionGate.Verdict.DENIED) {
+                            return false;
+                        }
+                        return approver.choose(tool.spec(), toolInput) != Approver.PermissionChoice.DENY;
+                    });
+            ToolResult result = tool.invoke(toolContext, toolUse.input());
+            observer.onToolEnd(toolUse.name(), toolUse.id(), true, preview(result.content()));
+            return ContentBlock.ToolResult.ok(toolUse.id(), result.content());
+        } catch (InterruptedException e) {
+            // 并行批/Ctrl+C:恢复中断标记,以 is_error 回模型,不中断整批(notes/31 D3)
+            Thread.currentThread().interrupt();
+            observer.onToolEnd(toolUse.name(), toolUse.id(), false, "执行被中断");
+            return ContentBlock.ToolResult.error(toolUse.id(), "工具执行被中断。");
+        } catch (ToolException e) {
+            observer.onToolEnd(toolUse.name(), toolUse.id(), false, e.getMessage());
+            return ContentBlock.ToolResult.error(toolUse.id(), e.getMessage());
+        } catch (IOException e) {
+            observer.onToolEnd(toolUse.name(), toolUse.id(), false, e.getMessage());
+            return ContentBlock.ToolResult.error(toolUse.id(), "工具执行出错: " + e.getMessage());
         }
     }
 
@@ -217,57 +346,15 @@ public final class AgentLoop {
         return "以下是早期对话被压缩后的上下文摘要,供参考(详细内容已不在上下文中):\n\n"
                 + summaryBlock + "\n\n------------------------------\n\n" + systemPrompt;
     }
-    private ContentBlock executeTool(ContentBlock.ToolUse toolUse) throws InterruptedException {
-        Tool tool = tools.get(toolUse.name());
-        if (tool == null) {
-            observer.onToolStart(toolUse.name(), toolUse.input());
-            observer.onToolEnd(toolUse.name(), toolUse.id(), false, "未注册的工具");
-            return ContentBlock.ToolResult.error(toolUse.id(), "未知工具: " + toolUse.name() + "(未注册)");
-        }
 
-        // 权限裁决(ADR-003):deny 直接拒;只读+目录内自动放行;其余询问
-        String primary = primaryValue(toolUse.name(), toolUse.input());
-        PermissionGate.Verdict verdict = gate.check(toolUse.name(), primary, tool.spec().readOnly(), true);
-        if (verdict == PermissionGate.Verdict.DENIED) {
-            observer.onToolStart(toolUse.name(), toolUse.input());
-            observer.onToolEnd(toolUse.name(), toolUse.id(), false, "命中 deny 规则");
-            return ContentBlock.ToolResult.error(toolUse.id(), "权限拒绝:命中 deny 规则。");
+    /** 提取 ExecutionException 根因消息(并行批中某工具抛未检查异常时,notes/31 D3)。 */
+    private static String rootMessage(Throwable e) {
+        Throwable cause = e;
+        while (cause.getCause() != null && cause.getCause() != cause) {
+            cause = cause.getCause();
         }
-        if (verdict == PermissionGate.Verdict.ASK) {
-            Approver.PermissionChoice choice = approveWithMemory(tool, toolUse.name(), primary, toolUse.input());
-            if (choice == Approver.PermissionChoice.DENY) {
-                observer.onToolStart(toolUse.name(), toolUse.input());
-                observer.onToolEnd(toolUse.name(), toolUse.id(), false, "用户拒绝");
-                return ContentBlock.ToolResult.error(toolUse.id(), "用户拒绝了该操作。请换一种不越权的方式。");
-            }
-        }
-
-        observer.onToolStart(toolUse.name(), toolUse.input());
-        try {
-            // 工具内 ask(notes/13 D5):工具判定动态条件(如 Read 越界)后主动请求权限;
-            // 回调以 gate + approver 真实裁决,headless(alwaysDeny)自然拒绝。
-            ToolContext toolContext = new ToolContext(cwd, fileState,
-                    (toolName, toolInput, reason) -> {
-                        String pv = primaryValue(toolName, toolInput);
-                        PermissionGate.Verdict dynamic = gate.check(toolName, pv, tool.spec().readOnly(), false);
-                        if (dynamic == PermissionGate.Verdict.ALLOWED) {
-                            return true;
-                        }
-                        if (dynamic == PermissionGate.Verdict.DENIED) {
-                            return false;
-                        }
-                        return approver.choose(tool.spec(), toolInput) != Approver.PermissionChoice.DENY;
-                    });
-            ToolResult result = tool.invoke(toolContext, toolUse.input());
-            observer.onToolEnd(toolUse.name(), toolUse.id(), true, preview(result.content()));
-            return ContentBlock.ToolResult.ok(toolUse.id(), result.content());
-        } catch (ToolException e) {
-            observer.onToolEnd(toolUse.name(), toolUse.id(), false, e.getMessage());
-            return ContentBlock.ToolResult.error(toolUse.id(), e.getMessage());
-        } catch (IOException e) {
-            observer.onToolEnd(toolUse.name(), toolUse.id(), false, e.getMessage());
-            return ContentBlock.ToolResult.error(toolUse.id(), "工具执行出错: " + e.getMessage());
-        }
+        String message = cause.getMessage();
+        return message == null || message.isBlank() ? cause.getClass().getSimpleName() : message;
     }
 
     /**

@@ -1,6 +1,10 @@
 package dev.jclaudecode.loop;
 
 import dev.jclaudecode.TestProvider;
+import dev.jclaudecode.llm.AssistantTurn;
+import dev.jclaudecode.llm.ChatProvider;
+import dev.jclaudecode.llm.ProviderInfo;
+import dev.jclaudecode.llm.TurnRequest;
 import dev.jclaudecode.model.ContentBlock;
 import dev.jclaudecode.model.Message;
 import dev.jclaudecode.session.Session;
@@ -106,5 +110,81 @@ class AgentLoopTest {
         assertEquals(0, fx.session().compactions().size(), "失败应跳过压缩,不崩");
         assertEquals(7, fx.session().messages().size(), "会话保持原样:5 历史 + 1 用户 + 1 助手回复");
         assertTrue(provider.mainCalls >= 1, "主对话仍正常进行");
+    }
+
+    // ---- A4 并行工具执行(FR-17/notes/31)----
+
+    /** 脚本化 provider:首轮发 N 个只读工具调用,第二轮收尾;行为等价断言。 */
+    private static final class ScriptedToolProvider implements ChatProvider {
+        final dev.jclaudecode.llm.ProviderInfo info = new dev.jclaudecode.llm.ProviderInfo("test", "test", "test-model");
+        final List<ContentBlock> firstTurn = new java.util.ArrayList<>();
+        boolean second;
+
+        @Override
+        public dev.jclaudecode.llm.ProviderInfo info() {
+            return info;
+        }
+
+        @Override
+        public dev.jclaudecode.llm.AssistantTurn stream(
+                dev.jclaudecode.llm.TurnRequest request, dev.jclaudecode.llm.ChatProvider.Listener listener) {
+            if (!second) {
+                second = true;
+                return new dev.jclaudecode.llm.AssistantTurn(firstTurn, "tool_use");
+            }
+            return new dev.jclaudecode.llm.AssistantTurn(
+                    List.of(new ContentBlock.Text("处理完成。")), "end_turn");
+        }
+    }
+
+    /** 单轮 3 个只读工具调用:全部执行成功、结果按 toolUses 原顺序回填(notes/31 D2)。 */
+    @Test
+    void parallelReadsAllSucceedInOriginalOrder(@TempDir Path dir) throws Exception {
+        java.nio.file.Path a = dir.resolve("a.txt");
+        java.nio.file.Path b = dir.resolve("b.txt");
+        java.nio.file.Path c = dir.resolve("c.txt");
+        java.nio.file.Files.writeString(a, "AAA", java.nio.charset.StandardCharsets.UTF_8);
+        java.nio.file.Files.writeString(b, "BBB", java.nio.charset.StandardCharsets.UTF_8);
+        java.nio.file.Files.writeString(c, "CCC", java.nio.charset.StandardCharsets.UTF_8);
+
+        Session session = Session.open(dir.resolve("s.jsonl"));
+        session.add(Message.userText("读三个文件"));
+        ToolRegistry registry = new ToolRegistry();
+        registry.register(new ReadTool());
+        ScriptedToolProvider provider = new ScriptedToolProvider();
+        // 注意顺序故意与文件名不同:验证结果按 toolUses 顺序而非并发完成顺序
+        provider.firstTurn.add(ContentBlock.ToolUse.withInput("t-a", "Read",
+                readInput("a.txt")));
+        provider.firstTurn.add(ContentBlock.ToolUse.withInput("t-c", "Read",
+                readInput("c.txt")));
+        provider.firstTurn.add(ContentBlock.ToolUse.withInput("t-b", "Read",
+                readInput("b.txt")));
+
+        AgentLoop loop = new AgentLoop(
+                provider, registry, PermissionGate.defaults(), Approver.alwaysAllow(),
+                session, dir, null,
+                AgentLoop.DEFAULT_MAX_TOKENS, AgentLoop.DEFAULT_MAX_TURNS, ToolObserver.noop(),
+                200_000, 20_000, 8_000, 4096);
+
+        AgentLoop.TurnResult result = loop.runOnce("读三个文件", delta -> {
+        });
+        assertEquals("end_turn", result.stopReason());
+
+        // 会话末条 user 消息含 3 个 tool_result,顺序与 toolUses 一致(t-a/t-c/t-b)
+        List<Message> messages = session.messages();
+        Message last = messages.get(messages.size() - 2); // 工具结果 user 消息
+        List<ContentBlock> content = last.content();
+        assertEquals(3, content.size(), "3 个工具调用都应有结果");
+        assertEquals("t-a", ((ContentBlock.ToolResult) content.get(0)).toolUseId());
+        assertEquals("t-c", ((ContentBlock.ToolResult) content.get(1)).toolUseId());
+        assertEquals("t-b", ((ContentBlock.ToolResult) content.get(2)).toolUseId());
+        assertTrue(((ContentBlock.ToolResult) content.get(0)).content().contains("AAA"));
+        assertTrue(((ContentBlock.ToolResult) content.get(1)).content().contains("CCC"));
+        assertTrue(((ContentBlock.ToolResult) content.get(2)).content().contains("BBB"));
+    }
+
+    private static com.fasterxml.jackson.databind.JsonNode readInput(String file) {
+        return com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode()
+                .put("file_path", file);
     }
 }
