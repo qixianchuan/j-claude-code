@@ -1,36 +1,54 @@
 # jClaudeCode
 
-#### Description
-{**When you're done, you can delete the content in this README and update the file with details for others getting started with your repository**}
+A **terminal AI coding agent written in Java** — a Java-flavored "Claude Code":
+it works inside your local repository and autonomously loops over
+"reason → call tools → observe results" to read code, make precise edits,
+and run commands/tests for you.
 
-#### Software Architecture
-Software architecture description
+> **Status: v0.1 skeleton (compiles and runs locally).**
+> This project is docs-first and learning-driven: requirements live in the
+> SRS, design decisions in ADRs, and the learning inputs in study notes.
+> See [docs/PLAN.md](docs/PLAN.md) for the roadmap.
 
-#### Installation
+## Features (v0.1)
 
-1.  xxxx
-2.  xxxx
-3.  xxxx
+- **Agent loop**: streaming conversational loop where the model calls tools
+  until the task is done; `max_turns` guard and Ctrl+C interruption
+- **Six tools**: `Bash`, `Read`, `Edit` (read-before-write + mtime check),
+  `Write`, `Glob`, `Grep`
+- **Permission gate**: read-only actions auto-approved; writes/commands ask
+  by default; `--dangerously-skip-permissions` to bypass (with a warning)
+- **Session persistence**: every message is appended to a JSONL transcript
+  under `~/.jcc/projects/...` before the next turn
+- **Provider abstraction**: `ChatProvider` interface (Anthropic implemented;
+  OpenAI-compatible adapter in progress)
+- **Headless reserved**: `-p` runs one task and prints JSON (writes denied
+  by default), ready for CI
 
-#### Instructions
+## Quick start
 
-1.  xxxx
-2.  xxxx
-3.  xxxx
+Requires JDK 21+ and Maven 3.9+.
 
-#### Contribution
+```bash
+mvn -q -DskipTests package            # builds target/jcc.jar
+export ANTHROPIC_API_KEY=sk-ant-...   # API key from env only
+java -jar target/jcc.jar              # interactive mode
+java -jar target/jcc.jar -p "summarize this repository"
+java -jar target/jcc.jar --dangerously-skip-permissions
+```
 
-1.  Fork the repository
-2.  Create Feat_xxx branch
-3.  Commit your code
-4.  Create Pull Request
+Env vars: `ANTHROPIC_MODEL` (default `claude-sonnet-4-6`), `JCC_PROVIDER` (`anthropic`).
 
+## Documentation
 
-#### Gitee Feature
+- [docs/srs.md](docs/srs.md) — Software Requirements Specification (v0.2)
+- [docs/design/](docs/design/) — ADR-001..004 (data model, provider abstraction,
+  tool/permission framework, compaction plan)
+- [docs/notes/](docs/notes/) — study notes 01..05 (agent loop, compaction &
+  tool contracts, opencode comparison, official permissions reading, deep-dive PDF)
 
-1.  You can use Readme\_XXX.md to support different languages, such as Readme\_en.md, Readme\_zh.md
-2.  Gitee blog [blog.gitee.com](https://blog.gitee.com)
-3.  Explore open source project [https://gitee.com/explore](https://gitee.com/explore)
-4.  The most valuable open source project [GVP](https://gitee.com/gvp)
-5.  The manual of Gitee [https://gitee.com/help](https://gitee.com/help)
-6.  The most popular members  [https://gitee.com/gitee-stars/](https://gitee.com/gitee-stars/)
+## Layout
+
+`cli/` console + headless · `loop/` agent loop · `llm/` providers (Anthropic
+SSE) · `model/` neutral messages · `session/` JSONL persistence ·
+`tool/` tool framework + permission gate + built-in tools.
