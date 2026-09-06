@@ -14,7 +14,8 @@
   read-before-write 与 mtime 校验)· `Write`(新建/覆盖)· `Glob`(按模式找文件)· `Grep`(按正则搜内容)
 - **权限门**:只读操作自动放行,写文件/命令默认逐条确认;支持 `--dangerously-skip-permissions`
 - **会话持久化**:每条消息先落盘 JSONL(`~/.jcc/projects/<项目>/<会话>.jsonl`),崩溃可恢复
-- **多 Provider 抽象**:`ChatProvider` 接口(当前实现 Anthropic;OpenAI 兼容适配器开发中)
+- **多 Provider 抽象**:`ChatProvider` 接口 —— 已实现 Anthropic 与 OpenAI 兼容适配器
+  (可接 OpenAI / DeepSeek / 本地 Ollama 等,`JCC_PROVIDER=openai`)
 - **headless 预留**:`-p` 单次执行,输出 JSON,可供 CI 调用(写操作默认拒绝)
 
 ## 快速开始
@@ -42,8 +43,8 @@ java -jar target/jcc.jar --dangerously-skip-permissions
 
 | 变量 | 说明 |
 |---|---|
-| `ANTHROPIC_MODEL` | 模型名,默认 `claude-sonnet-4-6` |
-| `JCC_PROVIDER` | Provider 选择:`anthropic`(默认);`openai` 适配器开发中 |
+| `ANTHROPIC_MODEL` | Anthropic 模型名,默认 `claude-sonnet-4-6` |
+| `JCC_PROVIDER` | `anthropic`(默认)或 `openai`(OpenAI 兼容,需 `OPENAI_API_KEY` + `OPENAI_BASE_URL` + `OPENAI_MODEL`) |
 
 ## 文档导航(先读这些再动手)
 
@@ -70,7 +71,8 @@ src/main/java/dev/jclaudecode/
 
 ## 路线图
 
-- **v0.1(进行中)**:当前闭环;剩:OpenAI 兼容适配器、单元测试补全、README/文档收尾
+- **v0.1(基本完成)**:双 Provider(Anthropic/OpenAI 兼容)+ 6 工具 + 权限门 + 会话 JSONL + CLI;
+  剩:真实网络联调(验收 A1/A6,需用户 API key)与 `--resume`
 - **v0.2**:会话 `--resume`、上下文压缩(策略已定,见 ADR-004)、token 估算提示
 - **v0.3+**:权限规则文件(命令级白名单)、plan mode、MCP、区块式 TUI、GraalVM 打包
 

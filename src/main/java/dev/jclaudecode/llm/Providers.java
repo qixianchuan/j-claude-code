@@ -19,9 +19,8 @@ public final class Providers {
         }
         return switch (which.trim().toLowerCase()) {
             case "anthropic", "claude" -> AnthropicProvider.fromEnv();
-            case "openai", "openai-compatible" -> throw new UnsupportedOperationException(
-                    "OpenAI 兼容适配器是 FR-40 的计划内切片,尚未实现(排队中)。当前请用 JCC_PROVIDER=anthropic。");
-            default -> throw new IllegalStateException("未知 provider: " + which + "(支持: anthropic)");
+            case "openai", "openai-compatible" -> OpenAICompatProvider.fromEnv();
+            default -> throw new IllegalStateException("未知 provider: " + which + "(支持: anthropic | openai)");
         };
     }
 }

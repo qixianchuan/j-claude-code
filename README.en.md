@@ -20,8 +20,9 @@ and run commands/tests for you.
   by default; `--dangerously-skip-permissions` to bypass (with a warning)
 - **Session persistence**: every message is appended to a JSONL transcript
   under `~/.jcc/projects/...` before the next turn
-- **Provider abstraction**: `ChatProvider` interface (Anthropic implemented;
-  OpenAI-compatible adapter in progress)
+- **Provider abstraction**: `ChatProvider` interface (Anthropic and
+  OpenAI-compatible adapters; the latter works with DeepSeek/local Ollama via
+  `JCC_PROVIDER=openai` + `OPENAI_BASE_URL`)
 - **Headless reserved**: `-p` runs one task and prints JSON (writes denied
   by default), ready for CI
 
@@ -37,7 +38,8 @@ java -jar target/jcc.jar -p "summarize this repository"
 java -jar target/jcc.jar --dangerously-skip-permissions
 ```
 
-Env vars: `ANTHROPIC_MODEL` (default `claude-sonnet-4-6`), `JCC_PROVIDER` (`anthropic`).
+Env vars: `ANTHROPIC_MODEL` (default `claude-sonnet-4-6`), `JCC_PROVIDER`
+(`anthropic` | `openai` with `OPENAI_API_KEY`/`OPENAI_BASE_URL`/`OPENAI_MODEL`).
 
 ## Documentation
 
