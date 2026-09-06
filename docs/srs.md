@@ -1,134 +1,271 @@
 # jClaudeCode 软件需求规格说明书(SRS)
 
-> 版本:v0.2(决策已收敛)· 2026-09-06
-> 状态:定稿候选 —— 关键决策已由用户拍板(§2.2/§2.3/§3.2/§3.5);剩余小项见 §8,确认后升 v1.0。
-> 输入依据:docs/notes/01-03、docs/PLAN.md、用户已确认定位:**工具型**。
+> 版本:v0.3(实现级规格)· 2026-09-06
+> 状态:定稿候选 —— 基于 notes/01-05b 的完整学习,所有 FR 带参数级契约与性能数字
+> 依据:docs/notes/01~05b、claurst spec 01/03/06、官方 docs、桌面 PDF 97页
+> 约束:文档中每个性能数字、参数名、错误路径均有学习依据可追溯
 
-## 1. 引言
+## 1. 项目定位与范围
 
-### 1.1 目的
-定义 jClaudeCode —— 用 Java 实现的"终端 AI 编程助手" —— v0.1 的需求基线。
-本文档是开发、评审与验收的**唯一需求依据**;先于设计(ADR)与编码。
+### 1.1 产品定位
+终端 AI 编程助手:在本地代码仓库里,通过 ReAct 循环自主完成"读项目→改代码→跑测试"的任务。
+对标 Claude Code 的核心闭环,独立实现、非复刻品。
 
-### 1.2 范围
-v0.1 = 第一个可用闭环(能真实完成小任务)。非目标见 §6。
+### 1.2 目标用户与主场景 ✅
+个人开发者日常使用为主(修bug/加功能/跑测试,权限交互式);CI/脚本 headless 预留(-p)。
 
-### 1.3 术语
-- **Agent loop**:输入 → 模型(带工具定义)→ 文本/tool_use → 宿主执行工具 → tool_result 回填 → 循环,直到模型输出无工具调用的回复(end_turn)。
-- **Turn**:loop 中一次"模型输出 → 工具执行 → 结果回填"往返。
-- **工具 (Tool)**:模型可请求执行的本地能力(Bash/Read/Edit/Write/Glob/Grep),宿主侧 Java 实现。
-- **Provider**:模型供应商适配层(Anthropic / OpenAI 兼容…),把统一请求转成各家协议。
-- **压缩 (Compaction)**:上下文接近上限时把旧对话压成摘要(v0.2 实现,v0.1 仅预留)。
-- **会话 (Session)**:一次对话的内存消息 + JSONL 转写文件。
+### 1.3 v0.1 范围
+可独立运行的 MVP 闭环:双 Provider(Anthropic/OpenAI 兼容)+ 6 工具 + 权限门 + 会话 JSONL + CLI(交互 + headless)。
+**不做**:MCP/hooks/plugins/skills/子agent/plan mode/区块式 TUI/GraalVM 打包/remote/遥测。
 
-## 2. 总体描述
+## 2. 运行环境
 
-### 2.1 产品定位
-终端里运行、面向本地代码仓库的 AI 编程助手:能读项目、精确改文件、跑命令与测试,以多轮自主循环完成开发任务;对标 Claude Code 的核心闭环,独立实现、非复刻品。
-
-### 2.2 目标用户与主场景 ✅(已确认)
-**个人开发者日常使用为主**:在本地仓库修 bug、加功能、跑测试,权限询问式交互。
-同时为 CI/脚本 **headless 预留接口**:非交互模式(见 FR-33),v0.1 不承诺完整 headless 体验。
-
-### 2.3 运行环境 ✅(已确认)
-- **Windows / Linux / macOS 三平台为一等公民**;纯 JDK 21+,不依赖平台专属特性。
-- shell 差异(Windows cmd/powershell vs POSIX sh)在设计中抽象,不在需求里偏袒某平台。
-- API 依赖:模型供应商 API(用户自带 key,§5);本机网络连通性见 §8-③。
-
-### 2.4 使用方式
-交互式 CLI(默认)+ 预留非交互 headless(-p,FR-33)。交互形态参考:Claude Code / opencode 的命令行会话:输入 → 模型流式输出 → 工具执行可见 → 权限询问 → 循环至完成。
+| 项 | 要求 |
+|---|---|
+| JDK | 21+(LTS),虚拟线程可用 |
+| 平台 | Windows/Linux/macOS 一等公民;shell 差异抽象见 BashTool |
+| 依赖 | jackson-databind(≥2.17);junit-jupiter(测试);**零框架**(NFR-7) |
+| 网络 | 需访问 model API;api.anthropic.com 或用户配的 OPENAI_BASE_URL(连通性需实测) |
+| 存储 | `~/.jcc/projects/<cwd-hash>/` 会话文件;磁盘 <100MB/千轮 |
 
 ## 3. 功能需求(FR)
-优先级:P0 = v0.1 必做;P1 = v0.2 起;P2 = 远期。依据 = 学习笔记,防止拍脑袋。
 
-### 3.1 会话与 Agent loop(核心)
-| 编号 | 优先级 | 需求 | 依据 |
+### 3.1 会话与 Agent Loop(FR-01~08)
+
+| FR | 优先级 | 需求(实现级) | 性能/约束 | 依据 |
+|---|---|---|---|---|
+| 01 | P0 | ReAct 循环:用户输入→组装(system+messages+tools)→流式调API→文本增量实时显示→tool_use→执行→tool_result回填→循环;`stop_reason=="end_turn"` 或无tool_use →结束 | max_tokens 默认8192 | notes/01 §1, PDF ch4 |
+| 02 | P0 | 当前 turn 可中断(Ctrl+C):执行中的ProcessBuilder.destroyForcibly()→安全回到输入态 | 响应<200ms | notes/01 §2, PDF ch15.3 |
+| 03 | P0 | `max_turns` 上限(默认30,可配);达到后不执行本轮工具,提示"已达上限",可选择继续或退出 | 工具轮次计数(不含无工具的最终轮) | notes/01 §1 |
+| 04 | P0 | 每条消息以中立JSON格式追加JSONL(角色+内容块),先落盘再进下一轮API调用 | 落盘延迟<10ms(SSD) | notes/01 §7, notes/05 §2.1 |
+| 05 | P1 | `--resume <session-id>` 恢复:读JSONL→重建messages→恢复FileStateCache | v0.2 | notes/05b §22 |
+| 06 | P0 | 默认系统提示词内置;`--system`覆盖;每次请求注入动态上下文{cwd,platform,date} | 见§3.6 | notes/05 §2.9, notes/05b §7 |
+| 07 | P1 | 粗token估算:序列化消息→4字符≈1 token;阈值60%/80%/100%分级提示 | v0.2 | notes/05 §2.2 |
+| 08 | P0 | 模型/网络/解析错误→可读错误文本→回到输入态;prompt过长→触发压缩/重试路径 | 不崩;不丢消息 | notes/05 §2.4 |
+
+**消息规范化**(FR-01 内部步骤,发送 API 前):
+1. 过滤空消息
+2. 合并相邻同角色消息(拼接内容块)
+3. role=user/assistant 严格交替
+
+### 3.2 工具集(6 个,P0)
+
+#### FR-10 Bash
+
+| 项 | 规格 |
+|---|---|
+| 参数 | `command`(string,必填);`timeout`(ms,默认120000,上限600000);`description`(string,可选) |
+| 输出 | `{stdout, stderr, exitCode, truncated: boolean, cwdReset?: boolean}` |
+| 执行 | ProcessBuilder → 每命令独立进程;POSIX `sh -lc`,Windows `powershell -NoProfile -Command` |
+| 权限 | **内置只读命令集**:ls/cat/echo/pwd/head/tail/grep/find/wc/which/diff/stat/du/cd + 只读git → 免问;其余逐条问 |
+| 超时 | 默认120s,超时destroyForcibly;输出上限30k字符截断并标注`[truncated]` |
+| cwd | 主会话cd在项目目录内延续(通过ToolContext.cwd传递);出界→重置并注明 |
+| 安全 | v0.1:权限门兜底(Windows无沙箱);v0.2:AST安全分析参考(PDF ch15.3) |
+| 依据 | notes/02 §D, notes/04, spec 03 §5.1, PDF ch5.4, 附录B(常量) |
+
+#### FR-11 Read
+
+| 项 | 规格 |
+|---|---|
+| 参数 | `file_path`(string,必填);`offset`(int,可选,行号起始);`limit`(int,可选) |
+| 输出 | 文本文件:行号窗+行内容;目录:条目列表(≤200);空文件:提示 |
+| 大文件 | 超1MB截断标注`[文件过大,已截断]` |
+| read-before-write | 成功后markRead(path, mtime, size)到FileStateCache,供Edit/Write校验 |
+| 权限 | 只读+路径在cwd内→自动放行 |
+| 依据 | spec 03 §4.1, notes/02 §D |
+
+#### FR-12 Edit
+
+| 项 | 规格 |
+|---|---|
+| 参数 | `file_path`;`old_string`;`new_string`;`replace_all`(bool,默认false) |
+| 校验链 | ① new≠old → ② FileStateCache有记录(未读报错"请先Read") → ③ mtime未变(变了报错"文件被外部修改,请重新Read") → ④ old存在 → ⑤ 除非replace_all,否则old唯一(不唯一报错) |
+| 输出 | `"已替换 N 处"` + 文件名 + 旧/新文本片段 |
+| 写后 | 更新FileStateCache(新mtime+size) |
+| 引号 | 可选:直引/弯引归一化(先不做,v0.2) |
+| 依据 | notes/02 §D, spec 03 §4.3, notes/05 §2.5 |
+
+#### FR-13 Write
+
+| 项 | 规格 |
+|---|---|
+| 参数 | `file_path`;`content`(string) |
+| 行为 | 路径cwd内→父目录不存在则自动创建;覆盖或新建;写后markRead |
+| 输出 | `"已新建/已覆盖 filename (N字符)"` |
+| 权限 | 非只读→逐条问(可"本次会话记住") |
+| 依据 | spec 03 §4.2, notes/02 §D |
+
+#### FR-14 Glob
+
+| 项 | 规格 |
+|---|---|
+| 参数 | `pattern`(string,必填,glob语法如`**/*.java`);`path`(目录,默认".") |
+| 输出 | 文件相对路径列表(≤100,按修改时间降序);超限标注共N个/显示前M个 |
+| 实现 | Files.walk + PathMatcher;跨平台`/`分隔符由PathMatcher自动处理 |
+| 依据 | spec 03 §6.1 |
+
+#### FR-14b Grep
+
+| 项 | 规格 |
+|---|---|
+| 参数 | `pattern`(regex,必填);`path`(目录,默认".");`glob`(可选,文件过滤如`*.java`);`output_mode`(`files_with_matches`默认);`head_limit`(默认250) |
+| 输出 | mode=files_with_matches:文件列表;mode=content:`file:line: 行内容`(行≤200字符,超出截断) |
+| 实现 | 遍历文件+Pattern匹配;v0.2可接ripgrep;跳过.git/.svn等 |
+| 依据 | spec 03 §6.2 |
+
+### 3.3 权限与安全(FR-20~23)
+
+**权限决策树(严格顺序)**:
+```
+1. deny规则命中(Tool/Tool(prefix*)) → DENIED
+2. bypassAll(--dangerously-skip-permissions) → ALLOWED(警告输出)
+3. tool.isReadOnly && 路径在cwd内 → ALLOWED
+4. Bash:命令首词在内置只读集 → ALLOWED
+5. allow规则命中 → ALLOWED
+6. 其余 → ASK
+```
+
+| FR | 优先级 | 规格 | 依据 |
 |---|---|---|---|
-| FR-01 | P0 | 输入→(系统提示+历史+工具定义)→流式调用→文本实时显示→tool_use→执行→tool_result 回填→循环;end_turn 结束 | notes/01 §1 |
-| FR-02 | P0 | 当前轮可中断(Ctrl+C),安全回到输入态;正在执行的进程被终止 | notes/01 |
-| FR-03 | P0 | `max_turns` 上限(可配,默认值设计中定),达到后提示并可继续/退出,防失控 | notes/01 §1 |
-| FR-04 | P0 | 每条消息以 API 形态**先持久化**到 JSONL(崩溃可恢复):`~/.jcc/projects/<项目>/<会话>.jsonl` | notes/01 §7、notes/02 §A |
-| FR-05 | P1 | `--resume` 恢复历史会话 | notes/01 §7 |
-| FR-06 | P0 | 内置默认系统提示词(角色、工具纪律、输出要求);`--system` 可覆盖【文案定稿见 §8-①】 | notes/02 §D |
-| FR-07 | P1 | 粗 token 估算(4/3 padding)+接近上限提示;完整压缩 v0.2 | notes/02 §B/C |
-| FR-08 | P0 | 模型/网络/解析错误 → 可读错误并回到输入态,不崩溃 | NFR-4 |
+| 20 | P0 | 默认:只读自动/写和命令问;询问选项:允许一次/本次会话/拒绝;"本次会话"存Session内存(不持久化);命令永久存`.jcc/settings.json`为P2 | notes/04, notes/05b §25 |
+| 21 | P0 | 工具被拒/抛异常→`{type:'tool_result',tool_use_id,content:'...',is_error:true}`回给模型 | notes/02 §D |
+| 22 | P0 | 文件类工具默认只操作cwd内;路径逃逸→DENIED+可读错误提示 | notes/04 §4 |
+| 23 | P2 | 命令级规则(前缀匹配);设置分层(cwd/.jcc/settings.json → 全局~/.jcc/settings.json);P1不做持久化 | notes/05b §25 |
 
-### 3.2 工具 ✅(已确认:四类全部 P0)
-| 编号 | 优先级 | 需求 | 依据 |
+**权限主值提取**:
+- Bash: `input.command`
+- Read/Write/Edit: `input.file_path`
+- Glob/Grep: `input.path`
+
+**规则语法**(v0.1 简化版):
+- `Tool` 或 `Tool(*)`:匹配全部
+- `Tool(exact)`:精确匹配
+- `Tool(prefix *)`:前缀通配
+- v0.1 不做:复合命令拆分、wrapper 剥离、参数级规则(官方细节见 notes/04 §2)
+
+### 3.4 CLI 界面(FR-30~33)
+
+| FR | 优先级 | 规格 | 依据 |
 |---|---|---|---|
-| FR-10 | P0 | **Bash**:项目 cwd 执行命令;返回 stdout/stderr/退出码;默认超时与最大输出限制(超长截断并显式标记);支持后台任务(P1) | notes/02 §D Bash 契约 |
-| FR-11 | P0 | **Read**:读文件(带行号/偏移)、列目录;单文件过大给截断提示 | notes/01 §3 |
-| FR-12 | P0 | **Edit**:精确补丁(`old_string` 唯一、`replace_all`、`new_string≠old_string`);read-before-write + mtime 过期校验 | notes/02 §D Edit 契约 |
-| FR-13 | P0 | **Write**:新建/覆盖文件(与 Edit 共享 mtime 校验思路) | notes/02 §D |
-| FR-14 | P0 | **Glob/Grep**:按模式找文件、按正则搜内容 | notes/01 §3 |
-| FR-15 | P0 | 工具 schema 由 Java 定义自动生成 JSON Schema;携带能力标记(只读/破坏性),供权限与(未来)并行调度 | notes/02 §D |
-| FR-16 | P1 | 只读工具并行、写工具串行(v0.1 全串行,标记先行) | notes/01 §5 |
-| FR-17 | P0 | 工具执行输出超限/超大文件:截断或落盘给路径,不硬塞上下文 | notes/02 §A/D |
+| 30 | P0 | 交互模式:流式文本增量(System.out.print) + ToolObserver显示"⚙ ToolName {input}" / "✔ ToolName 完成 — preview";权限询问:读stdin | FR-30 |
+| 31 | P1 | 斜杠命令:`/exit`(退出);`/help`(帮助);`/model`(v0.2);`/compact`(v0.2) | PDF ch31 输入管道 |
+| 32 | P2 | 区块式 TUI:Lanterna/自研;消息列表+工具面板+输入行 | FR-32 |
+| 33 | P1 | headless: `-p "任务"` → 单次循环 → 输出JSON `{stopReason,toolTurns,text}`;写操作默认拒绝(Approver.alwaysDeny);退出码:0成功/1错误/2上限 | PDF ch31 |
 
-### 3.3 权限与安全
-| 编号 | 优先级 | 需求 | 依据 |
+**输入管道(v0.1 最小)**:
+- 读stdin → strip → 空行跳过 → `/exit`/`quit`退出 → 其余作为userText进入loop
+- v0.2+: slash命令解析、@提及自动读文件、粘贴图像
+
+### 3.5 Provider 抽象(FR-40~43)
+
+**ChatProvider 接口**:
+```java
+interface ChatProvider {
+    ProviderInfo info();
+    AssistantTurn stream(TurnRequest, Listener) throws IOException, InterruptedException;
+}
+// TurnRequest{system, messages(List<Message>), tools(List<ToolSpec>), maxTokens}
+// AssistantTurn{blocks(List<ContentBlock>), stopReason}
+```
+
+| FR | 优先级 | 规格 | 依据 |
 |---|---|---|---|
-| FR-20 | P0 | 默认:只读工具自动放行;写文件与命令逐条询问;询问支持"本次会话记住";`--dangerously-skip-permissions` 全放行(显著警告) | notes/01 §4/§7 |
-| FR-21 | P0 | 工具被拒 → 以 `is_error` tool_result 回给模型,模型应变通 | notes/02 §D |
-| FR-22 | P0 | 跨出启动目录(cwd)的文件操作需额外确认(目录逃逸防护) | notes/02 §D |
-| FR-23 | P2 | 命令级规则(如 `Bash(npm *)`)、设置分层(项目/全局) | notes/01 §4 |
+| 40 | P0 | **Anthropic**:流式SSE→content_block_start/delta/stop + message_delta;tool_use的input_json_delta累积;stopReason映射 | notes/01 §1, notes/05 |
+| 40b | P0 | **OpenAI 兼容**:`POST {baseURL}/chat/completions` stream;tool_calls delta by index 累积;finish_reason `tool_calls`→`tool_use` / `stop`→`end_turn` / `length`→`max_tokens` | notes/05 §2.9(协议), PDF streaming |
+| 41 | P0 | 工厂:JCC_PROVIDER env(默认anthropic);ANTHROPIC_API_KEY/OPENAI_API_KEY+OPENAI_BASE_URL+OPENAI_MODEL | ADR-002 |
+| 42 | P0 | key只从环境变量读,不进仓库/日志/JSONL/终端回显 | NFR-3 |
+| 43 | P1 | 不支持streaming的端点走非流式降级(v0.1不做;两家都支持stream) | ADR-002 开放问题 |
 
-> §3.3 口径补充(官方 docs 回填,详见 notes/04):只读放行分两层 —— 工具级只读(Read/Grep/Glob)+ **命令级内置只读清单**(ls/cat/head/grep/… 免问);目录(工作目录及附加目录)外读取一律要问。批准持久化分层:命令类批准可存项目级设置文件(持久),**文件修改类批准仅本会话有效**。规则语法 `Tool(specifier)` 与 `*` 通配用于 FR-23 的 v0.1 简化版(仅前缀精确匹配,复合命令/通配陷阱进 ADR,不全量实现)。
+### 3.6 系统提示词(FR-06 详细)
 
-### 3.4 界面(CLI)
-| 编号 | 优先级 | 需求 |
-|---|---|---|
-| FR-30 | P0 | 会话视图:文本流式显示;工具调用"正在执行…";结果截断显示;权限询问用可选项(允许/拒绝/本次会话都允许) |
-| FR-31 | P1 | 斜杠命令最小集:`/model`、`/exit`(压缩/resume 随功能跟进) |
-| FR-32 | P2 | 区块式 TUI(主面板+工具面板+输入行) |
-| FR-33 | P1 | **headless 预留**:`-p "<prompt>"` 非交互单次执行;输出含最终文本/工具摘要/退出码;v0.1 定义接口与 JSON 结构,不承诺全功能 | —— |
+**v0.1 内置默认提示词**(中文,见`SystemPrompts.java`):
+```
+你是 jClaudeCode —— 一个运行在终端里的 AI 编程助手,工作在一个本地代码仓库中。
+你的任务:帮用户阅读、修改、测试代码。需要动手时请调用工具,不要凭空假设文件内容。
 
-### 3.5 模型接入 ✅(已确认:立刻做多 provider 抽象)
-| 编号 | 优先级 | 需求 |
-|---|---|---|
-| FR-40 | P0 | **Provider 抽象层**:统一请求/消息/工具格式;v0.1 实现两个适配器:① Anthropic Messages API(流式)② OpenAI 兼容 API(chat completions,能接 deepseek/本地 Ollama 等);模型差异(如 tool 调用协议)由适配器抹平 |
-| FR-41 | P0 | Provider 选择:配置/环境变量(默认 Anthropic);模型可切换(env/`--model`) |
-| FR-42 | P0 | key 管理:每 provider 从对应环境变量读取(如 ANTHROPIC_API_KEY / OPENAI_API_KEY),绝不明文入库 |
-| FR-43 | P1 | 流式差异兜底:不支持流式的端走非流式;OpenAI 工具调用格式转统一内部格式 |
+工具使用纪律:
+- 改代码前先 Read;不确定位置用 Glob/Grep
+- 工具结果要仔细读;失败先诊断
+- 每条 Bash 只做一件事;换目录写 `cd x && 命令`
+```
 
-### 3.6 headless(预留,见 FR-33)
-- v0.1 仅需:识别 `-p` 参数、跑一轮 loop、打印结构化结果、按成功/失败/超限退出,退出码可被 CI 消费。
-- 详细 JSON 契约与权限模式(P2 白名单)进 v0.2。
+**动态上下文注入**(v0.2 加):
+```
+当前工作目录:{cwd}
+操作系统:{platform}
+当前日期:{date}
+```
+
+**v0.1 不做**:override/coordinator/agent定义/append分级(留 v0.2);Prompt Cache 分块标记(留 v0.2)。
+
+### 3.7 会话持久化(FR-04 详细)
+
+**JSONL 格式**(中立模型序列化):
+```jsonl
+{"type":"session_meta","sessionId":"...","provider":"anthropic","model":"claude-sonnet-4-6","cwd":"/path/to/repo","createdAt":"..."}
+{"role":"user","content":[{"type":"text","text":"..."}]}
+{"role":"assistant","content":[{"type":"text","text":"..."},{"type":"tool_use","id":"...","name":"Bash","input":{...}}]}
+{"role":"user","content":[{"type":"tool_result","tool_use_id":"...","content":"...","is_error":false}]}
+```
+
+**存储**: `~/.jcc/projects/<cwd归一化>/<sessionId>.jsonl`;每条消息先追加再进下一轮(先持久化后执行)。
 
 ## 4. 非功能需求(NFR)
-- **NFR-1 平台**:JDK 21+;Windows/Linux/macOS 一等公民;shell 差异抽象;验收须在三平台(或至少 Windows+Linux)冒烟。
-- **NFR-2 性能**:冷启动 ≤ 5s(jar 直启,不引重量级框架);流式首字延迟 ≤ 3s(网络正常时)。
-- **NFR-3 安全**:API key 仅环境变量,不进仓库/日志/会话文件/终端回显;`--dangerously-skip-permissions` 醒目警告。
-- **NFR-4 可靠性**:错误全部可读化并回到输入态;SSE/SSE 等价流坏帧容错;先持久化后进下一轮;中断不留半写状态。
-- **NFR-5 数据**:会话仅存 `~/.jcc/`(gitignore);零遥测。
-- **NFR-6 可维护**:包分层 model/session/llm(provider)/tool/loop/cli,依赖单向;关键机制配 ADR。
-- **NFR-7 依赖最小**:jackson-databind + jline3(+junit);不引框架。
-- **NFR-8 语言**:v0.1 UI 中文输出(与开发者一致)【可改】。
+
+| NFR | 要求 | 数字 |
+|---|---|---|
+| NFR-1 平台 | JDK21+;Windows/Linux/macOS一等公民 | shell差异通过ShellRunner抽象;测试需三平台冒烟(至少Win+Linux) |
+| NFR-2 性能 | 冷启动≤5s(jar直启);流式首字≤3s(网络正常时);不跑后台服务 | 目标对标:PDF ch45 TTFT<300ms(本地) |
+| NFR-3 安全 | API key仅环境变量;不在仓库/日志/JSONL/终端回显;--dangerously-skip-permissions醒目警告 | 环境变量读取,绝不写文件 |
+| NFR-4 可靠性 | 网络/API/解析错误→可读错误→回到输入态;SSE坏帧跳过;先持久化再进下一轮;中断不丢已落盘消息 | try-catch + 恢复路径 |
+| NFR-5 数据 | 会话仅存~/.jcc/(gitignore);零遥测;不做任何上报 | NFR-5 |
+| NFR-6 可维护 | 包分层 loop/llm/tool/session/model/cli;依赖单向;关键机制配ADR | 依赖方向:TUI→Loop→{Provider,Tool} |
+| NFR-7 依赖最小 | 仅jackson-databind+junit-jupiter;无框架;无jline(v0.1纯stdin/stdout) | 编译后jcc.jar~2.3MB |
+| NFR-8 语言 | v0.1 UI中文输出(与开发者语言一致) | 可改 |
+
+**性能常量**(来自 spec/PDF,硬编码或env可配):
+| 常量 | 值 | 说明 |
+|---|---|---|
+| BASH_DEFAULT_TIMEOUT_MS | 120000 | Bash 默认超时(2分钟) |
+| BASH_MAX_TIMEOUT_MS | 600000 | Bash 最大超时(10分钟) |
+| Bash 输出上限 | 30000字符 | 超出截断并标注 |
+| Read 文件上限 | 1MB字符 | 超出截断并标注 |
+| Read/Glob 结果上限 | 100条 | Glob最多返回100文件 |
+| Grep head_limit | 250 | Grep默认最多250行 |
+| 工具并发 | 1(串行) | v0.1全串行;schema预留readOnly标记 |
+| max_tokens | 8192 | 每轮输出上限(可通过env覆盖) |
+| max_turns | 30 | 防失控上限 |
+| 压缩窗口reserved | 20000 token | v0.2:auto compact预留(与opencode/claude一致) |
 
 ## 5. 外部接口
-- **模型 API(v0.1 两个适配器)**:
-  - Anthropic:`POST https://api.anthropic.com/v1/messages`(stream);`ANTHROPIC_API_KEY`;默认模型 `claude-sonnet-4-6`(env `ANTHROPIC_MODEL`)。
-  - OpenAI 兼容:`POST {baseURL}/chat/completions`(stream);`OPENAI_API_KEY` + `OPENAI_BASE_URL` + `OPENAI_MODEL`。
-- **文件系统**:工具默认活动于启动目录;目录外读写需确认(FR-22)。
-- **进程**:命令经 JDK ProcessBuilder。
 
-## 6. 范围与非目标(v0.1 明确不做)
-- MCP、hooks/plugins、子代理、plan mode、skills、区块式 TUI(v0.1);
-- 压缩的实际实现(v0.2,本版留 token 估算与数据模型);
-- 遥测/云同步、IDE/GUI 集成;
-- 完整 headless 体验(v0.1 仅接口预留);
-- 不 1:1 复刻 Claude Code UI/文案。
+| 接口 | 协议 | 端点 |
+|---|---|---|
+| Anthropic | HTTP POST + SSE streaming | `https://api.anthropic.com/v1/messages` |
+| OpenAI 兼容 | HTTP POST + SSE streaming | `{OPENAI_BASE_URL}/chat/completions` |
+| 文件系统 | JDK NIO | 工具默认在cwd;跨目录需确认 |
+| 进程 | JDK ProcessBuilder | Bash/PowerShell;每命令独立进程 |
 
-## 7. 验收标准(DoD)
-- **A1**:真实小仓库任务("修个 bug 并跑通测试")自主完成闭环(允许人工确认权限)—— 需用到 Bash+Read+Edit(+Grep)四个工具的真实协作。
-- **A2**:Ctrl+C、权限拒绝、网络错误三条路径符合 FR-02/21/08 与 NFR-4:不崩溃、不丢消息。
-- **A3**:会话 JSONL 正确落盘,逐行 = API 形态消息,人工可校验。
-- **A4**:`mvn test` 通过;冷启动 ≤ 5s;Windows+Linux 冒烟通过。
-- **A5**:文档齐备:SRS(本文档)+ ADR + README(真实使用说明)。
-- **A6**:切到 OpenAI 兼容 provider(如本地 Ollama)能跑通同一最小任务(验证 FR-40 抽象真的可用)。
+## 6. 验收标准(DoD)
 
-## 8. 开放问题(定稿前的小项)
-- ① **FR-06 系统提示词**:默认文案由谁定稿?(建议:先出一版中文草案放 ADR-002,用户可改 —— 待确认)
-- ② **NFR-8**:UI 中文输出,确认?(默认中文)
-- ③ **网络实测**:本机到 api.anthropic.com / 各家端点连通性,需在开发环境实测一次(可配代理/镜像)
-- ④ **headless JSON 结构**(FR-33)细节进设计期,不阻塞 SRS 定稿
+| 编号 | 验收 | 验证方法 |
+|---|---|---|
+| A1 | 真实小仓库"修bug并跑测试"闭环(需用到Bash+Read+Edit/Grep);人工确认权限 | 运行jcc.jar,给出任务描述,观察工具调用链 |
+| A2 | Ctrl+C中断 / 权限拒绝 / 网络错误三条路径:不崩、不丢消息、可读提示 | 人为触发三场景 |
+| A3 | JSONL正确落盘,逐行=API中立形态消息,人工可校验 | cat ~/.jcc/projects/.../xxx.jsonl |
+| A4 | `mvn test` 通过;冷启动≤5s;Windows+Linux 冒烟 | mvn test + time java -jar |
+| A5 | README(真实使用说明) + SRS(本文档) + ADR-001~004 + notes/01~05b 齐全 | git log |
+| A6 | 切到OpenAI兼容端点(本地Ollama)跑同一最小任务→通过 | 设JCC_PROVIDER=openai |
+
+## 7. 路线图(与PLAN.md同步)
+
+- **v0.1(基本完成)**:当前骨架;剩:真实网络联调(A1/A6)、`--resume`实现
+- **v0.2**:resume、自动压缩(完整流程:触发→选择摘要→LLM调用→插入→标记)、token估算分级提示、`--model`、斜杠命令最小集
+- **v0.3+**:权限规则文件、plan mode、MCP client、区块式TUI、GraalVM打包
+
+## 8. 开放问题
+
+1. 系统提示词默认文案(v0.1中文版已写;英文版是否需要?可选)
+2. 本机api.anthropic.com / 各家端点连通性(需实测;不确定可配HTTP_PROXY)
+3. headless JSON结构(单行 vs 格式化;v0.1单行即可)
+4. Bash工具的cd延续策略(v0.1:shell内&&自然延续,跨命令不延续,description提示)
