@@ -93,8 +93,9 @@ public final class EditTool implements Tool {
                 : content.replaceFirst(java.util.regex.Pattern.quote(oldString), newString);
         Files.writeString(target, updated, StandardCharsets.UTF_8);
 
-        // 写后刷新缓存
-        ctx.fileState().markRead(target, mtime.toMillis(), Files.size(target));
+        // 写后刷新缓存(必须用写后的真实 mtime —— 写入已改变 mtime,若记录写前的旧值,
+        // 同一轮对同文件的第二次 Edit 会被误判"外部修改过",notes/28 守护测试捕获的真实 bug)
+        ctx.fileState().markRead(target, Files.getLastModifiedTime(target).toMillis(), Files.size(target));
 
         String summary = "已替换 " + (replaceAll ? occurrences : 1) + " 处 → " + target.getFileName()
                 + "\n旧: " + oldString

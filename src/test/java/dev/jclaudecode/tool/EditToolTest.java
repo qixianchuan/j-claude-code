@@ -96,4 +96,32 @@ class EditToolTest {
         assertTrue(result.content().contains("已替换 2 处"));
         assertEquals("x x bbb", Files.readString(file, StandardCharsets.UTF_8));
     }
+
+    /** 多文件批量编辑守护(notes/28 §5,A1):单轮多 Edit = 逐文件调用,共享缓存互不干扰。 */
+    @Test
+    void sequentialEditsOnDifferentFilesShareCacheCleanly() throws Exception {
+        Path a = write("a.txt", "alpha one");
+        Path b = write("b.txt", "beta two");
+        FileStateCache cache = new FileStateCache();
+        cache.markRead(a, Files.getLastModifiedTime(a).toMillis(), Files.size(a));
+        cache.markRead(b, Files.getLastModifiedTime(b).toMillis(), Files.size(b));
+        EditTool tool = new EditTool();
+        ToolContext ctx = new ToolContext(dir, cache);
+
+        // 同一轮内依次改两个文件(AgentLoop 对 turn.toolUses() 的顺序执行路径)
+        ToolResult r1 = tool.invoke(ctx, input("a.txt", "alpha", "ALPHA", null));
+        ToolResult r2 = tool.invoke(ctx, input("b.txt", "beta", "BETA", null));
+        assertTrue(r1.content().contains("已替换 1 处"));
+        assertTrue(r2.content().contains("已替换 1 处"));
+        assertEquals("ALPHA one", Files.readString(a, StandardCharsets.UTF_8));
+        assertEquals("BETA two", Files.readString(b, StandardCharsets.UTF_8));
+
+        // 写后缓存刷新:两文件都可再次 Edit,不报 mtime 过期(每文件独立记录)
+        ToolResult r3 = tool.invoke(ctx, input("a.txt", "one", "uno", null));
+        assertTrue(r3.content().contains("已替换 1 处"), "a.txt 写后缓存应已刷新,可继续编辑");
+        ToolResult r4 = tool.invoke(ctx, input("b.txt", "two", "dos", null));
+        assertTrue(r4.content().contains("已替换 1 处"), "b.txt 写后缓存应已刷新,可继续编辑");
+        assertEquals("ALPHA uno", Files.readString(a, StandardCharsets.UTF_8));
+        assertEquals("BETA dos", Files.readString(b, StandardCharsets.UTF_8));
+    }
 }
