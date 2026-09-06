@@ -3,7 +3,7 @@
 用 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态:v0.2(十一轮迭代完成;**自动压缩、权限规则文件、工具内 ask、模型切换(--model//model)全部落地**)。
+> **项目状态:v0.3(十二轮迭代;**v0.2 全部完成,MCP 客户端已实现**)。
 > 这是一个**文档先行、学习驱动**的项目:需求见 SRS,设计决策见 ADR,输入来源见学习笔记,
 > 全部按"先学透再动手"的节奏推进 —— 详见 [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md)。
 
@@ -18,6 +18,7 @@
 - **自动压缩**:上下文超窗自动触发 —— 微压缩视图(清旧工具结果,零成本)兜不住时走全量 LLM 总结,**交接文档式摘要前置 system** 继续对话;压缩点是会话结构的一部分(JSONL 压缩点行,resume 可恢复);`/compact` 手动触发
 - **双 Provider**:`ChatProvider` 抽象 + Anthropic 和 OpenAI 兼容适配器(经 sensenova 验证可跑通)
 - **模型切换**:`--model <name>` 启动指定;会话内 `/model <name>` 立即切换(会话/历史保留);resume 沿用原会话模型(session_meta 落盘)
+- **MCP client**:读 `<cwd>/.mcp.json` 配置,启动时连接外部 MCP server 并把其工具挂进 AgentLoop(工具名 `<server>_<tool>`);自研最小 stdio + JSON-RPC 客户端,零第三方依赖;调用前经权限门确认(官方安全强制)
 - **headless 预留**:`-p` 单次执行,输出 JSON,可供 CI 使用;**需搭配 `--dangerously-skip-permissions`**
 - **TruncateService**:公共输出截断服务,超限落盘给路径(不硬塞上下文)
 - **工具内 ask 预留**:`ToolContext.PermissionAsker` 接口(v0.2 将实现工具内动态权限请求)
@@ -125,12 +126,14 @@ src/main/java/dev/jclaudecode/
 | 9 | opencode V2 compaction 源码精读(notes/12) | SRS v0.6 + ADR-004 落地 | AutoCompactor(边界/序列化/LLM 总结/失败跳过)+ Session 压缩点 + 摘要前置 system + /compact + AgentLoop 触发集成 |
 | 10 | 官方 Settings 文档 + 权限口径(notes/13) | SRS v0.7 + ADR-003 落地 | SettingsManager(分层合并/永久写入)+ 会话记忆 + 四档决策 + 工具内 ask(Read 越界动态询问)+ resume 权限修复 |
 | 11 | 官方 Model config 文档(notes/14) | SRS v0.8 | --model/-m 旗标 + /model 会话内切换 + session_meta 落盘/resume 恢复模型 |
+| 12 | MCP 协议 spec 2025-03-26(notes/15) | SRS v0.9 + ADR-006 | MCP client(Transport/JsonRpc/McpClient/McpTool + .mcp.json 配置 + Cli 接线)+ 真实 stdio 集成测试 |
 
 详见 [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md)。
 
 ## 路线图
 
 - **v0.2(完成)**:✅ --resume ✅ token 估算分级 ✅ 自动压缩 ✅ /compact ✅ 权限规则文件 ✅ 工具内 ask ✅ --model//model(含 resume 恢复模型)
+- **v0.3(进行中)**:✅ MCP client(stdio + JSON-RPC + 工具适配 + .mcp.json 配置,零依赖自研);剩:区块式 TUI、GraalVM 打包
 - **v0.3+**:MCP client、区块式 TUI、GraalVM 打包
 
 ## 许可

@@ -1,6 +1,6 @@
 # jClaudeCode 使用文档
 
-> 版本:v0.2(十一轮迭代,v0.2 全部功能已实现:--resume / token 估算 / 自动压缩 / 权限规则文件 / 工具内 ask / 模型切换)
+> 版本:v0.3(十二轮迭代,v0.2 全部功能 + MCP 客户端已实现)
 > 更新时间:2026-09-06
 
 ## 环境要求
@@ -110,6 +110,25 @@ java -jar target/jcc.jar --dangerously-skip-permissions
 | **Glob** | 按模式找文件 | 自动 |
 | **Grep** | 正则搜索文件内容 | 自动 |
 | **RepoMap** | 生成仓库结构图(类/方法签名) | 自动 |
+
+## MCP 外部工具
+
+在项目根放 `.mcp.json`(生态约定格式),启动时会自动连接并把工具挂进 AgentLoop:
+
+```json
+{
+  "mcpServers": {
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/path/to/allow"]
+    }
+  }
+}
+```
+
+- 工具名 = `<server>_<tool>`(如 `filesystem_read_file`);调用前经权限门确认(默认询问)
+- 单 server 连接失败只警告跳过,不影响会话;headless(-p)模式不连接 MCP
+- 自研最小 stdio 客户端,零第三方依赖,只支持 tools(不做 resources/prompts)
 
 ## 权限设置文件
 

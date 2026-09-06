@@ -8,6 +8,10 @@ import dev.jclaudecode.llm.Providers;
 import dev.jclaudecode.loop.AgentLoop;
 import dev.jclaudecode.loop.Approver;
 import dev.jclaudecode.loop.ToolObserver;
+import dev.jclaudecode.mcp.McpClient;
+import dev.jclaudecode.mcp.McpConfig;
+import dev.jclaudecode.mcp.McpTool;
+import dev.jclaudecode.mcp.StdioTransport;
 import dev.jclaudecode.session.Session;
 import dev.jclaudecode.tool.BashTool;
 import dev.jclaudecode.tool.EditTool;
@@ -27,6 +31,7 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -219,6 +224,37 @@ public final class Cli {
         }
         return Providers.fromEnv(modelName);
     }
+    /**
+     * 连接 .mcp.json 配置的全部 MCP server 并注册其工具(notes/15 §6)。
+     * 单 server 失败 → 警告跳过,不崩(FR-53);headless(-p)不连。
+     * 返回连接列表,调用方负责退出时 close。
+     */
+    private static List<McpClient> connectMcp(Path cwd, ToolRegistry tools) {
+        List<McpClient> clients = new ArrayList<>();
+        for (McpConfig.Server server : McpConfig.loadServers(cwd)) {
+            try {
+                McpClient client = McpClient.connect(new StdioTransport(server.command()), server.name());
+                for (McpClient.ToolSpec tool : client.tools()) {
+                    tools.register(new McpTool(client, tool));
+                }
+                clients.add(client);
+                System.err.println("MCP 已连接: " + server.name() + " (" + client.tools().size() + " 个工具)");
+            } catch (Exception e) {
+                System.err.println("[警告] MCP server 连接失败,已跳过: " + server.name() + " — " + e.getMessage());
+            }
+        }
+        return clients;
+    }
+
+    private static void closeMcp(List<McpClient> clients) {
+        for (McpClient client : clients) {
+            try {
+                client.close();
+            } catch (Exception ignored) {
+                // 退出清理,失败忽略
+            }
+        }
+    }
     private static int headless(AgentLoop loop, String prompt) {
         try {
             // headless 模式允许更长超时;真机验证发现编辑场景可能需要多轮工具调用
@@ -266,6 +302,7 @@ public final class Cli {
         };
 
         AgentLoop loop = newLoop(provider, tools, gate, approver, session, cwd, observer);
+        List<McpClient> mcpClients = connectMcp(cwd, tools);
 
         try {
             while (true) {
@@ -321,6 +358,8 @@ public final class Cli {
         } catch (IOException e) {
             out.println("\n[出错] " + e.getMessage());
             return 1;
+        } finally {
+            closeMcp(mcpClients);
         }
         return 0;
     }
@@ -373,8 +412,10 @@ public final class Cli {
             BufferedReader reader = new BufferedReader(new InputStreamReader(System.in, java.nio.charset.StandardCharsets.UTF_8));
             Approver approver = approverFor(bypass, reader);
             AgentLoop loop = newLoop(provider, tools, gate, approver, session, cwd, observer);
+            List<McpClient> mcpClients = connectMcp(cwd, tools);
 
             PrintStream out = System.out;
+            try {
             while (true) {
                 out.println();
                 out.print("你> ");
@@ -414,6 +455,9 @@ public final class Cli {
                 AgentLoop.TurnResult result = loop.runOnce(input, text -> out.print(text));
                 out.println();
                 out.println("[结束: " + result.stopReason() + " | 工具轮数 " + result.toolTurns() + "]");
+            }
+            } finally {
+                closeMcp(mcpClients);
             }
             return 0;
         } catch (InterruptedException e) {

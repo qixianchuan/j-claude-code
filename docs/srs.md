@@ -1,7 +1,7 @@
 # jClaudeCode 软件需求规格说明书(SRS)
 
-> 版本:v0.8(模型切换 --model //model)· 2026-09-06
-> 状态:v0.2 完成 —— 基于 notes/01-14 完整学习 + 真机联调验证(sensenova)回填,压缩/权限规则/工具内 ask/模型切换均实现
+> 版本:v0.9(MCP 客户端 v0.3)· 2026-09-06
+> 状态:v0.3 进行中 —— 基于 notes/01-15 完整学习 + 真机联调验证(sensenova)回填;v0.2 已完成,MCP 客户端已实现
 > 依据:docs/notes/01~12、claurst spec 01/03/06、官方 docs、桌面 PDF 97页、opencode V2 compaction 源码
 > 约束:文档中每个性能数字、参数名、错误路径均有学习依据可追溯
 
@@ -280,6 +280,17 @@ interface ChatProvider {
 
 **存储**: `~/.jcc/projects/<cwd归一化>/<sessionId>.jsonl`;每条消息先追加再进下一轮(先持久化后执行)。
 
+
+### 3.8 MCP 扩展(FR-50~53,v0.3,来自 notes/15)
+
+| FR | 优先级 | 规格 | 依据 |
+|---|---|---|---|
+| 50 | P1 | **配置**:读 `<cwd>/.mcp.json`(生态约定):`{"mcpServers":{"名字":{"command":"...","args":[...]}}}`;文件缺失→无 MCP;解析失败→警告跳过 | 生态约定, notes/15 §6 |
+| 51 | P1 | **JSON-RPC + stdio**:每条消息一行(无 Content-Length);id 递增关联请求响应;忽略通知与无关 id;JSON-RPC error→可读异常;握手:initialize(协议版本 2025-03-26)→ initialized 通知 →tools/list | 官方 spec §1/§2 |
+| 52 | P1 | **工具适配**:MCP 工具包装为 Tool(`工具名 = <server>_<tool>`);parameters 透传 inputSchema;readOnly=false → 默认 ASK(调用前用户同意,官方安全强制);description 视为不可信,原样透传 | notes/15 §4 |
+| 53 | P1 | **生命周期与容错**:交互/resume 会话启动时连接并注册工具;单 server 连接失败→警告跳过不崩;会话退出统一 destroy 子进程;headless(-p)不连 MCP | notes/15 §3/§5 |
+
+**不做(v0.3)**:resources / prompts / sampling / HTTP 传输 / 批处理发送 / 服务端主动请求(官方 MAY,按需再加)。
 ## 4. 非功能需求(NFR)
 
 | NFR | 要求 | 数字 |
@@ -334,7 +345,7 @@ interface ChatProvider {
 
 - **v0.1+(基本完成)**:骨架 + 双 Provider + 权限门 + --resume + token 估算 + 微压缩 + 7 工具真机验证
 - **v0.2(完成)**:✅ resume ✅ token 估算分级 ✅ 自动压缩 ✅ /compact ✅ 权限规则文件 ✅ 工具内 ask ✅ --model//model(含 resume 恢复会话模型)
-- **v0.3+**:MCP client、区块式TUI、GraalVM打包
+- **v0.3(进行中)**:✅ MCP client(stdio + JSON-RPC + 工具适配 + .mcp.json 配置);剩:区块式TUI、GraalVM打包
 - **v0.3+**:`--model`、MCP client、区块式TUI、GraalVM打包
 
 ## 8. 开放问题
