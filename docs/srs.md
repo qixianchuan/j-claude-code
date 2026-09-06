@@ -164,6 +164,7 @@
 ```
 1. deny规则命中(Tool/Tool(prefix*),含 settings 文件)→ DENIED
 2. bypassAll(--dangerously-skip-permissions) → ALLOWED(警告输出)
+2.5 plan 模式(notes/25 D3):非只读工具 → DENIED(提示"plan 模式禁止修改");只读照常
 3. tool.isReadOnly && 路径在cwd内 → ALLOWED
 4. Bash:命令首词在内置只读集 → ALLOWED
 5. allow规则命中(settings 文件 + 会话记忆)→ ALLOWED

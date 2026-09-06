@@ -1,8 +1,8 @@
 # ADR-003:工具框架与权限门(Tool Framework & Permission Gate)
 
-> 状态:已接受(权限规则文件 + 工具内 ask 已实现,2026-09-06 round 10)
+> 状态:已接受(权限规则文件 + 工具内 ask 已实现,2026-09-06 round 10;plan mode 决策 round 25)
 > 关联需求:SRS FR-10~17(工具)、FR-20~23(权限)
-> 依据:notes/02 §D(Tool 接口形状与 Edit/Bash 契约)、notes/04(权限官方口径)、notes/13(规则文件与工具内 ask)
+> 依据:notes/02 §D(Tool 接口形状与 Edit/Bash 契约)、notes/04(权限官方口径)、notes/13(规则文件与工具内 ask)、notes/25(plan mode)
 
 ## 背景
 
@@ -62,6 +62,15 @@ interface Tool {
 > 设置分层(全局 `~/.jcc/settings.json` → 项目 `<cwd>/.jcc/settings.json`,列表合并、deny 优先)、
 > 会话记忆(PermissionGate 内存 `Tool(exact)`)、交互决策枚举(允许一次/本次会话/永久允许/拒绝,
 > 永久仅 Bash)、工具内 ask(ToolContext.PermissionAsker 真实现,Read 越界动态询问)。
+
+> **2026-09-06 round 25 plan mode 决策(notes/25 D1~D6)**:plan mode = 权限模式而非独立 loop。
+> ① PermissionGate 增 `planMode` 布尔;裁决树插 2.5 步:plan 下非只读工具(Edit/Write/Bash 写命令)
+> → DENIED(is_error 回模型提示"plan 模式禁止修改"),只读照常 —— 与官方"读/探索但不改源码"一致;
+> ② 进入方式:`/plan` 斜杠命令 + `--plan` 启动旗标(等效官方 --permission-mode plan);
+> ③ 计划呈现 = 模型最终文本回复,end_turn 后交互层询问三选一(批准执行 / 继续规划 / 继续聊);
+> ④ 批准 → 自动退出 plan 模式,后续轮正常写;⑤ headless(-p)不引入 plan(CI 语义保持直行);
+> ⑥ plan 与 bypass 互斥(bypass 时 plan 不生效)。不做:classifier 自动批准探索命令
+> (免问集 = 现有内置只读命令,与 normal 一致)。
 ## 后果与开放问题
 - 5 个工具 + 权限门是 v0.1 代码大头;每个工具的可测点都纯本地(无网络),便于单测。
 - 官方 tools-reference 的参数级精确限制(如 Edit 单文件 1GiB 等)在实现时对照补齐(见 §5 待补输入)。
