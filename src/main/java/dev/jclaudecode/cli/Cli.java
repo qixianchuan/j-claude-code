@@ -7,6 +7,7 @@ import dev.jclaudecode.llm.ChatProvider;
 import dev.jclaudecode.llm.Providers;
 import dev.jclaudecode.loop.AgentLoop;
 import dev.jclaudecode.loop.Approver;
+import dev.jclaudecode.loop.SystemPrompts;
 import dev.jclaudecode.loop.ToolObserver;
 import dev.jclaudecode.mcp.McpClient;
 import dev.jclaudecode.mcp.McpConfig;
@@ -56,6 +57,7 @@ public final class Cli {
         boolean planAtStartup = false;
         String resumeSession = null;
         String modelOverride = null;
+        String systemPromptFile = null;
         for (int i = 0; i < args.length; i++) {
             String arg = args[i];
             switch (arg) {
@@ -67,6 +69,13 @@ public final class Cli {
                 }
                 case "--resume" -> resumeSession = "";
                 case "--plan" -> planAtStartup = true;
+                case "--system-prompt" -> {
+                    if (i + 1 >= args.length) {
+                        System.err.println("--system-prompt 需要一个文件路径(内容将覆盖内置默认系统提示词)");
+                        return 2;
+                    }
+                    systemPromptFile = args[++i];
+                }
                 case "--model", "-m" -> {
                     if (i + 1 >= args.length) {
                         System.err.println("--model 需要一个模型名(如 claude-sonnet-4-6 / gpt-4o-mini)");
@@ -91,10 +100,12 @@ public final class Cli {
         ToolRegistry tools = defaultTools();
         PermissionGate gate = PermissionGate.defaults();
         gate.setBypassAll(bypass);
+        // 分层组装一次,贯穿 resume/headless/interactive(ADR-011;每轮动态段由 AgentLoop 组装时已含启动时 cwd/os/date)
+        String systemPrompt = assembledSystemPrompt(cwd, systemPromptFile);
 
         // 恢复会话:先取 meta 里的默认模型(--model 旗标优先),再建 provider(notes/14 D3)
         if (resumeSession != null) {
-            return resumeSession(resumeSession, cwd, tools, gate, bypass, modelOverride);
+            return resumeSession(resumeSession, cwd, tools, gate, bypass, modelOverride, systemPrompt);
         }
 
         ChatProvider provider;
@@ -118,9 +129,9 @@ public final class Cli {
 
         if (printPrompt != null) {
             return headless(newLoop(provider, tools, gate, approverFor(bypass, null),
-                    session, cwd, ToolObserver.noop()), printPrompt);
+                    session, cwd, ToolObserver.noop(), systemPrompt), printPrompt);
         }
-        return interactive(provider, tools, gate, session, cwd, bypass, planAtStartup);
+        return interactive(provider, tools, gate, session, cwd, bypass, planAtStartup, systemPrompt);
     }
 
     /** 注册全套默认工具(FR-10~17)。 */
@@ -136,11 +147,36 @@ public final class Cli {
         return tools;
     }
 
-    /** 统一构建 AgentLoop(初始与 /model 重建共用,notes/14 D2)。 */
+    /** 统一构建 AgentLoop(初始与 /model 重建共用,notes/14 D2);systemPrompt 为分层组装结果。 */
     private static AgentLoop newLoop(ChatProvider provider, ToolRegistry tools, PermissionGate gate,
-            Approver approver, Session session, Path cwd, ToolObserver observer) {
-        return new AgentLoop(provider, tools, gate, approver, session, cwd, null,
+            Approver approver, Session session, Path cwd, ToolObserver observer, String systemPrompt) {
+        return new AgentLoop(provider, tools, gate, approver, session, cwd, systemPrompt,
                 AgentLoop.DEFAULT_MAX_TOKENS, AgentLoop.DEFAULT_MAX_TURNS, observer);
+    }
+
+    /**
+     * 分层组装系统提示词(ADR-011 / notes/26):override(--system-prompt 文件)覆盖默认,
+     * settings system_append 追加,尾部动态上下文{cwd, platform, date}。
+     * override 文件缺失 → 警告退回默认;均无 → 纯默认。
+     */
+    private static String assembledSystemPrompt(Path cwd, String overrideFile) {
+        String override = null;
+        if (overrideFile != null) {
+            Path file = Path.of(overrideFile);
+            if (file.isAbsolute() || java.nio.file.Files.exists(file)) {
+                try {
+                    override = java.nio.file.Files.readString(file, StandardCharsets.UTF_8);
+                } catch (IOException e) {
+                    System.err.println("[警告] --system-prompt 文件读取失败,退回默认系统提示词: "
+                            + overrideFile + " (" + e.getMessage() + ")");
+                }
+            } else {
+                System.err.println("[警告] --system-prompt 文件不存在,退回默认系统提示词: " + overrideFile);
+            }
+        }
+        String append = dev.jclaudecode.tool.SettingsManager.loadSystemAppend(cwd).systemAppend();
+        return SystemPrompts.build(override, append, cwd.toString(),
+                System.getProperty("os.name", ""));
     }
 
     private static final ObjectMapper META = new ObjectMapper();
@@ -291,7 +327,7 @@ public final class Cli {
 
     private static int interactive(
             ChatProvider provider, ToolRegistry tools, PermissionGate gate,
-            Session session, Path cwd, boolean bypass, boolean planAtStartup) {
+            Session session, Path cwd, boolean bypass, boolean planAtStartup, String systemPrompt) {
 
         // plan 模式(ADR-003 round 25 / notes/25):启动旗标 --plan → 交互初始即 plan
         if (planAtStartup && !bypass) {
@@ -337,7 +373,7 @@ public final class Cli {
             }
         };
 
-        AgentLoop loop = newLoop(provider, tools, gate, approver, session, cwd, observer);
+        AgentLoop loop = newLoop(provider, tools, gate, approver, session, cwd, observer, systemPrompt);
         List<McpClient> mcpClients = connectMcp(cwd, tools);
 
         try {
@@ -369,7 +405,7 @@ public final class Cli {
                         try {
                             provider = switched;
                             session.writeMeta(metaFor(provider, session));
-                            loop = newLoop(provider, tools, gate, approver, session, cwd, observer);
+                            loop = newLoop(provider, tools, gate, approver, session, cwd, observer, systemPrompt);
                             out.println("[已切换模型] " + provider.info().displayName());
                         } catch (IOException e) {
                             out.println("[切换失败] " + e.getMessage());
@@ -431,7 +467,7 @@ public final class Cli {
     }
 
     private static int resumeSession(String sessionIdArg, Path cwd, ToolRegistry tools, PermissionGate gate,
-            boolean bypass, String modelOverride) {
+            boolean bypass, String modelOverride, String systemPrompt) {
         try {
             Path transcriptFile;
             if (sessionIdArg.contains("/") || sessionIdArg.contains("\\") || sessionIdArg.endsWith(".jsonl")) {
@@ -479,7 +515,7 @@ public final class Cli {
             };
             BufferedReader reader = new BufferedReader(new InputStreamReader(System.in, java.nio.charset.StandardCharsets.UTF_8));
             Approver approver = approverFor(bypass, reader);
-            AgentLoop loop = newLoop(provider, tools, gate, approver, session, cwd, observer);
+            AgentLoop loop = newLoop(provider, tools, gate, approver, session, cwd, observer, systemPrompt);
             List<McpClient> mcpClients = connectMcp(cwd, tools);
 
             PrintStream out = System.out;
@@ -505,7 +541,7 @@ public final class Cli {
                         provider = switched;
                         try {
                             session.writeMeta(metaFor(provider, session));
-                            loop = newLoop(provider, tools, gate, approver, session, cwd, observer);
+                            loop = newLoop(provider, tools, gate, approver, session, cwd, observer, systemPrompt);
                             out.println("[已切换模型] " + provider.info().displayName());
                         } catch (IOException e) {
                             out.println("[切换失败] " + e.getMessage());

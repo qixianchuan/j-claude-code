@@ -35,6 +35,14 @@ public final class SettingsManager {
         }
     }
 
+    /** 合并后的系统提示词追加(system_append,ADR-011 L1;规则与 append 分属两个 schema 键)。 */
+    public record PromptSettings(String systemAppend) {
+
+        public static PromptSettings none() {
+            return new PromptSettings(null);
+        }
+    }
+
     public static Path globalSettingsFile() {
         return Path.of(System.getProperty("user.home"), ".jcc", "settings.json");
     }
@@ -46,6 +54,30 @@ public final class SettingsManager {
     /** 加载并合并 全局 → 项目 两层权限设置(列表累加;破 JSON 警告跳过该层)。 */
     public static PermissionSettings load(Path cwd) {
         return load(globalSettingsFile(), projectSettingsFile(cwd));
+    }
+
+    /**
+     * 加载 system_append(ADR-011 L1):项目层优先,缺失回退全局层。
+     * 破 JSON/无该键 → null(不崩,NFR-4)。
+     */
+    public static PromptSettings loadSystemAppend(Path cwd) {
+        String global = readAppend(globalSettingsFile(), "全局设置");
+        String project = readAppend(projectSettingsFile(cwd), "项目设置");
+        return new PromptSettings(project != null ? project : global);
+    }
+
+    private static String readAppend(Path file, String label) {
+        if (!Files.isRegularFile(file)) {
+            return null;
+        }
+        try {
+            JsonNode root = MAPPER.readTree(Files.readString(file, StandardCharsets.UTF_8));
+            JsonNode append = root.path("system_append");
+            return append.isTextual() && !append.asText().isBlank() ? append.asText() : null;
+        } catch (IOException e) {
+            System.err.println("[警告] " + label + "解析失败,已跳过该层: " + file + " (" + e.getMessage() + ")");
+            return null;
+        }
     }
 
     /** 显式两文件的加载(测试用)。 */

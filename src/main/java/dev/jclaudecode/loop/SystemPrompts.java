@@ -1,9 +1,13 @@
 package dev.jclaudecode.loop;
 
+import java.time.LocalDate;
+
 /**
- * 默认系统提示词(FR-06 草案):角色 + 工具纪律 + 输出要求。
- * 学习依据:notes/05(系统提示词组装与动态上下文)、notes/02 §D(工具契约)。
- * 说明:每轮请求时会注入当前工作目录等动态上下文(由 AgentLoop 拼接)。
+ * 默认系统提示词(FR-06 / ADR-011):角色 + 工具纪律 + 输出要求。
+ * 学习依据:notes/05(系统提示词组装与动态上下文)、notes/02 §D(工具契约)、notes/26(分层设计)。
+ *
+ * 分层组装(ADR-011):L3 --system-prompt 覆盖 → L2 内置 DEFAULT → L1 settings system_append 追加,
+ * 每轮尾部注入动态上下文 {cwd, platform, date}(build 纯函数,无 LLM 调用)。
  */
 public final class SystemPrompts {
 
@@ -23,6 +27,43 @@ public final class SystemPrompts {
             - 任务完成时:说清楚改了什么、做了什么验证;失败时说明原因与可尝试的下一步。
             """;
 
+    /**
+     * 分层组装系统提示词(ADR-011 / notes/26 D1~D5),纯函数:
+     * <pre>
+     * base   = overridePrompt 非空 ? overridePrompt(trim) : DEFAULT   (L3 覆盖 L2)
+     * 追加   = systemAppend 非空 ? "\n" + systemAppend(trim)           (L1)
+     * 动态段 = 每轮注入的 {cwd, platform, date}(尾部,不缓存)
+     * </pre>
+     *
+     * @param overridePrompt L3 用户自定义(--system-prompt 文件内容;null/空 → 用 DEFAULT)
+     * @param systemAppend   L1 settings system_append(追加在末尾;null/空 → 无)
+     * @param cwd            当前工作目录(动态上下文)
+     * @param platform       操作系统(如 Windows/Linux/macOS)
+     */
+    public static String build(String overridePrompt, String systemAppend, String cwd, String platform) {
+        StringBuilder sb = new StringBuilder();
+        String base = (overridePrompt == null || overridePrompt.isBlank())
+                ? DEFAULT
+                : overridePrompt.strip();
+        sb.append(base);
+        if (systemAppend != null && !systemAppend.isBlank()) {
+            sb.append("\n\n").append(systemAppend.strip());
+        }
+        sb.append("\n\n").append(dynamicContext(cwd, platform, LocalDate.now().toString()));
+        return sb.toString();
+    }
+
+    /** 动态上下文段(notes/05 §2.9:每轮注入 cwd/platform/date)。 */
+    static String dynamicContext(String cwd, String platform, String date) {
+        return """
+                ## 当前环境
+                工作目录:{cwd}
+                操作系统:{platform}
+                当前日期:{date}
+                """.replace("{cwd}", cwd == null ? "" : cwd)
+                .replace("{platform}", platform == null ? "" : platform)
+                .replace("{date}", date == null ? "" : date);
+    }
 
     /**
      * 完整压缩的摘要模板(notes/12 §1.4 SUMMARY_TEMPLATE 中文版):
