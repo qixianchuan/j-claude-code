@@ -46,17 +46,22 @@ public final class Layout {
      * @param ansi   是否输出 SGR 颜色
      */
     public static Frame compose(int height, int width, UiState state, boolean ansi) {
+        return compose(height, width, state, ansi, Palette.defaults());
+    }
+
+    /** 带主题渲染(SP2c):区块色/工具面板/弱化文本按 palette 取色。 */
+    public static Frame compose(int height, int width, UiState state, boolean ansi, Palette palette) {
         List<String> rows = new ArrayList<>(height);
         // 状态栏(首行)
         String header = "jcc | " + model(state.model) + (state.tokenStatus.isBlank() ? "" : " | " + state.tokenStatus)
                 + " | " + state.session + (state.busy ? " | ⏳ 运行中" : "");
-        rows.add(truncate(ansi ? Tui.DIM + header + Tui.RESET : header, width));
+        rows.add(truncate(emit(ansi, palette.dim(), header), width));
 
         // 工具面板(SP2b:Tab 折叠;折叠或空时不占行)
         int panelRows = 0;
         if (state.panelOpen && !state.toolEvents.isEmpty()) {
             List<String> panel = new ArrayList<>();
-            panel.add(ansi ? Tui.YELLOW + "⚙ 工具面板(Tab 折叠↑) 最近 " + state.toolEvents.size() + " 条" + Tui.RESET : "⚙ 工具面板(Tab 折叠↑)");
+            panel.add(emit(ansi, palette.toolColor(), "⚙ 工具面板(Tab 折叠↑) 最近 " + state.toolEvents.size() + " 条"));
             for (String event : state.toolEvents) {
                 panel.add("  " + event);
             }
@@ -70,11 +75,15 @@ public final class Layout {
         int messageRows = height - 2 - panelRows;
         List<String> messageLines = new ArrayList<>();
         for (UiState.Block block : state.blocks) {
-            messageLines.add(ansi ? block.color() + "┌─ " + block.title() + Tui.RESET : "┌─ " + block.title());
+            String color = "你".equals(block.title()) ? palette.userColor() : palette.assistantColor();
+            messageLines.add(emit(ansi, color, "┌─ " + block.title()));
             for (String line : block.lines()) {
                 messageLines.add(line.isEmpty() ? " " : line);
             }
-            messageLines.add(ansi ? Tui.DIM + "└──────" + Tui.RESET : "└──────");
+            messageLines.add(emit(ansi, palette.dim(), "└──────"));
+        }
+        if (messageLines.isEmpty()) {
+            messageLines.add("  欢迎!输入任务开始(如: 看看这个仓库结构 / 修改 README 标题并验证)");
         }
         int total = messageLines.size();
         int scrollMax = Math.max(0, total - messageRows);
@@ -84,9 +93,13 @@ public final class Layout {
             rows.add(index < total ? truncate(messageLines.get(index), width) : truncate("", width));
         }
 
-        // 权限提示行(SP2b):覆盖输入行上一行(倒数第二行),保持总行数=height
-        if (!state.permissionText.isEmpty() && rows.size() >= 2) {
-            rows.set(rows.size() - 2, truncate(state.permissionText, width));
+        // 权限/斜杠提示行(SP2b/SP2c):覆盖输入行上一行(倒数第二行),保持总行数=height;权限优先
+        String hint = state.permissionText;
+        if (hint.isEmpty() && !state.busy && state.input.startsWith("/") && !state.input.equals("/")) {
+            hint = "斜杠命令: /exit 退出   /compact 压缩   /model [名] 切模型   /theme [default|plain]";
+        }
+        if (!hint.isEmpty() && rows.size() >= 2) {
+            rows.set(rows.size() - 2, truncate(emit(ansi, palette.toolColor(), hint), width));
         }
 
         // 输入行(末行)
@@ -100,6 +113,14 @@ public final class Layout {
         }
         rows.add(truncate(inputRow.toString(), width));
         return new Frame(rows, 0);
+    }
+
+    /** 主题化输出:色码空或 ansi=false 时不加 SGR。 */
+    private static String emit(boolean ansi, String color, String text) {
+        if (!ansi || color == null || color.isEmpty()) {
+            return text;
+        }
+        return color + text + Tui.RESET;
     }
 
     private static String model(String model) {

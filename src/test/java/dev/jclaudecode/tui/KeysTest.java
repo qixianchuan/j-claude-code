@@ -91,6 +91,12 @@ class KeysTest {
     }
 
     @Test
+    void ctrlUClearsLine() throws Exception {
+        NonBlockingReader reader = readerWith("\u0015");
+        assertEquals(new Keys.Key(Keys.Type.CTRL_U, 0), Keys.read(reader));
+    }
+
+    @Test
     void loneEscapeIsEscape() throws Exception {
         NonBlockingReader reader = readerWith("\u001B");
         Keys.Key key = Keys.read(reader);

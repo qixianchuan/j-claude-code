@@ -1,6 +1,6 @@
 # jClaudeCode 使用文档
 
-> 版本:v0.4(十七轮迭代,v0.2/v0.3 全部功能 + 全屏 TUI SP2a/SP2b)
+> 版本:v0.4(十八轮迭代,v0.2/v0.3 全部功能 + 全屏 TUI SP2a/SP2b/SP2c)
 > 更新时间:2026-09-06
 
 ## 环境要求
@@ -119,6 +119,7 @@ java -jar target/jcc.jar --dangerously-skip-permissions
 - 消息列表:↑↓ 逐行滚动,PgUp/PgDn 翻页,Home/End 跳顶/底
 - 输入行:编辑(←→ 移光标),Enter 提交;空闲时 ESC 或 Ctrl+C 退出
 - 工具面板:底部面板展示最近工具事件(黄色),**Tab 折叠/展开**
+- 主题:`JCC_THEME=plain` 或会话内 `/theme [default|plain]` 切换配色;输入以 `/` 开头时显示斜杠命令提示;**Ctrl+U** 清空输入行;空会话有欢迎占位
 - 权限询问:弹出提示行"允许执行 X? [y=一次 / s=会话 / p=永久(Bash) / n=拒绝]"(SP2b)
 - 斜杠命令全屏内可用:/exit /compact /model [name]
 - Ctrl+L 强制重绘;窗口 resize 自动重建

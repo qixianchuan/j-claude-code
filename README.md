@@ -3,7 +3,7 @@
 用 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态:v0.4(十七轮;**v0.2/v0.3 全部完成;全屏 TUI SP2a + SP2b 已实现**)。
+> **项目状态:v0.4(十八轮;**v0.2/v0.3 全部完成;全屏 TUI SP2a/SP2b/SP2c 已实现**)。
 > 这是一个**文档先行、学习驱动**的项目:需求见 SRS,设计决策见 ADR,输入来源见学习笔记,
 > 全部按"先学透再动手"的节奏推进 —— 详见 [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md)。
 
@@ -21,7 +21,7 @@
 - **MCP client**:读 `<cwd>/.mcp.json` 配置,启动时连接外部 MCP server 并把其工具挂进 AgentLoop(工具名 `<server>_<tool>`);自研最小 stdio + JSON-RPC 客户端,零第三方依赖;调用前经权限门确认(官方安全强制)
 - **区块式 UI v0.1**:每条消息一个彩色标题区块(┌─ 你 / ┌─ jClaudeCode),工具行绿色缩进,状态行(模型·token·会话);`JCC_ANSI=0`/`NO_COLOR` 降级纯文本;模型输出先清洗 ANSI 再回显
 - **GraalVM 原生打包**:`mvn -Pnative -DskipTests package` → `target/jcc.exe` 单文件二进制(冷启动毫秒级);JSON 全程 Jackson tree-model,反射配置最小化
-- **全屏区块式 TUI(v0.4 SP2a+SP2b)**:JLine3 终端层 + 自研行缓冲差分渲染;alt-screen 全屏(状态栏/消息滚动/输入行)、工作线程跑 loop、回调接缝零内核改动;工具面板(Tab 折叠)+ Home/End + ←→ 光标 + 权限弹窗;`JCC_TUI=0`/非 tty 自动降级区块 CLI
+- **全屏区块式 TUI(v0.4 SP2a/SP2b/SP2c)**:JLine3 终端层 + 自研行缓冲差分渲染;alt-screen 全屏(状态栏/消息滚动/输入行/工具面板)、工作线程跑 loop、回调接缝零内核改动;权限弹窗 + 主题(JCC_THEME//theme)+ 斜杠命令提示 + Ctrl+U;`JCC_TUI=0`/非 tty 自动降级区块 CLI
 - **headless 预留**:`-p` 单次执行,输出 JSON,可供 CI 使用;**需搭配 `--dangerously-skip-permissions`**
 - **TruncateService**:公共输出截断服务,超限落盘给路径(不硬塞上下文)
 - **工具内 ask 预留**:`ToolContext.PermissionAsker` 接口(v0.2 将实现工具内动态权限请求)
@@ -135,6 +135,7 @@ src/main/java/dev/jclaudecode/
 | 15(规划) | JLine3/Lanterna 选型 + loop 接缝审计(notes/18) | SRS v0.12 + ADR-008 | 无代码:全屏 TUI 方案/SP2 拆解/线程模型/降级矩阵 |
 | 16 | —(按 ADR-008 实现) | SRS v0.13 | 全屏 TUI SP2a:Keys/UiState/Layout(diff)/Fullscreen + jline-terminal + Cli 双轨 |
 | 17 | —(SP2b) | SRS v0.14 | 工具面板(Tab 折叠)+ Home/End/←→ 键位 + 权限协作式弹窗(y/s/p/n) + 面板数据 |
+| 18 | —(SP2c) | SRS v0.15 | 主题(Palette default/plain + /theme)+ 斜杠命令提示 + Ctrl+U 清行 + 空态占位 |
 
 详见 [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md)。
 
@@ -142,7 +143,7 @@ src/main/java/dev/jclaudecode/
 
 - **v0.2(完成)**:✅ --resume ✅ token 估算分级 ✅ 自动压缩 ✅ /compact ✅ 权限规则文件 ✅ 工具内 ask ✅ --model//model(含 resume 恢复模型)
 - **v0.3(收尾)**:✅ MCP client ✅ 区块式 UI v0.1 ✅ GraalVM 打包配置
-- **v0.4(进行中)**:✅ SP2a ✅ SP2b(工具面板/键位/权限弹窗);剩 SP2c(打磨)
+- **v0.4(进行中)**:✅ SP2a ✅ SP2b ✅ SP2c(主题/斜杠提示/Ctrl+U/空态);后续:GraalVM 原生构建验证 / 其它打磨
 - **v0.3+**:MCP client、区块式 TUI、GraalVM 打包
 
 ## 许可

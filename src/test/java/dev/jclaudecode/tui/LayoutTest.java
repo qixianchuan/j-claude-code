@@ -113,6 +113,25 @@ class LayoutTest {
     }
 
     @Test
+    void slashInputShowsCommandHint() {
+        UiState s = state();
+        s.input = "/c";
+        s.cursor = 2;
+        Layout.Frame frame = Layout.compose(6, 50, s, false);
+        boolean hint = frame.rows().stream().anyMatch(r -> r.contains("/exit") && r.contains("/compact"));
+        assertTrue(hint, "输入以 / 开头时应显示斜杠命令提示行");
+    }
+
+    @Test
+    void emptySessionShowsWelcomePlaceholder() {
+        UiState s = state();
+        s.blocks.clear();
+        Layout.Frame frame = Layout.compose(6, 50, s, false);
+        boolean welcome = frame.rows().stream().anyMatch(r -> r.contains("欢迎"));
+        assertTrue(welcome, "空会话应显示欢迎占位");
+    }
+
+    @Test
     void diffFullFrameWhenPreviousNull() {
         Layout.Frame frame = Layout.compose(4, 30, state(), false);
         List<Layout.Diff> diffs = Layout.diff(null, frame);

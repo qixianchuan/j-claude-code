@@ -13,7 +13,7 @@ public final class Keys {
 
     private static final short TIMEOUT_MS = 100;
 
-    public enum Type { CHAR, ENTER, BACKSPACE, UP, DOWN, PAGE_UP, PAGE_DOWN, LEFT, RIGHT, HOME, END, TAB, CTRL_C, CTRL_L, ESC }
+    public enum Type { CHAR, ENTER, BACKSPACE, UP, DOWN, PAGE_UP, PAGE_DOWN, LEFT, RIGHT, HOME, END, TAB, CTRL_C, CTRL_L, CTRL_U, ESC }
 
     public record Key(Type type, int code) {
 
@@ -84,6 +84,9 @@ public final class Keys {
         }
         if (c == 0x0c) {
             return new Key(Type.CTRL_L, 0);
+        }
+        if (c == 0x15) {
+            return new Key(Type.CTRL_U, 0);
         }
         return Key.charKey(c);
     }

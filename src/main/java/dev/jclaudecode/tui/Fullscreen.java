@@ -52,6 +52,8 @@ public final class Fullscreen implements AutoCloseable {
     private final List<McpClient> mcpClients = new ArrayList<>();
     /** 权限询问(SP2b 协作式):worker 提交请求并等待,主线程读键后应答。 */
     private volatile PermRequest permRequest;
+    /** 主题(SP2c):默认取 JCC_THEME;/theme 会话内切换。 */
+    private Palette palette = Palette.fromEnv();
     private int lastWidth = -1;
     private int lastHeight = -1;
 
@@ -113,7 +115,7 @@ public final class Fullscreen implements AutoCloseable {
                     state.permissionText = pending == null ? ""
                             : "⚠ 允许执行 " + pending.spec.name() + "? [y=一次 / s=会话 / p=永久(Bash) / n=拒绝]";
                     frame = Layout.compose(last == null ? built.getHeight() : lastHeight(),
-                            built.getWidth(), state, true);
+                            built.getWidth(), state, true, palette);
                 }
                 List<Layout.Diff> diffs = Layout.diff(last, frame);
                 for (Layout.Diff d : diffs) {
