@@ -49,16 +49,14 @@ public final class Session {
         return ROOT.resolve("projects").resolve(safe).resolve(sessionId + ".jsonl");
     }
 
-    /** 追加消息:先入内存,再落盘(先持久化再等下一轮,与官方 submitMessage 的时机一致)。 */
+    /** 追加消息:先入内存,再落盘(原子写入防半写,notes/09 学习)。 */
     public synchronized void add(Message message) throws IOException {
         messages.add(message);
         String line = MAPPER.writeValueAsString(message.toJsonNode());
-        Files.writeString(
-                transcriptFile,
-                line + System.lineSeparator(),
-                StandardCharsets.UTF_8,
-                StandardOpenOption.CREATE,
-                StandardOpenOption.APPEND);
+        // 原子写入:先写临时文件,成功后 rename 替换(防进程中途崩溃导致半写)
+        Path tmp = transcriptFile.resolveSibling(transcriptFile.getFileName() + ".tmp");
+        Files.writeString(tmp, line + System.lineSeparator(), StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        Files.move(tmp, transcriptFile, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
     }
 
     public String sessionId() {
