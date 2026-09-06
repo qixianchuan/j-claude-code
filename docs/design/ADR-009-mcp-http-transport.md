@@ -26,8 +26,16 @@ HTTP 服务(如 https://mcp.example.com/mcp),stdio 无法连接。官方 2025-06
    不复用 AnthropicProvider 的 SSE 解析(事件语义不同,notes/20 §4.5)。
 3. **会话管理按 spec**:握手响应带 `Mcp-Session-Id` → 后续所有请求带;退出发
    `DELETE` 终止(SHOULD,失败忽略)。
-4. **不做**:旧 HTTP+SSE 探测(`endpoint` 事件,遇真实旧 server 再补)、GET 长连推送流
-   (我们只消费 tools,服务器主动推送非必需)。范围克制,对齐 NFR-7。
+4. **不做**:GET 长连推送流(我们只消费 tools,服务器主动推送非必需;需要时 v0.4)。
+   范围克制,对齐 NFR-7。
+
+> **修订(2026-09-06,round 23,notes/22)**:原 D3"旧 HTTP+SSE 探测不做"收回。
+> 用户指示补 2024-11-05 旧协议兼容(老 server 生态仍多)。新增:
+> 5. **旧 HTTP+SSE 兼容**:HttpTransport 内部双模式(NEW/LEGACY)。连接时先按新协议
+>    POST Initialize:成功 → NEW(现状逻辑);400/404/405 → GET 同一 URL 等 SSE `endpoint`
+>    事件(首个事件 data = 发消息 URI)→ LEGACY:send=POST 到 endpoint、receiveLine=同步
+>    读 GET SSE 流的下一个 `message` 事件。只认 400/404/405 为降级信号(401/403/5xx 直接报错)。
+>    无会话头(旧协议本无)。重连/Last-Event-ID 不做(断流报错,上层重连)。
 5. **配置**:`.mcp.json` server 项扩展 `{"command":"...", "args":[...]}`(stdio,缺省)
    或 `{"url":"https://...","headers":{...}}`(http);McpConfig 解析两者。
 6. **安全**:仅允许 https/本地信任 URL;`headers` 支持简单 API key 头;不向 server
@@ -41,6 +49,7 @@ HTTP 服务(如 https://mcp.example.com/mcp),stdio 无法连接。官方 2025-06
 ## 后果
 - 新增 2 个文件(HttpTransport、SseFrameParser)+ McpConfig/McpClient 小幅扩展;
   jar 体积基本不变(java.net.http 内置)。
+- HttpTransport 演进为双模式(NEW/LEGACY),内部切换;SseFrameParser 复用。
 - HTTP 传输的工具权限语义与 stdio 相同(McpTool readOnly=false → ASK)。
-- 验收:SSE 帧解析单测;HttpTransport 用本地假 server(com.sun.net.httpserver)集成测;
-  真机连一个公开 MCP server(若网络允许)。
+- 验收:SSE 帧解析单测;HttpTransport 用本地假 server(com.sun.net.httpserver)集成测
+  (NEW + LEGACY 双路径);真机连一个公开 MCP server(若网络允许)。

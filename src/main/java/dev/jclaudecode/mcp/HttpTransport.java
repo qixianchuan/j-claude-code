@@ -282,7 +282,10 @@ public final class HttpTransport implements Transport {
 
     @Override
     public void close() {
-        // HTTP 无持久连接需关闭;客户端句柄由 GC 回收(legacyIn 随响应体关闭)
+        if (legacyIn != null) {
+            try { legacyIn.close(); } catch (IOException ignored) {}
+            legacyIn = null;
+        }
     }
 
     /** 会话过期异常:上层捕获后重新 Initialize(notes/20 §2.3)。 */
