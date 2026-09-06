@@ -91,6 +91,8 @@ public final class ReadTool implements Tool {
             content.setLength((int) MAX_FILE_CHARS);
             content.append("\n…(文件过大,已截断)");
         }
+        // read-before-write 支持:记录 路径→(mtime,size),供 Edit 校验(ADR-003)
+        ctx.fileState().markRead(target, Files.getLastModifiedTime(target).toMillis(), Files.size(target));
         return ToolResult.of(content.toString());
     }
 

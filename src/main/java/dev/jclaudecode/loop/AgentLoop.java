@@ -49,6 +49,7 @@ public final class AgentLoop {
     private final int maxTokens;
     private final int maxTurns;
     private final ToolObserver observer;
+    private final dev.jclaudecode.tool.FileStateCache fileState = new dev.jclaudecode.tool.FileStateCache();
 
     public AgentLoop(
             ChatProvider provider,
@@ -156,7 +157,7 @@ public final class AgentLoop {
 
         observer.onToolStart(toolUse.name(), toolUse.input());
         try {
-            ToolResult result = tool.invoke(new ToolContext(cwd), toolUse.input());
+            ToolResult result = tool.invoke(new ToolContext(cwd, fileState), toolUse.input());
             observer.onToolEnd(toolUse.name(), toolUse.id(), true, preview(result.content()));
             return ContentBlock.ToolResult.ok(toolUse.id(), result.content());
         } catch (ToolException e) {

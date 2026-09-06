@@ -1,0 +1,114 @@
+package dev.jclaudecode.tool;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Edit 工具(FR-12 / ADR-003):基于字符串的精确替换。
+ * 校验链(notes/02 §D Edit 契约):
+ * 1. new_string ≠ old_string(模型侧失误防护);
+ * 2. read-before-write:文件必须先经 Read 记录到 FileStateCache;
+ * 3. mtime 过期校验:读取后被外部改动 → 拒绝;
+ * 4. old_string 必须存在,且(除非 replace_all)在文件中唯一;
+ * 5. 写入成功后刷新缓存记录。
+ */
+public final class EditTool implements Tool {
+
+    public static final String NAME = "Edit";
+
+    @Override
+    public ToolSpec spec() {
+        ObjectNode properties = JsonNodeFactory.instance.objectNode();
+        properties.putObject("file_path").put("type", "string")
+                .put("description", "要修改的文件路径(相对工作目录;请先 Read 该文件)");
+        properties.putObject("old_string").put("type", "string")
+                .put("description", "要替换的原文(必须在文件中唯一出现;建议含 2-3 行上下文)");
+        properties.putObject("new_string").put("type", "string")
+                .put("description", "替换后的新文本(必须与 old_string 不同)");
+        properties.putObject("replace_all").put("type", "boolean")
+                .put("description", "true = 替换所有出现(默认 false,仅允许唯一匹配)");
+
+        ObjectNode parameters = JsonNodeFactory.instance.objectNode();
+        parameters.put("type", "object");
+        parameters.set("properties", properties);
+        parameters.putArray("required").add("file_path").add("old_string").add("new_string");
+        return new ToolSpec(NAME,
+                "对文件做精确文本替换(只改你指定的片段,不重写整个文件)。",
+                parameters, false, false);
+    }
+
+    @Override
+    public ToolResult invoke(ToolContext ctx, JsonNode input)
+            throws ToolException, IOException {
+        Path target = PathSafety.resolveInside(ctx.cwd(), input.path("file_path").asText(""));
+        String oldString = input.path("old_string").asText("");
+        String newString = input.path("new_string").asText("");
+        boolean replaceAll = input.path("replace_all").asBoolean(false);
+
+        if (oldString.isEmpty()) {
+            throw new ToolException("old_string 不能为空。");
+        }
+        if (oldString.equals(newString)) {
+            throw new ToolException("new_string 必须与 old_string 不同。");
+        }
+        if (!Files.isRegularFile(target)) {
+            throw new ToolException("文件不存在或不可编辑: " + target);
+        }
+
+        // read-before-write + mtime 过期校验(ADR-003)
+        FileStateCache.FileState recorded = ctx.fileState().get(target);
+        if (recorded == null) {
+            throw new ToolException("请先用 Read 读取该文件,再执行 Edit: " + target.getFileName());
+        }
+        FileTime mtime = Files.getLastModifiedTime(target);
+        if (mtime.toMillis() != recorded.mtimeMillis()) {
+            throw new ToolException("文件在读取后被外部修改过(mtime 变化),请重新 Read 后再 Edit: "
+                    + target.getFileName());
+        }
+
+        String content = Files.readString(target, StandardCharsets.UTF_8);
+
+        // 统计出现次数
+        int first = content.indexOf(oldString);
+        if (first < 0) {
+            throw new ToolException("old_string 在文件中不存在(注意大小写与引号风格)。");
+        }
+        int occurrences = countOccurrences(content, oldString);
+        if (!replaceAll && occurrences > 1) {
+            throw new ToolException("old_string 在文件中出现 " + occurrences + " 次,不唯一;"
+                    + "请补充上下文使其唯一,或显式设置 replace_all=true。");
+        }
+
+        String updated = replaceAll
+                ? content.replace(oldString, newString)
+                : content.replaceFirst(java.util.regex.Pattern.quote(oldString), newString);
+        Files.writeString(target, updated, StandardCharsets.UTF_8);
+
+        // 写后刷新缓存
+        ctx.fileState().markRead(target, mtime.toMillis(), Files.size(target));
+
+        String summary = "已替换 " + (replaceAll ? occurrences : 1) + " 处 → " + target.getFileName()
+                + "\n旧: " + oldString
+                + "\n新: " + newString;
+        return ToolResult.of(summary);
+    }
+
+    private static int countOccurrences(String haystack, String needle) {
+        int count = 0;
+        int index = 0;
+        while ((index = haystack.indexOf(needle, index)) >= 0) {
+            count++;
+            index += needle.length();
+        }
+        return count;
+    }
+}

@@ -8,9 +8,13 @@ import dev.jclaudecode.loop.Approver;
 import dev.jclaudecode.loop.ToolObserver;
 import dev.jclaudecode.session.Session;
 import dev.jclaudecode.tool.BashTool;
+import dev.jclaudecode.tool.EditTool;
+import dev.jclaudecode.tool.GlobTool;
+import dev.jclaudecode.tool.GrepTool;
 import dev.jclaudecode.tool.PermissionGate;
 import dev.jclaudecode.tool.ReadTool;
 import dev.jclaudecode.tool.ToolRegistry;
+import dev.jclaudecode.tool.WriteTool;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -74,6 +78,10 @@ public final class Cli {
         ToolRegistry tools = new ToolRegistry();
         tools.register(new BashTool());
         tools.register(new ReadTool());
+        tools.register(new EditTool());
+        tools.register(new WriteTool());
+        tools.register(new GlobTool());
+        tools.register(new GrepTool());
 
         PermissionGate gate = PermissionGate.defaults();
         gate.setBypassAll(bypass);
