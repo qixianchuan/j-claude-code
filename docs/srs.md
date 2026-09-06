@@ -266,7 +266,17 @@ interface ChatProvider {
 当前日期:{date}
 ```
 
-**v0.1 不做**:override/coordinator/agent定义/append分级(留 v0.2);Prompt Cache 分块标记(留 v0.2)。
+**分层组装**(v0.4+,notes/26 D1~D5):单层 DEFAULT 改为按优先级 merge:
+```
+L3 --system-prompt <file> 存在 → 覆盖 default(缺失 → 警告用 default)
+L2 SystemPrompts.DEFAULT(内置默认:角色+工具纪律+输出要求)
+L1 settings.json system_append → 追加在末尾
+每轮注入: 动态上下文段({cwd, platform, date}) + 系统提示 + system_append
+```
+裁剪:override/coordinator/agent 定义层不建(单 agent 无对应概念,notes/26 开放项);
+cache_control 分块留 P2(Anthropic 专属,OpenAI 兼容不可用)。
+
+**v0.1 不做**:override/coordinator/agent定义分级(v0.4 已做 L3/L1 两层,见上);Prompt Cache 分块标记(留 P2)。
 
 ### 3.7 会话持久化(FR-04 详细)
 
