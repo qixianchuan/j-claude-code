@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -14,65 +15,96 @@ import java.time.Duration;
 import java.util.Map;
 
 /**
- * Streamable HTTP 传输(ADR-009 / notes/20 §4):
- * 复用 Transport 同步接口(发一行/读一行),底层每次 send 对应一次 HTTP POST。
+ * Streamable HTTP 传输(ADR-009 / notes/20 §4 + notes/22 旧协议兼容):
+ * 复用 Transport 同步接口(发一行/读一行)。内部双模式:
  *
- * 协议要点(notes/20 §2):
+ * NEW(2025-03-26+,现状):
  * - POST 单一 MCP endpoint,body = 一行 JSON-RPC;Accept: application/json, text/event-stream
- * - 响应 202 → 无回话(notification/response 被接受);application/json → 单 JSON-RPC;
- *   text/event-stream → 读帧,取其中与当前请求关联的 response
- * - 会话:握手后服务端可给 Mcp-Session-Id,此后所有请求携带;404 → SessionExpired(上层重握手)
- * - 协议版本头:MCP-Protocol-Version(协商后携带)
+ * - 响应 202 → 无回话;application/json → 单 JSON-RPC;text/event-stream → 读帧取 response
+ * - 会话:握手响应带 Mcp-Session-Id 则后续请求携带;404 → SessionExpired(上层重握手)
  *
- * 说明:Transport 的 send/receive 是分离的,但 HTTP 是"POST 一整条"语义,因此
- * 本实现把"receiveLine"设计为:每次 receiveLine 触发一次对上次 send 的等待。
- * 具体由调用方(JsonRpcClient)以 send→receiveLine 成对使用(与 stdio 相同),内部
- * 用 pendingPost 记忆最近一次请求,收到响应前同步阻塞。
+ * LEGACY(2024-11-05 HTTP+SSE,notes/22):
+ * - 双端点:GET 开 SSE 流收消息;POST 到流内 endpoint 事件给的 URI 发消息
+ * - send = POST endpoint(fire);receiveLine = 同步读 GET SSE 流的下一个 message 事件
+ * - 无会话头(旧协议本无)
+ *
+ * 探测(首次 receiveLine 时触发):先按 NEW POST 当前请求:
+ *   成功(200/202)→ NEW;400/404/405 → GET 同 URL 等 SSE `endpoint` 事件 → LEGACY,
+ *   并把该请求改投 endpoint、从流读回话。401/403/5xx → 不降级,直接报错。
  */
 public final class HttpTransport implements Transport {
 
+    /** 传输模式:NEW = 2025-03-26 Streamable HTTP;LEGACY = 2024-11-05 HTTP+SSE。 */
+    enum Mode { NEW, LEGACY }
+
     private static final String ACCEPT = "application/json, text/event-stream";
+    private static final String ACCEPT_SSE = "text/event-stream";
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final HttpClient http;
-    private final URI endpoint;
+    private final URI startUrl;
     private final Map<String, String> headers;
-    private String sessionId = null;          // Mcp-Session-Id(握手后设置)
-    private String protocolVersion = null;    // MCP-Protocol-Version(协商后设置)
 
-    private String pendingBody = null;        // 最近一次 send 的请求体
+    private Mode mode = null;                 // 探测后确定
+    private URI postEndpoint;                 // NEW:startUrl;LEGACY:endpoint 事件给的 URI
+    private String sessionId = null;          // Mcp-Session-Id(NEW,握手后设置)
+    private String protocolVersion = null;    // MCP-Protocol-Version(NEW,协商后设置)
+
+    private String pendingBody = null;        // 最近一次 send 的请求体(NEW 模式缓存)
+    private BufferedReader legacyIn = null;   // LEGACY:GET SSE 流
+    private SseFrameParser legacyParser = new SseFrameParser();
 
     public HttpTransport(String url, Map<String, String> headers) {
-        this.endpoint = URI.create(url);
+        this.startUrl = URI.create(url);
+        this.postEndpoint = startUrl;
         this.headers = headers == null ? Map.of() : headers;
         this.http = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(30))
                 .build();
     }
 
-    /** 握手成功后由 McpClient 设置会话与协议版本。 */
+    /** 握手成功后由 McpClient 设置会话与协议版本(NEW 模式)。 */
     public void setSession(String sessionId, String protocolVersion) {
         this.sessionId = sessionId;
         this.protocolVersion = protocolVersion;
     }
 
+    public Mode mode() {
+        return mode;
+    }
+
     @Override
     public synchronized void send(String jsonLine) throws IOException {
-        // 通知(JSON-RPC 无 "id" 字段)→ stdio 语义是 fire-and-forget,HTTP 下应立即 POST
-        // (202 Accepted,无回话),而不是缓存等 receiveLine(那样会被下一次 call 覆盖丢失)。
+        if (mode == Mode.LEGACY) {
+            // 旧协议:所有消息(含通知)直接 POST 到 endpoint,fire-and-forget
+            doLegacyPost(jsonLine);
+            return;
+        }
         if (isNotification(jsonLine)) {
+            // NEW:通知立即 POST(202,无回话)。通知只会在首个请求(initialize)之后出现,
+            // 此时模式已定;mode 仍为 null 时按 NEW 语义投递(startUrl)即可。
             doPost(jsonLine);
             return;
         }
         pendingBody = jsonLine;
+        // 若这是第一个请求且尚未探测,保持缓存;receiveLine 时探测并发送
     }
 
     @Override
     public synchronized String receiveLine() throws IOException {
+        if (mode == Mode.LEGACY) {
+            return readLegacyEvent();
+        }
         if (pendingBody == null) {
             throw new IOException("HttpTransport:receiveLine 前必须先 send");
         }
         String body = pendingBody;
+        // NEW 首次调用 → 探测:POST 若被 400/404/405 拒绝则降级 LEGACY 并重投
+        if (mode == null) {
+            String result = probeAndSend(body);
+            pendingBody = null;
+            return result;
+        }
         pendingBody = null;
         return doPost(body);
     }
@@ -86,11 +118,109 @@ public final class HttpTransport implements Transport {
         }
     }
 
-    /** POST 一条 JSON-RPC 并读回话;返回响应文本(JSON)或 202 占位。 */
+    /** 探测:先按 NEW POST;400/404/405 → 降级 LEGACY(开 GET 流等 endpoint 事件)后重投。 */
+    private String probeAndSend(String body) throws IOException {
+        HttpResponse<String> resp = rawPost(body, startUrl, ACCEPT);
+        int status = resp.statusCode();
+        if (status == 200 || status == 202) {
+            mode = Mode.NEW;
+            postEndpoint = startUrl;
+            return handleResponse(resp);
+        }
+        if (status == 400 || status == 404 || status == 405) {
+            // 可能是旧 HTTP+SSE server:GET 同 URL 开 SSE 流,等 endpoint 事件
+            String endpointUri = openLegacyStream();
+            mode = Mode.LEGACY;
+            postEndpoint = URI.create(endpointUri);
+            // 重投当前请求到旧 endpoint,再从 GET 流读回话
+            doLegacyPost(body);
+            return readLegacyEvent();
+        }
+        throw new IOException("MCP HTTP " + status + ": " + truncate(resp.body()));
+    }
+
+    /** GET startUrl 开 SSE 流,消费首个 endpoint 事件,返回发消息 URI(notes/22 §1)。 */
+    private String openLegacyStream() throws IOException {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(startUrl)
+                .timeout(Duration.ofSeconds(60))
+                .header("Accept", ACCEPT_SSE)
+                .GET();
+        for (var e : headers.entrySet()) {
+            builder.header(e.getKey(), e.getValue());
+        }
+        HttpResponse<InputStream> resp;
+        try {
+            resp = http.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("HTTP 请求被中断", e);
+        }
+        if (resp.statusCode() != 200) {
+            throw new IOException("MCP 旧协议探测失败:GET " + resp.statusCode());
+        }
+        legacyIn = new BufferedReader(new InputStreamReader(resp.body(), StandardCharsets.UTF_8));
+        legacyParser = new SseFrameParser();
+        // 读流直到拿到第一个完整事件(endpoint)
+        while (true) {
+            SseFrameParser.SseEvent ev = nextEvent();
+            if (ev == null) {
+                throw new IOException("MCP 旧协议 SSE 流提前结束,未收到 endpoint 事件");
+            }
+            String uri = ev.data().strip();
+            if (!uri.isEmpty()) {
+                // endpoint 事件可能只给路径(如 "/messages")→ 相对 startUrl 解析成绝对 URI
+                return startUrl.resolve(uri).toString();
+            }
+        }
+    }
+
+    /** 从 GET SSE 流读下一个完整事件(同步阻塞)。 */
+    private SseFrameParser.SseEvent nextEvent() throws IOException {
+        while (true) {
+            String line = legacyIn.readLine();
+            if (line == null) {
+                return null; // 流结束
+            }
+            SseFrameParser.SseEvent ev = legacyParser.feedLine(line);
+            if (ev != null) {
+                return ev;
+            }
+        }
+    }
+
+    /** LEGACY:读下一条 message 事件(旧协议 response 都在 GET 流上)。 */
+    private String readLegacyEvent() throws IOException {
+        while (true) {
+            SseFrameParser.SseEvent ev = nextEvent();
+            if (ev == null) {
+                throw new IOException("MCP 旧协议 SSE 流已关闭");
+            }
+            String data = ev.data();
+            if (data != null && !data.isBlank()) {
+                return data;
+            }
+            // 空 data 事件(keep-alive)跳过
+        }
+    }
+
+    /** LEGACY:POST 一条 JSON-RPC 到 endpoint(通知与请求同路,fire-and-forget)。 */
+    private void doLegacyPost(String body) throws IOException {
+        HttpResponse<String> resp = rawPost(body, postEndpoint, "application/json");
+        // 202 或 200 均可;response 本身通过 GET 流送达,POST 回话忽略
+        if (resp.statusCode() != 202 && resp.statusCode() != 200) {
+            throw new IOException("MCP HTTP " + resp.statusCode() + ": " + truncate(resp.body()));
+        }
+    }
+
+    /** NEW:POST 一条 JSON-RPC 并读回话;返回响应文本(JSON)或 202 占位。 */
     private String doPost(String body) throws IOException {
-        HttpRequest.Builder builder = HttpRequest.newBuilder(endpoint)
+        return handleResponse(rawPost(body, postEndpoint, ACCEPT));
+    }
+
+    private HttpResponse<String> rawPost(String body, URI uri, String accept) throws IOException {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
                 .timeout(Duration.ofSeconds(120))
-                .header("Accept", ACCEPT)
+                .header("Accept", accept)
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
         if (sessionId != null) {
@@ -102,15 +232,16 @@ public final class HttpTransport implements Transport {
         for (var e : headers.entrySet()) {
             builder.header(e.getKey(), e.getValue());
         }
-
-        HttpResponse<String> resp;
         try {
-            resp = http.send(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            return http.send(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException("HTTP 请求被中断", e);
         }
+    }
 
+    /** 解析 200 响应(202/会话头捕获/JSON 或 SSE 体)。 */
+    private String handleResponse(HttpResponse<String> resp) throws IOException {
         int status = resp.statusCode();
         if (status == 202) {
             return "202"; // 占位:通知/response 被接受,无回话
@@ -121,13 +252,11 @@ public final class HttpTransport implements Transport {
         if (status != 200) {
             throw new IOException("MCP HTTP " + status + ": " + truncate(resp.body()));
         }
-        // 握手响应可能带 Mcp-Session-Id(此时上层尚未设置,由调用方解析)
         String contentType = resp.headers().firstValue("Content-Type").orElse("");
         String sid = resp.headers().firstValue("Mcp-Session-Id").orElse(null);
         if (sid != null && this.sessionId == null) {
             this.sessionId = sid;
         }
-
         if (contentType.contains("application/json")) {
             return resp.body();
         }
@@ -153,7 +282,7 @@ public final class HttpTransport implements Transport {
 
     @Override
     public void close() {
-        // HTTP 无持久连接需关闭;客户端句柄由 GC 回收
+        // HTTP 无持久连接需关闭;客户端句柄由 GC 回收(legacyIn 随响应体关闭)
     }
 
     /** 会话过期异常:上层捕获后重新 Initialize(notes/20 §2.3)。 */
