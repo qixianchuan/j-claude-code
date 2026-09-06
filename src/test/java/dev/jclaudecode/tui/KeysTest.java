@@ -74,6 +74,15 @@ class KeysTest {
     }
 
     @Test
+    void homeEndAndCursorArrows() throws Exception {
+        NonBlockingReader reader = readerWith("\u001B[H\u001B[F\u001B[C\u001B[D");
+        assertEquals(new Keys.Key(Keys.Type.HOME, 0), Keys.read(reader));
+        assertEquals(new Keys.Key(Keys.Type.END, 0), Keys.read(reader));
+        assertEquals(new Keys.Key(Keys.Type.RIGHT, 0), Keys.read(reader));
+        assertEquals(new Keys.Key(Keys.Type.LEFT, 0), Keys.read(reader));
+    }
+
+    @Test
     void controlKeys() throws Exception {
         NonBlockingReader reader = readerWith("\u0003\u007f\b");
         assertEquals(new Keys.Key(Keys.Type.CTRL_C, 0), Keys.read(reader));

@@ -50,6 +50,8 @@ public final class Fullscreen implements AutoCloseable {
     private final AtomicReference<UiState.Block> currentAssistant = new AtomicReference<>();
     private Thread worker;
     private final List<McpClient> mcpClients = new ArrayList<>();
+    /** 权限询问(SP2b 协作式):worker 提交请求并等待,主线程读键后应答。 */
+    private volatile PermRequest permRequest;
     private int lastWidth = -1;
     private int lastHeight = -1;
 
@@ -99,7 +101,7 @@ public final class Fullscreen implements AutoCloseable {
         Layout.Frame last = null;
         while (running.get()) {
             Keys.Key key = Keys.read(reader);
-            if (key != null) {
+            if (key != null && !resolvePermissionIfPending(key)) {
                 handle(key);
             }
             refreshSizeIfNeeded();
@@ -107,6 +109,9 @@ public final class Fullscreen implements AutoCloseable {
                 dirty.set(false);
                 Layout.Frame frame;
                 synchronized (state) {
+                    PermRequest pending = permRequest;
+                    state.permissionText = pending == null ? ""
+                            : "⚠ 允许执行 " + pending.spec.name() + "? [y=一次 / s=会话 / p=永久(Bash) / n=拒绝]";
                     frame = Layout.compose(last == null ? built.getHeight() : lastHeight(),
                             built.getWidth(), state, true);
                 }
@@ -146,6 +151,20 @@ public final class Fullscreen implements AutoCloseable {
             case PAGE_UP -> scrollBy(-PAGE);
             case PAGE_DOWN -> scrollBy(PAGE);
             case CTRL_L -> dirty.set(true);
+            case TAB -> {
+                state.panelOpen = !state.panelOpen;
+                dirty.set(true);
+            }
+            case HOME -> {
+                state.scroll = 0;
+                dirty.set(true);
+            }
+            case END -> {
+                state.scroll = Integer.MAX_VALUE;
+                dirty.set(true);
+            }
+            case LEFT -> moveCursor(-1);
+            case RIGHT -> moveCursor(1);
             case ESC -> {
                 if (!state.busy) {
                     running.set(false);
@@ -187,6 +206,14 @@ public final class Fullscreen implements AutoCloseable {
         }
         state.input = state.input.substring(0, pos - 1) + state.input.substring(pos);
         state.cursor = pos - 1;
+        dirty.set(true);
+    }
+
+    private void moveCursor(int delta) {
+        if (state.busy) {
+            return;
+        }
+        state.cursor = Math.max(0, Math.min(state.input.length(), state.cursor + delta));
         dirty.set(true);
     }
 
@@ -261,11 +288,13 @@ public final class Fullscreen implements AutoCloseable {
             @Override
             public void onToolStart(String toolName, com.fasterxml.jackson.databind.JsonNode input) {
                 appendAssistant("⚙ " + toolName);
+                state.addToolEvent("⚙ " + toolName);
             }
 
             @Override
             public void onToolEnd(String toolName, String toolUseId, boolean success, String resultPreview) {
                 appendAssistant("✔ " + toolName + (success ? " 完成" : " 失败") + " — " + Tui.stripAnsi(resultPreview));
+                state.addToolEvent("✔ " + toolName + (success ? " 完成" : " 失败") + " — " + Tui.stripAnsi(resultPreview));
             }
 
             @Override
@@ -333,22 +362,63 @@ public final class Fullscreen implements AutoCloseable {
 
             @Override
             public Approver.PermissionChoice choose(dev.jclaudecode.tool.ToolSpec spec, com.fasterxml.jackson.databind.JsonNode input) {
+                // SP2b 协作式:提交请求,主线程渲染提示并读键应答(避免线程竞争读 reader)
+                PermRequest request = new PermRequest(spec);
+                permRequest = request;
+                dirty.set(true);
                 try {
-                    Keys.Key key = Keys.read(reader);
-                    if (key == null || key.type() != Keys.Type.CHAR) {
-                        return Approver.PermissionChoice.DENY;
+                    synchronized (request) {
+                        while (!request.answered) {
+                            request.wait();
+                        }
                     }
-                    return switch (Character.toLowerCase((char) key.code())) {
-                        case 's' -> Approver.PermissionChoice.ALLOW_SESSION;
-                        case 'p' -> "Bash".equals(spec.name()) ? Approver.PermissionChoice.ALLOW_FOREVER : Approver.PermissionChoice.DENY;
-                        case 'y' -> Approver.PermissionChoice.ALLOW_ONE;
-                        default -> Approver.PermissionChoice.DENY;
-                    };
-                } catch (IOException e) {
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
                     return Approver.PermissionChoice.DENY;
+                } finally {
+                    permRequest = null;
                 }
+                return request.result;
             }
         };
+    }
+
+    /** 主线程应答权限询问;返回 true 表示已消费该键。 */
+    private boolean resolvePermissionIfPending(Keys.Key key) {
+        PermRequest request = permRequest;
+        if (request == null) {
+            return false;
+        }
+        Approver.PermissionChoice choice = Approver.PermissionChoice.DENY;
+        if (key != null && key.type() == Keys.Type.CHAR) {
+            char answer = Character.toLowerCase((char) key.code());
+            choice = switch (answer) {
+                case 'y' -> Approver.PermissionChoice.ALLOW_ONE;
+                case 's' -> Approver.PermissionChoice.ALLOW_SESSION;
+                case 'p' -> "Bash".equals(request.spec.name())
+                        ? Approver.PermissionChoice.ALLOW_FOREVER
+                        : Approver.PermissionChoice.DENY;
+                default -> Approver.PermissionChoice.DENY;
+            };
+        }
+        synchronized (request) {
+            request.result = choice;
+            request.answered = true;
+            request.notifyAll();
+        }
+        dirty.set(true);
+        return true;
+    }
+
+    /** 一次权限询问的挂起请求(SP2b)。 */
+    private static final class PermRequest {
+        final dev.jclaudecode.tool.ToolSpec spec;
+        Approver.PermissionChoice result;
+        boolean answered;
+
+        PermRequest(dev.jclaudecode.tool.ToolSpec spec) {
+            this.spec = spec;
+        }
     }
 
     /** 连接 .mcp.json(与 Cli 同行为):单 server 失败警告跳过。 */

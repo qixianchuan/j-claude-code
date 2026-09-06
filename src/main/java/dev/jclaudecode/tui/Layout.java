@@ -52,8 +52,22 @@ public final class Layout {
                 + " | " + state.session + (state.busy ? " | ⏳ 运行中" : "");
         rows.add(truncate(ansi ? Tui.DIM + header + Tui.RESET : header, width));
 
-        // 消息区(中间 height-2 行)
-        int messageRows = height - 2;
+        // 工具面板(SP2b:Tab 折叠;折叠或空时不占行)
+        int panelRows = 0;
+        if (state.panelOpen && !state.toolEvents.isEmpty()) {
+            List<String> panel = new ArrayList<>();
+            panel.add(ansi ? Tui.YELLOW + "⚙ 工具面板(Tab 折叠↑) 最近 " + state.toolEvents.size() + " 条" + Tui.RESET : "⚙ 工具面板(Tab 折叠↑)");
+            for (String event : state.toolEvents) {
+                panel.add("  " + event);
+            }
+            panelRows = Math.min(panel.size(), 6);
+            for (int i = 0; i < panelRows; i++) {
+                rows.add(truncate(panel.get(i), width));
+            }
+        }
+
+        // 消息区(中间 height-2-panelRows 行)
+        int messageRows = height - 2 - panelRows;
         List<String> messageLines = new ArrayList<>();
         for (UiState.Block block : state.blocks) {
             messageLines.add(ansi ? block.color() + "┌─ " + block.title() + Tui.RESET : "┌─ " + block.title());
@@ -68,6 +82,11 @@ public final class Layout {
         for (int r = 0; r < messageRows; r++) {
             int index = offset + r;
             rows.add(index < total ? truncate(messageLines.get(index), width) : truncate("", width));
+        }
+
+        // 权限提示行(SP2b):覆盖输入行上一行(倒数第二行),保持总行数=height
+        if (!state.permissionText.isEmpty() && rows.size() >= 2) {
+            rows.set(rows.size() - 2, truncate(state.permissionText, width));
         }
 
         // 输入行(末行)

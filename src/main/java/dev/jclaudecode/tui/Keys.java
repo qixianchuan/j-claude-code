@@ -13,7 +13,7 @@ public final class Keys {
 
     private static final short TIMEOUT_MS = 100;
 
-    public enum Type { CHAR, ENTER, BACKSPACE, UP, DOWN, PAGE_UP, PAGE_DOWN, LEFT, RIGHT, TAB, CTRL_C, CTRL_L, ESC }
+    public enum Type { CHAR, ENTER, BACKSPACE, UP, DOWN, PAGE_UP, PAGE_DOWN, LEFT, RIGHT, HOME, END, TAB, CTRL_C, CTRL_L, ESC }
 
     public record Key(Type type, int code) {
 
@@ -55,6 +55,8 @@ public final class Keys {
                         readRest(reader);
                         yield new Key(Type.PAGE_DOWN, 0);
                     }
+                    case 'H' -> new Key(Type.HOME, 0);
+                    case 'F' -> new Key(Type.END, 0);
                     default -> new Key(Type.ESC, 0);
                 };
             }

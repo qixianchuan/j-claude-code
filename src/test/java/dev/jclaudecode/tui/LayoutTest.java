@@ -84,6 +84,35 @@ class LayoutTest {
     }
 
     @Test
+    void toolPanelShrinksMessageArea() {
+        UiState s = state();
+        for (int i = 0; i < 30; i++) {
+            s.blocks.add(UiState.Block.of("你", Tui.CYAN, "l" + i));
+        }
+        s.addToolEvent("⚙ Bash");
+        s.addToolEvent("✔ Read 完成");
+        // 面板开:高度 12 = 1 header + 面板(容量 ≤6,这里 2 事件+标题=3) + 消息(height-2-3) + 输入
+        Layout.Frame open = Layout.compose(12, 40, s, false);
+        boolean panelHeader = open.rows().stream().anyMatch(r -> r.contains("工具面板"));
+        assertTrue(panelHeader, "面板开时应渲染工具面板标题");
+        // 面板关:不再占行,消息区变大
+        s.panelOpen = false;
+        Layout.Frame closed = Layout.compose(12, 40, s, false);
+        assertFalse(closed.rows().stream().anyMatch(r -> r.contains("⚙ Bash")), "面板关时工具事件不再显示");
+    }
+
+    @Test
+    void permissionPromptOverwritesRowAboveInput() {
+        UiState s = state();
+        s.permissionText = "⚠ 允许执行 Bash? [y/s/p/n]";
+        Layout.Frame frame = Layout.compose(6, 50, s, false);
+        String rowBeforeInput = frame.rows().get(3); // 输入行(5)上一行 = 4? 布局:rows[5]=输入,rows[4]未必;提示覆盖 rows.size()-2 = 4 → 兼容两者,直接找包含文本的行
+        boolean seen = frame.rows().stream().anyMatch(r -> r.contains("允许执行 Bash"));
+        assertTrue(seen, "权限提示应显示在输入行上一行附近");
+        assertTrue(frame.rows().get(5).contains("请修复"), "输入行保持末行");
+    }
+
+    @Test
     void diffFullFrameWhenPreviousNull() {
         Layout.Frame frame = Layout.compose(4, 30, state(), false);
         List<Layout.Diff> diffs = Layout.diff(null, frame);

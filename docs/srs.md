@@ -1,7 +1,7 @@
 # jClaudeCode 软件需求规格说明书(SRS)
 
-> 版本:v0.13(全屏 TUI SP2a 实现)· 2026-09-06
-> 状态:v0.4 进行中 —— 基于 notes/01-18;SP2a 全屏框架已实现
+> 版本:v0.14(全屏 TUI SP2b)· 2026-09-06
+> 状态:v0.4 进行中 —— SP2a(框架)+ SP2b(工具面板/键位/权限弹窗)已实现;剩 SP2c(打磨)
 > 依据:docs/notes/01~12、claurst spec 01/03/06、官方 docs、桌面 PDF 97页、opencode V2 compaction 源码
 > 约束:文档中每个性能数字、参数名、错误路径均有学习依据可追溯
 
@@ -217,7 +217,7 @@ ToolContext.PermissionAsker askPermission:  bool ask(toolName, input, reason)
 |---|---|---|---|
 | 30 | P0 | 交互模式:流式文本增量(System.out.print) + ToolObserver显示"⚙ ToolName {input}" / "✔ ToolName 完成 — preview";权限询问:读stdin | FR-30 |
 | 31 | P1 | 斜杠命令:`/exit`(退出);`/help`(帮助);`/compact`(**已实现**=手动全量压缩);`/model <name>`(**v0.2 已实现**=会话内切换,无参显示当前;重启 --model/-m 旗标) | PDF ch31 输入管道, notes/14 §3 D2 |
-| 32 | P2 | 区块式 UI:**SP1 已实现**(滚动式);**SP2a 已实现(v0.4)**:alt-screen 全屏 + header 状态栏(模型·token·会话)+ 消息列表(↑↓/PgUp/PgDn 滚动)+ 输入行(编辑/Enter 提交/ESC 退出/Ctrl+L 重绘)+ Ctrl+C;JLine3 终端层 + 自研行缓冲差分渲染(Layout);工作线程跑 loop、主线程渲染读键(Listener/ToolObserver 回调接缝);/exit /compact /model 可用;**SP2b**(工具面板折叠/完整键位/权限弹窗 UX)待续;非 tty/JCC_ANSI=0/JCC_TUI=0/初始化失败 → 回退 SP1 | notes/18, ADR-008 |
+| 32 | P2 | 区块式 UI:**SP1 已实现**(滚动式);**SP2a 已实现(v0.4)**:alt-screen 全屏 + header 状态栏(模型·token·会话)+ 消息列表(↑↓/PgUp/PgDn 滚动)+ 输入行(编辑/Enter 提交/ESC 退出/Ctrl+L 重绘)+ Ctrl+C;JLine3 终端层 + 自研行缓冲差分渲染(Layout);工作线程跑 loop、主线程渲染读键(Listener/ToolObserver 回调接缝);/exit /compact /model 可用;**SP2b 已实现**:底部工具面板(Tab 折叠,最近 50 条事件)、Home/End 跳消息顶/底、←→ 移动输入光标、权限询问协作式弹窗(y/s/p/n,主线程渲染提示并读键、worker 等待应答);SP2c(打磨)待续;非 tty/JCC_ANSI=0/JCC_TUI=0/初始化失败 → 回退 SP1 | notes/18, ADR-008 |
 | 33 | P1 | headless:`-p "任务"` → 单次循环 → 输出 JSON `{stopReason,toolTurns,text}`;写操作默认拒绝(Approver.alwaysDeny);退出码:0成功/1错误/2上限;**真机验证:默认 60s 超时不够编辑场景,需增至 120s 或可配** | PDF ch31, 真机验证 |
 
 **输入管道(v0.1 最小)**:
@@ -357,7 +357,7 @@ interface ChatProvider {
 - **v0.1+(基本完成)**:骨架 + 双 Provider + 权限门 + --resume + token 估算 + 微压缩 + 7 工具真机验证
 - **v0.2(完成)**:✅ resume ✅ token 估算分级 ✅ 自动压缩 ✅ /compact ✅ 权限规则文件 ✅ 工具内 ask ✅ --model//model(含 resume 恢复会话模型)
 - **v0.3(收尾)**:✅ MCP client ✅ 区块式 UI v0.1 ✅ GraalVM 打包配置(原生构建待 GraalVM 环境)
-- **v0.4(进行中)**:✅ 全屏 TUI SP2a(alt-screen + 状态栏 + 消息滚动 + 输入行 + 差分渲染 + 回调接缝);剩 SP2b(工具面板/完整键位)、SP2c(打磨);双轨降级共存
+- **v0.4(进行中)**:✅ 全屏 SP2a ✅ SP2b(工具面板折叠/Home·End/←→ 光标/权限弹窗);剩 SP2c(打磨);双轨降级共存
 - **v0.3+**:`--model`、MCP client、区块式TUI、GraalVM打包
 
 ## 8. 开放问题

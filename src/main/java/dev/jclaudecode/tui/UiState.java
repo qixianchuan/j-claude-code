@@ -30,6 +30,9 @@ public final class UiState {
     }
 
     public final List<Block> blocks = new ArrayList<>();
+    /** 工具面板(SP2b):最近工具事件(倒序渲染,上限 50);Tab 折叠/展开。 */
+    public final List<String> toolEvents = new ArrayList<>();
+    public boolean panelOpen = true;
     public int scroll;
     public String input = "";
     public int cursor;
@@ -38,6 +41,17 @@ public final class UiState {
     public String session = "";
     public String tokenStatus = "";
     public String notice = ""; // 一次性提示(如 /compact 结果),渲染后清空
+    public String permissionText = ""; // 权限询问提示(SP2b):渲染在输入行上方,应答后清空
+
+    /** 追加一条工具面板事件(倒序保留最近 50 条)。 */
+    public void addToolEvent(String line) {
+        synchronized (toolEvents) {
+            toolEvents.add(0, line);
+            while (toolEvents.size() > 50) {
+                toolEvents.remove(toolEvents.size() - 1);
+            }
+        }
+    }
 
     public void appendBlock(Block block) {
         blocks.add(block);
