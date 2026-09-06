@@ -74,7 +74,7 @@
 | 输出 | `{stdout, stderr, exitCode, truncated: boolean, cwdReset?: boolean}` |
 | 执行 | ProcessBuilder → 每命令独立进程;POSIX `sh -lc`,Windows `powershell -NoProfile -Command` |
 | 权限 | **内置只读命令集**:ls/cat/echo/pwd/head/tail/grep/find/wc/which/diff/stat/du/cd + 只读git → 免问;其余逐条问 |
-| 超时 | 默认120s,超时destroyForcibly;输出上限30k字符截断并标注`[truncated]` |
+| 超时 | 默认120s,超时destroyForcibly(先destroy再destroyForcibly兜底,杀子进程靠OS行为);输出上限30k字符截断并标注`[truncated]`;**上限截断**:生效超时 = min(requested>0?requested:默认, 上限),上限默认600000(notes/29 D1);**env 双界**:`JCC_BASH_DEFAULT_TIMEOUT_MS`(默认120000)/`JCC_BASH_MAX_TIMEOUT_MS`(默认600000)覆盖默认与上限(notes/29 D2);timeout schema 描述注明默认/上限(notes/29 D4) |
 | cwd | 主会话cd在项目目录内延续(通过ToolContext.cwd传递);出界→重置并注明 |
 | 跨平台 | **Windows 真机发现**:PowerShell 下 `ls -la` 失败(别名 Get-ChildItem 不认识 POSIX 参数);系统提示词已加提示(ls/dir 即可);系统提示词里已更新 |
 | 安全 | v0.1:权限门兜底(Windows无沙箱);v0.2:AST安全分析参考(PDF ch15.3) |
