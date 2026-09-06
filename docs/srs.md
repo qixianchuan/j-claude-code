@@ -1,7 +1,7 @@
 # jClaudeCode 软件需求规格说明书(SRS)
 
-> 版本:v0.4(迭代版)· 2026-09-06
-> 状态:定稿候选 —— 基于 notes/01-06 完整学习 + 第二轮学习(aider repo-map / opencode tool lifecycle)回填
+> 版本:v0.5(真机验证修订)· 2026-09-06
+> 状态:定稿候选 —— 基于 notes/01-08 完整学习 + 真机联调验证(sensenova)回填
 > 依据:docs/notes/01~05b、claurst spec 01/03/06、官方 docs、桌面 PDF 97页
 > 约束:文档中每个性能数字、参数名、错误路径均有学习依据可追溯
 
@@ -60,6 +60,7 @@
 | 权限 | **内置只读命令集**:ls/cat/echo/pwd/head/tail/grep/find/wc/which/diff/stat/du/cd + 只读git → 免问;其余逐条问 |
 | 超时 | 默认120s,超时destroyForcibly;输出上限30k字符截断并标注`[truncated]` |
 | cwd | 主会话cd在项目目录内延续(通过ToolContext.cwd传递);出界→重置并注明 |
+| 跨平台 | **Windows 真机发现**:PowerShell 下 `ls -la` 失败(别名 Get-ChildItem 不认识 POSIX 参数);系统提示词已加提示(ls/dir 即可);系统提示词里已更新 |
 | 安全 | v0.1:权限门兜底(Windows无沙箱);v0.2:AST安全分析参考(PDF ch15.3) |
 | 依据 | notes/02 §D, notes/04, spec 03 §5.1, PDF ch5.4, 附录B(常量) |
 
@@ -191,7 +192,7 @@ interface ToolContext {
 | 30 | P0 | 交互模式:流式文本增量(System.out.print) + ToolObserver显示"⚙ ToolName {input}" / "✔ ToolName 完成 — preview";权限询问:读stdin | FR-30 |
 | 31 | P1 | 斜杠命令:`/exit`(退出);`/help`(帮助);`/model`(v0.2);`/compact`(v0.2) | PDF ch31 输入管道 |
 | 32 | P2 | 区块式 TUI:Lanterna/自研;消息列表+工具面板+输入行 | FR-32 |
-| 33 | P1 | headless: `-p "任务"` → 单次循环 → 输出JSON `{stopReason,toolTurns,text}`;写操作默认拒绝(Approver.alwaysDeny);退出码:0成功/1错误/2上限 | PDF ch31 |
+| 33 | P1 | headless:`-p "任务"` → 单次循环 → 输出 JSON `{stopReason,toolTurns,text}`;写操作默认拒绝(Approver.alwaysDeny);退出码:0成功/1错误/2上限;**真机验证:默认 60s 超时不够编辑场景,需增至 120s 或可配** | PDF ch31, 真机验证 |
 
 **输入管道(v0.1 最小)**:
 - 读stdin → strip → 空行跳过 → `/exit`/`quit`退出 → 其余作为userText进入loop

@@ -130,6 +130,7 @@ public final class Cli {
 
     private static int headless(AgentLoop loop, String prompt) {
         try {
+            // headless 模式允许更长超时;真机验证发现编辑场景可能需要多轮工具调用
             AgentLoop.TurnResult result = loop.runOnce(prompt, text -> {
             });
             // FR-33:结构化输出(极简 JSON,单行,可被 CI 消费)
