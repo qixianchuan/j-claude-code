@@ -152,12 +152,18 @@
 | 超限 | 超 maxChars → 截断内容 + 生成 outputPath(落盘到 tool-results/目录,参照 notes/05 tool-results/) |
 | 依据 | opencode Truncate, notes/05 §2.6, notes/06 §2 |
 
-#### FR-17 工具并发标记
+#### FR-17 工具并发标记(v0.1 起)与并行执行(v0.4+,来自 notes/31,A4)
 
 | 项 | 规格 |
 |---|---|
-| 行为 | v0.1 全串行;每个工具 schema 预留 `isConcurrencySafe` 标记(只读工具=true,写工具=false) |
-| 依据 | notes/01 §5 |
+| 串行基线 | v0.1~v0.3 全串行;每个工具 schema 预留 `isConcurrencySafe` 标记(只读工具=true,写工具=false) |
+| 并行判定(notes/31 D1) | 只读工具(readOnly=true)或 Bash 只读命令 → 可并行;写工具(Edit/Write/Bash 写命令)/ASK 条目 → 串行(副作用、共享缓存、mtime 竞争) |
+| 执行规则 | 单轮多 ToolUse:可并行集并发(虚拟线程批执行),写工具串行;结果按 **toolUses 原顺序**收集(与官方"id 配对"兼容,D2);某条失败回 is_error 不中断整批(D3) |
+| 权限顺序 | 并行前先裁决;ASK 条目不入并行批,回退串行询问执行(D4) |
+| 结果格式 | 全部 tool_result 同一条 user 消息(现状已满足);顺序 = tool_use 顺序 |
+| 系统提示 | 工具纪律段补官方并行引导短版(notes/31 D6) |
+| 不做 | 流式半途执行、幂等键注入(写串行,不需要)、限流 semaphore(D7) |
+| 依据 | notes/01 §5, notes/31 |
 
 #### FR-18 ToolSearch 工具检索(v0.4+,来自 notes/30,A3)
 
