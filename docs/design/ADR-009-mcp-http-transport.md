@@ -29,8 +29,12 @@ HTTP 服务(如 https://mcp.example.com/mcp),stdio 无法连接。官方 2025-06
 4. **不做**:GET 长连推送流(我们只消费 tools,服务器主动推送非必需;需要时 v0.4)。
    范围克制,对齐 NFR-7。
 
-> **修订(2026-09-06,round 23,notes/22)**:原 D3"旧 HTTP+SSE 探测不做"收回。
-> 用户指示补 2024-11-05 旧协议兼容(老 server 生态仍多)。新增:
+> **修订(2026-09-06,round 23,notes/23)**:GET 长连推送流学习结论 —— spec 允许 server 在
+> POST 的 SSE 响应流内先发 notifications/requests 再发 response。原实现"读首帧即返回"
+> 会把通知当 response 交给上层(JsonRpcClient 因 id 不匹配死循环等,而 POST 流已读完关闭)。
+> 修订:POST SSE 流改为**读完整流,返回 id 匹配的 response;通知/无关消息跳过(日志)**;
+> server 发完 response 即关流(客户端自然读到流尾)。GET 下行长连(server 主动推送)与
+> resume/Last-Event-ID 仍不做,记开放项(官方 MAY)。
 > 5. **旧 HTTP+SSE 兼容**:HttpTransport 内部双模式(NEW/LEGACY)。连接时先按新协议
 >    POST Initialize:成功 → NEW(现状逻辑);400/404/405 → GET 同一 URL 等 SSE `endpoint`
 >    事件(首个事件 data = 发消息 URI)→ LEGACY:send=POST 到 endpoint、receiveLine=同步

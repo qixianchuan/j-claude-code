@@ -83,11 +83,14 @@ class HttpTransportIntegrationTest {
                 return;
             }
             case "tools/list" -> {
-                // SSE 流式响应(服务端最常见形态);显式单行拼接,避免 text block 意外字符
+                // SSE 流式响应:先插发一条无关通知,再发 response —— 客户端应跳过通知、
+                // 按 id 匹配到 response(notes/23 D4-①:首帧不再是 response 的场景)
                 String data = "{\"jsonrpc\":\"2.0\",\"id\":" + id
                         + ",\"result\":{\"tools\":[{\"name\":\"echo\",\"description\":\"echo\","
                         + "\"inputSchema\":{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}}}}]}}";
-                String sse = "event: message\ndata: " + data + "\n\n";
+                String notification = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/anything\",\"params\":{}}";
+                String sse = "event: message\ndata: " + notification + "\n\n"
+                        + "event: message\ndata: " + data + "\n\n";
                 exchange.getResponseHeaders().add("Content-Type", "text/event-stream");
                 exchange.sendResponseHeaders(200, sse.getBytes(StandardCharsets.UTF_8).length);
                 try (OutputStream os = exchange.getResponseBody()) {

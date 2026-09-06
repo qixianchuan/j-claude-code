@@ -1,5 +1,6 @@
 package dev.jclaudecode.mcp;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.io.BufferedReader;
@@ -69,6 +70,7 @@ public final class HttpTransport implements Transport {
     private String protocolVersion = null;    // MCP-Protocol-Version(NEW,协商后设置)
 
     private String pendingBody = null;        // 最近一次 send 的请求体(NEW 模式缓存)
+    private String pendingRequestId = null;   // 最近一次 send 的请求 id(用于 SSE 流内匹配 response)
     private BufferedReader legacyIn = null;   // LEGACY:GET SSE 流
     private SseFrameParser legacyParser = new SseFrameParser();
 
@@ -105,7 +107,18 @@ public final class HttpTransport implements Transport {
             return;
         }
         pendingBody = jsonLine;
+        pendingRequestId = requestIdOf(jsonLine);
         // 若这是第一个请求且尚未探测,保持缓存;receiveLine 时探测并发送
+    }
+
+    /** 解析一行 JSON-RPC 请求的 id(通知/解析失败返回 null)。 */
+    private static String requestIdOf(String jsonLine) {
+        try {
+            JsonNode node = MAPPER.readTree(jsonLine);
+            return node.has("id") && !node.path("id").isNull() ? node.path("id").asText() : null;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     @Override
@@ -306,23 +319,31 @@ public final class HttpTransport implements Transport {
             return resp.body();
         }
         if (contentType.contains("text/event-stream")) {
-            return readSseResponse(resp.body());
+            return readSseForResponse(resp.body());
         }
         throw new IOException("MCP 未知 Content-Type: " + contentType);
     }
 
-    /** 从 SSE 响应体文本里读第一个完整事件(本实现消费 tools,取首帧即可)。 */
-    private static String readSseResponse(String sseBody) throws IOException {
+    /**
+     * 从 SSE 响应体里取与当前请求(id)匹配的 response(notes/23 D4-①):
+     * server 允许在 POST 的 SSE 流内先插发 notifications/requests 再发 response ——
+     * 因此读完整流,跳过通知/其它 id 的消息,返回 id 匹配的那条;找不到则报错
+     * (避免把首帧通知误当 response 交给上层导致死循环)。
+     */
+    private String readSseForResponse(String sseBody) throws IOException {
         SseFrameParser parser = new SseFrameParser();
-        // 注意:split 必须带 -1 保留尾部空串 —— SSE 帧以空行结束,末尾空行若被
-        // split 丢弃(默认行为),解析器永远等不到帧结束符,导致读不到事件。
         for (String line : sseBody.split("\\r\\n|\\r|\\n", -1)) {
             SseFrameParser.SseEvent ev = parser.feedLine(line);
-            if (ev != null) {
-                return ev.data();
+            if (ev != null && ev.data() != null && !ev.data().isBlank()) {
+                String data = ev.data();
+                String id = requestIdOf(data);
+                if (id != null && id.equals(pendingRequestId)) {
+                    return data; // 命中当前请求的 response
+                }
+                // 通知(无 id)或其它 id:跳过(记录日志级,不上抛)
             }
         }
-        throw new IOException("MCP SSE 流未返回任何事件");
+        throw new IOException("MCP SSE 流中未找到 id=" + pendingRequestId + " 的 response");
     }
 
     @Override
