@@ -23,6 +23,37 @@ public final class SystemPrompts {
             - 任务完成时:说清楚改了什么、做了什么验证;失败时说明原因与可尝试的下一步。
             """;
 
+
+    /**
+     * 完整压缩的摘要模板(notes/12 §1.4 SUMMARY_TEMPLATE 中文版):
+     * 五段式交接文档 —— 让"另一个 agent"能接续工作,不是聊天流水账。
+     */
+    public static final String SUMMARY_TEMPLATE = """
+            输出下面 <template> 内展示的 Markdown 结构,并保持章节顺序不变。不要输出 <template> 标签本身。
+            <template>
+            ## Objective
+            - [一两句说明用户在达成什么]
+            ## Important Details
+            - [约束/偏好/决策及原因/重要事实与假设/继续所需的确切上下文;没有则写 "(none)"]
+            ## Work State
+            ### Completed
+            - [已完成的工作、已验证的事实或改动;没有则写 "(none)"]
+            ### Active
+            - [进行中的工作、半成品或调查状态;没有则写 "(none)"]
+            ### Blocked
+            - [阻塞项、失败的命令或未知信息;没有则写 "(none)"]
+            ## Next Move
+            1. [立即要做的具体动作,或 "(none)"]
+            2. [下一步动作,或 "(none)"]
+            ## Relevant Files
+            - [文件或目录路径:为什么相关;没有则写 "(none)"]
+            </template>
+            规则:
+            - 保留每个章节,即使为空也要保留标题。
+            - 使用简洁的 bullets,不要写成散文段落。
+            - 尽量保留精确的文件路径、符号名、命令、错误串、URL 和标识符。
+            - 不要提及压缩过程或"上下文被压缩了"。
+            """;
     private SystemPrompts() {
     }
 }

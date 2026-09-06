@@ -176,6 +176,12 @@ public final class Cli {
             public void onToolEnd(String toolName, String toolUseId, boolean success, String resultPreview) {
                 out.println("✔ " + toolName + (success ? " 完成" : " 失败") + " — " + resultPreview);
             }
+
+            @Override
+            public void onCompaction(String summaryPreview, int preservedMessages) {
+                out.println();
+                out.println("♻ 上下文压缩: 保留最近 " + preservedMessages + " 条消息,摘要: " + summaryPreview);
+            }
         };
 
         AgentLoop loop = new AgentLoop(
@@ -198,6 +204,14 @@ public final class Cli {
                 }
                 if (input.equals("exit") || input.equals("/exit") || input.equals("quit")) {
                     break;
+                }
+                if (input.equals("/compact")) {
+                    // 手动全量压缩(FR-31,v0.2)
+                    String summary = loop.fullCompactNow();
+                    if (summary == null) {
+                        out.println("[无需压缩或压缩失败,继续对话]");
+                    }
+                    continue;
                 }
                 AgentLoop.TurnResult result = loop.runOnce(input, text -> out.print(text));
                 out.println();
@@ -255,6 +269,13 @@ public final class Cli {
                 String input = line.strip();
                 if (input.isEmpty()) continue;
                 if (input.equals("exit") || input.equals("/exit") || input.equals("quit")) break;
+                if (input.equals("/compact")) {
+                    String summary = loop.fullCompactNow();
+                    if (summary == null) {
+                        out.println("[无需压缩或压缩失败,继续对话]");
+                    }
+                    continue;
+                }
                 AgentLoop.TurnResult result = loop.runOnce(input, text -> out.print(text));
                 out.println();
                 out.println("[结束: " + result.stopReason() + " | 工具轮数 " + result.toolTurns() + "]");
@@ -278,13 +299,16 @@ public final class Cli {
     }
 
     private static void help(PrintStream out) {
-        out.println("jClaudeCode v0.1 —— 终端 AI 编程助手(Java)");
+        out.println("jClaudeCode v0.2 —— 终端 AI 编程助手(Java)");
         out.println();
         out.println("用法:");
         out.println("  jcc                    交互模式(写文件/命令会先询问)");
         out.println("  jcc -p \"<任务描述>\"      headless 单次执行(输出 JSON,供 CI 使用;写操作默认拒绝)");
         out.println("  jcc --dangerously-skip-permissions   跳过权限确认(危险!)");
         out.println("  jcc --resume <id|path>  恢复已有会话(交互模式继续对话)");
+        out.println();
+        out.println("交互内斜杠命令:");
+        out.println("  /exit 退出  /compact 手动压缩上下文(早期对话压成摘要)");
         out.println();
         out.println("环境变量:");
         out.println("  ANTHROPIC_API_KEY  必填;JCC_PROVIDER=anthropic(默认)");

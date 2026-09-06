@@ -3,7 +3,7 @@
 用 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态:v0.1+(八轮迭代,全部工具真机验证通过,--resume 与 token 估算已实现)。**
+> **项目状态:v0.2(九轮迭代;--resume 与 token 估算已实现,完整摘要压缩已落地:**自动触发 + LLM 总结 + 摘要前置 system + `/compact`)。**
 > 这是一个**文档先行、学习驱动**的项目:需求见 SRS,设计决策见 ADR,输入来源见学习笔记,
 > 全部按"先学透再动手"的节奏推进 —— 详见 [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md)。
 
@@ -13,6 +13,7 @@
 - **7 个工具**:`Bash`(执行命令) · `Read`(读文件/列目录) · `Edit`(精确替换,带 read-before-write 与 mtime 校验) · `Write`(新建/覆盖) · `Glob`(按模式找文件) · `Grep`(正则搜内容) · `RepoMap`(仓库结构图)
 - **权限门**:只读自动放行,写/命令默认确认;支持 `--dangerously-skip-permissions`;权限拒绝时模型能自主调整策略
 - **会话持久化**:每条消息先落盘 JSONL(`~/.jcc/projects/<项目>/<会话>.jsonl`),崩溃可恢复
+- **自动压缩**:上下文超窗自动触发 —— 微压缩视图(清旧工具结果,零成本)兜不住时走全量 LLM 总结,**交接文档式摘要前置 system** 继续对话;压缩点是会话结构的一部分(JSONL 压缩点行,resume 可恢复);`/compact` 手动触发
 - **双 Provider**:`ChatProvider` 抽象 + Anthropic 和 OpenAI 兼容适配器(经 sensenova 验证可跑通)
 - **headless 预留**:`-p` 单次执行,输出 JSON,可供 CI 使用;**需搭配 `--dangerously-skip-permissions`**
 - **TruncateService**:公共输出截断服务,超限落盘给路径(不硬塞上下文)
@@ -56,6 +57,10 @@ java -jar target/jcc.jar -p "修改 README 标题" --dangerously-skip-permission
 | `OPENAI_API_KEY` | OpenAI 兼容端点的 Key |
 | `OPENAI_BASE_URL` | OpenAI 兼容端点地址(默认 `https://api.openai.com/v1`) |
 | `OPENAI_MODEL` | OpenAI 兼容模型名(默认 `gpt-4o-mini`) |
+| `JCC_CONTEXT_LIMIT` | 上下文上限 token(默认 200000),压缩触发阈值的基础 |
+| `JCC_AUTO_COMPACT_BUFFER` | 压缩安全垫 token(默认 20000),触发 = 估算 > 上限 - 安全垫 |
+| `JCC_COMPACT_KEEP_TOKENS` | 压缩保留尾段预算 token(默认 8000),不足整条往前吞,不拆工具对 |
+| `JCC_COMPACT_SUMMARY_TOKENS` | LLM 总结输出上限 token(默认 4096) |
 
 ## 文档导航
 
@@ -102,7 +107,7 @@ src/main/java/dev/jclaudecode/
 
 ## 迭代过程
 
-本项目用**学习→开发→实现→再学习**的循环推进,已完成 5 轮:
+本项目用**学习→开发→实现→再学习**的循环推进,已完成 9 轮:
 
 | 轮次 | 学习 | 开发 | 实现 |
 |---|---|---|---|
@@ -113,14 +118,15 @@ src/main/java/dev/jclaudecode/
 | 5 | Glob/Grep/RepoMap/权限/多轮验证 | 无代码变更 | 7 工具全验证通过 |
 | 6 | Java 生态(LangChain4j/MCP SDK) | WithRetry + Session 原子写入 | v0.2 预备 |
 | 7 | Resume 模式 + token 估算 | --resume 功能实现 | Session.resume/listSessions + CLI --resume |
+| 8 | Compaction 五层架构(notes/11) | TokenEstimator + MicroCompactor 存根 | 上下文使用率实时显示(修复 Session 原子写入"只留最后一条"缺陷) |
+| 9 | opencode V2 compaction 源码精读(notes/12) | SRS v0.6 + ADR-004 落地 | AutoCompactor(边界/序列化/LLM 总结/失败跳过)+ Session 压缩点 + 摘要前置 system + /compact + AgentLoop 触发集成 |
 
 详见 [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md)。
 
 ## 路线图
 
-- **v0.1+(当前)**:7 工具 + 双 Provider + 权限门 + JSONL + CLI + --resume + token 估算 + 微压缩(经 sensenova 真机验证)
-- **v0.2**:完整摘要压缩(策略见 ADR-004)、工具内 ask、`--model`、权限规则文件(命令级白名单)
-- **v0.3+**:权限规则文件(命令级白名单)、MCP client、区块式 TUI、GraalVM 打包
+- **v0.2(当前)**:✅ --resume ✅ token 估算分级 ✅ 自动压缩(微压缩视图 → 全量 LLM 总结 → JSONL 压缩点 → 摘要前置 system)✅ /compact;剩:工具内 ask、`--model`、权限规则文件
+- **v0.3+**:权限规则文件(命令级白名单)、工具内 ask、`--model`、MCP client、区块式 TUI、GraalVM 打包
 
 ## 许可
 

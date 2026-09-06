@@ -11,6 +11,9 @@ public interface ToolObserver {
     void onToolStart(String toolName, JsonNode input);
 
     void onToolEnd(String toolName, String toolUseId, boolean success, String resultPreview);
+    /** 上下文压缩发生后的回调(v0.2,FR-07b);默认空实现,不影响已有观察者。 */
+    default void onCompaction(String summaryPreview, int preservedMessages) {
+    }
 
     static ToolObserver noop() {
         return new ToolObserver() {

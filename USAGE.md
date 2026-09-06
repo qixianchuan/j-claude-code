@@ -1,6 +1,6 @@
 # jClaudeCode 使用文档
 
-> 版本:v0.1+(八轮迭代,--resume / token 估算已实现)
+> 版本:v0.2(九轮迭代,--resume / token 估算 / 自动压缩已实现)
 > 更新时间:2026-09-06
 
 ## 环境要求
@@ -42,6 +42,7 @@ java -jar target/jcc.jar
 支持的命令:
 - 直接输入任务描述,模型自动选择工具执行
 - `/exit` 或 `quit` 退出
+- `/compact` 手动压缩上下文(早期对话压成摘要,摘要前置 system,继续对话不受影响)
 
 ### 3. Headless 模式(CI / 脚本)
 
@@ -103,6 +104,10 @@ java -jar target/jcc.jar --dangerously-skip-permissions
 | `OPENAI_API_KEY` | (必填) | OpenAI 兼容端点 Key |
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | 端点地址 |
 | `OPENAI_MODEL` | `gpt-4o-mini` | 模型名 |
+| `JCC_CONTEXT_LIMIT` | `200000` | 上下文上限 token(压缩触发阈值的基础) |
+| `JCC_AUTO_COMPACT_BUFFER` | `20000` | 压缩安全垫 token(触发 = 估算 > 上限 - 安全垫) |
+| `JCC_COMPACT_KEEP_TOKENS` | `8000` | 压缩保留尾段预算 token |
+| `JCC_COMPACT_SUMMARY_TOKENS` | `4096` | LLM 总结输出上限 token |
 
 ## 会话存储
 
@@ -116,7 +121,8 @@ java -jar target/jcc.jar --dangerously-skip-permissions
 
 ## 已知限制
 
-- 上下文压缩仅实现微压缩(清旧工具结果);完整摘要压缩(compact)将在 v0.2 实现
+- 自动压缩:上下文超窗自动触发(先微压缩视图,仍超走 LLM 全量总结);总结失败自动跳过,不中断
+
 - Windows 下 PowerShell 不支持 `-la` 等 POSIX 选项,请用 `ls` 或 `dir`
 - sensenova 等免费端点有 429 限流,大任务可能超时
 - 不支持 MCP / hooks / plan mode / 多 agent(v0.3+ 范围)

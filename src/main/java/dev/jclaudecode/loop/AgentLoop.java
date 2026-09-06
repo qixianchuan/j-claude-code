@@ -49,6 +49,11 @@ public final class AgentLoop {
     private final int maxTokens;
     private final int maxTurns;
     private final ToolObserver observer;
+    /** 压缩配置(FR-07b,notes/12):context 上限 / buffer 安全垫 / 尾段预算 / 总结输出上限。 */
+    private final int contextLimit;
+    private final int compactBuffer;
+    private final int compactKeepTokens;
+    private final int compactSummaryMaxTokens;
     private final dev.jclaudecode.tool.FileStateCache fileState = new dev.jclaudecode.tool.FileStateCache();
 
     public AgentLoop(
@@ -76,6 +81,29 @@ public final class AgentLoop {
             int maxTokens,
             int maxTurns,
             ToolObserver observer) {
+        this(provider, tools, gate, approver, session, cwd, systemPrompt, maxTokens, maxTurns, observer,
+                envInt("JCC_CONTEXT_LIMIT", 200_000),
+                envInt("JCC_AUTO_COMPACT_BUFFER", 20_000),
+                envInt("JCC_COMPACT_KEEP_TOKENS", 8_000),
+                envInt("JCC_COMPACT_SUMMARY_TOKENS", 4_096));
+    }
+
+    /** 测试/内部用构造器:显式传入压缩配置,复现触发阈值。 */
+    AgentLoop(
+            ChatProvider provider,
+            ToolRegistry tools,
+            PermissionGate gate,
+            Approver approver,
+            Session session,
+            Path cwd,
+            String systemPrompt,
+            int maxTokens,
+            int maxTurns,
+            ToolObserver observer,
+            int contextLimit,
+            int compactBuffer,
+            int compactKeepTokens,
+            int compactSummaryMaxTokens) {
         this.provider = provider;
         this.tools = tools;
         this.gate = gate;
@@ -86,6 +114,23 @@ public final class AgentLoop {
         this.maxTokens = maxTokens > 0 ? maxTokens : DEFAULT_MAX_TOKENS;
         this.maxTurns = maxTurns > 0 ? maxTurns : DEFAULT_MAX_TURNS;
         this.observer = observer == null ? ToolObserver.noop() : observer;
+        this.contextLimit = contextLimit;
+        this.compactBuffer = compactBuffer;
+        this.compactKeepTokens = compactKeepTokens;
+        this.compactSummaryMaxTokens = compactSummaryMaxTokens;
+    }
+
+    /** 环境变量整数:缺失/非法时回退默认值。 */
+    private static int envInt(String name, int def) {
+        String v = System.getenv(name);
+        if (v == null || v.isBlank()) {
+            return def;
+        }
+        try {
+            return Integer.parseInt(v.strip());
+        } catch (NumberFormatException e) {
+            return def;
+        }
     }
 
     /**
@@ -103,25 +148,25 @@ public final class AgentLoop {
             if (Thread.currentThread().isInterrupted()) {
                 throw new InterruptedException("用户中断");
             }
+            // 先准备请求消息(可能触发压缩、改写会话),再组装 system(摘要在压缩后已就绪)
+            List<Message> requestMessages = prepareRequestMessages();
             TurnRequest request = new TurnRequest(
-                    systemPrompt, normalizeMessages(session.messages()), tools.specs(), maxTokens);
+                    resolveSystem(), requestMessages, tools.specs(), maxTokens);
             AssistantTurn turn = provider.stream(request, listener);
 
             Message assistantMessage = Message.assistant(turn.blocks());
             session.add(assistantMessage);
 
             if (!turn.wantsToolUse() || turn.toolUses().isEmpty()) {
-                // 微压缩:清空旧工具结果,腾出空间(notes/11)
-                List<Message> compacted = MicroCompactor.microcompact(session.messages());
                 // token 估算显示(notes/09)
-                String tokenStatus = TokenEstimator.statusText(session.messages(), 200000);
+                String tokenStatus = TokenEstimator.statusText(session.messages(), contextLimit);
                 String text = textOf(turn.blocks());
                 return new TurnResult(text, toolTurns, turn.stopReason(), tokenStatus);
             }
             if (toolTurns >= maxTurns) {
                 return new TurnResult(
                         "已达 max_turns=" + maxTurns + " 上限,本轮工具未执行。回复继续,或换个更小的任务。",
-                        toolTurns, "max_turns", TokenEstimator.statusText(session.messages(), 200000));
+                        toolTurns, "max_turns", TokenEstimator.statusText(session.messages(), contextLimit));
             }
             toolTurns++;
 
@@ -134,6 +179,43 @@ public final class AgentLoop {
         }
     }
 
+    /**
+     * 请求前压缩检查(FR-07b):超过有效窗口(contextLimit - buffer)→ 先试微压缩视图(免费),
+     * 仍超 → 全量 LLM 压缩。微压缩视图仅用于本次请求不落盘;全量压缩会改写会话。
+     */
+    private List<Message> prepareRequestMessages() throws IOException, InterruptedException {
+        List<Message> messages = session.messages();
+        if (!AutoCompactor.needsCompaction(messages, contextLimit, compactBuffer)) {
+            return normalizeMessages(messages);
+        }
+        List<Message> microView = MicroCompactor.microcompact(messages);
+        if (!AutoCompactor.needsCompaction(microView, contextLimit, compactBuffer)) {
+            return normalizeMessages(microView); // 微压缩视图仅本次请求(notes/11 §5)
+        }
+        fullCompactNow(); // 全量 LLM 压缩;LLM 失败时内部跳过,继续用原消息(notes/12 §1.5)
+        return normalizeMessages(session.messages());
+    }
+
+    /** 手动(/compact,FR-31)或自动触发一次全量压缩;成功返回摘要,无需压/失败返回 null。 */
+    public String fullCompactNow() throws InterruptedException {
+        var result = AutoCompactor.compact(session, provider, compactKeepTokens, compactSummaryMaxTokens);
+        if (result.isEmpty()) {
+            return null;
+        }
+        var r = result.get();
+        observer.onCompaction(preview(r.summary()), r.preservedMessages());
+        return r.summary();
+    }
+
+    /** 摘要前置 system(notes/12 §2 D5:Claude Code 权威做法);无压缩记录时原样返回。 */
+    private String resolveSystem() {
+        String summaryBlock = session.systemSummary();
+        if (summaryBlock == null) {
+            return systemPrompt;
+        }
+        return "以下是早期对话被压缩后的上下文摘要,供参考(详细内容已不在上下文中):\n\n"
+                + summaryBlock + "\n\n------------------------------\n\n" + systemPrompt;
+    }
     private ContentBlock executeTool(ContentBlock.ToolUse toolUse) throws InterruptedException {
         Tool tool = tools.get(toolUse.name());
         if (tool == null) {

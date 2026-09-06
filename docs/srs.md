@@ -1,8 +1,8 @@
 # jClaudeCode 软件需求规格说明书(SRS)
 
-> 版本:v0.5(真机验证修订)· 2026-09-06
-> 状态:定稿候选 —— 基于 notes/01-08 完整学习 + 真机联调验证(sensenova)回填
-> 依据:docs/notes/01~05b、claurst spec 01/03/06、官方 docs、桌面 PDF 97页
+> 版本:v0.6(完整摘要压缩 v0.2)· 2026-09-06
+> 状态:v0.2 进行中 —— 基于 notes/01-12 完整学习 + 真机联调验证(sensenova)回填,完整摘要压缩已实现
+> 依据:docs/notes/01~12、claurst spec 01/03/06、官方 docs、桌面 PDF 97页、opencode V2 compaction 源码
 > 约束:文档中每个性能数字、参数名、错误路径均有学习依据可追溯
 
 ## 1. 项目定位与范围
@@ -40,7 +40,7 @@
 | 04 | P0 | 每条消息以中立JSON格式追加JSONL(角色+内容块),先落盘再进下一轮API调用 | 落盘延迟<10ms(SSD) | notes/01 §7, notes/05 §2.1 |
 | 05 | P1 | `--resume <session-id>` 恢复:读JSONL→重建messages→恢复FileStateCache | **v0.1+ 已实现**(读JSONL重建;FileStateCache 恢复留待) | notes/05b §22 |
 | 06 | P0 | 默认系统提示词内置;`--system`覆盖;每次请求注入动态上下文{cwd,platform,date} | 见§3.6 | notes/05 §2.9, notes/05b §7 |
-| 07 | P1 | 粗token估算:序列化消息→4字符≈1 token;阈值60%/80%/100%分级提示 | **v0.1+ 已实现**(TokenEstimator + 交互模式显示) | notes/05 §2.2 |
+| 07 | P1 | 粗token估算:序列化消息→4字符≈1 token;阈值60%/80%/100%分级提示;**v0.2 叠加自动压缩触发** | **已实现**(TokenEstimator + 交互模式显示 + AgentLoop 每轮触发) | notes/05 §2.2, notes/12 §1.6 |
 | 08 | P0 | 模型/网络/解析错误→可读错误文本→回到输入态;prompt过长→触发压缩/重试路径 | 不崩;不丢消息 | notes/05 §2.4 |
 
 **消息规范化**(FR-01 内部步骤,发送 API 前):
@@ -50,7 +50,23 @@
 
 ### 3.2 工具集(6 个,P0)
 
-#### FR-10 Bash
+
+#### FR-07b 自动压缩(完整流程,v0.2,来自 notes/03 + notes/12)
+
+| 项 | 规格 |
+|---|---|
+| 触发 | 每轮 API 请求前:estimate(session 消息) > contextLimit - buffer(默认 200000-20000)即进入压缩路径 |
+| 分级 | ① 微压缩视图(MicroCompactor 清旧工具结果,零成本,仅请求视图不落盘);仍超 → ② 全量压缩 |
+| 边界 | 尾部按条贪心凑 keep.tokens(默认 8000,env `JCC_COMPACT_KEEP_TOKENS`);不拆 tool_use/tool_result 对;至少保留 1 条 |
+| 序列化 | 喂总结模型前瘦身:[User]/[Assistant]/[Tool call]/[Tool result] 前缀;工具输出超 2000 字符截断加 `[truncated]` |
+| 总结调用 | 同 provider;`tools=[]`;maxTokens ≤ 4096(env `JCC_COMPACT_SUMMARY_TOKENS`);单条 user 消息 |
+| 摘要模板 | 五段式交接文档(中文):Objective / Important Details / Work State(Completed/Active/Blocked)/ Next Move / Relevant Files;保留精确路径/符号/命令/错误串;不提压缩过程 |
+| 旧摘要合并 | 有旧摘要 → prior-summary + 新会话合并更新,冲突 conversation 赢 |
+| 落盘 | JSONL 追加 `{"type":"compaction","summary":"...","preservedMessages":N}` 行,后续保留消息重写;resume 时可重建 |
+| 请求注入 | 摘要**前置 system prompt**(Claude Code 权威做法,notes/11 §4),不插入消息数组 |
+| 失败 | LLM 失败/空摘要 → 跳过本次压缩,循环继续不崩;总结 prompt 自身超窗 → 跳过(防"压了又满"死循环) |
+| 手动 | `/compact` 命令强制触发一次全量压缩 |
+| 依据 | notes/03 §1, notes/11 §6, notes/12 §1(源码细节)/§2(决策) |#### FR-10 Bash
 
 | 项 | 规格 |
 |---|---|
@@ -190,7 +206,7 @@ interface ToolContext {
 | FR | 优先级 | 规格 | 依据 |
 |---|---|---|---|
 | 30 | P0 | 交互模式:流式文本增量(System.out.print) + ToolObserver显示"⚙ ToolName {input}" / "✔ ToolName 完成 — preview";权限询问:读stdin | FR-30 |
-| 31 | P1 | 斜杠命令:`/exit`(退出);`/help`(帮助);`/model`(v0.2);`/compact`(v0.2) | PDF ch31 输入管道 |
+| 31 | P1 | 斜杠命令:`/exit`(退出);`/help`(帮助);`/compact`(**v0.2 已实现**=手动全量压缩);`/model`(v0.3+ 预留) | PDF ch31 输入管道, notes/12 §2 D8 |
 | 32 | P2 | 区块式 TUI:Lanterna/自研;消息列表+工具面板+输入行 | FR-32 |
 | 33 | P1 | headless:`-p "任务"` → 单次循环 → 输出 JSON `{stopReason,toolTurns,text}`;写操作默认拒绝(Approver.alwaysDeny);退出码:0成功/1错误/2上限;**真机验证:默认 60s 超时不够编辑场景,需增至 120s 或可配** | PDF ch31, 真机验证 |
 
@@ -245,6 +261,7 @@ interface ChatProvider {
 **JSONL 格式**(中立模型序列化):
 ```jsonl
 {"type":"session_meta","sessionId":"...","provider":"anthropic","model":"claude-sonnet-4-6","cwd":"/path/to/repo","createdAt":"..."}
+{"type":"compaction","summary":"## Objective\n... 五段式交接文档 ...","preservedMessages":6}   <!-- v0.2+:压缩点;resume 时重建摘要并前置 system -->
 {"role":"user","content":[{"type":"text","text":"..."}]}
 {"role":"assistant","content":[{"type":"text","text":"..."},{"type":"tool_use","id":"...","name":"Bash","input":{...}}]}
 {"role":"user","content":[{"type":"tool_result","tool_use_id":"...","content":"...","is_error":false}]}
@@ -274,10 +291,13 @@ interface ChatProvider {
 | Read 文件上限 | 1MB字符 | 超出截断并标注 |
 | Read/Glob 结果上限 | 100条 | Glob最多返回100文件 |
 | Grep head_limit | 250 | Grep默认最多250行 |
+| 压缩尾段预算 | 8000 token | keep.tokens(env `JCC_COMPACT_KEEP_TOKENS`);不足整条往前吞,不拆工具对 |
+| 总结输出上限 | 4096 token | env `JCC_COMPACT_SUMMARY_TOKENS`;总结调用 tools=[] |
+| 总结序列化截断 | 2000 字符 | 喂总结模型的工具输出截断(加 [truncated]) |
 | 工具并发 | 1(串行) | v0.1全串行;schema预留readOnly标记 |
 | max_tokens | 8192 | 每轮输出上限(可通过env覆盖) |
 | max_turns | 30 | 防失控上限 |
-| 压缩窗口reserved | 20000 token | v0.2:auto compact预留(与opencode/claude一致) |
+| 压缩有效窗口 | context - max(output, buffer) | buffer=20000(env `JCC_AUTO_COMPACT_BUFFER`);超窗自动压缩(v0.2 已实现) |
 
 ## 5. 外部接口
 
@@ -301,9 +321,9 @@ interface ChatProvider {
 
 ## 7. 路线图(与PLAN.md同步)
 
-- **v0.1(基本完成)**:当前骨架;剩:真实网络联调(A1/A6)、`--resume`实现
-- **v0.2**:resume、自动压缩(完整流程:触发→选择摘要→LLM调用→插入→标记)、token估算分级提示、`--model`、斜杠命令最小集
-- **v0.3+**:权限规则文件、plan mode、MCP client、区块式TUI、GraalVM打包
+- **v0.1+(基本完成)**:骨架 + 双 Provider + 权限门 + --resume + token 估算 + 微压缩 + 7 工具真机验证
+- **v0.2(进行中)**:✅ resume ✅ token 估算分级 ✅ 自动压缩(微压缩视图→全量 LLM 总结→JSONL 压缩点→摘要前置 system) ✅ /compact;剩:工具内 ask、--model、权限规则文件
+- **v0.3+**:权限规则文件(命令级白名单)、工具内 ask、--model、MCP client、区块式TUI、GraalVM打包
 
 ## 8. 开放问题
 

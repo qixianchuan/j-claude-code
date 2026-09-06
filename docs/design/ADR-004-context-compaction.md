@@ -1,7 +1,7 @@
 # ADR-004:上下文与压缩策略(Context & Compaction)
 
-> 状态:已接受 · 2026-09-06
-> 关联需求:SRS FR-07(P1)、§6(压缩 v0.1 不做)、FR-04
+> 状态:已接受(compaction v0.2 已实现,2026-09-06 round 9)
+> 关联需求:SRS FR-07 / FR-07b(P1)、FR-04;决策 3 的"v0.2 压缩预案"已按 notes/12 执行完毕
 > 依据:notes/02 §B(五层)/§C(token budget)、notes/03(opencode 对照,含 V2 关键常量)
 
 ## 背景
@@ -41,6 +41,12 @@ SRS 已把完整压缩放 v0.2。v0.1 只做:**token 估算 + 接近上限的可
 - loop 结构在 v0.1 定稿时不包含压缩分支,但保留 `ContextManager` 缝,后续低成本插入。
 - 估算不准只会"提前/滞后提示",不会丢数据;文案注明近似,避免误导。
 
+
+> **2026-09-06 round 9 更新**:决策 3 的 v0.2 预案已全部落地 ——
+> 触发(estimate > context - buffer,每轮请求前)、选段(尾部贪心 keep.tokens=8000,不拆工具对)、
+> 总结(tools=[]、maxTokens 4096、失败跳过)、摘要模板(五段式中文交接文档)、旧摘要合并、
+> JSONL 压缩点(`{"type":"compaction",...}`)与 resume 恢复、摘要前置 system prompt、`/compact` 手动触发。
+> 实现对照:notes/12;原始预案与落地差异不改变决策方向,仅常量命名与序列化细节按 notes/12 修正。
 ## 开放问题
 - contextLimit 数值:按 provider/model 元数据表提供(Anthropic 200k 档、OpenAI 128k 档…),
   v0.1 内置一张模型→上下文上限的映射表(可被 env 覆盖),实现时补全常用模型。
