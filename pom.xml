@@ -6,7 +6,7 @@
 
   <groupId>dev.jclaudecode</groupId>
   <artifactId>j-claude-code</artifactId>
-  <version>0.1.0-SNAPSHOT</version>
+  <version>0.4.0</version>
   <packaging>jar</packaging>
 
   <name>jClaudeCode</name>
@@ -92,6 +92,10 @@
               <transformers>
                 <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
                   <mainClass>dev.jclaudecode.Main</mainClass>
+                  <manifestEntries>
+                    <!-- 运行时读取的版本号单一来源:pom 版本 → jar Manifest -->
+                    <Implementation-Version>${project.version}</Implementation-Version>
+                  </manifestEntries>
                 </transformer>
               </transformers>
             </configuration>

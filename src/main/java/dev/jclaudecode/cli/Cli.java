@@ -505,7 +505,7 @@ public final class Cli {
     }
 
     private static void help(PrintStream out) {
-        out.println("jClaudeCode v0.2 —— 终端 AI 编程助手(Java)");
+        out.println("jClaudeCode " + version() + " —— 终端 AI 编程助手(Java)");
         out.println();
         out.println("用法:");
         out.println("  jcc                    交互模式(写文件/命令会先询问)");
@@ -528,5 +528,14 @@ public final class Cli {
 
     private static String jsonString(String s) {
         return "\"" + escape(s == null ? "" : s) + "\"";
+    }
+
+    /**
+     * 运行时版本:优先读 jar Manifest 的 Implementation-Version(shade 写入,pom 单一来源);
+     * 非打包环境(IDE/测试)回退到 pom 属性一致的常量。
+     */
+    private static String version() {
+        String v = Cli.class.getPackage().getImplementationVersion();
+        return (v == null || v.isBlank()) ? "0.4.0-dev" : v;
     }
 }
