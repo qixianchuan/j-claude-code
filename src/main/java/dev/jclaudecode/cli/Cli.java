@@ -1,0 +1,221 @@
+package dev.jclaudecode.cli;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import dev.jclaudecode.llm.ChatProvider;
+import dev.jclaudecode.llm.Providers;
+import dev.jclaudecode.loop.AgentLoop;
+import dev.jclaudecode.loop.Approver;
+import dev.jclaudecode.loop.ToolObserver;
+import dev.jclaudecode.session.Session;
+import dev.jclaudecode.tool.BashTool;
+import dev.jclaudecode.tool.PermissionGate;
+import dev.jclaudecode.tool.ReadTool;
+import dev.jclaudecode.tool.ToolRegistry;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+
+/**
+ * 极简 CLI(FR-30):交互模式 + headless 预留(-p,FR-33)。
+ * v0.1 用 stdin 逐行输入;真正的 TUI(区块渲染)是 P2(FR-32)。
+ *
+ * 注意:交互模式的用户输入与权限确认必须共享同一个 BufferedReader,
+ * 避免两个缓冲层抢 System.in 导致丢行。
+ */
+public final class Cli {
+
+    private Cli() {
+    }
+
+    public static int run(String[] args) {
+        String printPrompt = null;
+        boolean bypass = false;
+        for (String arg : args) {
+            switch (arg) {
+                case "-p", "--print" -> printPrompt = "";
+                case "--dangerously-skip-permissions" -> bypass = true;
+                case "-h", "--help" -> {
+                    help(System.out);
+                    return 0;
+                }
+                default -> {
+                    if (printPrompt != null && printPrompt.isEmpty()) {
+                        printPrompt = arg;
+                    } else {
+                        System.err.println("未知参数: " + arg + "(见 --help)");
+                        return 2;
+                    }
+                }
+            }
+        }
+
+        ChatProvider provider;
+        try {
+            provider = Providers.fromEnv();
+        } catch (RuntimeException e) {
+            System.err.println(e.getMessage());
+            return 2;
+        }
+
+        Path cwd = Path.of("").toAbsolutePath().normalize();
+        Session session;
+        try {
+            session = Session.create(cwd);
+        } catch (IOException e) {
+            System.err.println("创建会话失败: " + e.getMessage());
+            return 1;
+        }
+        System.err.println("会话: " + session.sessionId() + " | 转写: " + session.transcriptFile());
+
+        ToolRegistry tools = new ToolRegistry();
+        tools.register(new BashTool());
+        tools.register(new ReadTool());
+
+        PermissionGate gate = PermissionGate.defaults();
+        gate.setBypassAll(bypass);
+
+        if (printPrompt != null) {
+            AgentLoop loop = new AgentLoop(
+                    provider, tools, gate, approverFor(bypass, null),
+                    session, cwd, null,
+                    AgentLoop.DEFAULT_MAX_TOKENS, AgentLoop.DEFAULT_MAX_TURNS, ToolObserver.noop());
+            return headless(loop, printPrompt);
+        }
+        return interactive(provider, tools, gate, session, cwd, bypass);
+    }
+
+    /**
+     * 权限确认:
+     * - bypass → 全放行;
+     * - headless(reader == null)→ 安全默认拒绝(写操作会以 is_error 回给模型);
+     * - 交互 → 逐条询问(reader 与主输入共用,防止缓冲区抢读)。
+     */
+    private static Approver approverFor(boolean bypass, BufferedReader reader) {
+        if (bypass) {
+            System.err.println("⚠ 警告:--dangerously-skip-permissions,写文件与命令不再逐一确认!");
+            return Approver.alwaysAllow();
+        }
+        if (reader == null) {
+            return Approver.alwaysDeny();
+        }
+        return (spec, input) -> {
+            System.err.print("  允许执行 " + spec.name() + "? [y=允许一次 / 回车=允许 / n=拒绝] ");
+            System.err.flush();
+            try {
+                String line = reader.readLine();
+                if (line == null) {
+                    return false;
+                }
+                String answer = line.strip().toLowerCase();
+                return answer.equals("y") || answer.isEmpty() || answer.equals("yes");
+            } catch (IOException e) {
+                return false;
+            }
+        };
+    }
+
+    private static int headless(AgentLoop loop, String prompt) {
+        try {
+            AgentLoop.TurnResult result = loop.runOnce(prompt, text -> {
+            });
+            // FR-33:结构化输出(极简 JSON,单行,可被 CI 消费)
+            System.out.println("{\"stopReason\":\"" + escape(result.stopReason())
+                    + "\",\"toolTurns\":" + result.toolTurns()
+                    + ",\"text\":" + jsonString(result.finalText()) + "}");
+            return "max_turns".equals(result.stopReason()) ? 2 : 0;
+        } catch (InterruptedException e) {
+            System.err.println("中断");
+            return 130;
+        } catch (Exception e) {
+            System.err.println("错误: " + e.getMessage());
+            return 1;
+        }
+    }
+
+    private static int interactive(
+            ChatProvider provider, ToolRegistry tools, PermissionGate gate,
+            Session session, Path cwd, boolean bypass) {
+
+        PrintStream out = System.out;
+        BufferedReader reader = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+        Approver approver = approverFor(bypass, reader);
+
+        ToolObserver observer = new ToolObserver() {
+            @Override
+            public void onToolStart(String toolName, JsonNode input) {
+                out.println();
+                out.println("⚙ " + toolName + " " + summarize(input));
+            }
+
+            @Override
+            public void onToolEnd(String toolName, String toolUseId, boolean success, String resultPreview) {
+                out.println("✔ " + toolName + (success ? " 完成" : " 失败") + " — " + resultPreview);
+            }
+        };
+
+        AgentLoop loop = new AgentLoop(
+                provider, tools, gate, approver, session, cwd, null,
+                AgentLoop.DEFAULT_MAX_TOKENS, AgentLoop.DEFAULT_MAX_TURNS, observer);
+
+        try {
+            while (true) {
+                out.println();
+                out.print("你> ");
+                out.flush();
+                String line = reader.readLine();
+                if (line == null) {
+                    out.println();
+                    break;
+                }
+                String input = line.strip();
+                if (input.isEmpty()) {
+                    continue;
+                }
+                if (input.equals("exit") || input.equals("/exit") || input.equals("quit")) {
+                    break;
+                }
+                AgentLoop.TurnResult result = loop.runOnce(input, text -> out.print(text));
+                out.println();
+                out.println("[结束: " + result.stopReason() + " | 工具轮数 " + result.toolTurns() + "]");
+            }
+        } catch (InterruptedException e) {
+            out.println("\n[已中断,回到输入态]");
+        } catch (IOException e) {
+            out.println("\n[出错] " + e.getMessage());
+            return 1;
+        }
+        return 0;
+    }
+
+    private static String summarize(JsonNode input) {
+        if (input == null) {
+            return "";
+        }
+        String flat = input.toString();
+        return flat.length() <= 120 ? flat : flat.substring(0, 120) + "…";
+    }
+
+    private static void help(PrintStream out) {
+        out.println("jClaudeCode v0.1 —— 终端 AI 编程助手(Java)");
+        out.println();
+        out.println("用法:");
+        out.println("  jcc                    交互模式(写文件/命令会先询问)");
+        out.println("  jcc -p \"<任务描述>\"      headless 单次执行(输出 JSON,供 CI 使用;写操作默认拒绝)");
+        out.println("  jcc --dangerously-skip-permissions   跳过权限确认(危险!)");
+        out.println();
+        out.println("环境变量:");
+        out.println("  ANTHROPIC_API_KEY  必填;JCC_PROVIDER=anthropic(默认)");
+    }
+
+    private static String escape(String s) {
+        return s == null ? "" : s.replace("\\", "\\\\").replace("\"", "\\\"");
+    }
+
+    private static String jsonString(String s) {
+        return "\"" + escape(s == null ? "" : s) + "\"";
+    }
+}
