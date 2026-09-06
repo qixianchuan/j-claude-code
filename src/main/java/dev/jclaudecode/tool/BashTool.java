@@ -11,7 +11,8 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Bash 工具(FR-10 / ADR-003):在项目目录执行命令,输出 stdout/stderr/退出码;
- * 默认超时 120s,输出上限 30k 字符(截断并标注),不硬塞上下文(FR-17)。
+ * 默认超时 120s(上限 600s,超长命令请显式传 timeout;notes/29),输出上限 30k 字符
+ * (截断并标注),不硬塞上下文(FR-17)。
  *
  * 执行说明:每命令独立进程(官方口径,notes/04 §3);env 不跨命令(每次新进程,天然满足);
  * 会话级 cd 状态由 loop 维护 ToolContext.cwd,本工具不感知。
@@ -19,8 +20,35 @@ import java.util.concurrent.TimeUnit;
 public final class BashTool implements Tool {
 
     public static final String NAME = "Bash";
+    /** 默认超时:官方 BASH_DEFAULT_TIMEOUT_MS = 2 分钟(notes/29)。 */
     public static final long DEFAULT_TIMEOUT_MS = 120_000;
+    /** 超时上限:官方 BASH_MAX_TIMEOUT_MS = 10 分钟(notes/29 D1);env 可覆盖。 */
+    public static final long MAX_TIMEOUT_MS = 600_000;
     public static final long DEFAULT_MAX_OUTPUT_CHARS = 30_000;
+
+    /** env 双界(notes/29 D2):覆盖默认与上限;上限 < 默认时以默认为准(官方语义)。 */
+    static long defaultTimeoutMs() {
+        return envLong("JCC_BASH_DEFAULT_TIMEOUT_MS", DEFAULT_TIMEOUT_MS);
+    }
+
+    static long maxTimeoutMs() {
+        long max = envLong("JCC_BASH_MAX_TIMEOUT_MS", MAX_TIMEOUT_MS);
+        long def = defaultTimeoutMs();
+        return Math.max(max, def); // 有效上限 = max(MAX, DEFAULT)(notes/29 官方)
+    }
+
+    private static long envLong(String name, long fallback) {
+        String value = System.getenv(name);
+        if (value == null || value.isBlank()) {
+            return fallback;
+        }
+        try {
+            long parsed = Long.parseLong(value.strip());
+            return parsed > 0 ? parsed : fallback;
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
 
     @Override
     public ToolSpec spec() {
@@ -30,7 +58,9 @@ public final class BashTool implements Tool {
         command.put("description", "要执行的 shell 命令。只读命令(ls/cat/grep/…)免确认;写操作会先征求同意。");
         ObjectNode timeout = properties.putObject("timeout");
         timeout.put("type", "integer");
-        timeout.put("description", "超时(毫秒),默认 120000");
+        timeout.put("description", "超时(毫秒),默认 " + defaultTimeoutMs() + ",上限 " + maxTimeoutMs()
+                + "(环境变量 JCC_BASH_DEFAULT_TIMEOUT_MS / JCC_BASH_MAX_TIMEOUT_MS 可覆盖;"
+                + "长时间命令请显式传大值,如 300000)");
         ObjectNode description = properties.putObject("description");
         description.put("type", "string");
         description.put("description", "这条命令在做什么(给人看的说明)");
@@ -51,12 +81,11 @@ public final class BashTool implements Tool {
         if (command.isBlank()) {
             throw new ToolException("command 不能为空。");
         }
-        long timeoutMs = input.path("timeout").isIntegralNumber()
+        // 生效超时 = min(requested(>0) ?: 默认, 上限);超上限被截断(notes/29 D1)
+        long requested = input.path("timeout").isIntegralNumber() && input.path("timeout").asLong() > 0
                 ? input.path("timeout").asLong()
-                : DEFAULT_TIMEOUT_MS;
-        if (timeoutMs <= 0) {
-            timeoutMs = DEFAULT_TIMEOUT_MS;
-        }
+                : defaultTimeoutMs();
+        long timeoutMs = Math.min(requested, maxTimeoutMs());
 
         ProcessBuilder pb = ShellRunner.newProcess(command, ctx.cwd());
         pb.redirectErrorStream(false);
@@ -76,8 +105,12 @@ public final class BashTool implements Tool {
         boolean timedOut = false;
         if (!finished) {
             timedOut = true;
-            process.destroyForcibly();
-            process.waitFor(5, TimeUnit.SECONDS);
+            // 清理加固(notes/29 D3):先温和 destroy,短暂等待,再强杀兜底
+            process.destroy();
+            if (!process.waitFor(2, TimeUnit.SECONDS)) {
+                process.destroyForcibly();
+                process.waitFor(5, TimeUnit.SECONDS);
+            }
         }
         outThread.join(2000);
         errThread.join(2000);
@@ -99,7 +132,9 @@ public final class BashTool implements Tool {
         }
         content.append("\n[exit ").append(exitCode).append(']');
         if (timedOut) {
-            content.append("\n[命令超过 ").append(timeoutMs).append("ms,已被终止]");
+            // 含生效上限提示(notes/29 D5),便于模型下次调参
+            content.append("\n[命令超过 ").append(timeoutMs).append("ms 未完成,已被终止;"
+                    + "上限为 ").append(maxTimeoutMs()).append("ms,可传更大 timeout 重试]");
         }
         return ToolResult.of(TruncateService.truncate(content.toString(), 0).content());
     }
