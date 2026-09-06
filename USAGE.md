@@ -1,0 +1,122 @@
+# jClaudeCode 使用文档
+
+> 版本:v0.1+(七轮迭代,--resume 已实现)
+> 更新时间:2026-09-06
+
+## 环境要求
+
+- **JDK**: 21+(需要虚拟线程)
+- **Maven**: 3.9+(构建用)
+
+## 构建
+
+```bash
+cd j-claude-code
+mvn -q -DskipTests package
+# 产出 target/jcc.jar (~2.3MB)
+```
+
+## 快速上手
+
+### 1. 设置 API Key
+
+```bash
+# 方式一:Anthropic 直连
+export ANTHROPIC_API_KEY=sk-ant-...
+export JCC_PROVIDER=anthropic    # 可省略(默认值)
+
+# 方式二:OpenAI 兼容端点(如 sensenova / Ollama / DeepSeek)
+export OPENAI_API_KEY=sk-xxx
+export OPENAI_BASE_URL=https://your-endpoint/v1
+export OPENAI_MODEL=your-model-name
+export JCC_PROVIDER=openai
+```
+
+### 2. 交互模式
+
+```bash
+java -jar target/jcc.jar
+# 显示"你> "提示符,输入任务开始对话
+```
+
+支持的命令:
+- 直接输入任务描述,模型自动选择工具执行
+- `/exit` 或 `quit` 退出
+
+### 3. Headless 模式(CI / 脚本)
+
+```bash
+# 简单任务(只读操作)
+java -jar target/jcc.jar -p "总结这个仓库"
+
+# 需要写操作的任务(必须加 --dangerously-skip-permissions)
+java -jar target/jcc.jar -p "修改 README 标题" --dangerously-skip-permissions
+
+# 输出 JSON 格式
+# {"stopReason":"end_turn","toolTurns":3,"text":"..."}
+```
+
+> **注意**:headless 模式 `-p` 不支持交互式权限确认,如果模型请求写操作会被拒绝导致卡死。
+> 必须搭配 `--dangerously-skip-permissions` 才能稳定运行涉及写操作的任务。
+
+### 4. 恢复会话
+
+```bash
+# 列出当前项目的历史会话
+ls ~/.jcc/projects/<项目哈希>/
+
+# 恢复指定会话(传 session ID 前缀)
+java -jar target/jcc.jar --resume 21ed136d
+
+# 或直接传 JSONL 文件路径
+java -jar target/jcc.jar --resume /path/to/session.jsonl
+```
+
+恢复后进入交互模式,可继续对话。
+
+### 5. 跳过权限确认
+
+```bash
+java -jar target/jcc.jar --dangerously-skip-permissions
+# 所有操作自动通过,不再询问(危险!仅用于信任环境)
+```
+
+## 工具列表(7 个)
+
+| 工具 | 功能 | 权限 |
+|---|---|---|
+| **Bash** | 执行 shell 命令 | 内置只读命令(ls/cat/grep等)免问;其余确认 |
+| **Read** | 读文件/列目录 | 自动(工作目录内) |
+| **Edit** | 精确字符串替换(old_string 唯一) | 确认(需先 Read) |
+| **Write** | 新建/覆盖文件 | 确认 |
+| **Glob** | 按模式找文件 | 自动 |
+| **Grep** | 正则搜索文件内容 | 自动 |
+| **RepoMap** | 生成仓库结构图(类/方法签名) | 自动 |
+
+## 环境变量
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `JCC_PROVIDER` | `anthropic` | Provider 选择:anthropic / openai |
+| `ANTHROPIC_API_KEY` | (必填) | Anthropic API Key |
+| `ANTHROPIC_MODEL` | `claude-sonnet-4-6` | Anthropic 模型名 |
+| `OPENAI_API_KEY` | (必填) | OpenAI 兼容端点 Key |
+| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | 端点地址 |
+| `OPENAI_MODEL` | `gpt-4o-mini` | 模型名 |
+
+## 会话存储
+
+```
+~/.jcc/projects/<项目路径哈希>/
+├── <session-id>.jsonl   # 会话转写(NDJSON,一条消息一行)
+└── ...
+```
+
+会话按项目隔离,文件路径中的特殊字符归一化为下划线。
+
+## 已知限制
+
+- v0.1 不支持上下文压缩(将在 v0.2 实现)
+- Windows 下 PowerShell 不支持 `-la` 等 POSIX 选项,请用 `ls` 或 `dir`
+- sensenova 等免费端点有 429 限流,大任务可能超时
+- 不支持 MCP / hooks / plan mode / 多 agent(v0.3+ 范围)

@@ -201,7 +201,7 @@ public final class Cli {
                 }
                 AgentLoop.TurnResult result = loop.runOnce(input, text -> out.print(text));
                 out.println();
-                out.println("[结束: " + result.stopReason() + " | 工具轮数 " + result.toolTurns() + "]");
+                out.println("[结束: " + result.stopReason() + " | 工具轮数 " + result.toolTurns() + " | " + result.tokenStatus() + "]");
             }
         } catch (InterruptedException e) {
             out.println("\n[已中断,回到输入态]");

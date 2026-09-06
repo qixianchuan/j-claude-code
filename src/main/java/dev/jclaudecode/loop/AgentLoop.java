@@ -36,7 +36,7 @@ public final class AgentLoop {
     public static final int DEFAULT_MAX_TURNS = 30;
 
     /** 一次 runOnce 的出口信息。 */
-    public record TurnResult(String finalText, int toolTurns, String stopReason) {
+    public record TurnResult(String finalText, int toolTurns, String stopReason, String tokenStatus) {
     }
 
     private final ChatProvider provider;
@@ -111,13 +111,17 @@ public final class AgentLoop {
             session.add(assistantMessage);
 
             if (!turn.wantsToolUse() || turn.toolUses().isEmpty()) {
+                // 微压缩:清空旧工具结果,腾出空间(notes/11)
+                List<Message> compacted = MicroCompactor.microcompact(session.messages());
+                // token 估算显示(notes/09)
+                String tokenStatus = TokenEstimator.statusText(session.messages(), 200000);
                 String text = textOf(turn.blocks());
-                return new TurnResult(text, toolTurns, turn.stopReason());
+                return new TurnResult(text, toolTurns, turn.stopReason(), tokenStatus);
             }
             if (toolTurns >= maxTurns) {
                 return new TurnResult(
                         "已达 max_turns=" + maxTurns + " 上限,本轮工具未执行。回复继续,或换个更小的任务。",
-                        toolTurns, "max_turns");
+                        toolTurns, "max_turns", TokenEstimator.statusText(session.messages(), 200000));
             }
             toolTurns++;
 
