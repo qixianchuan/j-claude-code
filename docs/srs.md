@@ -281,7 +281,7 @@ interface ChatProvider {
 **存储**: `~/.jcc/projects/<cwd归一化>/<sessionId>.jsonl`;每条消息先追加再进下一轮(先持久化后执行)。
 
 
-### 3.8 MCP 扩展(FR-50~53,v0.3,来自 notes/15)
+### 3.8 MCP 扩展(FR-50~54,v0.3+,来自 notes/15/20/21)
 
 | FR | 优先级 | 规格 | 依据 |
 |---|---|---|---|
@@ -289,8 +289,9 @@ interface ChatProvider {
 | 51 | P1 | **JSON-RPC + 传输**:stdio(默认)或 Streamable HTTP(v0.3+,ADR-009);id 递增关联请求响应;忽略通知与无关 id;JSON-RPC error→可读异常;握手:initialize(协议版本 2025-03-26)→ initialized 通知 →tools/list;HTTP 会话:`Mcp-Session-Id` 带后续请求,404→重握手 | 官方 spec §1/§2, notes/20 §2 |
 | 52 | P1 | **工具适配**:MCP 工具包装为 Tool(`工具名 = <server>_<tool>`);parameters 透传 inputSchema;readOnly=false → 默认 ASK(调用前用户同意,官方安全强制);description 视为不可信,原样透传 | notes/15 §4 |
 | 53 | P1 | **生命周期与容错**:交互/resume 会话启动时连接并注册工具;单 server 连接失败→警告跳过不崩;会话退出统一关闭(destroy 子进程 / DELETE 会话);headless(-p)不连 MCP | notes/15 §3/§5, notes/20 §2.3 |
+| 54 | P1 | **resources/prompts 消费**(v0.3+,ADR-010):握手读 capabilities;声明则注册包装工具 `mcp_<server>_read_resource`(参数 uri;附可用资源/模板清单)与 `mcp_<server>_get_prompt`(参数 name+可选 arguments);只消费 text 块,image/audio/blob 跳过并标注;权限:list 自动、read_resource **ASK**(读 server 数据)、get_prompt 自动 | notes/21 §1~§5, ADR-010 |
 
-**不做(v0.3)**:resources / prompts / sampling / 旧 HTTP+SSE 传输探测 / GET 长连推送流 / 批处理发送 / 服务端主动请求(官方 MAY,按需再加)。
+**不做(v0.3)**:sampling / 订阅与变更通知 / 二进制内容 / 分页追页 / annotations 过滤 / completion API / 旧 HTTP+SSE 传输探测 / GET 长连推送流 / 批处理发送(官方 MAY,按需再加)。
 
 ### 3.9 GraalVM 打包(FR-60,v0.3,来自 notes/17)
 
