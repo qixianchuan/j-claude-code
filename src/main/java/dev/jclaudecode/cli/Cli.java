@@ -10,6 +10,8 @@ import dev.jclaudecode.loop.Approver;
 import dev.jclaudecode.loop.ToolObserver;
 import dev.jclaudecode.mcp.McpClient;
 import dev.jclaudecode.mcp.McpConfig;
+import dev.jclaudecode.mcp.McpPromptTool;
+import dev.jclaudecode.mcp.McpResourceTool;
 import dev.jclaudecode.mcp.McpTool;
 import dev.jclaudecode.mcp.StdioTransport;
 import dev.jclaudecode.mcp.Transports;
@@ -239,8 +241,17 @@ public final class Cli {
                 for (McpClient.ToolSpec tool : client.tools()) {
                     tools.register(new McpTool(client, tool));
                 }
+                // resources/prompts 包装工具(FR-54 / ADR-010):capability 声明才注册
+                if (client.hasResources()) {
+                    tools.register(new McpResourceTool(client));
+                }
+                if (client.hasPrompts()) {
+                    tools.register(new McpPromptTool(client));
+                }
                 clients.add(client);
-                System.err.println("MCP 已连接: " + server.name() + " (" + client.tools().size() + " 个工具)");
+                System.err.println("MCP 已连接: " + server.name() + " (" + client.tools().size() + " 工具"
+                        + (client.hasResources() ? " + resources" : "")
+                        + (client.hasPrompts() ? " + prompts" : "") + ")");
             } catch (Exception e) {
                 System.err.println("[警告] MCP server 连接失败,已跳过: " + server.name() + " — " + e.getMessage());
             }

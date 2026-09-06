@@ -7,6 +7,8 @@ import dev.jclaudecode.loop.Approver;
 import dev.jclaudecode.loop.ToolObserver;
 import dev.jclaudecode.mcp.McpClient;
 import dev.jclaudecode.mcp.McpConfig;
+import dev.jclaudecode.mcp.McpPromptTool;
+import dev.jclaudecode.mcp.McpResourceTool;
 import dev.jclaudecode.mcp.McpTool;
 import dev.jclaudecode.mcp.StdioTransport;
 import dev.jclaudecode.mcp.Transports;
@@ -431,6 +433,13 @@ public final class Fullscreen implements AutoCloseable {
                 McpClient client = McpClient.connect(Transports.forServer(server), server.name());
                 for (McpClient.ToolSpec tool : client.tools()) {
                     tools.register(new McpTool(client, tool));
+                }
+                // resources/prompts 包装工具(FR-54 / ADR-010):capability 声明才注册
+                if (client.hasResources()) {
+                    tools.register(new McpResourceTool(client));
+                }
+                if (client.hasPrompts()) {
+                    tools.register(new McpPromptTool(client));
                 }
                 mcpClients.add(client);
                 } catch (Exception e) {
