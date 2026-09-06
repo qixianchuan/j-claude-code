@@ -64,6 +64,41 @@ class PermissionGateTest {
     }
 
     @Test
+    void planModeDeniesWriteToolsButAllowsReads() {
+        PermissionGate gate = PermissionGate.defaults();
+        // 写工具在普通模式是 ASK;plan 模式下直接 DENIED(ADR-003 round 25 step 2.5)
+        assertEquals(PermissionGate.Verdict.ASK,
+                gate.check("Edit", "src/a.java", false, true));
+        gate.setPlanMode(true);
+        assertEquals(true, gate.isPlanMode());
+        assertEquals(PermissionGate.Verdict.DENIED,
+                gate.check("Edit", "src/a.java", false, true));
+        assertEquals(PermissionGate.Verdict.DENIED,
+                gate.check("Write", "src/b.java", false, true));
+        assertEquals(PermissionGate.Verdict.DENIED,
+                gate.check("Bash", "npm install", false, true));
+        // 只读照常放行(探索不受阻)
+        assertEquals(PermissionGate.Verdict.ALLOWED,
+                gate.check("Read", "src/a.java", true, true));
+        assertEquals(PermissionGate.Verdict.ALLOWED,
+                gate.check("Bash", "ls", false, true)); // 内置只读命令
+        // 退出 plan → 恢复正常裁决
+        gate.setPlanMode(false);
+        assertEquals(PermissionGate.Verdict.ASK,
+                gate.check("Edit", "src/a.java", false, true));
+    }
+
+    @Test
+    void planModeYieldsToBypass() {
+        // plan 与 bypass 互斥:bypass 时不进 plan(ADR-003 round 25 D6)
+        PermissionGate gate = PermissionGate.defaults();
+        gate.setPlanMode(true);
+        gate.setBypassAll(true);
+        assertEquals(PermissionGate.Verdict.ALLOWED,
+                gate.check("Edit", "src/a.java", false, true));
+    }
+
+    @Test
     void sessionMemoryAllowsSpecificToolCall() {
         PermissionGate gate = PermissionGate.defaults();
         assertEquals(PermissionGate.Verdict.ASK,

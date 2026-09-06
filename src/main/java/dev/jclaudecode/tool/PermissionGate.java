@@ -45,6 +45,8 @@ public final class PermissionGate {
     /** "本次会话允许"记忆(FR-20/notes/13 D4):Tool(exact) 形态,仅内存,不落盘。 */
     private final Set<String> sessionAllows = new HashSet<>();
     private boolean bypassAll;
+    /** plan 模式(ADR-003 round 25 / notes/25 D1):非只读工具一律拒绝,只读照常。 */
+    private boolean planMode;
 
     public PermissionGate() {
     }
@@ -80,6 +82,15 @@ public final class PermissionGate {
         this.bypassAll = bypass;
     }
 
+    public boolean isPlanMode() {
+        return planMode;
+    }
+
+    /** 进入/退出 plan 模式(ADR-003 round 25:plan 与 bypass 互斥,D6)。 */
+    public void setPlanMode(boolean plan) {
+        this.planMode = plan;
+    }
+
     /**
      * 裁决一次工具调用。
      *
@@ -94,6 +105,15 @@ public final class PermissionGate {
         }
         if (bypassAll) {
             return Verdict.ALLOWED;
+        }
+        // ADR-003 round 25 step 2.5:plan 模式只允许探索(只读工具 + Bash 只读命令),
+        // 写工具/写命令一律拒绝("规划不落盘");只读豁免在 plan 块内自含
+        if (planMode) {
+            boolean readOnlyTool = toolReadOnly && insideCwd;
+            boolean readOnlyCommand = toolName.equals("Bash") && primaryValue != null && isReadOnlyCommand(primaryValue);
+            if (!readOnlyTool && !readOnlyCommand) {
+                return Verdict.DENIED;
+            }
         }
         if (toolReadOnly && insideCwd) {
             return Verdict.ALLOWED;

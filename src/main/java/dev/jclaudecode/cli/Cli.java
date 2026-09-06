@@ -53,6 +53,7 @@ public final class Cli {
     public static int run(String[] args) {
         String printPrompt = null;
         boolean bypass = false;
+        boolean planAtStartup = false;
         String resumeSession = null;
         String modelOverride = null;
         for (int i = 0; i < args.length; i++) {
@@ -65,6 +66,7 @@ public final class Cli {
                     return 0;
                 }
                 case "--resume" -> resumeSession = "";
+                case "--plan" -> planAtStartup = true;
                 case "--model", "-m" -> {
                     if (i + 1 >= args.length) {
                         System.err.println("--model 需要一个模型名(如 claude-sonnet-4-6 / gpt-4o-mini)");
@@ -118,7 +120,7 @@ public final class Cli {
             return headless(newLoop(provider, tools, gate, approverFor(bypass, null),
                     session, cwd, ToolObserver.noop()), printPrompt);
         }
-        return interactive(provider, tools, gate, session, cwd, bypass);
+        return interactive(provider, tools, gate, session, cwd, bypass, planAtStartup);
     }
 
     /** 注册全套默认工具(FR-10~17)。 */
@@ -289,10 +291,16 @@ public final class Cli {
 
     private static int interactive(
             ChatProvider provider, ToolRegistry tools, PermissionGate gate,
-            Session session, Path cwd, boolean bypass) {
+            Session session, Path cwd, boolean bypass, boolean planAtStartup) {
 
-        // v0.4 SP2a:真机 tty + ANSI 且未禁用 → 全屏 TUI;失败回退区块模式(ADR-008 §5)
-        if (dev.jclaudecode.tui.Fullscreen.supported()) {
+        // plan 模式(ADR-003 round 25 / notes/25):启动旗标 --plan → 交互初始即 plan
+        if (planAtStartup && !bypass) {
+            gate.setPlanMode(true);
+        }
+
+        // v0.4 SP2a:真机 tty + ANSI 且未禁用 → 全屏 TUI;失败回退区块模式(ADR-008 §5)。
+        // plan 模式暂强制区块模式(全屏审批 UI 未实现,notes/25 D5 范围)
+        if (!gate.isPlanMode() && dev.jclaudecode.tui.Fullscreen.supported()) {
             try {
                 return dev.jclaudecode.tui.Fullscreen.runAll(provider, tools, gate, session, cwd, bypass);
             } catch (Exception e) {
@@ -304,6 +312,11 @@ public final class Cli {
         boolean ansi = Tui.enabled(); // JCC_ANSI=0 / NO_COLOR 降级纯文本(notes/16 D4)
         BufferedReader reader = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         Approver approver = approverFor(bypass, reader);
+
+        // plan 模式(ADR-003 round 25 / notes/25):启动旗标 --plan → 交互初始即 plan
+        if (planAtStartup && !bypass) {
+            gate.setPlanMode(true);
+        }
 
         ToolObserver observer = new ToolObserver() {
             @Override
@@ -372,6 +385,18 @@ public final class Cli {
                     }
                     continue;
                 }
+                if (input.equals("/plan")) {
+                    // plan 模式切换(ADR-003 round 25 / notes/25):规划(只读)↔ 执行
+                    boolean now = !gate.isPlanMode();
+                    if (now && bypass) {
+                        out.println("[--dangerously-skip-permissions 下不可用 plan 模式]");
+                    } else {
+                        gate.setPlanMode(now);
+                        out.println(now ? "[plan 模式开:只读探索,不会修改文件]"
+                                : "[plan 模式关:可正常执行写操作]");
+                    }
+                    continue;
+                }
                 out.println(Tui.userHeader(ansi));
                 out.println(input);
                 out.println(Tui.assistantHeader(ansi));
@@ -379,6 +404,20 @@ public final class Cli {
                 out.println();
                 out.println(Tui.sep(ansi));
                 out.println(Tui.footer(ansi, provider.info().model(), result.tokenStatus(), shortSession(session)));
+                // plan 模式轮末审批(ADR-003 round 25 / notes/25 D4):计划呈现在文本里,
+                // end_turn 后问批准;批准 → 退出 plan 继续执行,否则留在 plan
+                if (gate.isPlanMode() && "end_turn".equals(result.stopReason())) {
+                    out.println();
+                    out.print("[plan] 批准该计划并开始执行? (y=批准 / n=继续规划 / 其它=继续聊) ");
+                    out.flush();
+                    String reply = reader.readLine();
+                    if (reply != null && (reply.strip().equalsIgnoreCase("y") || reply.strip().equalsIgnoreCase("yes"))) {
+                        gate.setPlanMode(false);
+                        out.println("[plan 模式关:计划已批准,可执行写操作。请描述要执行的部分或确认开始]");
+                    } else {
+                        out.println("[仍在 plan 模式:只读探索,可继续调整计划]");
+                    }
+                }
             }
         } catch (InterruptedException e) {
             out.println("\n[已中断,回到输入态]");
