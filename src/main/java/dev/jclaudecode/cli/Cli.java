@@ -1,6 +1,8 @@
 package dev.jclaudecode.cli;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.jclaudecode.llm.ChatProvider;
 import dev.jclaudecode.llm.Providers;
 import dev.jclaudecode.loop.AgentLoop;
@@ -24,6 +26,7 @@ import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.List;
 
 /**
@@ -42,7 +45,9 @@ public final class Cli {
         String printPrompt = null;
         boolean bypass = false;
         String resumeSession = null;
-        for (String arg : args) {
+        String modelOverride = null;
+        for (int i = 0; i < args.length; i++) {
+            String arg = args[i];
             switch (arg) {
                 case "-p", "--print" -> printPrompt = "";
                 case "--dangerously-skip-permissions" -> bypass = true;
@@ -51,6 +56,13 @@ public final class Cli {
                     return 0;
                 }
                 case "--resume" -> resumeSession = "";
+                case "--model", "-m" -> {
+                    if (i + 1 >= args.length) {
+                        System.err.println("--model 需要一个模型名(如 claude-sonnet-4-6 / gpt-4o-mini)");
+                        return 2;
+                    }
+                    modelOverride = args[++i];
+                }
                 default -> {
                     if (printPrompt != null && printPrompt.isEmpty()) {
                         printPrompt = arg;
@@ -64,24 +76,44 @@ public final class Cli {
             }
         }
 
+        Path cwd = Path.of("").toAbsolutePath().normalize();
+        ToolRegistry tools = defaultTools();
+        PermissionGate gate = PermissionGate.defaults();
+        gate.setBypassAll(bypass);
+
+        // 恢复会话:先取 meta 里的默认模型(--model 旗标优先),再建 provider(notes/14 D3)
+        if (resumeSession != null) {
+            return resumeSession(resumeSession, cwd, tools, gate, bypass, modelOverride);
+        }
+
         ChatProvider provider;
         try {
-            provider = Providers.fromEnv();
+            provider = Providers.fromEnv(modelOverride);
         } catch (RuntimeException e) {
             System.err.println(e.getMessage());
             return 2;
         }
 
-        Path cwd = Path.of("").toAbsolutePath().normalize();
         Session session;
         try {
             session = Session.create(cwd);
+            session.writeMeta(metaFor(provider, session));
         } catch (IOException e) {
             System.err.println("创建会话失败: " + e.getMessage());
             return 1;
         }
+        System.err.println("对话模型: " + provider.info().displayName());
         System.err.println("会话: " + session.sessionId() + " | 转写: " + session.transcriptFile());
 
+        if (printPrompt != null) {
+            return headless(newLoop(provider, tools, gate, approverFor(bypass, null),
+                    session, cwd, ToolObserver.noop()), printPrompt);
+        }
+        return interactive(provider, tools, gate, session, cwd, bypass);
+    }
+
+    /** 注册全套默认工具(FR-10~17)。 */
+    private static ToolRegistry defaultTools() {
         ToolRegistry tools = new ToolRegistry();
         tools.register(new BashTool());
         tools.register(new ReadTool());
@@ -90,23 +122,42 @@ public final class Cli {
         tools.register(new GlobTool());
         tools.register(new GrepTool());
         tools.register(new RepoMapTool());
+        return tools;
+    }
 
-        PermissionGate gate = PermissionGate.defaults();
-        gate.setBypassAll(bypass);
+    /** 统一构建 AgentLoop(初始与 /model 重建共用,notes/14 D2)。 */
+    private static AgentLoop newLoop(ChatProvider provider, ToolRegistry tools, PermissionGate gate,
+            Approver approver, Session session, Path cwd, ToolObserver observer) {
+        return new AgentLoop(provider, tools, gate, approver, session, cwd, null,
+                AgentLoop.DEFAULT_MAX_TOKENS, AgentLoop.DEFAULT_MAX_TURNS, observer);
+    }
 
-        if (resumeSession != null) {
-            Path cwd2 = Path.of("").toAbsolutePath().normalize();
-            return resumeSession(resumeSession, cwd2, provider, tools, gate, bypass);
+    private static final ObjectMapper META = new ObjectMapper();
+
+    /** session_meta 首行(JSON):provider/model/createdAt(notes/14 D3)。 */
+    private static String metaFor(ChatProvider provider, Session session) {
+        ObjectNode node = META.createObjectNode();
+        node.put("type", "session_meta");
+        node.put("sessionId", session.sessionId());
+        node.put("provider", provider.info().id());
+        node.put("model", provider.info().model());
+        node.put("createdAt", Instant.now().toString());
+        return node.toString();
+    }
+
+    /** 从会话 meta 读出模型(缺省 null)。 */
+    private static String metaModelOf(Session session) {
+        String meta = session.meta();
+        if (meta == null || meta.isBlank()) {
+            return null;
         }
-
-        if (printPrompt != null) {
-            AgentLoop loop = new AgentLoop(
-                    provider, tools, gate, approverFor(bypass, null),
-                    session, cwd, null,
-                    AgentLoop.DEFAULT_MAX_TOKENS, AgentLoop.DEFAULT_MAX_TURNS, ToolObserver.noop());
-            return headless(loop, printPrompt);
+        try {
+            JsonNode node = META.readTree(meta);
+            String model = node.path("model").asText("");
+            return model.isBlank() ? null : model;
+        } catch (IOException e) {
+            return null;
         }
-        return interactive(provider, tools, gate, session, cwd, bypass);
     }
 
     /**
@@ -155,6 +206,19 @@ public final class Cli {
         };
     }
 
+    /**
+     * /model 输入处理(notes/14 D2):无参打印当前模型并返回原 provider;
+     * 有参时构建新 provider(可能抛 RuntimeException:密钥缺失等)。
+     */
+    private static ChatProvider handleModelInput(ChatProvider current, String input, PrintStream out) {
+        String modelName = input.equals("/model") ? null : input.substring("/model ".length()).strip();
+        if (modelName == null || modelName.isEmpty()) {
+            out.println("当前模型: " + current.info().displayName());
+            out.println("用法: /model <模型名> 切换模型(会话与历史保留)");
+            return current;
+        }
+        return Providers.fromEnv(modelName);
+    }
     private static int headless(AgentLoop loop, String prompt) {
         try {
             // headless 模式允许更长超时;真机验证发现编辑场景可能需要多轮工具调用
@@ -201,9 +265,7 @@ public final class Cli {
             }
         };
 
-        AgentLoop loop = new AgentLoop(
-                provider, tools, gate, approver, session, cwd, null,
-                AgentLoop.DEFAULT_MAX_TOKENS, AgentLoop.DEFAULT_MAX_TURNS, observer);
+        AgentLoop loop = newLoop(provider, tools, gate, approver, session, cwd, observer);
 
         try {
             while (true) {
@@ -221,6 +283,26 @@ public final class Cli {
                 }
                 if (input.equals("exit") || input.equals("/exit") || input.equals("quit")) {
                     break;
+                }
+                if (input.equals("/model") || input.startsWith("/model ")) {
+                    ChatProvider switched;
+                    try {
+                        switched = handleModelInput(provider, input, out);
+                    } catch (RuntimeException e) {
+                        out.println("[切换失败] " + e.getMessage());
+                        continue;
+                    }
+                    if (switched != provider) {
+                        try {
+                            provider = switched;
+                            session.writeMeta(metaFor(provider, session));
+                            loop = newLoop(provider, tools, gate, approver, session, cwd, observer);
+                            out.println("[已切换模型] " + provider.info().displayName());
+                        } catch (IOException e) {
+                            out.println("[切换失败] " + e.getMessage());
+                        }
+                    }
+                    continue;
                 }
                 if (input.equals("/compact")) {
                     // 手动全量压缩(FR-31,v0.2)
@@ -243,7 +325,8 @@ public final class Cli {
         return 0;
     }
 
-    private static int resumeSession(String sessionIdArg, Path cwd, ChatProvider provider, ToolRegistry tools, PermissionGate gate, boolean bypass) {
+    private static int resumeSession(String sessionIdArg, Path cwd, ToolRegistry tools, PermissionGate gate,
+            boolean bypass, String modelOverride) {
         try {
             Path transcriptFile;
             if (sessionIdArg.contains("/") || sessionIdArg.contains("\\") || sessionIdArg.endsWith(".jsonl")) {
@@ -259,6 +342,18 @@ public final class Cli {
             Session session = Session.resume(transcriptFile);
             System.err.println("已恢复 " + session.messages().size() + " 条历史消息");
 
+            // 默认模型:--model 旗标优先,否则沿用会话 meta 记录的模型(notes/14 D3)
+            String model = modelOverride;
+            if (model == null || model.isBlank()) {
+                String fromMeta = metaModelOf(session);
+                if (fromMeta != null) {
+                    System.err.println("恢复会话模型: " + fromMeta);
+                    model = fromMeta;
+                }
+            }
+            ChatProvider provider = Providers.fromEnv(model);
+            System.err.println("对话模型: " + provider.info().displayName());
+
             ToolObserver observer = new ToolObserver() {
                 @Override
                 public void onToolStart(String toolName, com.fasterxml.jackson.databind.JsonNode input) {
@@ -269,12 +364,15 @@ public final class Cli {
                 public void onToolEnd(String toolName, String toolUseId, boolean success, String resultPreview) {
                     System.out.println("✔ " + toolName + (success ? " 完成" : " 失败") + " — " + resultPreview);
                 }
+                @Override
+                public void onCompaction(String summaryPreview, int preservedMessages) {
+                    System.out.println();
+                    System.out.println("♻ 上下文压缩: 保留最近 " + preservedMessages + " 条消息,摘要: " + summaryPreview);
+                }
             };
             BufferedReader reader = new BufferedReader(new InputStreamReader(System.in, java.nio.charset.StandardCharsets.UTF_8));
             Approver approver = approverFor(bypass, reader);
-            AgentLoop loop = new AgentLoop(
-                    provider, tools, gate, approver, session, cwd, null,
-                    AgentLoop.DEFAULT_MAX_TOKENS, AgentLoop.DEFAULT_MAX_TURNS, observer);
+            AgentLoop loop = newLoop(provider, tools, gate, approver, session, cwd, observer);
 
             PrintStream out = System.out;
             while (true) {
@@ -286,6 +384,26 @@ public final class Cli {
                 String input = line.strip();
                 if (input.isEmpty()) continue;
                 if (input.equals("exit") || input.equals("/exit") || input.equals("quit")) break;
+                if (input.equals("/model") || input.startsWith("/model ")) {
+                    ChatProvider switched;
+                    try {
+                        switched = handleModelInput(provider, input, out);
+                    } catch (RuntimeException e) {
+                        out.println("[切换失败] " + e.getMessage());
+                        continue;
+                    }
+                    if (switched != provider) {
+                        provider = switched;
+                        try {
+                            session.writeMeta(metaFor(provider, session));
+                            loop = newLoop(provider, tools, gate, approver, session, cwd, observer);
+                            out.println("[已切换模型] " + provider.info().displayName());
+                        } catch (IOException e) {
+                            out.println("[切换失败] " + e.getMessage());
+                        }
+                    }
+                    continue;
+                }
                 if (input.equals("/compact")) {
                     String summary = loop.fullCompactNow();
                     if (summary == null) {
@@ -322,10 +440,11 @@ public final class Cli {
         out.println("  jcc                    交互模式(写文件/命令会先询问)");
         out.println("  jcc -p \"<任务描述>\"      headless 单次执行(输出 JSON,供 CI 使用;写操作默认拒绝)");
         out.println("  jcc --dangerously-skip-permissions   跳过权限确认(危险!)");
-        out.println("  jcc --resume <id|path>  恢复已有会话(交互模式继续对话)");
+        out.println("  jcc --resume <id|path>  恢复已有会话(交互模式继续对话,沿用原会话模型)");
+        out.println("  jcc --model <name>   指定模型(如 claude-sonnet-4-6 / gpt-4o-mini)");
         out.println();
         out.println("交互内斜杠命令:");
-        out.println("  /exit 退出  /compact 手动压缩上下文(早期对话压成摘要)");
+        out.println("  /exit 退出  /compact 手动压缩上下文  /model [模型名] 查看/切换模型");
         out.println();
         out.println("环境变量:");
         out.println("  ANTHROPIC_API_KEY  必填;JCC_PROVIDER=anthropic(默认)");

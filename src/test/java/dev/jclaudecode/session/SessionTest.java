@@ -17,11 +17,14 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Session 压缩点测试(FR-07b):JSONL 重写、resume 恢复、AutoCompactor.compact 端到端。 */
+/** Session 压缩点测试(FR-07b):JSONL 重写、resume 恢复、AutoCompactor.compact 端到端、session_meta。 */
 class SessionTest {
 
+    @TempDir
+    Path dir;
+
     @Test
-    void addResumeRoundtripPreservesMessagesAndIgnoresMeta(@TempDir Path dir) throws Exception {
+    void addResumeRoundtripPreservesMessagesAndIgnoresMeta() throws Exception {
         Path file = dir.resolve("s.jsonl");
         Session s = Session.open(file);
         s.add(Message.userText("你好"));
@@ -34,7 +37,7 @@ class SessionTest {
     }
 
     @Test
-    void compactRewritesTranscriptAndResumeRestores(@TempDir Path dir) throws Exception {
+    void compactRewritesTranscriptAndResumeRestores() throws Exception {
         Path file = dir.resolve("s.jsonl");
         Session s = Session.open(file);
         s.add(Message.userText("历史1"));
@@ -63,7 +66,7 @@ class SessionTest {
     }
 
     @Test
-    void autoCompactorEndToEndPersistsCompaction(@TempDir Path dir) throws Exception {
+    void autoCompactorEndToEndPersistsCompaction() throws Exception {
         Path file = dir.resolve("s.jsonl");
         Session s = Session.open(file);
         for (int i = 0; i < 5; i++) {
@@ -81,7 +84,7 @@ class SessionTest {
     }
 
     @Test
-    void autoCompactorFailureSkipsWithoutCrashing(@TempDir Path dir) throws Exception {
+    void autoCompactorFailureSkipsWithoutCrashing() throws Exception {
         Path file = dir.resolve("s.jsonl");
         Session s = Session.open(file);
         for (int i = 0; i < 5; i++) {
@@ -94,5 +97,39 @@ class SessionTest {
         assertTrue(result.isEmpty(), "失败应返回 empty(跳过)");
         assertTrue(s.compactions().isEmpty(), "失败不应留下压缩点");
         assertEquals(5, s.messages().size(), "失败时会话不应被改动");
+    }
+
+    // ---- session_meta(notes/14 D3):写/恢复/压缩保留 ----
+
+    @Test
+    void writeMetaAndResumeRestoresModel() throws Exception {
+        Path file = dir.resolve("s.jsonl");
+        Session s = Session.open(file);
+        s.add(Message.userText("你好"));
+        s.writeMeta("{\"type\":\"session_meta\",\"sessionId\":\"" + s.sessionId()
+                + "\",\"provider\":\"anthropic\",\"model\":\"claude-sonnet-4-6\",\"createdAt\":\"2026-09-06T00:00:00Z\"}");
+
+        Session resumed = Session.resume(file);
+        assertEquals(1, resumed.messages().size(), "meta 行不应被解析为消息");
+        assertNotNull(resumed.meta());
+        assertTrue(resumed.meta().contains("\"model\":\"claude-sonnet-4-6\""));
+    }
+
+    @Test
+    void compactionKeepsMetaAsFirstLine() throws Exception {
+        Path file = dir.resolve("s.jsonl");
+        Session s = Session.open(file);
+        s.writeMeta("{\"type\":\"session_meta\",\"sessionId\":\"s\",\"provider\":\"openai\",\"model\":\"gpt-4o-mini\",\"createdAt\":\"t\"}");
+        s.add(Message.userText("h1"));
+        s.add(Message.userText("h2"));
+
+        s.compact(List.of(Message.userText("tail")), "sum");
+
+        String content = Files.readString(file);
+        assertTrue(content.lines().findFirst().orElse("").contains("session_meta"), "meta 应保持首行");
+        Session resumed = Session.resume(file);
+        assertNotNull(resumed.meta());
+        assertEquals(1, resumed.messages().size());
+        assertEquals(1, resumed.compactions().size());
     }
 }

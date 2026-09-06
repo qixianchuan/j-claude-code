@@ -41,8 +41,10 @@ public final class Session {
     private final Path transcriptFile;
     private final List<Message> messages = new ArrayList<>();
     private final List<CompactionRecord> compactions = new ArrayList<>();
-    /** 转写的完整文本行(compaction 行 + 消息行),追加后整体重写落盘。 */
+    /** 转写的完整文本行(compaction 行 + 消息行),追加后整体重写落盘(不含 session_meta 头)。 */
     private final List<String> transcript = new ArrayList<>();
+    /** session_meta 首行(JSON 文本):provider/model/createdAt,resume 恢复模型用(notes/14 D3)。 */
+    private String meta;
 
     private Session(String sessionId, Path transcriptFile) {
         this.sessionId = sessionId;
@@ -78,6 +80,10 @@ public final class Session {
             try {
                 JsonNode node = MAPPER.readTree(trimmed);
                 String type = node.path("type").asText("");
+                if ("session_meta".equals(type)) {
+                    session.meta = trimmed;
+                    continue;
+                }
                 if ("compaction".equals(type)) {
                     session.compactions.add(new CompactionRecord(
                             node.path("summary").asText(""),
@@ -160,10 +166,29 @@ public final class Session {
         return node;
     }
 
-    /** 原子落盘:全量内容写临时文件后 rename 替换(防进程中途崩溃导致半写)。 */
+    /**
+     * 写入/更新 session_meta 首行(notes/14 D3):新会话首行落盘,resume 读出作为默认模型;
+     * 会内 /model 切换时更新。压缩重写自动保留。
+     */
+    public synchronized void writeMeta(String metaJson) throws IOException {
+        this.meta = metaJson;
+        flushTranscript();
+    }
+
+    /** session_meta 首行(JSON 文本);无则 null。 */
+    public String meta() {
+        return meta;
+    }
+
+    /** 原子落盘:meta 行(如有)+ 全量转写行写临时文件后 rename 替换(防进程中途崩溃导致半写)。 */
     private void flushTranscript() throws IOException {
+        List<String> lines = new ArrayList<>(transcript.size() + 1);
+        if (meta != null) {
+            lines.add(meta);
+        }
+        lines.addAll(transcript);
         Path tmp = transcriptFile.resolveSibling(transcriptFile.getFileName() + ".tmp");
-        Files.write(tmp, transcript, StandardCharsets.UTF_8,
+        Files.write(tmp, lines, StandardCharsets.UTF_8,
                 StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
         Files.move(tmp, transcriptFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
     }

@@ -29,7 +29,7 @@ public class TestProvider implements ChatProvider {
 
     @Override
     public ProviderInfo info() {
-        return new ProviderInfo("test", "test");
+        return new ProviderInfo("test", "test", "test-model");
     }
 
     @Override

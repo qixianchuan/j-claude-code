@@ -63,17 +63,25 @@ public final class OpenAICompatProvider implements ChatProvider {
     }
 
     public static OpenAICompatProvider fromEnv() {
+        return fromEnv(null);
+    }
+
+    /** 从环境变量构建,modelOverride 非空时覆盖 OPENAI_MODEL(--model 旗标,notes/14 D1)。 */
+    public static OpenAICompatProvider fromEnv(String modelOverride) {
         String key = System.getenv("OPENAI_API_KEY");
         if (key == null || key.isBlank()) {
             throw new IllegalStateException(
                     "OPENAI_API_KEY 未设置(或打算接本地 Ollama 时请设 OPENAI_BASE_URL + 任意 key)。");
         }
-        return new OpenAICompatProvider(key, System.getenv("OPENAI_BASE_URL"), System.getenv("OPENAI_MODEL"));
+        String model = (modelOverride == null || modelOverride.isBlank())
+                ? System.getenv("OPENAI_MODEL")
+                : modelOverride;
+        return new OpenAICompatProvider(key, System.getenv("OPENAI_BASE_URL"), model);
     }
 
     @Override
     public ProviderInfo info() {
-        return new ProviderInfo("openai-compatible", "OpenAI 兼容 (" + model + ") @ " + baseUrl);
+        return new ProviderInfo("openai-compatible", "OpenAI 兼容 (" + model + ") @ " + baseUrl, model);
     }
 
     @Override

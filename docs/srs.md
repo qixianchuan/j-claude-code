@@ -1,7 +1,7 @@
 # jClaudeCode 软件需求规格说明书(SRS)
 
-> 版本:v0.7(权限规则文件 + 工具内 ask)· 2026-09-06
-> 状态:v0.2 进行中 —— 基于 notes/01-13 完整学习 + 真机联调验证(sensenova)回填,压缩/权限规则/工具内 ask 已实现
+> 版本:v0.8(模型切换 --model //model)· 2026-09-06
+> 状态:v0.2 完成 —— 基于 notes/01-14 完整学习 + 真机联调验证(sensenova)回填,压缩/权限规则/工具内 ask/模型切换均实现
 > 依据:docs/notes/01~12、claurst spec 01/03/06、官方 docs、桌面 PDF 97页、opencode V2 compaction 源码
 > 约束:文档中每个性能数字、参数名、错误路径均有学习依据可追溯
 
@@ -216,7 +216,7 @@ ToolContext.PermissionAsker askPermission:  bool ask(toolName, input, reason)
 | FR | 优先级 | 规格 | 依据 |
 |---|---|---|---|
 | 30 | P0 | 交互模式:流式文本增量(System.out.print) + ToolObserver显示"⚙ ToolName {input}" / "✔ ToolName 完成 — preview";权限询问:读stdin | FR-30 |
-| 31 | P1 | 斜杠命令:`/exit`(退出);`/help`(帮助);`/compact`(**v0.2 已实现**=手动全量压缩);`/model`(v0.3+ 预留) | PDF ch31 输入管道, notes/12 §2 D8 |
+| 31 | P1 | 斜杠命令:`/exit`(退出);`/help`(帮助);`/compact`(**已实现**=手动全量压缩);`/model <name>`(**v0.2 已实现**=会话内切换,无参显示当前;重启 --model/-m 旗标) | PDF ch31 输入管道, notes/14 §3 D2 |
 | 32 | P2 | 区块式 TUI:Lanterna/自研;消息列表+工具面板+输入行 | FR-32 |
 | 33 | P1 | headless:`-p "任务"` → 单次循环 → 输出 JSON `{stopReason,toolTurns,text}`;写操作默认拒绝(Approver.alwaysDeny);退出码:0成功/1错误/2上限;**真机验证:默认 60s 超时不够编辑场景,需增至 120s 或可配** | PDF ch31, 真机验证 |
 
@@ -240,7 +240,8 @@ interface ChatProvider {
 |---|---|---|---|
 | 40 | P0 | **Anthropic**:流式SSE→content_block_start/delta/stop + message_delta;tool_use的input_json_delta累积;stopReason映射 | notes/01 §1, notes/05 |
 | 40b | P0 | **OpenAI 兼容**:`POST {baseURL}/chat/completions` stream;tool_calls delta by index 累积;finish_reason `tool_calls`→`tool_use` / `stop`→`end_turn` / `length`→`max_tokens` | notes/05 §2.9(协议), PDF streaming |
-| 41 | P0 | 工厂:JCC_PROVIDER env(默认anthropic);ANTHROPIC_API_KEY/OPENAI_API_KEY+OPENAI_BASE_URL+OPENAI_MODEL | ADR-002 |
+| 41 | P0 | 工厂:JCC_PROVIDER env(默认anthropic);ANTHROPIC_API_KEY/OPENAI_API_KEY+OPENAI_BASE_URL+OPENAI_MODEL;**v0.2:fromEnv(modelOverride) 支持 --model 旗标覆盖 env** | ADR-002, notes/14 §3 D1 |
+
 | 42 | P0 | key只从环境变量读,不进仓库/日志/JSONL/终端回显 | NFR-3 |
 | 43 | P1 | 不支持streaming的端点走非流式降级(v0.1不做;两家都支持stream) | ADR-002 开放问题 |
 
@@ -270,7 +271,7 @@ interface ChatProvider {
 
 **JSONL 格式**(中立模型序列化):
 ```jsonl
-{"type":"session_meta","sessionId":"...","provider":"anthropic","model":"claude-sonnet-4-6","cwd":"/path/to/repo","createdAt":"..."}
+{"type":"session_meta","sessionId":"...","provider":"anthropic","model":"claude-sonnet-4-6","createdAt":"..."}   <!-- v0.2 已实现:新会话首行落盘;resume 时读出作为默认模型;压缩重写时保留 -->
 {"type":"compaction","summary":"## Objective\n... 五段式交接文档 ...","preservedMessages":6}   <!-- v0.2+:压缩点;resume 时重建摘要并前置 system -->
 {"role":"user","content":[{"type":"text","text":"..."}]}
 {"role":"assistant","content":[{"type":"text","text":"..."},{"type":"tool_use","id":"...","name":"Bash","input":{...}}]}
@@ -332,7 +333,8 @@ interface ChatProvider {
 ## 7. 路线图(与PLAN.md同步)
 
 - **v0.1+(基本完成)**:骨架 + 双 Provider + 权限门 + --resume + token 估算 + 微压缩 + 7 工具真机验证
-- **v0.2(进行中)**:✅ resume ✅ token 估算分级 ✅ 自动压缩 ✅ /compact ✅ 权限规则文件(分层设置+会话记忆+永久允许) ✅ 工具内 ask;剩:`--model`
+- **v0.2(完成)**:✅ resume ✅ token 估算分级 ✅ 自动压缩 ✅ /compact ✅ 权限规则文件 ✅ 工具内 ask ✅ --model//model(含 resume 恢复会话模型)
+- **v0.3+**:MCP client、区块式TUI、GraalVM打包
 - **v0.3+**:`--model`、MCP client、区块式TUI、GraalVM打包
 
 ## 8. 开放问题

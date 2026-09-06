@@ -1,6 +1,6 @@
 # jClaudeCode 使用文档
 
-> 版本:v0.2(十轮迭代,--resume / token 估算 / 自动压缩 / 权限规则文件 / 工具内 ask 已实现)
+> 版本:v0.2(十一轮迭代,v0.2 全部功能已实现:--resume / token 估算 / 自动压缩 / 权限规则文件 / 工具内 ask / 模型切换)
 > 更新时间:2026-09-06
 
 ## 环境要求
@@ -37,12 +37,17 @@ export JCC_PROVIDER=openai
 ```bash
 java -jar target/jcc.jar
 # 显示"你> "提示符,输入任务开始对话
+
+# 指定模型启动(--model 覆盖环境变量 ANTHROPIC_MODEL / OPENAI_MODEL)
+java -jar target/jcc.jar --model claude-sonnet-4-6
+java -jar target/jcc.jar --model gpt-4o-mini
 ```
 
 支持的命令:
 - 直接输入任务描述,模型自动选择工具执行
 - `/exit` 或 `quit` 退出
 - `/compact` 手动压缩上下文(早期对话压成摘要,摘要前置 system,继续对话不受影响)
+- `/model` 查看当前模型;`/model <模型名>` 立即切换(会话与历史保留)
 
 ### 2.1 权限询问(交互四档)
 
@@ -85,7 +90,7 @@ java -jar target/jcc.jar --resume 21ed136d
 java -jar target/jcc.jar --resume /path/to/session.jsonl
 ```
 
-恢复后进入交互模式,可继续对话。
+恢复后进入交互模式,可继续对话;默认沿用该会话当时的模型(可用 --model 覆盖)。
 
 ### 5. 跳过权限确认
 
@@ -131,7 +136,8 @@ java -jar target/jcc.jar --dangerously-skip-permissions
 | `ANTHROPIC_MODEL` | `claude-sonnet-4-6` | Anthropic 模型名 |
 | `OPENAI_API_KEY` | (必填) | OpenAI 兼容端点 Key |
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | 端点地址 |
-| `OPENAI_MODEL` | `gpt-4o-mini` | 模型名 |
+| `OPENAI_MODEL` | `gpt-4o-mini` | 模型名(`--model` 旗标可覆盖) |
+| `ANTHROPIC_MODEL` | `claude-sonnet-4-6` | Anthropic 模型名(`--model` 旗标可覆盖) |
 | `JCC_CONTEXT_LIMIT` | `200000` | 上下文上限 token(压缩触发阈值的基础) |
 | `JCC_AUTO_COMPACT_BUFFER` | `20000` | 压缩安全垫 token(触发 = 估算 > 上限 - 安全垫) |
 | `JCC_COMPACT_KEEP_TOKENS` | `8000` | 压缩保留尾段预算 token |
@@ -151,6 +157,7 @@ java -jar target/jcc.jar --dangerously-skip-permissions
 
 - 自动压缩:上下文超窗自动触发(先微压缩视图,仍超走 LLM 全量总结);总结失败自动跳过,不中断
 - 权限规则为简化版:无复合命令拆分、wrapper 剥离、参数级规则(见 notes/04 §2)
+- 模型别名表(opus/sonnet/haiku)未实现,直接透传给端点
 
 - Windows 下 PowerShell 不支持 `-la` 等 POSIX 选项,请用 `ls` 或 `dir`
 - sensenova 等免费端点有 429 限流,大任务可能超时

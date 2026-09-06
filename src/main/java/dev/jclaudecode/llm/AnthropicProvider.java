@@ -60,16 +60,24 @@ public final class AnthropicProvider implements ChatProvider {
 
     /** 从环境变量构建;缺少 ANTHROPIC_API_KEY 时抛出可读错误。 */
     public static AnthropicProvider fromEnv() {
+        return fromEnv(null);
+    }
+
+    /** 从环境变量构建,modelOverride 非空时覆盖 ANTHROPIC_MODEL(--model 旗标,notes/14 D1)。 */
+    public static AnthropicProvider fromEnv(String modelOverride) {
         String key = System.getenv("ANTHROPIC_API_KEY");
         if (key == null || key.isBlank()) {
             throw new IllegalStateException("ANTHROPIC_API_KEY 未设置。export ANTHROPIC_API_KEY=sk-ant-... 后重试。");
         }
-        return new AnthropicProvider(key, System.getenv("ANTHROPIC_MODEL"));
+        String model = (modelOverride == null || modelOverride.isBlank())
+                ? System.getenv("ANTHROPIC_MODEL")
+                : modelOverride;
+        return new AnthropicProvider(key, model);
     }
 
     @Override
     public ProviderInfo info() {
-        return new ProviderInfo("anthropic", "Anthropic (" + model + ")");
+        return new ProviderInfo("anthropic", "Anthropic (" + model + ")", model);
     }
 
     @Override
