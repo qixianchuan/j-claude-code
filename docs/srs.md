@@ -1,7 +1,7 @@
 # jClaudeCode 软件需求规格说明书(SRS)
 
-> 版本:v0.3(实现级规格)· 2026-09-06
-> 状态:定稿候选 —— 基于 notes/01-05b 的完整学习,所有 FR 带参数级契约与性能数字
+> 版本:v0.4(迭代版)· 2026-09-06
+> 状态:定稿候选 —— 基于 notes/01-06 完整学习 + 第二轮学习(aider repo-map / opencode tool lifecycle)回填
 > 依据:docs/notes/01~05b、claurst spec 01/03/06、官方 docs、桌面 PDF 97页
 > 约束:文档中每个性能数字、参数名、错误路径均有学习依据可追溯
 
@@ -113,6 +113,34 @@
 | 实现 | 遍历文件+Pattern匹配;v0.2可接ripgrep;跳过.git/.svn等 |
 | 依据 | spec 03 §6.2 |
 
+#### FR-15 RepoMap(v0.2,来自 notes/06 aider 学习)
+
+| 项 | 规格 |
+|---|---|
+| 参数 | `path`(目录,默认".");`tokens`(int,可选,默认1024) |
+| 输出 | 仓库结构图:文件→类/方法签名+行号(只含定义,省略函数体) |
+| 排序 | 按"重要性"排序:chat_files(当前聊的文件)权重最高;用户提及的文件/符号加权;其余按 PageRank 排序(参照 aider repomap.py) |
+| token 控制 | 默认1024;有 chat_files 时 repo-map 占1/8;无文件时可占8倍(看清全貌) |
+| 实现 | v0.2:Grep 近似(grep `class/interface/public .*\\(`  提取签名,零依赖);v0.3+:tree-sitter-java(JNI)精确提取 def/ref |
+| 依据 | notes/06 §1,aider_repomap.py |
+
+**核心洞察**:`不是把文件内容塞给模型,而是给模型一张"地图"——让它知道去哪找。` 这比盲目读文件高效 10 倍。
+
+#### FR-16 TruncateService(v0.2,来自 notes/06 opencode 学习)
+
+| 项 | 规格 |
+|---|---|
+| 行为 | 公共输出截断服务,替代各工具自行截断;统一接口:`truncate(output, maxChars, agent) → {content, truncated, outputPath?}` |
+| 超限 | 超 maxChars → 截断内容 + 生成 outputPath(落盘到 tool-results/目录,参照 notes/05 tool-results/) |
+| 依据 | opencode Truncate, notes/05 §2.6, notes/06 §2 |
+
+#### FR-17 工具并发标记
+
+| 项 | 规格 |
+|---|---|
+| 行为 | v0.1 全串行;每个工具 schema 预留 `isConcurrencySafe` 标记(只读工具=true,写工具=false) |
+| 依据 | notes/01 §5 |
+
 ### 3.3 权限与安全(FR-20~23)
 
 **权限决策树(严格顺序)**:
@@ -124,6 +152,19 @@
 5. allow规则命中 → ALLOWED
 6. 其余 → ASK
 ```
+
+**工具内 ask 机制**(v0.2,来自 opencode ToolContext.ask):
+```java
+// v0.1:权限门在 loop 外部统一判断,工具不感知
+// v0.2:工具内部可主动请求权限,适用于"cwd 外文件操作"等动态场景
+interface ToolContext {
+    Path cwd();
+    FileStateCache fileState();
+    PermissionDecision askPermission(String reason, String detail);  // v0.2
+}
+```
+- 权限规则来源合并:agent 级 + session 级(参照 notes/06 opencode Permission.merge)
+- v0.1 做不到动态 ask,只做外部判断;v0.2 改为工具内 ask + 外部预判组合
 
 | FR | 优先级 | 规格 | 依据 |
 |---|---|---|---|
