@@ -23,6 +23,7 @@ import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.List;
 
 /**
  * 极简 CLI(FR-30):交互模式 + headless 预留(-p,FR-33)。
@@ -39,6 +40,7 @@ public final class Cli {
     public static int run(String[] args) {
         String printPrompt = null;
         boolean bypass = false;
+        String resumeSession = null;
         for (String arg : args) {
             switch (arg) {
                 case "-p", "--print" -> printPrompt = "";
@@ -47,9 +49,12 @@ public final class Cli {
                     help(System.out);
                     return 0;
                 }
+                case "--resume" -> resumeSession = "";
                 default -> {
                     if (printPrompt != null && printPrompt.isEmpty()) {
                         printPrompt = arg;
+                    } else if (resumeSession != null && resumeSession.isEmpty()) {
+                        resumeSession = arg;
                     } else {
                         System.err.println("未知参数: " + arg + "(见 --help)");
                         return 2;
@@ -87,6 +92,11 @@ public final class Cli {
 
         PermissionGate gate = PermissionGate.defaults();
         gate.setBypassAll(bypass);
+
+        if (resumeSession != null) {
+            Path cwd2 = Path.of("").toAbsolutePath().normalize();
+            return resumeSession(resumeSession, cwd2, provider, tools, gate, bypass);
+        }
 
         if (printPrompt != null) {
             AgentLoop loop = new AgentLoop(
@@ -202,6 +212,63 @@ public final class Cli {
         return 0;
     }
 
+    private static int resumeSession(String sessionIdArg, Path cwd, ChatProvider provider, ToolRegistry tools, PermissionGate gate, boolean bypass) {
+        try {
+            Path transcriptFile;
+            if (sessionIdArg.contains("/") || sessionIdArg.contains("\\") || sessionIdArg.endsWith(".jsonl")) {
+                transcriptFile = Path.of(sessionIdArg);
+            } else {
+                List<Path> sessions = Session.listSessions(cwd);
+                transcriptFile = sessions.stream()
+                        .filter(p -> p.getFileName().toString().startsWith(sessionIdArg))
+                        .findFirst()
+                        .orElseThrow(() -> new IOException("未找到匹配的会话: " + sessionIdArg));
+            }
+            System.err.println("恢复会话: " + transcriptFile);
+            Session session = Session.resume(transcriptFile);
+            System.err.println("已恢复 " + session.messages().size() + " 条历史消息");
+
+            ToolObserver observer = new ToolObserver() {
+                @Override
+                public void onToolStart(String toolName, com.fasterxml.jackson.databind.JsonNode input) {
+                    System.out.println();
+                    System.out.println("⚙ " + toolName + " " + summarize(input));
+                }
+                @Override
+                public void onToolEnd(String toolName, String toolUseId, boolean success, String resultPreview) {
+                    System.out.println("✔ " + toolName + (success ? " 完成" : " 失败") + " — " + resultPreview);
+                }
+            };
+            Approver approver = approverFor(bypass, null);
+            AgentLoop loop = new AgentLoop(
+                    provider, tools, gate, approver, session, cwd, null,
+                    AgentLoop.DEFAULT_MAX_TOKENS, AgentLoop.DEFAULT_MAX_TURNS, observer);
+
+            BufferedReader reader = new BufferedReader(new InputStreamReader(System.in, java.nio.charset.StandardCharsets.UTF_8));
+            PrintStream out = System.out;
+            while (true) {
+                out.println();
+                out.print("你> ");
+                out.flush();
+                String line = reader.readLine();
+                if (line == null) break;
+                String input = line.strip();
+                if (input.isEmpty()) continue;
+                if (input.equals("exit") || input.equals("/exit") || input.equals("quit")) break;
+                AgentLoop.TurnResult result = loop.runOnce(input, text -> out.print(text));
+                out.println();
+                out.println("[结束: " + result.stopReason() + " | 工具轮数 " + result.toolTurns() + "]");
+            }
+            return 0;
+        } catch (InterruptedException e) {
+            System.out.println("\n[已中断]");
+            return 130;
+        } catch (Exception e) {
+            System.err.println("恢复失败: " + e.getMessage());
+            return 1;
+        }
+    }
+
     private static String summarize(JsonNode input) {
         if (input == null) {
             return "";
@@ -217,6 +284,7 @@ public final class Cli {
         out.println("  jcc                    交互模式(写文件/命令会先询问)");
         out.println("  jcc -p \"<任务描述>\"      headless 单次执行(输出 JSON,供 CI 使用;写操作默认拒绝)");
         out.println("  jcc --dangerously-skip-permissions   跳过权限确认(危险!)");
+        out.println("  jcc --resume <id|path>  恢复已有会话(交互模式继续对话)");
         out.println();
         out.println("环境变量:");
         out.println("  ANTHROPIC_API_KEY  必填;JCC_PROVIDER=anthropic(默认)");
