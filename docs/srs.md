@@ -159,6 +159,17 @@
 | 行为 | v0.1 全串行;每个工具 schema 预留 `isConcurrencySafe` 标记(只读工具=true,写工具=false) |
 | 依据 | notes/01 §5 |
 
+#### FR-18 ToolSearch 工具检索(v0.4+,来自 notes/30,A3)
+
+| 项 | 规格 |
+|---|---|
+| 参数 | `query`(string,必填) |
+| 行为 | 匹配全部注册工具(内置 + MCP)的名称与描述(子串,大小写不敏感);返回命中列表(name+description+来源 server/内置);无命中 → 返回全量工具名清单 |
+| 定位 | 只读工具(readOnly=true,自动放行);注册为普通 Tool,ToolRegistry 可查 |
+| 不做 | deferred/延迟加载(schema 全量发送,工具规模 <100 合理;超限升级路径=官方 ToolSearch 延迟加载,notes/30 D4);list_changed 动态刷新(官方实现有静态快照缺陷,notes/30 §2);语义检索(NFR-7 依赖最小,纯子串匹配) |
+| 系统提示 | 工具纪律段补引导:"工具找不到时先调 ToolSearch(query) 查可用工具" |
+| 依据 | 官方 Tools reference(ToolSearch), notes/30 |
+
 ### 3.3 权限与安全(FR-20~23)
 
 **权限决策树(严格顺序)**:
