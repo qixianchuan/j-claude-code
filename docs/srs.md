@@ -1,7 +1,7 @@
 # jClaudeCode 软件需求规格说明书(SRS)
 
-> 版本:v0.10(区块式 UI v0.1)· 2026-09-06
-> 状态:v0.3 进行中 —— 基于 notes/01-16 完整学习 + 真机联调验证(sensenova)回填;MCP 客户端与区块渲染已实现
+> 版本:v0.11(GraalVM 打包)· 2026-09-06
+> 状态:v0.3 进行中 —— 基于 notes/01-17 完整学习 + 真机联调验证(sensenova)回填;MCP/区块渲染/GraalVM 配置就绪
 > 依据:docs/notes/01~12、claurst spec 01/03/06、官方 docs、桌面 PDF 97页、opencode V2 compaction 源码
 > 约束:文档中每个性能数字、参数名、错误路径均有学习依据可追溯
 
@@ -291,6 +291,17 @@ interface ChatProvider {
 | 53 | P1 | **生命周期与容错**:交互/resume 会话启动时连接并注册工具;单 server 连接失败→警告跳过不崩;会话退出统一 destroy 子进程;headless(-p)不连 MCP | notes/15 §3/§5 |
 
 **不做(v0.3)**:resources / prompts / sampling / HTTP 传输 / 批处理发送 / 服务端主动请求(官方 MAY,按需再加)。
+
+### 3.9 GraalVM 打包(FR-60,v0.3,来自 notes/17)
+
+| 项 | 规格 |
+|---|---|
+| 产出 | `mvn -Pnative -DskipTests package` → `target/jcc`(Windows:`jcc.exe`),单文件原生二进制,无 JVM 依赖 |
+| 配置 | pom `native` profile:native-maven-plugin(imageName=jcc / mainClass=dev.jclaudecode.Main);buildArgs:`--no-fallback` / `--enable-url-protocols=http,https` / `-H:+ReportExceptionStackTraces` |
+| 反射元数据 | `src/main/resources/META-INF/native-image/dev.jclaudecode/reflect-config.json` 等,由 native-image-agent 在测试运行期采集后入库;单测守护 JSON 可解析 |
+| 前提 | 本机需 GraalVM JDK 21(native-image 内置);构建命令见 USAGE |
+| 目标 | 冷启动 <100ms(NFR-2 对比 jar 直启 ~1s);交互/headless/工具全量可用 |
+| 依据 | notes/17 §2~§4 |
 ## 4. 非功能需求(NFR)
 
 | NFR | 要求 | 数字 |
@@ -345,7 +356,7 @@ interface ChatProvider {
 
 - **v0.1+(基本完成)**:骨架 + 双 Provider + 权限门 + --resume + token 估算 + 微压缩 + 7 工具真机验证
 - **v0.2(完成)**:✅ resume ✅ token 估算分级 ✅ 自动压缩 ✅ /compact ✅ 权限规则文件 ✅ 工具内 ask ✅ --model//model(含 resume 恢复会话模型)
-- **v0.3(进行中)**:✅ MCP client(stdio + JSON-RPC + 工具适配 + .mcp.json 配置)✅ 区块式 UI v0.1(ANSI 区块渲染+状态行+降级);剩:GraalVM 打包(SP2 全屏 TUI 归 v0.4)
+- **v0.3(进行中)**:✅ MCP client ✅ 区块式 UI v0.1 ✅ GraalVM 打包(pom native profile + agent 反射配置就绪,装 GraalVM 后 `mvn -Pnative -DskipTests package` 出单文件二进制);SP2 全屏 TUI 归 v0.4
 - **v0.3+**:`--model`、MCP client、区块式TUI、GraalVM打包
 
 ## 8. 开放问题

@@ -2,8 +2,8 @@
 
 > 更新:2026-09-06
 > 原则:先输入,后输出;每步先读后想,最后动手验证;每阶段结束 git 提交。
-> 当前状态:阶段 0、1、2 已完成;v0.2 全部实现(round 9~11);v0.3 MCP client(round 12)与区块式 UI v0.1
-> (round 13,notes/16 + SRS v0.10)已实现;v0.3 剩 GraalVM 打包,SP2 全屏 TUI 归 v0.4。
+> 当前状态:阶段 0、1、2 已完成;v0.2 全部实现(round 9~11);v0.3 MCP client(12)/区块式 UI v0.1(13)/
+> GraalVM 打包配置(14,notes/17 + SRS v0.11)已落地;原生二进制构建需装 GraalVM 后跑 mvn -Pnative。
 
 ## 学习进度总览(输入已入库 docs/notes/)
 

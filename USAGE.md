@@ -1,6 +1,6 @@
 # jClaudeCode 使用文档
 
-> 版本:v0.3(十三轮迭代,v0.2 全部功能 + MCP 客户端 + 区块式 UI 已实现)
+> 版本:v0.3(十四轮迭代,v0.2 全部功能 + MCP 客户端 + 区块式 UI + GraalVM 打包配置)
 > 更新时间:2026-09-06
 
 ## 环境要求
@@ -118,6 +118,23 @@ java -jar target/jcc.jar --dangerously-skip-permissions
 
 - `JCC_ANSI=0` 或设置 `NO_COLOR`:降级为纯文本(旧终端/管道环境)
 - 模型输出中的 ANSI 转义序列会被自动清洗,避免破坏界面
+
+## 构建原生二进制(GraalVM)
+
+前置:安装 **GraalVM JDK 21**(native-image 内置)。然后:
+
+```bash
+# 构建(产出 target/jcc.exe,单文件,无 JVM 依赖)
+mvn -Pnative -DskipTests package
+
+# 冒烟
+./target/jcc.exe --help
+./target/jcc.exe -p "总结这个仓库"   # headless
+```
+
+- 冷启动毫秒级(对比 jar 直启 ~1s);JSON 全程 Jackson tree-model(无 POJO 反射),
+  反射配置保持最小化(`src/main/resources/META-INF/native-image/dev.jclaudecode/`)
+- 引入 POJO 绑定后,用 tracing agent 重新采集:见该目录 README
 
 ## MCP 外部工具
 

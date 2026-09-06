@@ -3,7 +3,7 @@
 用 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态:v0.3(十三轮迭代;**v0.2 全部完成,MCP 客户端与区块式 UI v0.1 已实现**)。
+> **项目状态:v0.3(十四轮迭代;**v0.2 全部完成;MCP 客户端、区块式 UI v0.1、GraalVM 打包配置就绪**)。
 > 这是一个**文档先行、学习驱动**的项目:需求见 SRS,设计决策见 ADR,输入来源见学习笔记,
 > 全部按"先学透再动手"的节奏推进 —— 详见 [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md)。
 
@@ -20,6 +20,7 @@
 - **模型切换**:`--model <name>` 启动指定;会话内 `/model <name>` 立即切换(会话/历史保留);resume 沿用原会话模型(session_meta 落盘)
 - **MCP client**:读 `<cwd>/.mcp.json` 配置,启动时连接外部 MCP server 并把其工具挂进 AgentLoop(工具名 `<server>_<tool>`);自研最小 stdio + JSON-RPC 客户端,零第三方依赖;调用前经权限门确认(官方安全强制)
 - **区块式 UI v0.1**:每条消息一个彩色标题区块(┌─ 你 / ┌─ jClaudeCode),工具行绿色缩进,状态行(模型·token·会话);`JCC_ANSI=0`/`NO_COLOR` 降级纯文本;模型输出先清洗 ANSI 再回显
+- **GraalVM 原生打包**:`mvn -Pnative -DskipTests package` → `target/jcc.exe` 单文件二进制(冷启动毫秒级);JSON 全程 Jackson tree-model,反射配置最小化
 - **headless 预留**:`-p` 单次执行,输出 JSON,可供 CI 使用;**需搭配 `--dangerously-skip-permissions`**
 - **TruncateService**:公共输出截断服务,超限落盘给路径(不硬塞上下文)
 - **工具内 ask 预留**:`ToolContext.PermissionAsker` 接口(v0.2 将实现工具内动态权限请求)
@@ -129,6 +130,7 @@ src/main/java/dev/jclaudecode/
 | 11 | 官方 Model config 文档(notes/14) | SRS v0.8 | --model/-m 旗标 + /model 会话内切换 + session_meta 落盘/resume 恢复模型 |
 | 12 | MCP 协议 spec 2025-03-26(notes/15) | SRS v0.9 + ADR-006 | MCP client(Transport/JsonRpc/McpClient/McpTool + .mcp.json 配置 + Cli 接线)+ 真实 stdio 集成测试 |
 | 13 | block-TUI/brick/terminui 区块设计(notes/16) | SRS v0.10 | tui/Tui 零依赖 ANSI 渲染(区块头/分隔线/状态行/工具行)+ stripAnsi 清洗 + JCC_ANSI 降级 + Cli 接入 |
+| 14 | GraalVM native-image 文档(notes/17) | SRS v0.11 + ADR-007 | pom native profile(--no-fallback/URL 协议/堆栈) + 反射元数据目录 + 守护测试 |
 
 详见 [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md)。
 
