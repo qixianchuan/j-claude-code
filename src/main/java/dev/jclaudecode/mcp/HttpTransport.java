@@ -13,6 +13,13 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Streamable HTTP 传输(ADR-009 / notes/20 §4 + notes/22 旧协议兼容):
@@ -40,6 +47,17 @@ public final class HttpTransport implements Transport {
     private static final String ACCEPT = "application/json, text/event-stream";
     private static final String ACCEPT_SSE = "text/event-stream";
     private static final ObjectMapper MAPPER = new ObjectMapper();
+    /** legacy SSE 流单次读取超时(code review P2:旧 server 不回话时防永久阻塞)。 */
+    private static final long LEGACY_READ_TIMEOUT_MS = 120_000;
+    /** legacy 流读取用的守护线程池(每次 receiveLine 一个任务,可超时中断)。 */
+    private static final ExecutorService LEGACY_POOL = Executors.newCachedThreadPool(new ThreadFactory() {
+        @Override
+        public Thread newThread(Runnable r) {
+            Thread t = new Thread(r, "jcc-mcp-legacy-read");
+            t.setDaemon(true);
+            return t;
+        }
+    });
 
     private final HttpClient http;
     private final URI startUrl;
@@ -174,10 +192,10 @@ public final class HttpTransport implements Transport {
         }
     }
 
-    /** 从 GET SSE 流读下一个完整事件(同步阻塞)。 */
+    /** 从 GET SSE 流读下一个完整事件(带读超时,code review P2)。 */
     private SseFrameParser.SseEvent nextEvent() throws IOException {
         while (true) {
-            String line = legacyIn.readLine();
+            String line = readLegacyLine();
             if (line == null) {
                 return null; // 流结束
             }
@@ -185,6 +203,33 @@ public final class HttpTransport implements Transport {
             if (ev != null) {
                 return ev;
             }
+        }
+    }
+
+    /**
+     * 带超时读一行(code review P2):旧 server 若接受 POST 却从不回话,
+     * 直接阻塞 readLine 会永久挂死。提交到守护线程池,超时即中断并抛错。
+     */
+    private String readLegacyLine() throws IOException {
+        Future<String> future = LEGACY_POOL.submit(() -> {
+            try {
+                return legacyIn.readLine();
+            } catch (IOException e) {
+                return null; // 流被关闭 → 视为 EOF
+            }
+        });
+        try {
+            return future.get(LEGACY_READ_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            future.cancel(true);
+            closeLegacyStream(); // 关闭底层流,让阻塞的 readLine 退出
+            throw new IOException("MCP 旧协议 SSE 流读取超时(" + LEGACY_READ_TIMEOUT_MS / 1000 + "s),连接已关闭");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            future.cancel(true);
+            throw new IOException("读取被中断", e);
+        } catch (ExecutionException e) {
+            throw new IOException("旧协议流读取失败", e.getCause());
         }
     }
 
@@ -282,8 +327,31 @@ public final class HttpTransport implements Transport {
 
     @Override
     public void close() {
+        closeLegacyStream();
+        // NEW 模式且已握手带会话:发 DELETE 终止会话(ADR-009 决策 3,SHOULD;失败忽略)
+        if (mode == Mode.NEW && sessionId != null) {
+            try {
+                HttpRequest.Builder builder = HttpRequest.newBuilder(postEndpoint)
+                        .timeout(Duration.ofSeconds(10))
+                        .header("Mcp-Session-Id", sessionId)
+                        .DELETE();
+                for (var e : headers.entrySet()) {
+                    builder.header(e.getKey(), e.getValue());
+                }
+                http.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+            } catch (Exception ignored) {
+                // 会话终止失败不阻塞退出
+            }
+        }
+    }
+
+    /** 关闭 legacy GET SSE 流(幂等;使阻塞的 readLine 退出)。 */
+    private void closeLegacyStream() {
         if (legacyIn != null) {
-            try { legacyIn.close(); } catch (IOException ignored) {}
+            try {
+                legacyIn.close();
+            } catch (IOException ignored) {
+            }
             legacyIn = null;
         }
     }
