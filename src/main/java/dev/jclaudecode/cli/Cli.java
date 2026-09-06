@@ -25,6 +25,7 @@ import dev.jclaudecode.tool.PermissionGate;
 import dev.jclaudecode.tool.ReadTool;
 import dev.jclaudecode.tool.RepoMapTool;
 import dev.jclaudecode.tool.ToolRegistry;
+import dev.jclaudecode.tool.ToolSearchTool;
 import dev.jclaudecode.tool.ToolSpec;
 import dev.jclaudecode.tool.WriteTool;
 import dev.jclaudecode.tui.Tui;
@@ -134,7 +135,7 @@ public final class Cli {
         return interactive(provider, tools, gate, session, cwd, bypass, planAtStartup, systemPrompt);
     }
 
-    /** 注册全套默认工具(FR-10~17)。 */
+    /** 注册全套默认工具(FR-10~17 + FR-18 ToolSearch)。 */
     private static ToolRegistry defaultTools() {
         ToolRegistry tools = new ToolRegistry();
         tools.register(new BashTool());
@@ -144,6 +145,7 @@ public final class Cli {
         tools.register(new GlobTool());
         tools.register(new GrepTool());
         tools.register(new RepoMapTool());
+        tools.register(new ToolSearchTool(tools)); // 检索全部注册工具(内置+MCP,FR-18/notes/30)
         return tools;
     }
 

@@ -21,6 +21,7 @@ public final class SystemPrompts {
             - 不要臆造文件路径或命令;不确定就问用户。
             - 每条 Bash 命令只做一件事;需要换目录时写成 `cd x && 命令`(工作目录不跨命令保持)。
             - Windows 上 PowerShell 不认识 `-la` 等 POSIX 选项;列目录用 `ls` 或 `dir`。
+            - 记不清可用工具(内置 + MCP)时,先用 ToolSearch(query) 按能力检索再选择(FR-18)。
 
             ## 输出要求
             - 用中文、简洁;结论优先,必要时附文件路径与关键代码。

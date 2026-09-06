@@ -22,4 +22,9 @@ public final class ToolRegistry {
     public List<ToolSpec> specs() {
         return tools.values().stream().map(Tool::spec).toList();
     }
+
+    /** 全部已注册工具(内置 + MCP;ToolSearch 检索用,FR-18/notes/30)。 */
+    public List<Tool> all() {
+        return List.copyOf(tools.values());
+    }
 }
