@@ -38,9 +38,9 @@
 | 02 | P0 | 当前 turn 可中断(Ctrl+C):执行中的ProcessBuilder.destroyForcibly()→安全回到输入态 | 响应<200ms | notes/01 §2, PDF ch15.3 |
 | 03 | P0 | `max_turns` 上限(默认30,可配);达到后不执行本轮工具,提示"已达上限",可选择继续或退出 | 工具轮次计数(不含无工具的最终轮) | notes/01 §1 |
 | 04 | P0 | 每条消息以中立JSON格式追加JSONL(角色+内容块),先落盘再进下一轮API调用 | 落盘延迟<10ms(SSD) | notes/01 §7, notes/05 §2.1 |
-| 05 | P1 | `--resume <session-id>` 恢复:读JSONL→重建messages→恢复FileStateCache | v0.2 | notes/05b §22 |
+| 05 | P1 | `--resume <session-id>` 恢复:读JSONL→重建messages→恢复FileStateCache | **v0.1+ 已实现**(读JSONL重建;FileStateCache 恢复留待) | notes/05b §22 |
 | 06 | P0 | 默认系统提示词内置;`--system`覆盖;每次请求注入动态上下文{cwd,platform,date} | 见§3.6 | notes/05 §2.9, notes/05b §7 |
-| 07 | P1 | 粗token估算:序列化消息→4字符≈1 token;阈值60%/80%/100%分级提示 | v0.2 | notes/05 §2.2 |
+| 07 | P1 | 粗token估算:序列化消息→4字符≈1 token;阈值60%/80%/100%分级提示 | **v0.1+ 已实现**(TokenEstimator + 交互模式显示) | notes/05 §2.2 |
 | 08 | P0 | 模型/网络/解析错误→可读错误文本→回到输入态;prompt过长→触发压缩/重试路径 | 不崩;不丢消息 | notes/05 §2.4 |
 
 **消息规范化**(FR-01 内部步骤,发送 API 前):

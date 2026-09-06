@@ -3,78 +3,124 @@
 用 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态:v0.1 骨架(编译通过,可本地运行)。**
+> **项目状态:v0.1+(八轮迭代,全部工具真机验证通过,--resume 与 token 估算已实现)。**
 > 这是一个**文档先行、学习驱动**的项目:需求见 SRS,设计决策见 ADR,输入来源见学习笔记,
-> 全部按"先学透再动手"的节奏推进 —— 详见 [docs/PLAN.md](docs/PLAN.md)。
+> 全部按"先学透再动手"的节奏推进 —— 详见 [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md)。
 
-## 特性(v0.1)
+## 特性(v0.1+)
 
 - **Agent loop**:流式对话循环,模型自主调用工具直到任务完成;支持 `max_turns` 防失控、Ctrl+C 中断
-- **工具集(6 个)**:`Bash`(执行命令)· `Read`(读文件/列目录)· `Edit`(精确替换,带
-  read-before-write 与 mtime 校验)· `Write`(新建/覆盖)· `Glob`(按模式找文件)· `Grep`(按正则搜内容)
-- **权限门**:只读操作自动放行,写文件/命令默认逐条确认;支持 `--dangerously-skip-permissions`
+- **7 个工具**:`Bash`(执行命令) · `Read`(读文件/列目录) · `Edit`(精确替换,带 read-before-write 与 mtime 校验) · `Write`(新建/覆盖) · `Glob`(按模式找文件) · `Grep`(正则搜内容) · `RepoMap`(仓库结构图)
+- **权限门**:只读自动放行,写/命令默认确认;支持 `--dangerously-skip-permissions`;权限拒绝时模型能自主调整策略
 - **会话持久化**:每条消息先落盘 JSONL(`~/.jcc/projects/<项目>/<会话>.jsonl`),崩溃可恢复
-- **多 Provider 抽象**:`ChatProvider` 接口 —— 已实现 Anthropic 与 OpenAI 兼容适配器
-  (可接 OpenAI / DeepSeek / 本地 Ollama 等,`JCC_PROVIDER=openai`)
-- **headless 预留**:`-p` 单次执行,输出 JSON,可供 CI 调用(写操作默认拒绝)
+- **双 Provider**:`ChatProvider` 抽象 + Anthropic 和 OpenAI 兼容适配器(经 sensenova 验证可跑通)
+- **headless 预留**:`-p` 单次执行,输出 JSON,可供 CI 使用;**需搭配 `--dangerously-skip-permissions`**
+- **TruncateService**:公共输出截断服务,超限落盘给路径(不硬塞上下文)
+- **工具内 ask 预留**:`ToolContext.PermissionAsker` 接口(v0.2 将实现工具内动态权限请求)
 
 ## 快速开始
 
 要求:JDK 21+、Maven 3.9+。
 
 ```bash
-# 构建(产出 target/jcc.jar)
+# 构建(产出 target/jcc.jar,~2.3MB)
 mvn -q -DskipTests package
 
 # 设置 API Key(仅从环境变量读取,绝不入库/入日志)
+export OPENAI_API_KEY=sk-xxx           # OpenAI 兼容端点
+export OPENAI_BASE_URL=https://...     # 端点地址
+export OPENAI_MODEL=gpt-4o-mini        # 模型名
+export JCC_PROVIDER=openai             # 切换到 OpenAI 兼容
+
+# 或 Anthropic
 export ANTHROPIC_API_KEY=sk-ant-...
+export JCC_PROVIDER=anthropic          # 默认,可省略
 
 # 交互模式
 java -jar target/jcc.jar
 
-# 或 headless 单次执行(输出 JSON)
-java -jar target/jcc.jar -p "帮我看看这个仓库结构并总结"
+# headless 单次执行(输出 JSON,写操作默认拒绝)
+java -jar target/jcc.jar -p "帮我看看这个仓库结构"
 
-# 需要它自主改文件/跑写命令时,可跳过确认(危险,慎用)
-java -jar target/jcc.jar --dangerously-skip-permissions
+# headless 需要自主改文件/跑命令时(危险,慎用)
+java -jar target/jcc.jar -p "修改 README 标题" --dangerously-skip-permissions
 ```
 
-其他环境变量:
+环境变量:
 
 | 变量 | 说明 |
 |---|---|
+| `JCC_PROVIDER` | `anthropic`(默认)或 `openai`(OpenAI 兼容) |
+| `ANTHROPIC_API_KEY` | Anthropic API Key |
 | `ANTHROPIC_MODEL` | Anthropic 模型名,默认 `claude-sonnet-4-6` |
-| `JCC_PROVIDER` | `anthropic`(默认)或 `openai`(OpenAI 兼容,需 `OPENAI_API_KEY` + `OPENAI_BASE_URL` + `OPENAI_MODEL`) |
+| `OPENAI_API_KEY` | OpenAI 兼容端点的 Key |
+| `OPENAI_BASE_URL` | OpenAI 兼容端点地址(默认 `https://api.openai.com/v1`) |
+| `OPENAI_MODEL` | OpenAI 兼容模型名(默认 `gpt-4o-mini`) |
 
-## 文档导航(先读这些再动手)
+## 文档导航
 
 | 文档 | 内容 |
 |---|---|
-| [docs/srs.md](docs/srs.md) | **软件需求规格说明书**(v0.2):FR/NFR、验收标准 —— 一切开发的唯一依据 |
+| [docs/srs.md](docs/srs.md) | **SRS v0.5**:功能需求(每个工具带参数/权限/错误路径)、非功能需求、验收标准 —— 一切开发的唯一依据 |
 | [docs/design/](docs/design/) | **ADR-001~004**:数据模型/会话、Provider 抽象、工具框架与权限门、压缩策略 |
-| [docs/notes/](docs/notes/) | **学习笔记 01~05**:agent loop 概念、压缩与工具契约、opencode 对照、权限官方口径、源码深度解析 |
-| [docs/LEARNING.md](docs/LEARNING.md) | 学习清单与顺序(输入来源地图) |
+| [docs/notes/](docs/notes/) | **学习笔记 01~08**:概念地基、压缩与工具契约、opencode 对照、权限官方口径、源码深度解析、第二轮学习(aider/opencode)、预飞行验证、真机验证复盘 |
+| [docs/LEARNING.md](docs/LEARNING.md) | 学习清单与顺序 |
 | [docs/PLAN.md](docs/PLAN.md) | 从学习到构建的路线图 |
+| [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md) | 五轮迭代的完整过程记录 |
 
 ## 代码结构
 
 ```
 src/main/java/dev/jclaudecode/
-├── Main.java          # 入口
-├── cli/               # 交互 CLI + headless(-p)
-├── loop/              # Agent loop、系统提示词、权限确认(Approver)
-├── llm/               # ChatProvider 抽象 + Anthropic 适配器(SSE 解析)
-├── model/             # Provider 中立的消息/内容块模型
-├── session/           # 会话 + JSONL 持久化
-└── tool/              # 工具框架、权限门、6 个内置工具
+├── Main.java              # 入口
+├── cli/Cli.java           # 交互 CLI + headless(-p)
+├── loop/
+│   ├── AgentLoop.java     # 核心循环(规范化+权限+max_turns)
+│   ├── Approver.java      # 权限确认接口
+│   ├── SystemPrompts.java # 默认系统提示词
+│   └── ToolObserver.java  # 工具执行观察者
+├── llm/
+│   ├── ChatProvider.java  # Provider 抽象接口
+│   ├── AnthropicProvider  # Anthropic SSE 流式适配
+│   ├── OpenAICompatProvider # OpenAI 兼容适配(含 tool_calls 流式)
+│   ├── Providers.java     # Provider 工厂
+│   └── AssistantTurn/TurnRequest/ProviderInfo
+├── model/
+│   ├── ContentBlock.java  # Text/Thinking/ToolUse/ToolResult
+│   ├── Message.java       # Provider 中立消息
+│   └── Role.java
+├── session/Session.java   # JSONL 持久化
+└── tool/
+    ├── Tool.java / ToolSpec / ToolContext(含 PermissionAsker)
+    ├── PermissionGate.java # 权限门(deny/ask/allow/只读命令集)
+    ├── BashTool / ReadTool / EditTool / WriteTool
+    ├── GlobTool / GrepTool / RepoMapTool
+    ├── PathSafety / ShellRunner / FileStateCache
+    ├── TruncateService.java  # 公共截断服务
+    └── ToolRegistry / ToolResult / ToolException
 ```
+
+## 迭代过程
+
+本项目用**学习→开发→实现→再学习**的循环推进,已完成 5 轮:
+
+| 轮次 | 学习 | 开发 | 实现 |
+|---|---|---|---|
+| 1 | 官方 docs + claurst spec + opencode compaction | SRS v0.3 + ADR 001~004 | v0.1 骨架(28 文件) |
+| 2 | PDF 97 页精读 + 权限/工具官方文档 | SRS v0.4 | RepoMap/TruncateService/askPermission |
+| 3 | 真机联调(sensenova) | SRS v0.5 | SystemPrompts/CLI 修复 |
+| 4 | Edit 超时根因排查 | 权限拒绝级联修复 | README 更新 |
+| 5 | Glob/Grep/RepoMap/权限/多轮验证 | 无代码变更 | 7 工具全验证通过 |
+| 6 | Java 生态(LangChain4j/MCP SDK) | WithRetry + Session 原子写入 | v0.2 预备 |
+| 7 | Resume 模式 + token 估算 | --resume 功能实现 | Session.resume/listSessions + CLI --resume |
+
+详见 [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md)。
 
 ## 路线图
 
-- **v0.1(基本完成)**:双 Provider(Anthropic/OpenAI 兼容)+ 6 工具 + 权限门 + 会话 JSONL + CLI;
-  剩:真实网络联调(验收 A1/A6,需用户 API key)与 `--resume`
-- **v0.2**:会话 `--resume`、上下文压缩(策略已定,见 ADR-004)、token 估算提示
-- **v0.3+**:权限规则文件(命令级白名单)、plan mode、MCP、区块式 TUI、GraalVM 打包
+- **v0.1+(当前)**:7 工具 + 双 Provider + 权限门 + JSONL + CLI + --resume + token 估算 + 微压缩(经 sensenova 真机验证)
+- **v0.2**:完整摘要压缩(策略见 ADR-004)、工具内 ask、`--model`、权限规则文件(命令级白名单)
+- **v0.3+**:权限规则文件(命令级白名单)、MCP client、区块式 TUI、GraalVM 打包
 
 ## 许可
 

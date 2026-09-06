@@ -1,6 +1,6 @@
 # jClaudeCode 使用文档
 
-> 版本:v0.1+(七轮迭代,--resume 已实现)
+> 版本:v0.1+(八轮迭代,--resume / token 估算已实现)
 > 更新时间:2026-09-06
 
 ## 环境要求
@@ -116,7 +116,7 @@ java -jar target/jcc.jar --dangerously-skip-permissions
 
 ## 已知限制
 
-- v0.1 不支持上下文压缩(将在 v0.2 实现)
+- 上下文压缩仅实现微压缩(清旧工具结果);完整摘要压缩(compact)将在 v0.2 实现
 - Windows 下 PowerShell 不支持 `-la` 等 POSIX 选项,请用 `ls` 或 `dir`
 - sensenova 等免费端点有 429 限流,大任务可能超时
 - 不支持 MCP / hooks / plan mode / 多 agent(v0.3+ 范围)
