@@ -3,7 +3,7 @@
 用 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态:v0.3(十二轮迭代;**v0.2 全部完成,MCP 客户端已实现**)。
+> **项目状态:v0.3(十三轮迭代;**v0.2 全部完成,MCP 客户端与区块式 UI v0.1 已实现**)。
 > 这是一个**文档先行、学习驱动**的项目:需求见 SRS,设计决策见 ADR,输入来源见学习笔记,
 > 全部按"先学透再动手"的节奏推进 —— 详见 [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md)。
 
@@ -19,6 +19,7 @@
 - **双 Provider**:`ChatProvider` 抽象 + Anthropic 和 OpenAI 兼容适配器(经 sensenova 验证可跑通)
 - **模型切换**:`--model <name>` 启动指定;会话内 `/model <name>` 立即切换(会话/历史保留);resume 沿用原会话模型(session_meta 落盘)
 - **MCP client**:读 `<cwd>/.mcp.json` 配置,启动时连接外部 MCP server 并把其工具挂进 AgentLoop(工具名 `<server>_<tool>`);自研最小 stdio + JSON-RPC 客户端,零第三方依赖;调用前经权限门确认(官方安全强制)
+- **区块式 UI v0.1**:每条消息一个彩色标题区块(┌─ 你 / ┌─ jClaudeCode),工具行绿色缩进,状态行(模型·token·会话);`JCC_ANSI=0`/`NO_COLOR` 降级纯文本;模型输出先清洗 ANSI 再回显
 - **headless 预留**:`-p` 单次执行,输出 JSON,可供 CI 使用;**需搭配 `--dangerously-skip-permissions`**
 - **TruncateService**:公共输出截断服务,超限落盘给路径(不硬塞上下文)
 - **工具内 ask 预留**:`ToolContext.PermissionAsker` 接口(v0.2 将实现工具内动态权限请求)
@@ -127,13 +128,14 @@ src/main/java/dev/jclaudecode/
 | 10 | 官方 Settings 文档 + 权限口径(notes/13) | SRS v0.7 + ADR-003 落地 | SettingsManager(分层合并/永久写入)+ 会话记忆 + 四档决策 + 工具内 ask(Read 越界动态询问)+ resume 权限修复 |
 | 11 | 官方 Model config 文档(notes/14) | SRS v0.8 | --model/-m 旗标 + /model 会话内切换 + session_meta 落盘/resume 恢复模型 |
 | 12 | MCP 协议 spec 2025-03-26(notes/15) | SRS v0.9 + ADR-006 | MCP client(Transport/JsonRpc/McpClient/McpTool + .mcp.json 配置 + Cli 接线)+ 真实 stdio 集成测试 |
+| 13 | block-TUI/brick/terminui 区块设计(notes/16) | SRS v0.10 | tui/Tui 零依赖 ANSI 渲染(区块头/分隔线/状态行/工具行)+ stripAnsi 清洗 + JCC_ANSI 降级 + Cli 接入 |
 
 详见 [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md)。
 
 ## 路线图
 
 - **v0.2(完成)**:✅ --resume ✅ token 估算分级 ✅ 自动压缩 ✅ /compact ✅ 权限规则文件 ✅ 工具内 ask ✅ --model//model(含 resume 恢复模型)
-- **v0.3(进行中)**:✅ MCP client(stdio + JSON-RPC + 工具适配 + .mcp.json 配置,零依赖自研);剩:区块式 TUI、GraalVM 打包
+- **v0.3(进行中)**:✅ MCP client(stdio + JSON-RPC + 工具适配 + .mcp.json 配置)✅ 区块式 UI v0.1(ANSI 区块渲染+状态行+降级);剩:GraalVM 打包(SP2 全屏 TUI 归 v0.4)
 - **v0.3+**:MCP client、区块式 TUI、GraalVM 打包
 
 ## 许可

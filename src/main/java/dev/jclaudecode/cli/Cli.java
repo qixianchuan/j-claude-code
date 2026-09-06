@@ -23,6 +23,7 @@ import dev.jclaudecode.tool.RepoMapTool;
 import dev.jclaudecode.tool.ToolRegistry;
 import dev.jclaudecode.tool.ToolSpec;
 import dev.jclaudecode.tool.WriteTool;
+import dev.jclaudecode.tui.Tui;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -279,6 +280,7 @@ public final class Cli {
             Session session, Path cwd, boolean bypass) {
 
         PrintStream out = System.out;
+        boolean ansi = Tui.enabled(); // JCC_ANSI=0 / NO_COLOR 降级纯文本(notes/16 D4)
         BufferedReader reader = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         Approver approver = approverFor(bypass, reader);
 
@@ -286,18 +288,18 @@ public final class Cli {
             @Override
             public void onToolStart(String toolName, JsonNode input) {
                 out.println();
-                out.println("⚙ " + toolName + " " + summarize(input));
+                out.println(Tui.toolLine(ansi, "⚙ " + toolName + " " + Tui.stripAnsi(summarize(input))));
             }
 
             @Override
             public void onToolEnd(String toolName, String toolUseId, boolean success, String resultPreview) {
-                out.println("✔ " + toolName + (success ? " 完成" : " 失败") + " — " + resultPreview);
+                out.println(Tui.toolLine(ansi, "✔ " + toolName + (success ? " 完成" : " 失败") + " — " + Tui.stripAnsi(resultPreview)));
             }
 
             @Override
             public void onCompaction(String summaryPreview, int preservedMessages) {
                 out.println();
-                out.println("♻ 上下文压缩: 保留最近 " + preservedMessages + " 条消息,摘要: " + summaryPreview);
+                out.println(Tui.toolLine(ansi, "♻ 上下文压缩: 保留最近 " + preservedMessages + " 条消息,摘要: " + Tui.stripAnsi(summaryPreview)));
             }
         };
 
@@ -349,9 +351,13 @@ public final class Cli {
                     }
                     continue;
                 }
-                AgentLoop.TurnResult result = loop.runOnce(input, text -> out.print(text));
+                out.println(Tui.userHeader(ansi));
+                out.println(input);
+                out.println(Tui.assistantHeader(ansi));
+                AgentLoop.TurnResult result = loop.runOnce(input, text -> out.print(Tui.stripAnsi(text)));
                 out.println();
-                out.println("[结束: " + result.stopReason() + " | 工具轮数 " + result.toolTurns() + " | " + result.tokenStatus() + "]");
+                out.println(Tui.sep(ansi));
+                out.println(Tui.footer(ansi, provider.info().model(), result.tokenStatus(), shortSession(session)));
             }
         } catch (InterruptedException e) {
             out.println("\n[已中断,回到输入态]");
@@ -393,20 +399,22 @@ public final class Cli {
             ChatProvider provider = Providers.fromEnv(model);
             System.err.println("对话模型: " + provider.info().displayName());
 
+            boolean ansi = Tui.enabled(); // JCC_ANSI=0 / NO_COLOR 降级纯文本(notes/16 D4)
+            PrintStream out0 = System.out;
             ToolObserver observer = new ToolObserver() {
                 @Override
                 public void onToolStart(String toolName, com.fasterxml.jackson.databind.JsonNode input) {
-                    System.out.println();
-                    System.out.println("⚙ " + toolName + " " + summarize(input));
+                    out0.println();
+                    out0.println(Tui.toolLine(ansi, "⚙ " + toolName + " " + Tui.stripAnsi(summarize(input))));
                 }
                 @Override
                 public void onToolEnd(String toolName, String toolUseId, boolean success, String resultPreview) {
-                    System.out.println("✔ " + toolName + (success ? " 完成" : " 失败") + " — " + resultPreview);
+                    out0.println(Tui.toolLine(ansi, "✔ " + toolName + (success ? " 完成" : " 失败") + " — " + Tui.stripAnsi(resultPreview)));
                 }
                 @Override
                 public void onCompaction(String summaryPreview, int preservedMessages) {
-                    System.out.println();
-                    System.out.println("♻ 上下文压缩: 保留最近 " + preservedMessages + " 条消息,摘要: " + summaryPreview);
+                    out0.println();
+                    out0.println(Tui.toolLine(ansi, "♻ 上下文压缩: 保留最近 " + preservedMessages + " 条消息,摘要: " + Tui.stripAnsi(summaryPreview)));
                 }
             };
             BufferedReader reader = new BufferedReader(new InputStreamReader(System.in, java.nio.charset.StandardCharsets.UTF_8));
@@ -452,9 +460,13 @@ public final class Cli {
                     }
                     continue;
                 }
-                AgentLoop.TurnResult result = loop.runOnce(input, text -> out.print(text));
+                out.println(Tui.userHeader(ansi));
+                out.println(input);
+                out.println(Tui.assistantHeader(ansi));
+                AgentLoop.TurnResult result = loop.runOnce(input, text -> out.print(Tui.stripAnsi(text)));
                 out.println();
-                out.println("[结束: " + result.stopReason() + " | 工具轮数 " + result.toolTurns() + "]");
+                out.println(Tui.sep(ansi));
+                out.println(Tui.footer(ansi, provider.info().model(), result.tokenStatus(), shortSession(session)));
             }
             } finally {
                 closeMcp(mcpClients);
@@ -467,6 +479,12 @@ public final class Cli {
             System.err.println("恢复失败: " + e.getMessage());
             return 1;
         }
+    }
+
+    /** 会话短标签(前 8 位,状态行用)。 */
+    private static String shortSession(Session session) {
+        String id = session.sessionId();
+        return id.length() <= 8 ? id : id.substring(0, 8);
     }
 
     private static String summarize(JsonNode input) {

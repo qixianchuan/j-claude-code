@@ -1,7 +1,7 @@
 # jClaudeCode 软件需求规格说明书(SRS)
 
-> 版本:v0.9(MCP 客户端 v0.3)· 2026-09-06
-> 状态:v0.3 进行中 —— 基于 notes/01-15 完整学习 + 真机联调验证(sensenova)回填;v0.2 已完成,MCP 客户端已实现
+> 版本:v0.10(区块式 UI v0.1)· 2026-09-06
+> 状态:v0.3 进行中 —— 基于 notes/01-16 完整学习 + 真机联调验证(sensenova)回填;MCP 客户端与区块渲染已实现
 > 依据:docs/notes/01~12、claurst spec 01/03/06、官方 docs、桌面 PDF 97页、opencode V2 compaction 源码
 > 约束:文档中每个性能数字、参数名、错误路径均有学习依据可追溯
 
@@ -217,7 +217,7 @@ ToolContext.PermissionAsker askPermission:  bool ask(toolName, input, reason)
 |---|---|---|---|
 | 30 | P0 | 交互模式:流式文本增量(System.out.print) + ToolObserver显示"⚙ ToolName {input}" / "✔ ToolName 完成 — preview";权限询问:读stdin | FR-30 |
 | 31 | P1 | 斜杠命令:`/exit`(退出);`/help`(帮助);`/compact`(**已实现**=手动全量压缩);`/model <name>`(**v0.2 已实现**=会话内切换,无参显示当前;重启 --model/-m 旗标) | PDF ch31 输入管道, notes/14 §3 D2 |
-| 32 | P2 | 区块式 TUI:Lanterna/自研;消息列表+工具面板+输入行 | FR-32 |
+| 32 | P2 | 区块式 UI:**v0.3 SP1 已实现**—— 零依赖 ANSI:每条消息一个彩色标题块(┌─ 你 / ┌─ jClaudeCode)+ 分隔线 + 工具行缩进 + 状态行(模型·token·会话);`JCC_ANSI=0`/`NO_COLOR` 降级纯文本;模型输出先 stripAnsi 再回显;**SP2(全屏 alt-screen+滚动 viewport)留 v0.4** | notes/16 §2/§3 |
 | 33 | P1 | headless:`-p "任务"` → 单次循环 → 输出 JSON `{stopReason,toolTurns,text}`;写操作默认拒绝(Approver.alwaysDeny);退出码:0成功/1错误/2上限;**真机验证:默认 60s 超时不够编辑场景,需增至 120s 或可配** | PDF ch31, 真机验证 |
 
 **输入管道(v0.1 最小)**:
@@ -345,7 +345,7 @@ interface ChatProvider {
 
 - **v0.1+(基本完成)**:骨架 + 双 Provider + 权限门 + --resume + token 估算 + 微压缩 + 7 工具真机验证
 - **v0.2(完成)**:✅ resume ✅ token 估算分级 ✅ 自动压缩 ✅ /compact ✅ 权限规则文件 ✅ 工具内 ask ✅ --model//model(含 resume 恢复会话模型)
-- **v0.3(进行中)**:✅ MCP client(stdio + JSON-RPC + 工具适配 + .mcp.json 配置);剩:区块式TUI、GraalVM打包
+- **v0.3(进行中)**:✅ MCP client(stdio + JSON-RPC + 工具适配 + .mcp.json 配置)✅ 区块式 UI v0.1(ANSI 区块渲染+状态行+降级);剩:GraalVM 打包(SP2 全屏 TUI 归 v0.4)
 - **v0.3+**:`--model`、MCP client、区块式TUI、GraalVM打包
 
 ## 8. 开放问题

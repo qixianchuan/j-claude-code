@@ -2,8 +2,8 @@
 
 > 更新:2026-09-06
 > 原则:先输入,后输出;每步先读后想,最后动手验证;每阶段结束 git 提交。
-> 当前状态:阶段 0、1、2 已完成;v0.2 全部实现(round 9~11),v0.3 MCP client 已实现(round 12,notes/15 +
-> ADR-006 + SRS v0.9);v0.3 剩余:区块式 TUI / GraalVM 打包。
+> 当前状态:阶段 0、1、2 已完成;v0.2 全部实现(round 9~11);v0.3 MCP client(round 12)与区块式 UI v0.1
+> (round 13,notes/16 + SRS v0.10)已实现;v0.3 剩 GraalVM 打包,SP2 全屏 TUI 归 v0.4。
 
 ## 学习进度总览(输入已入库 docs/notes/)
 
