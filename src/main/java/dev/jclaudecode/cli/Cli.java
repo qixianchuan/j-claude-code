@@ -279,6 +279,15 @@ public final class Cli {
             ChatProvider provider, ToolRegistry tools, PermissionGate gate,
             Session session, Path cwd, boolean bypass) {
 
+        // v0.4 SP2a:真机 tty + ANSI 且未禁用 → 全屏 TUI;失败回退区块模式(ADR-008 §5)
+        if (dev.jclaudecode.tui.Fullscreen.supported()) {
+            try {
+                return dev.jclaudecode.tui.Fullscreen.runAll(provider, tools, gate, session, cwd, bypass);
+            } catch (Exception e) {
+                System.err.println("[全屏 TUI 不可用,回退区块模式] " + e.getMessage());
+            }
+        }
+
         PrintStream out = System.out;
         boolean ansi = Tui.enabled(); // JCC_ANSI=0 / NO_COLOR 降级纯文本(notes/16 D4)
         BufferedReader reader = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
@@ -507,6 +516,7 @@ public final class Cli {
         out.println();
         out.println("交互内斜杠命令:");
         out.println("  /exit 退出  /compact 手动压缩上下文  /model [模型名] 查看/切换模型");
+        out.println("界面:真机 tty 下默认全屏 TUI(↑↓滚动/PgUp PgDn 翻页/Ctrl+L 重绘/ESC 退出);JCC_TUI=0 或非 tty 回退区块模式");
         out.println();
         out.println("环境变量:");
         out.println("  ANTHROPIC_API_KEY  必填;JCC_PROVIDER=anthropic(默认)");

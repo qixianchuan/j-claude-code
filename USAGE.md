@@ -1,6 +1,6 @@
 # jClaudeCode 使用文档
 
-> 版本:v0.3(十四轮迭代,v0.2 全部功能 + MCP 客户端 + 区块式 UI + GraalVM 打包配置)
+> 版本:v0.4(十六轮迭代,v0.2/v0.3 全部功能 + 全屏 TUI SP2a)
 > 更新时间:2026-09-06
 
 ## 环境要求
@@ -110,6 +110,22 @@ java -jar target/jcc.jar --dangerously-skip-permissions
 | **Glob** | 按模式找文件 | 自动 |
 | **Grep** | 正则搜索文件内容 | 自动 |
 | **RepoMap** | 生成仓库结构图(类/方法签名) | 自动 |
+
+## 全屏区块式 TUI(v0.4 SP2a)
+
+真机真实终端(非管道)下,`java -jar target/jcc.jar` 默认进入**全屏模式**:
+
+- 顶部状态栏:模型 · token · 会话
+- 消息列表:↑↓ 逐行滚动,PgUp/PgDn 翻页
+- 输入行:普通编辑,Enter 提交;空闲时 ESC 或 Ctrl+C 退出
+- 斜杠命令全屏内可用:/exit /compact /model [name]
+- Ctrl+L 强制重绘;窗口 resize 自动重建
+
+切换/降级:
+
+- `JCC_TUI=0` 或非 tty(管道/重定向)或 `JCC_ANSI=0` → 自动回退下方的滚动区块界面
+- 全屏初始化失败会打印原因并回退,不中断使用
+- ~/.jcc/mcp(项目根 .mcp.json)在两个模式下都生效
 
 ## 区块式交互界面
 

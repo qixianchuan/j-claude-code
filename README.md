@@ -21,7 +21,7 @@
 - **MCP client**:读 `<cwd>/.mcp.json` 配置,启动时连接外部 MCP server 并把其工具挂进 AgentLoop(工具名 `<server>_<tool>`);自研最小 stdio + JSON-RPC 客户端,零第三方依赖;调用前经权限门确认(官方安全强制)
 - **区块式 UI v0.1**:每条消息一个彩色标题区块(┌─ 你 / ┌─ jClaudeCode),工具行绿色缩进,状态行(模型·token·会话);`JCC_ANSI=0`/`NO_COLOR` 降级纯文本;模型输出先清洗 ANSI 再回显
 - **GraalVM 原生打包**:`mvn -Pnative -DskipTests package` → `target/jcc.exe` 单文件二进制(冷启动毫秒级);JSON 全程 Jackson tree-model,反射配置最小化
-- **v0.4 规划:全屏区块式 TUI** —— JLine3 终端层(raw-mode/尺寸/WINCH/Windows ANSI)+ 自研内存行缓冲差分渲染;复用现有回调接缝(Listener/ToolObserver)内核零改动;SP2a 框架 → SP2b 面板/键位 → SP2c 打磨;非 tty 自动降级区块 CLI
+- **全屏区块式 TUI(v0.4 SP2a)**:JLine3 终端层 + 自研行缓冲差分渲染;alt-screen 全屏(状态栏/消息滚动/输入行)、工作线程跑 loop、回调接缝零内核改动;`JCC_TUI=0`/非 tty 自动降级区块 CLI;SP2b(工具面板)待续
 - **headless 预留**:`-p` 单次执行,输出 JSON,可供 CI 使用;**需搭配 `--dangerously-skip-permissions`**
 - **TruncateService**:公共输出截断服务,超限落盘给路径(不硬塞上下文)
 - **工具内 ask 预留**:`ToolContext.PermissionAsker` 接口(v0.2 将实现工具内动态权限请求)
@@ -133,6 +133,7 @@ src/main/java/dev/jclaudecode/
 | 13 | block-TUI/brick/terminui 区块设计(notes/16) | SRS v0.10 | tui/Tui 零依赖 ANSI 渲染(区块头/分隔线/状态行/工具行)+ stripAnsi 清洗 + JCC_ANSI 降级 + Cli 接入 |
 | 14 | GraalVM native-image 文档(notes/17) | SRS v0.11 + ADR-007 | pom native profile(--no-fallback/URL 协议/堆栈) + 反射元数据目录 + 守护测试 |
 | 15(规划) | JLine3/Lanterna 选型 + loop 接缝审计(notes/18) | SRS v0.12 + ADR-008 | 无代码:全屏 TUI 方案/SP2 拆解/线程模型/降级矩阵 |
+| 16 | —(按 ADR-008 实现) | SRS v0.13 | 全屏 TUI SP2a:Keys/UiState/Layout(diff)/Fullscreen + jline-terminal + Cli 双轨 |
 
 详见 [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md)。
 
@@ -140,7 +141,7 @@ src/main/java/dev/jclaudecode/
 
 - **v0.2(完成)**:✅ --resume ✅ token 估算分级 ✅ 自动压缩 ✅ /compact ✅ 权限规则文件 ✅ 工具内 ask ✅ --model//model(含 resume 恢复模型)
 - **v0.3(收尾)**:✅ MCP client ✅ 区块式 UI v0.1 ✅ GraalVM 打包配置
-- **v0.4(规划中)**:全屏 TUI(ADR-008:JLine3 + 自研差分渲染;SP2a 框架 → SP2b 面板/键位 → SP2c 打磨);与区块 CLI 双轨降级共存
+- **v0.4(进行中)**:✅ 全屏 TUI SP2a(alt-screen + 状态栏 + 消息滚动 + 输入行 + 差分渲染);剩 SP2b(工具面板/完整键位)、SP2c(打磨)
 - **v0.3+**:MCP client、区块式 TUI、GraalVM 打包
 
 ## 许可

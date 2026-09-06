@@ -2,9 +2,8 @@
 
 > 更新:2026-09-06
 > 原则:先输入,后输出;每步先读后想,最后动手验证;每阶段结束 git 提交。
-> 当前状态:阶段 0、1、2 已完成;v0.2 全部实现;v0.3 MCP/区块 UI/GraalVM 配置落地(12~14);v0.4 全屏 TUI
-> 方案业已成型(round 15 规划轮:notes/18 + ADR-008 + SRS v0.12)。下一实现轮:SP2a(全屏框架)。
-> 待办:GraalVM 落地后跑通 mvn -Pnative(原生二进制真机验证)。
+> 当前状态:阶段 0、1、2 已完成;v0.2/v0.3 全部落地;v0.4 全屏 TUI SP2a 已实现(round 16,Keys/UiState/Layout/
+> Fullscreen + jline-terminal + Cli 双轨,SRS v0.13)。下一轮:SP2b(工具面板/键位/权限 UX)或 GraalVM 原生构建验证。
 
 ## 学习进度总览(输入已入库 docs/notes/)
 

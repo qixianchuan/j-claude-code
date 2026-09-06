@@ -16,6 +16,7 @@
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <maven.compiler.release>21</maven.compiler.release>
     <jackson.version>2.17.2</jackson.version>
+    <jline.version>3.29.0</jline.version>
   </properties>
 
   <dependencies>
@@ -29,6 +30,18 @@
       <artifactId>junit-jupiter</artifactId>
       <version>5.10.2</version>
       <scope>test</scope>
+    </dependency>
+    <!-- v0.4 全屏 TUI(FR-32 SP2,ADR-008):仅终端层;渲染/布局自研 -->
+    <dependency>
+      <groupId>org.jline</groupId>
+      <artifactId>jline-terminal</artifactId>
+      <version>${jline.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>net.java.dev.jna</groupId>
+      <artifactId>jna</artifactId>
+      <version>5.16.0</version>
+      <scope>runtime</scope>
     </dependency>
   </dependencies>
 
