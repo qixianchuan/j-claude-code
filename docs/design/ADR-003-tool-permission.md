@@ -1,8 +1,8 @@
 # ADR-003:工具框架与权限门(Tool Framework & Permission Gate)
 
-> 状态:已接受 · 2026-09-06
+> 状态:已接受(权限规则文件 + 工具内 ask 已实现,2026-09-06 round 10)
 > 关联需求:SRS FR-10~17(工具)、FR-20~23(权限)
-> 依据:notes/02 §D(Tool 接口形状与 Edit/Bash 契约)、notes/04(权限官方口径)
+> 依据:notes/02 §D(Tool 接口形状与 Edit/Bash 契约)、notes/04(权限官方口径)、notes/13(规则文件与工具内 ask)
 
 ## 背景
 
@@ -57,6 +57,11 @@ interface Tool {
 - **先做工具后做权限门**(分两步):工具与权限耦合(哪些只读免问),分开会返工 → 一起进 v0.1。
 - **v0.1 全串行执行**(FR-16 P1 并行):正确性优先,标记已留,后续改调度不动工具契约。
 
+
+> **2026-09-06 round 10 更新**:决策 2 中"命令永久允许为 P2"已落地(notes/13):
+> 设置分层(全局 `~/.jcc/settings.json` → 项目 `<cwd>/.jcc/settings.json`,列表合并、deny 优先)、
+> 会话记忆(PermissionGate 内存 `Tool(exact)`)、交互决策枚举(允许一次/本次会话/永久允许/拒绝,
+> 永久仅 Bash)、工具内 ask(ToolContext.PermissionAsker 真实现,Read 越界动态询问)。
 ## 后果与开放问题
 - 5 个工具 + 权限门是 v0.1 代码大头;每个工具的可测点都纯本地(无网络),便于单测。
 - 官方 tools-reference 的参数级精确限制(如 Edit 单文件 1GiB 等)在实现时对照补齐(见 §5 待补输入)。

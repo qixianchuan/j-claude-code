@@ -2,7 +2,11 @@ package dev.jclaudecode.tool;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** PermissionGate 裁决顺序测试(ADR-003 简化规则)。 */
 class PermissionGateTest {
@@ -57,5 +61,37 @@ class PermissionGateTest {
         gate.addDenyRule("Read");
         assertEquals(PermissionGate.Verdict.DENIED,
                 gate.check("Read", "x", true, true));
+    }
+
+    @Test
+    void sessionMemoryAllowsSpecificToolCall() {
+        PermissionGate gate = PermissionGate.defaults();
+        assertEquals(PermissionGate.Verdict.ASK,
+                gate.check("Bash", "npm install", false, true));
+        gate.allowForSession("Bash(npm install)");
+        assertEquals(PermissionGate.Verdict.ALLOWED,
+                gate.check("Bash", "npm install", false, true));
+        assertEquals(PermissionGate.Verdict.ASK,
+                gate.check("Bash", "npm audit", false, true), "会话记忆只命中具体命令");
+    }
+
+    @Test
+    void settingsConstructorMergesListsAndDenyWins() {
+        PermissionGate gate = new PermissionGate(
+                List.of("Bash(npm run *)", "Read(./.env)"), List.of("Read(./.env)"));
+        assertEquals(PermissionGate.Verdict.ALLOWED,
+                gate.check("Bash", "npm run lint", false, true));
+        assertEquals(PermissionGate.Verdict.DENIED,
+                gate.check("Read", "./.env", true, true), "deny 压倒 allow");
+    }
+
+    @Test
+    void matchRuleForms() {
+        assertTrue(PermissionGate.matchRule("Read", "Read", "a"));
+        assertFalse(PermissionGate.matchRule("Read", "Grep", "a"));
+        assertTrue(PermissionGate.matchRule("Read(src)", "Read", "src"));
+        assertFalse(PermissionGate.matchRule("Read(src)", "Read", "sr"));
+        assertTrue(PermissionGate.matchRule("Bash(npm run *)", "Bash", "npm run dev"));
+        assertFalse(PermissionGate.matchRule("Bash(npm run *)", "Bash", "npm install"));
     }
 }

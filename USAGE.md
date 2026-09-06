@@ -1,6 +1,6 @@
 # jClaudeCode 使用文档
 
-> 版本:v0.2(九轮迭代,--resume / token 估算 / 自动压缩已实现)
+> 版本:v0.2(十轮迭代,--resume / token 估算 / 自动压缩 / 权限规则文件 / 工具内 ask 已实现)
 > 更新时间:2026-09-06
 
 ## 环境要求
@@ -43,6 +43,18 @@ java -jar target/jcc.jar
 - 直接输入任务描述,模型自动选择工具执行
 - `/exit` 或 `quit` 退出
 - `/compact` 手动压缩上下文(早期对话压成摘要,摘要前置 system,继续对话不受影响)
+
+### 2.1 权限询问(交互四档)
+
+需要确认的写操作/命令会弹出选择:
+
+```text
+允许执行 Bash? [y=允许一次 / s=本次会话 / p=永久允许(写入项目设置) / n=拒绝]
+```
+
+- `y` 只放行这一次;`s` 本次会话记住(仅当前进程);`p` 永久允许(仅 Bash 命令,写入
+  `<cwd>/.jcc/settings.json`);`n` 拒绝(模型会收到 is_error 并换策略)。
+- 文件修改(Edit/Write)不提供永久允许(官方口径:文件修改只到会话结束)。
 
 ### 3. Headless 模式(CI / 脚本)
 
@@ -94,6 +106,22 @@ java -jar target/jcc.jar --dangerously-skip-permissions
 | **Grep** | 正则搜索文件内容 | 自动 |
 | **RepoMap** | 生成仓库结构图(类/方法签名) | 自动 |
 
+## 权限设置文件
+
+```json
+{
+  "permissions": {
+    "allow": ["Bash(npm run lint)", "Bash(npm run test *)"],
+    "deny":  ["Read(./.env)", "Read(./.env.*)"]
+  }
+}
+```
+
+- 两层合并:全局 `~/.jcc/settings.json` → 项目 `<cwd>/.jcc/settings.json`;列表**累加**,
+  **deny 优先**;破 JSON 会警告并跳过该层。
+- 交互里选 `p`(永久允许)会往项目文件追加一条 `allow` 规则。
+- 读工具(Read)允许越界读取,但会先询问(工具内 ask);Edit/Write 越界一律拒绝。
+
 ## 环境变量
 
 | 变量 | 默认值 | 说明 |
@@ -122,6 +150,7 @@ java -jar target/jcc.jar --dangerously-skip-permissions
 ## 已知限制
 
 - 自动压缩:上下文超窗自动触发(先微压缩视图,仍超走 LLM 全量总结);总结失败自动跳过,不中断
+- 权限规则为简化版:无复合命令拆分、wrapper 剥离、参数级规则(见 notes/04 §2)
 
 - Windows 下 PowerShell 不支持 `-la` 等 POSIX 选项,请用 `ls` 或 `dir`
 - sensenova 等免费端点有 429 限流,大任务可能超时

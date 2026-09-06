@@ -49,7 +49,15 @@ public final class ReadTool implements Tool {
     @Override
     public ToolResult invoke(ToolContext ctx, JsonNode input)
             throws ToolException, IOException {
-        Path target = PathSafety.resolveInside(ctx.cwd(), input.path("file_path").asText(""));
+        Path target = PathSafety.resolve(ctx.cwd(), input.path("file_path").asText(""));
+        // 越界读取 → 动态询问(notes/13 D5 / FR-20 v0.2):非交互层(headless)askPermission 为拒绝
+        if (!PathSafety.isInside(ctx.cwd(), target)) {
+            if (ctx.askPermission() == null
+                    || !ctx.askPermission().ask(NAME, input, "路径在工作目录之外: " + target)) {
+                throw new ToolException("路径在工作目录之外,已拒绝: " + target
+                        + "(可把该路径加入允许规则,或在确认后访问)");
+            }
+        }
 
         if (Files.isDirectory(target)) {
             return listDirectory(target);

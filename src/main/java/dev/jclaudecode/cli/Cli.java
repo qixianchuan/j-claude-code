@@ -15,6 +15,7 @@ import dev.jclaudecode.tool.PermissionGate;
 import dev.jclaudecode.tool.ReadTool;
 import dev.jclaudecode.tool.RepoMapTool;
 import dev.jclaudecode.tool.ToolRegistry;
+import dev.jclaudecode.tool.ToolSpec;
 import dev.jclaudecode.tool.WriteTool;
 
 import java.io.BufferedReader;
@@ -122,18 +123,34 @@ public final class Cli {
         if (reader == null) {
             return Approver.alwaysDeny();
         }
-        return (spec, input) -> {
-            System.err.print("  允许执行 " + spec.name() + "? [y=允许一次 / 回车=允许 / n=拒绝] ");
-            System.err.flush();
-            try {
-                String line = reader.readLine();
-                if (line == null) {
-                    return false;
+        return new Approver() {
+            @Override
+            public boolean confirm(ToolSpec spec, JsonNode input) {
+                return choose(spec, input) != Approver.PermissionChoice.DENY;
+            }
+
+            @Override
+            public Approver.PermissionChoice choose(ToolSpec spec, JsonNode input) {
+                boolean bash = "Bash".equals(spec.name());
+                System.err.print("  允许执行 " + spec.name() + "? [y=允许一次 / s=本次会话"
+                        + (bash ? " / p=永久允许(写入项目设置)" : "") + " / n=拒绝] ");
+                System.err.flush();
+                try {
+                    String line = reader.readLine();
+                    if (line == null) {
+                        return Approver.PermissionChoice.DENY;
+                    }
+                    String answer = line.strip().toLowerCase();
+                    // 永久允许仅 Bash 命令(文件修改只到会话,官方口径 notes/04 §1)
+                    return switch (answer) {
+                        case "s", "session" -> Approver.PermissionChoice.ALLOW_SESSION;
+                        case "p", "forever" -> bash ? Approver.PermissionChoice.ALLOW_FOREVER : Approver.PermissionChoice.DENY;
+                        case "y", "yes", "" -> Approver.PermissionChoice.ALLOW_ONE;
+                        default -> Approver.PermissionChoice.DENY;
+                    };
+                } catch (IOException e) {
+                    return Approver.PermissionChoice.DENY;
                 }
-                String answer = line.strip().toLowerCase();
-                return answer.equals("y") || answer.isEmpty() || answer.equals("yes");
-            } catch (IOException e) {
-                return false;
             }
         };
     }
@@ -253,12 +270,12 @@ public final class Cli {
                     System.out.println("✔ " + toolName + (success ? " 完成" : " 失败") + " — " + resultPreview);
                 }
             };
-            Approver approver = approverFor(bypass, null);
+            BufferedReader reader = new BufferedReader(new InputStreamReader(System.in, java.nio.charset.StandardCharsets.UTF_8));
+            Approver approver = approverFor(bypass, reader);
             AgentLoop loop = new AgentLoop(
                     provider, tools, gate, approver, session, cwd, null,
                     AgentLoop.DEFAULT_MAX_TOKENS, AgentLoop.DEFAULT_MAX_TURNS, observer);
 
-            BufferedReader reader = new BufferedReader(new InputStreamReader(System.in, java.nio.charset.StandardCharsets.UTF_8));
             PrintStream out = System.out;
             while (true) {
                 out.println();

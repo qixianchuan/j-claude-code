@@ -1,7 +1,7 @@
 # jClaudeCode 软件需求规格说明书(SRS)
 
-> 版本:v0.6(完整摘要压缩 v0.2)· 2026-09-06
-> 状态:v0.2 进行中 —— 基于 notes/01-12 完整学习 + 真机联调验证(sensenova)回填,完整摘要压缩已实现
+> 版本:v0.7(权限规则文件 + 工具内 ask)· 2026-09-06
+> 状态:v0.2 进行中 —— 基于 notes/01-13 完整学习 + 真机联调验证(sensenova)回填,压缩/权限规则/工具内 ask 已实现
 > 依据:docs/notes/01~12、claurst spec 01/03/06、官方 docs、桌面 PDF 97页、opencode V2 compaction 源码
 > 约束:文档中每个性能数字、参数名、错误路径均有学习依据可追溯
 
@@ -162,33 +162,30 @@
 
 **权限决策树(严格顺序)**:
 ```
-1. deny规则命中(Tool/Tool(prefix*)) → DENIED
+1. deny规则命中(Tool/Tool(prefix*),含 settings 文件)→ DENIED
 2. bypassAll(--dangerously-skip-permissions) → ALLOWED(警告输出)
 3. tool.isReadOnly && 路径在cwd内 → ALLOWED
 4. Bash:命令首词在内置只读集 → ALLOWED
-5. allow规则命中 → ALLOWED
-6. 其余 → ASK
+5. allow规则命中(settings 文件 + 会话记忆)→ ALLOWED
+6. 其余 → ASK(交互四选项:允许一次 / 本次会话 / 永久允许[仅Bash] / 拒绝)
 ```
 
-**工具内 ask 机制**(v0.2,来自 opencode ToolContext.ask):
+**工具内 ask 机制**(v0.2,来自 opencode ToolContext.ask + notes/13):
 ```java
-// v0.1:权限门在 loop 外部统一判断,工具不感知
-// v0.2:工具内部可主动请求权限,适用于"cwd 外文件操作"等动态场景
-interface ToolContext {
-    Path cwd();
-    FileStateCache fileState();
-    PermissionDecision askPermission(String reason, String detail);  // v0.2
-}
+// v0.2 已实现:工具内部可主动请求权限(动态场景,如 Read 越界),回调走 gate+approver;
+// 非交互层(headless)默认拒绝;Edit/Write 越界仍硬拒(FR-22)
+ToolContext.PermissionAsker askPermission:  bool ask(toolName, input, reason)
 ```
-- 权限规则来源合并:agent 级 + session 级(参照 notes/06 opencode Permission.merge)
-- v0.1 做不到动态 ask,只做外部判断;v0.2 改为工具内 ask + 外部预判组合
+- 规则来源合并:全局 `~/.jcc/settings.json` → 项目 `<cwd>/.jcc/settings.json`(列表累加,deny 优先)
+- 会话记忆:"本次会话允许"存 PermissionGate 内存(Set,`Tool(exact)` 形态,不落盘)
+- 永久允许:仅 Bash 命令可写进项目 settings(Edit/Write 拒绝,官方口径 notes/04 §1)
 
 | FR | 优先级 | 规格 | 依据 |
 |---|---|---|---|
-| 20 | P0 | 默认:只读自动/写和命令问;询问选项:允许一次/本次会话/拒绝;"本次会话"存Session内存(不持久化);命令永久存`.jcc/settings.json`为P2 | notes/04, notes/05b §25 |
+| 20 | P0 | 默认:只读自动/写和命令问;**v0.2 已实现**:决策枚举(允许一次/本次会话/永久允许/拒绝);"本次会话"存 PermissionGate 内存;永久仅 Bash 命令写项目 settings | notes/04, notes/05b §25, notes/13 §3 |
 | 21 | P0 | 工具被拒/抛异常→`{type:'tool_result',tool_use_id,content:'...',is_error:true}`回给模型 | notes/02 §D |
 | 22 | P0 | 文件类工具默认只操作cwd内;路径逃逸→DENIED+可读错误提示 | notes/04 §4 |
-| 23 | P2 | 命令级规则(前缀匹配);设置分层(cwd/.jcc/settings.json → 全局~/.jcc/settings.json);P1不做持久化 | notes/05b §25 |
+| 23 | P1 | 命令级规则(前缀匹配);**v0.2 已实现**:设置分层 `<cwd>/.jcc/settings.json` → 全局 `~/.jcc/settings.json`,列表合并、deny 优先;破 JSON 警告跳过不崩 | notes/05b §25, notes/13 §1/§3 |
 
 **权限主值提取**:
 - Bash: `input.command`
@@ -201,7 +198,20 @@ interface ToolContext {
 - `Tool(prefix *)`:前缀通配
 - v0.1 不做:复合命令拆分、wrapper 剥离、参数级规则(官方细节见 notes/04 §2)
 
-### 3.4 CLI 界面(FR-30~33)
+**设置文件格式**(v0.2,notes/13 §1.4,严格 JSON;破 JSON → 警告跳过该层):
+```json
+{
+  "permissions": {
+    "allow": ["Bash(npm run lint)", "Bash(npm run test *)"],
+    "deny":  ["Read(./.env)", "Read(./.env.*)"]
+  }
+}
+```
+- 分层:全局 `~/.jcc/settings.json` → 项目 `<cwd>/.jcc/settings.json`;列表**合并**,deny 优先
+- "永久允许"由交互层写入项目文件 `permissions.allow`(仅 Bash 命令,exact 规则)
+- 会话记忆(`Tool(exact)`)不落盘,仅当前进程内存
+
+### 3.4 CLI 界面(FR-30~33)'
 
 | FR | 优先级 | 规格 | 依据 |
 |---|---|---|---|
@@ -322,8 +332,8 @@ interface ChatProvider {
 ## 7. 路线图(与PLAN.md同步)
 
 - **v0.1+(基本完成)**:骨架 + 双 Provider + 权限门 + --resume + token 估算 + 微压缩 + 7 工具真机验证
-- **v0.2(进行中)**:✅ resume ✅ token 估算分级 ✅ 自动压缩(微压缩视图→全量 LLM 总结→JSONL 压缩点→摘要前置 system) ✅ /compact;剩:工具内 ask、--model、权限规则文件
-- **v0.3+**:权限规则文件(命令级白名单)、工具内 ask、--model、MCP client、区块式TUI、GraalVM打包
+- **v0.2(进行中)**:✅ resume ✅ token 估算分级 ✅ 自动压缩 ✅ /compact ✅ 权限规则文件(分层设置+会话记忆+永久允许) ✅ 工具内 ask;剩:`--model`
+- **v0.3+**:`--model`、MCP client、区块式TUI、GraalVM打包
 
 ## 8. 开放问题
 

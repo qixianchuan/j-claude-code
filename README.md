@@ -3,7 +3,7 @@
 用 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态:v0.2(九轮迭代;--resume 与 token 估算已实现,完整摘要压缩已落地:**自动触发 + LLM 总结 + 摘要前置 system + `/compact`)。**
+> **项目状态:v0.2(十轮迭代;**自动压缩、权限规则文件、工具内 ask 全部落地**)。
 > 这是一个**文档先行、学习驱动**的项目:需求见 SRS,设计决策见 ADR,输入来源见学习笔记,
 > 全部按"先学透再动手"的节奏推进 —— 详见 [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md)。
 
@@ -12,6 +12,8 @@
 - **Agent loop**:流式对话循环,模型自主调用工具直到任务完成;支持 `max_turns` 防失控、Ctrl+C 中断
 - **7 个工具**:`Bash`(执行命令) · `Read`(读文件/列目录) · `Edit`(精确替换,带 read-before-write 与 mtime 校验) · `Write`(新建/覆盖) · `Glob`(按模式找文件) · `Grep`(正则搜内容) · `RepoMap`(仓库结构图)
 - **权限门**:只读自动放行,写/命令默认确认;支持 `--dangerously-skip-permissions`;权限拒绝时模型能自主调整策略
+- **权限规则文件**:分层设置(`~/.jcc/settings.json` 全局 → `<cwd>/.jcc/settings.json` 项目,列表合并、deny 优先);交互四档决策 **y=允许一次 / s=本次会话 / p=永久允许(仅 Bash,写入项目设置) / n=拒绝**
+- **工具内 ask**:工具可动态请求权限(如 Read 越界读取),回调走权限门+决策;headless 默认拒绝
 - **会话持久化**:每条消息先落盘 JSONL(`~/.jcc/projects/<项目>/<会话>.jsonl`),崩溃可恢复
 - **自动压缩**:上下文超窗自动触发 —— 微压缩视图(清旧工具结果,零成本)兜不住时走全量 LLM 总结,**交接文档式摘要前置 system** 继续对话;压缩点是会话结构的一部分(JSONL 压缩点行,resume 可恢复);`/compact` 手动触发
 - **双 Provider**:`ChatProvider` 抽象 + Anthropic 和 OpenAI 兼容适配器(经 sensenova 验证可跑通)
@@ -120,13 +122,14 @@ src/main/java/dev/jclaudecode/
 | 7 | Resume 模式 + token 估算 | --resume 功能实现 | Session.resume/listSessions + CLI --resume |
 | 8 | Compaction 五层架构(notes/11) | TokenEstimator + MicroCompactor 存根 | 上下文使用率实时显示(修复 Session 原子写入"只留最后一条"缺陷) |
 | 9 | opencode V2 compaction 源码精读(notes/12) | SRS v0.6 + ADR-004 落地 | AutoCompactor(边界/序列化/LLM 总结/失败跳过)+ Session 压缩点 + 摘要前置 system + /compact + AgentLoop 触发集成 |
+| 10 | 官方 Settings 文档 + 权限口径(notes/13) | SRS v0.7 + ADR-003 落地 | SettingsManager(分层合并/永久写入)+ 会话记忆 + 四档决策 + 工具内 ask(Read 越界动态询问)+ resume 权限修复 |
 
 详见 [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md)。
 
 ## 路线图
 
-- **v0.2(当前)**:✅ --resume ✅ token 估算分级 ✅ 自动压缩(微压缩视图 → 全量 LLM 总结 → JSONL 压缩点 → 摘要前置 system)✅ /compact;剩:工具内 ask、`--model`、权限规则文件
-- **v0.3+**:权限规则文件(命令级白名单)、工具内 ask、`--model`、MCP client、区块式 TUI、GraalVM 打包
+- **v0.2(当前)**:✅ --resume ✅ token 估算分级 ✅ 自动压缩 ✅ /compact ✅ 权限规则文件(分层设置+会话记忆+永久允许)✅ 工具内 ask;剩:`--model`
+- **v0.3+**:`--model`、MCP client、区块式 TUI、GraalVM 打包
 
 ## 许可
 

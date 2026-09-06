@@ -8,6 +8,7 @@ import dev.jclaudecode.model.ContentBlock;
 import dev.jclaudecode.model.Message;
 import dev.jclaudecode.model.Role;
 import dev.jclaudecode.session.Session;
+import dev.jclaudecode.tool.SettingsManager;
 import dev.jclaudecode.tool.PermissionGate;
 import dev.jclaudecode.tool.Tool;
 import dev.jclaudecode.tool.ToolContext;
@@ -233,8 +234,8 @@ public final class AgentLoop {
             return ContentBlock.ToolResult.error(toolUse.id(), "权限拒绝:命中 deny 规则。");
         }
         if (verdict == PermissionGate.Verdict.ASK) {
-            boolean allowed = approver.confirm(tool.spec(), toolUse.input());
-            if (!allowed) {
+            Approver.PermissionChoice choice = approveWithMemory(tool, toolUse.name(), primary, toolUse.input());
+            if (choice == Approver.PermissionChoice.DENY) {
                 observer.onToolStart(toolUse.name(), toolUse.input());
                 observer.onToolEnd(toolUse.name(), toolUse.id(), false, "用户拒绝");
                 return ContentBlock.ToolResult.error(toolUse.id(), "用户拒绝了该操作。请换一种不越权的方式。");
@@ -243,15 +244,21 @@ public final class AgentLoop {
 
         observer.onToolStart(toolUse.name(), toolUse.input());
         try {
-            ToolResult result = tool.invoke(new ToolContext(cwd, fileState,
+            // 工具内 ask(notes/13 D5):工具判定动态条件(如 Read 越界)后主动请求权限;
+            // 回调以 gate + approver 真实裁决,headless(alwaysDeny)自然拒绝。
+            ToolContext toolContext = new ToolContext(cwd, fileState,
                     (toolName, toolInput, reason) -> {
-                        // v0.2:工具内 ask 模式;v0.1 由 loop 外部 PermissionGate 统一判断,
-                        // 此处回调提供给工具内的动态权限请求(cwd外文件操作等场景)。
-                        if (verdict == PermissionGate.Verdict.ASK) {
-                            return approver.confirm(tool.spec(), toolUse.input());
+                        String pv = primaryValue(toolName, toolInput);
+                        PermissionGate.Verdict dynamic = gate.check(toolName, pv, tool.spec().readOnly(), false);
+                        if (dynamic == PermissionGate.Verdict.ALLOWED) {
+                            return true;
                         }
-                        return true;
-                    }), toolUse.input());
+                        if (dynamic == PermissionGate.Verdict.DENIED) {
+                            return false;
+                        }
+                        return approver.choose(tool.spec(), toolInput) != Approver.PermissionChoice.DENY;
+                    });
+            ToolResult result = tool.invoke(toolContext, toolUse.input());
             observer.onToolEnd(toolUse.name(), toolUse.id(), true, preview(result.content()));
             return ContentBlock.ToolResult.ok(toolUse.id(), result.content());
         } catch (ToolException e) {
@@ -263,6 +270,35 @@ public final class AgentLoop {
         }
     }
 
+    /**
+     * ASK 裁决 + 决策副作用(notes/13 D3/D4/D2):
+     * - ALLOW_SESSION → gate 会话记忆(Tool(exact) 入内存,不落盘);
+     * - ALLOW_FOREVER → 仅 Bash 写入项目设置文件并加入内存规则;其余工具降级为 ALLOW_ONE;
+     * - DENY → 拒绝(以 is_error 回给模型)。
+     */
+    private Approver.PermissionChoice approveWithMemory(Tool tool, String toolName, String primary, com.fasterxml.jackson.databind.JsonNode input) {
+        Approver.PermissionChoice choice = approver.choose(tool.spec(), input);
+        if (choice == Approver.PermissionChoice.ALLOW_SESSION) {
+            gate.allowForSession(ruleFor(toolName, primary));
+        } else if (choice == Approver.PermissionChoice.ALLOW_FOREVER) {
+            if (toolName.equals("Bash") && primary != null) {
+                try {
+                    SettingsManager.saveProjectAllow(cwd, ruleFor(toolName, primary));
+                    gate.addAllowRule(ruleFor(toolName, primary));
+                } catch (IOException e) {
+                    // 落盘失败不阻塞执行:降级为本次允许
+                    System.err.println("[警告] 写入永久允许规则失败,仅本次生效: " + e.getMessage());
+                }
+            }
+            // 非 Bash(文件修改)不提供永久:降级为本次允许(官方口径 notes/04 §1)
+        }
+        return choice;
+    }
+
+    /** 规则形态 <Tool>(exact):primary 为空时退化为整工具匹配。 */
+    private static String ruleFor(String toolName, String primary) {
+        return primary == null || primary.isBlank() ? toolName : toolName + "(" + primary + ")";
+    }
     private static String preview(String content) {
         if (content == null) {
             return "";
