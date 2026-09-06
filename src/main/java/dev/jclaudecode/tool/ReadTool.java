@@ -93,7 +93,7 @@ public final class ReadTool implements Tool {
         }
         // read-before-write 支持:记录 路径→(mtime,size),供 Edit 校验(ADR-003)
         ctx.fileState().markRead(target, Files.getLastModifiedTime(target).toMillis(), Files.size(target));
-        return ToolResult.of(content.toString());
+        return ToolResult.of(TruncateService.truncate(content.toString(), 0).content());
     }
 
     private static ToolResult listDirectory(Path dir) throws IOException {

@@ -157,7 +157,15 @@ public final class AgentLoop {
 
         observer.onToolStart(toolUse.name(), toolUse.input());
         try {
-            ToolResult result = tool.invoke(new ToolContext(cwd, fileState), toolUse.input());
+            ToolResult result = tool.invoke(new ToolContext(cwd, fileState,
+                    (toolName, toolInput, reason) -> {
+                        // v0.2:工具内 ask 模式;v0.1 由 loop 外部 PermissionGate 统一判断,
+                        // 此处回调提供给工具内的动态权限请求(cwd外文件操作等场景)。
+                        if (verdict == PermissionGate.Verdict.ASK) {
+                            return approver.confirm(tool.spec(), toolUse.input());
+                        }
+                        return true;
+                    }), toolUse.input());
             observer.onToolEnd(toolUse.name(), toolUse.id(), true, preview(result.content()));
             return ContentBlock.ToolResult.ok(toolUse.id(), result.content());
         } catch (ToolException e) {

@@ -101,7 +101,7 @@ public final class BashTool implements Tool {
         if (timedOut) {
             content.append("\n[命令超过 ").append(timeoutMs).append("ms,已被终止]");
         }
-        return ToolResult.of(content.toString());
+        return ToolResult.of(TruncateService.truncate(content.toString(), 0).content());
     }
 
     /** 带字符上限的子进程输出捕获。 */

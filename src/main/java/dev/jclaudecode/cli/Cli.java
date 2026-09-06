@@ -13,6 +13,7 @@ import dev.jclaudecode.tool.GlobTool;
 import dev.jclaudecode.tool.GrepTool;
 import dev.jclaudecode.tool.PermissionGate;
 import dev.jclaudecode.tool.ReadTool;
+import dev.jclaudecode.tool.RepoMapTool;
 import dev.jclaudecode.tool.ToolRegistry;
 import dev.jclaudecode.tool.WriteTool;
 
@@ -82,6 +83,7 @@ public final class Cli {
         tools.register(new WriteTool());
         tools.register(new GlobTool());
         tools.register(new GrepTool());
+        tools.register(new RepoMapTool());
 
         PermissionGate gate = PermissionGate.defaults();
         gate.setBypassAll(bypass);
