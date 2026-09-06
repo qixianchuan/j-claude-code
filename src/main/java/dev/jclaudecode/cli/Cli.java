@@ -12,6 +12,7 @@ import dev.jclaudecode.mcp.McpClient;
 import dev.jclaudecode.mcp.McpConfig;
 import dev.jclaudecode.mcp.McpTool;
 import dev.jclaudecode.mcp.StdioTransport;
+import dev.jclaudecode.mcp.Transports;
 import dev.jclaudecode.session.Session;
 import dev.jclaudecode.tool.BashTool;
 import dev.jclaudecode.tool.EditTool;
@@ -234,7 +235,7 @@ public final class Cli {
         List<McpClient> clients = new ArrayList<>();
         for (McpConfig.Server server : McpConfig.loadServers(cwd)) {
             try {
-                McpClient client = McpClient.connect(new StdioTransport(server.command()), server.name());
+                McpClient client = McpClient.connect(Transports.forServer(server), server.name());
                 for (McpClient.ToolSpec tool : client.tools()) {
                     tools.register(new McpTool(client, tool));
                 }
