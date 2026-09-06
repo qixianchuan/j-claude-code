@@ -285,12 +285,12 @@ interface ChatProvider {
 
 | FR | 优先级 | 规格 | 依据 |
 |---|---|---|---|
-| 50 | P1 | **配置**:读 `<cwd>/.mcp.json`(生态约定):`{"mcpServers":{"名字":{"command":"...","args":[...]}}}`;文件缺失→无 MCP;解析失败→警告跳过 | 生态约定, notes/15 §6 |
-| 51 | P1 | **JSON-RPC + stdio**:每条消息一行(无 Content-Length);id 递增关联请求响应;忽略通知与无关 id;JSON-RPC error→可读异常;握手:initialize(协议版本 2025-03-26)→ initialized 通知 →tools/list | 官方 spec §1/§2 |
+| 50 | P1 | **配置**:读 `<cwd>/.mcp.json`(生态约定):`{"mcpServers":{"名字":{"command":"...","args":[...]}}}`(stdio,缺省)或 `{"url":"https://...","headers":{...}}`(Streamable HTTP);文件缺失→无 MCP;解析失败→警告跳过 | 生态约定, notes/15 §6, notes/20 §4 |
+| 51 | P1 | **JSON-RPC + 传输**:stdio(默认)或 Streamable HTTP(v0.3+,ADR-009);id 递增关联请求响应;忽略通知与无关 id;JSON-RPC error→可读异常;握手:initialize(协议版本 2025-03-26)→ initialized 通知 →tools/list;HTTP 会话:`Mcp-Session-Id` 带后续请求,404→重握手 | 官方 spec §1/§2, notes/20 §2 |
 | 52 | P1 | **工具适配**:MCP 工具包装为 Tool(`工具名 = <server>_<tool>`);parameters 透传 inputSchema;readOnly=false → 默认 ASK(调用前用户同意,官方安全强制);description 视为不可信,原样透传 | notes/15 §4 |
-| 53 | P1 | **生命周期与容错**:交互/resume 会话启动时连接并注册工具;单 server 连接失败→警告跳过不崩;会话退出统一 destroy 子进程;headless(-p)不连 MCP | notes/15 §3/§5 |
+| 53 | P1 | **生命周期与容错**:交互/resume 会话启动时连接并注册工具;单 server 连接失败→警告跳过不崩;会话退出统一关闭(destroy 子进程 / DELETE 会话);headless(-p)不连 MCP | notes/15 §3/§5, notes/20 §2.3 |
 
-**不做(v0.3)**:resources / prompts / sampling / HTTP 传输 / 批处理发送 / 服务端主动请求(官方 MAY,按需再加)。
+**不做(v0.3)**:resources / prompts / sampling / 旧 HTTP+SSE 传输探测 / GET 长连推送流 / 批处理发送 / 服务端主动请求(官方 MAY,按需再加)。
 
 ### 3.9 GraalVM 打包(FR-60,v0.3,来自 notes/17)
 
