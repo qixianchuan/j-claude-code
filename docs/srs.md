@@ -1,7 +1,7 @@
 # jClaudeCode 软件需求规格说明书(SRS)
 
-> 版本:v0.11(GraalVM 打包)· 2026-09-06
-> 状态:v0.3 进行中 —— 基于 notes/01-17 完整学习 + 真机联调验证(sensenova)回填;MCP/区块渲染/GraalVM 配置就绪
+> 版本:v0.12(全屏 TUI 规划)· 2026-09-06
+> 状态:v0.3 收尾 + v0.4 规划 —— 基于 notes/01-18 完整学习;全屏 TUI(v0.4)已出 ADR-008 方案
 > 依据:docs/notes/01~12、claurst spec 01/03/06、官方 docs、桌面 PDF 97页、opencode V2 compaction 源码
 > 约束:文档中每个性能数字、参数名、错误路径均有学习依据可追溯
 
@@ -217,7 +217,7 @@ ToolContext.PermissionAsker askPermission:  bool ask(toolName, input, reason)
 |---|---|---|---|
 | 30 | P0 | 交互模式:流式文本增量(System.out.print) + ToolObserver显示"⚙ ToolName {input}" / "✔ ToolName 完成 — preview";权限询问:读stdin | FR-30 |
 | 31 | P1 | 斜杠命令:`/exit`(退出);`/help`(帮助);`/compact`(**已实现**=手动全量压缩);`/model <name>`(**v0.2 已实现**=会话内切换,无参显示当前;重启 --model/-m 旗标) | PDF ch31 输入管道, notes/14 §3 D2 |
-| 32 | P2 | 区块式 UI:**v0.3 SP1 已实现**—— 零依赖 ANSI:每条消息一个彩色标题块(┌─ 你 / ┌─ jClaudeCode)+ 分隔线 + 工具行缩进 + 状态行(模型·token·会话);`JCC_ANSI=0`/`NO_COLOR` 降级纯文本;模型输出先 stripAnsi 再回显;**SP2(全屏 alt-screen+滚动 viewport)留 v0.4** | notes/16 §2/§3 |
+| 32 | P2 | 区块式 UI:**SP1 已实现**(滚动式);**SP2 全屏 TUI(v0.4,规划见 ADR-008)**:alt-screen + header 状态栏 + 消息列表(滚动)+ 底部工具面板(折叠)+ 输入行;JLine3 终端层 + 自研内存行缓冲差分渲染;工作线程跑 loop、主线程渲染读键(利用现有 Listener/Observer 回调接缝,内核零改动);非 tty/JCC_ANSI=0/初始化失败 → 回退 SP1 区块 CLI | notes/18 §1/§3/§4, ADR-008 |
 | 33 | P1 | headless:`-p "任务"` → 单次循环 → 输出 JSON `{stopReason,toolTurns,text}`;写操作默认拒绝(Approver.alwaysDeny);退出码:0成功/1错误/2上限;**真机验证:默认 60s 超时不够编辑场景,需增至 120s 或可配** | PDF ch31, 真机验证 |
 
 **输入管道(v0.1 最小)**:
@@ -312,7 +312,7 @@ interface ChatProvider {
 | NFR-4 可靠性 | 网络/API/解析错误→可读错误→回到输入态;SSE坏帧跳过;先持久化再进下一轮;中断不丢已落盘消息 | try-catch + 恢复路径 |
 | NFR-5 数据 | 会话仅存~/.jcc/(gitignore);零遥测;不做任何上报 | NFR-5 |
 | NFR-6 可维护 | 包分层 loop/llm/tool/session/model/cli;依赖单向;关键机制配ADR | 依赖方向:TUI→Loop→{Provider,Tool} |
-| NFR-7 依赖最小 | 仅jackson-databind+junit-jupiter;无框架;无jline(v0.1纯stdin/stdout) | 编译后jcc.jar~2.3MB |
+| NFR-7 依赖最小 | jackson-databind+junit-jupiter;**v0.4 豁免追加 jline(全屏 TUI 终端层专用)**;无其它框架 | 编译后jcc.jar~2.3MB(+jline ~1MB v0.4) |
 | NFR-8 语言 | v0.1 UI中文输出(与开发者语言一致) | 可改 |
 
 **性能常量**(来自 spec/PDF,硬编码或env可配):
@@ -356,7 +356,8 @@ interface ChatProvider {
 
 - **v0.1+(基本完成)**:骨架 + 双 Provider + 权限门 + --resume + token 估算 + 微压缩 + 7 工具真机验证
 - **v0.2(完成)**:✅ resume ✅ token 估算分级 ✅ 自动压缩 ✅ /compact ✅ 权限规则文件 ✅ 工具内 ask ✅ --model//model(含 resume 恢复会话模型)
-- **v0.3(进行中)**:✅ MCP client ✅ 区块式 UI v0.1 ✅ GraalVM 打包(pom native profile + agent 反射配置就绪,装 GraalVM 后 `mvn -Pnative -DskipTests package` 出单文件二进制);SP2 全屏 TUI 归 v0.4
+- **v0.3(收尾)**:✅ MCP client ✅ 区块式 UI v0.1 ✅ GraalVM 打包配置(原生构建待 GraalVM 环境)
+- **v0.4(规划)**:全屏 TUI(JLine3 + 自研差分渲染,方案见 ADR-008;SP2a 框架 → SP2b 面板/键位 → SP2c 打磨);后续:区块 CLI 与全屏双轨降级共存
 - **v0.3+**:`--model`、MCP client、区块式TUI、GraalVM打包
 
 ## 8. 开放问题
