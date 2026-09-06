@@ -100,7 +100,8 @@
 | 输出 | `"已替换 N 处"` + 文件名 + 旧/新文本片段 |
 | 写后 | 更新FileStateCache(新mtime+size) |
 | 引号 | 可选:直引/弯引归一化(先不做,v0.2) |
-| 依据 | notes/02 §D, spec 03 §4.3, notes/05 §2.5 |
+| 多文件编辑 | **不做批量 Edit 工具**(生态一致:官方 Edit 即单文件;多文件 = 单轮多次 Edit 调用,AgentLoop 已支持逐执行/同批喂回;notes/28 D1)。并行加速由 A4 并行工具执行兑现 |
+| 依据 | notes/02 §D, spec 03 §4.3, notes/05 §2.5, notes/28 |
 
 #### FR-13 Write
 
