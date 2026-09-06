@@ -143,8 +143,9 @@ java -jar target/jcc.jar --dangerously-skip-permissions
 前置:安装 **GraalVM JDK 21**(native-image 内置)。然后:
 
 ```bash
-# 构建(产出 target/jcc.exe,单文件,无 JVM 依赖)
+# 构建(产出 target/jcc.exe,单文件,无 JVM 依赖)(Windows 前置:VS2022 Build Tools 的 C++ 桌面开发工作负载)
 mvn -Pnative -DskipTests package
+# 缺 VS 工具链会报 vcvarsall.bat 未找到;装好后在 VS Developer 环境同命令即成
 
 # 冒烟
 ./target/jcc.exe --help

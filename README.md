@@ -3,7 +3,7 @@
 用 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态:v0.4(十八轮;**v0.2/v0.3 全部完成;全屏 TUI SP2a/SP2b/SP2c 已实现**)。
+> **项目状态:v0.4(十九轮;**v0.2/v0.3 全部完成;全屏 TUI SP2a/b/c 已实现;GraalVM 原生构建链路打通(Windows 链接待 VS2022 Build Tools)**)。
 > 这是一个**文档先行、学习驱动**的项目:需求见 SRS,设计决策见 ADR,输入来源见学习笔记,
 > 全部按"先学透再动手"的节奏推进 —— 详见 [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md)。
 
@@ -136,6 +136,7 @@ src/main/java/dev/jclaudecode/
 | 16 | —(按 ADR-008 实现) | SRS v0.13 | 全屏 TUI SP2a:Keys/UiState/Layout(diff)/Fullscreen + jline-terminal + Cli 双轨 |
 | 17 | —(SP2b) | SRS v0.14 | 工具面板(Tab 折叠)+ Home/End/←→ 键位 + 权限协作式弹窗(y/s/p/n) + 面板数据 |
 | 18 | —(SP2c) | SRS v0.15 | 主题(Palette default/plain + /theme)+ 斜杠命令提示 + Ctrl+U 清行 + 空态占位 |
+| 19 | —(原生构建验证) | SRS v0.16 | GraalVM 21.0.12 接入 + 插件 0.11.1 + 构建链路打通(native-image 实跑成功到链接步,缺 MSVC) |
 
 详见 [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md)。
 
@@ -143,7 +144,7 @@ src/main/java/dev/jclaudecode/
 
 - **v0.2(完成)**:✅ --resume ✅ token 估算分级 ✅ 自动压缩 ✅ /compact ✅ 权限规则文件 ✅ 工具内 ask ✅ --model//model(含 resume 恢复模型)
 - **v0.3(收尾)**:✅ MCP client ✅ 区块式 UI v0.1 ✅ GraalVM 打包配置
-- **v0.4(进行中)**:✅ SP2a ✅ SP2b ✅ SP2c(主题/斜杠提示/Ctrl+U/空态);后续:GraalVM 原生构建验证 / 其它打磨
+- **v0.4(进行中)**:✅ SP2a ✅ SP2b ✅ SP2c ✅ GraalVM 原生构建链路打通(Windows 需装 VS2022 Build Tools 出 jcc.exe);后续:其它打磨/新特性
 - **v0.3+**:MCP client、区块式 TUI、GraalVM 打包
 
 ## 许可

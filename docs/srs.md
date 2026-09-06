@@ -1,7 +1,7 @@
 # jClaudeCode 软件需求规格说明书(SRS)
 
-> 版本:v0.15(全屏 TUI SP2c)· 2026-09-06
-> 状态:v0.4 进行中 —— SP2a/SP2b/SP2c 已实现(SP2c:主题/斜杠提示/Ctrl+U/空态占位)
+> 版本:v0.16(原生构建链路打通)· 2026-09-06
+> 状态:v0.4 进行中 —— 全屏 TUI SP2a/b/c 已实现;GraalVM 21.0.12 已接入,native-image 构建启动正常,Windows 链接需 MSVC(Build Tools)
 > 依据:docs/notes/01~12、claurst spec 01/03/06、官方 docs、桌面 PDF 97页、opencode V2 compaction 源码
 > 约束:文档中每个性能数字、参数名、错误路径均有学习依据可追溯
 
@@ -297,7 +297,8 @@ interface ChatProvider {
 | 项 | 规格 |
 |---|---|
 | 产出 | `mvn -Pnative -DskipTests package` → `target/jcc`(Windows:`jcc.exe`),单文件原生二进制,无 JVM 依赖 |
-| 配置 | pom `native` profile:native-maven-plugin(imageName=jcc / mainClass=dev.jclaudecode.Main);buildArgs:`--no-fallback` / `--enable-url-protocols=http,https` / `-H:+ReportExceptionStackTraces` |
+| 配置 | pom `native` profile:native-maven-plugin **0.11.1**(GraalVM 21.0.12 = 无 gu,需新插件;imageName=jcc / mainClass);buildArgs:`--no-fallback` / `--enable-url-protocols=http,https` / `-H:+ReportExceptionStackTraces` |
+| 验证(2026-09-06) | **GraalVM 21.0.12+7.1 已接入**:rechability 元数据自动拉取(jackson/jna),native-image 命令实际执行;**Windows 阻塞点:需 VS2022 Build Tools(C++ 桌面开发)提供 vcvarsall/cl.exe 链接工具链,本机缺失**;装好后同命令即成 |
 | 反射元数据 | `src/main/resources/META-INF/native-image/dev.jclaudecode/reflect-config.json` 等,由 native-image-agent 在测试运行期采集后入库;单测守护 JSON 可解析 |
 | 前提 | 本机需 GraalVM JDK 21(native-image 内置);构建命令见 USAGE |
 | 目标 | 冷启动 <100ms(NFR-2 对比 jar 直启 ~1s);交互/headless/工具全量可用 |
