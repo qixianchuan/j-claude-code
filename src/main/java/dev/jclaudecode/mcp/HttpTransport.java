@@ -24,33 +24,84 @@ import java.util.concurrent.TimeoutException;
 
 /**
  * Streamable HTTP 传输(ADR-009 / notes/20 §4 + notes/22 旧协议兼容):
- * 复用 Transport 同步接口(发一行/读一行)。内部双模式:
+ * 把两代互不兼容的 HTTP 版 MCP 协议收敛到同一个 {@link Transport} 契约后面,
+ * 使上层 {@link JsonRpcClient} 完全不必感知差异。
  *
- * NEW(2025-03-26+,现状):
- * - POST 单一 MCP endpoint,body = 一行 JSON-RPC;Accept: application/json, text/event-stream
- * - 响应 202 → 无回话;application/json → 单 JSON-RPC;text/event-stream → 读帧取 response
- * - 会话:握手响应带 Mcp-Session-Id 则后续请求携带;404 → SessionExpired(上层重握手)
+ * <h3>双模式状态机</h3>
+ * 模式由 {@code mode} 表示,取值见 {@link Mode};初始为 {@code null}(未探测),
+ * 一旦确定便不再回退,也不存在中间态。
  *
- * LEGACY(2024-11-05 HTTP+SSE,notes/22):
- * - 双端点:GET 开 SSE 流收消息;POST 到流内 endpoint 事件给的 URI 发消息
- * - send = POST endpoint(fire);receiveLine = 同步读 GET SSE 流的下一个 message 事件
- * - 无会话头(旧协议本无)
+ * <p><b>NEW(2025-03-26+,现状):</b>
+ * <ul>
+ *   <li>POST 单一 MCP endpoint,body = 一行 JSON-RPC;
+ *       {@code Accept: application/json, text/event-stream}。</li>
+ *   <li>响应 202 → 无回话;{@code application/json} → 单条 JSON-RPC;
+ *       {@code text/event-stream} → 读帧,取与请求 id 匹配的那条 response。</li>
+ *   <li>会话:握手响应带 {@code Mcp-Session-Id} 则后续请求携带;
+ *       404 → {@link SessionExpiredException}(上层重新握手)。</li>
+ * </ul>
  *
- * 探测(首次 receiveLine 时触发):先按 NEW POST 当前请求:
- *   成功(200/202)→ NEW;400/404/405 → GET 同 URL 等 SSE `endpoint` 事件 → LEGACY,
- *   并把该请求改投 endpoint、从流读回话。401/403/5xx → 不降级,直接报错。
+ * <p><b>LEGACY(2024-11-05 HTTP+SSE,notes/22):</b>
+ * <ul>
+ *   <li>双端点:GET 开 SSE 流收消息;POST 到流里 {@code endpoint} 事件给出的 URI 发消息。</li>
+ *   <li>{@code send} = POST 到 endpoint(fire-and-forget,响应不从 POST 回来);
+ *       {@code receiveLine} = 同步阻塞读 GET SSE 流的下一个 message 事件。</li>
+ *   <li>无会话头——旧协议本身没有会话概念,因此也不存在"会话过期"这一分支。</li>
+ * </ul>
+ *
+ * <h3>探测与降级时机</h3>
+ * 探测<b>不在构造时</b>做,而是推迟到首次 {@link #receiveLine()}:因为 send/receive 是
+ * 成对动作(见 {@link Transport} 契约),只有到这一步才同时具备"请求体"和"服务端应答"
+ * 两个判据。判定规则见 {@code probeAndSend}:
+ * <ul>
+ *   <li>200/202 → NEW;</li>
+ *   <li>400/404/405 → 判定为旧 server,GET 同一 URL 开 SSE 流等 {@code endpoint} 事件 →
+ *       切 LEGACY,并把当前请求改投该 endpoint、从 GET 流读回话;</li>
+ *   <li>401/403/5xx → <b>不降级</b>,直接报错。</li>
+ * </ul>
+ *
+ * <p>通知(无 id)在两种模式下都立即 POST:它只会出现在首个 {@code initialize} 之后,
+ * 那时模式已定;万一仍为 {@code null},按 NEW 语义投递到 startUrl 也是安全的。
+ *
+ * <h3>不变量与协作</h3>
+ * <ul>
+ *   <li>NEW 模式下 {@code send} <b>只缓存不发送</b>,真正的 POST 发生在随后的
+ *       {@code receiveLine};因此二者必须严格交替,不可连续两次 send。</li>
+ *   <li>公开方法全部 {@code synchronized}:模式、pending 缓冲、legacy 流都是共享可变状态,
+ *       交错调用会破坏状态机(与"是否真有并发请求"无关)。</li>
+ *   <li>协作方:{@link Transports} 负责创建;{@code McpClient} 经 {@link JsonRpcClient}
+ *       驱动本类;{@link SseFrameParser} 承担全部帧解析。</li>
+ * </ul>
  */
 public final class HttpTransport implements Transport {
 
     /** 传输模式:NEW = 2025-03-26 Streamable HTTP;LEGACY = 2024-11-05 HTTP+SSE。 */
     enum Mode { NEW, LEGACY }
 
+    /**
+     * NEW 模式请求头:两种响应体都能接受,由服务端根据本次交互形态自选。
+     * 只声明 {@code application/json} 会让支持 SSE 的 server 无法分段推送;
+     * 只声明 {@code text/event-stream} 则强迫简单的一问一答也走流式。
+     */
     private static final String ACCEPT = "application/json, text/event-stream";
+    /** 旧协议 GET 流专用:只要 SSE。 */
     private static final String ACCEPT_SSE = "text/event-stream";
     private static final ObjectMapper MAPPER = new ObjectMapper();
+    /** 错误信息里响应体的截断长度,避免把整页 HTML 错误页灌进用户终端。 */
+    private static final int TRUNCATE_LIMIT = 300;
     /** legacy SSE 流单次读取超时(code review P2:旧 server 不回话时防永久阻塞)。 */
     private static final long LEGACY_READ_TIMEOUT_MS = 120_000;
-    /** legacy 流读取用的守护线程池(每次 receiveLine 一个任务,可超时中断)。 */
+    /**
+     * legacy 流读取用的守护线程池(每次 {@code readLegacyLine} 提交一个任务)。
+     *
+     * <p>存在理由:{@code BufferedReader#readLine} 没有超时参数,而旧协议下
+     * {@code receiveLine} 必须阻塞在 GET SSE 流上等消息。若旧 server 收下了 POST
+     * 却从不回话,直接阻塞会把调用线程永久挂死——把阻塞动作挪进线程池,
+     * 主线程才能用 {@code Future#get(timeout)} 实现"可中断的超时读",
+     * 超时后 {@code cancel(true)} + 关闭底层流把阻塞的 readLine 放出来。
+     *
+     * <p>线程设为守护线程:它生命周期不可控,不能让它阻止 JVM 退出。
+     */
     private static final ExecutorService LEGACY_POOL = Executors.newCachedThreadPool(new ThreadFactory() {
         @Override
         public Thread newThread(Runnable r) {
@@ -74,6 +125,19 @@ public final class HttpTransport implements Transport {
     private BufferedReader legacyIn = null;   // LEGACY:GET SSE 流
     private SseFrameParser legacyParser = new SseFrameParser();
 
+    /**
+     * 创建 HTTP 传输。此构造方法<b>不发起任何网络请求</b>:模式要等首次
+     * {@link #receiveLine()} 才探测,因此构造成功不代表 server 可达。
+     *
+     * @param url MCP endpoint,原样交给 {@link URI#create(String)} 解析
+     * @param headers 附加请求头(如 Authorization);为 {@code null} 时按空表处理,
+     *                即"没有额外请求头"而非报错
+     * @throws IllegalArgumentException url 不是合法 URI。<b>注意这是未检查异常</b>:
+     *         {@link Transports#forServer} 只声明了 {@link java.io.IOException},
+     *         所以非法 URL 不会被它捕获,会直接穿透到上层——这是已知偏差,
+     *         成因见 {@link Transports#forServer} 的文档
+     * @throws NullPointerException url 为 {@code null}
+     */
     public HttpTransport(String url, Map<String, String> headers) {
         this.startUrl = URI.create(url);
         this.postEndpoint = startUrl;
@@ -83,16 +147,44 @@ public final class HttpTransport implements Transport {
                 .build();
     }
 
-    /** 握手成功后由 McpClient 设置会话与协议版本(NEW 模式)。 */
+    /**
+     * 写入会话与协议版本(仅 NEW 模式有意义):后续每个 POST 都会带上
+     * {@code Mcp-Session-Id} 与 {@code MCP-Protocol-Version} 请求头。
+     *
+     * <p><b>当前无调用方(预留)</b>:{@code McpClient} 握手后并未调用本方法,会话头目前
+     * 由 {@code handleResponse} 在首个 200 响应里捕获 {@code Mcp-Session-Id} 后自动带上。
+     * 保留本方法是为了日后支持"外部协商 / 恢复既有会话"的场景,不要删除。
+     *
+     * @param sessionId 服务端下发的会话 id;为 {@code null} 表示不再携带该头
+     * @param protocolVersion 握手协商出的协议版本;为 {@code null} 表示不携带该头
+     */
     public void setSession(String sessionId, String protocolVersion) {
         this.sessionId = sessionId;
         this.protocolVersion = protocolVersion;
     }
 
+    /**
+     * 当前传输模式。
+     *
+     * @return 已探测出的模式;若还没有任何请求发生过(尚未探测)则为 {@code null}
+     */
     public Mode mode() {
         return mode;
     }
 
+    /**
+     * 发送一行 JSON-RPC。行为随模式而变,这是本类最反直觉的地方:
+     * <ul>
+     *   <li>LEGACY:立即 POST 到 endpoint, fire-and-forget(响应从 GET 流回来)。</li>
+     *   <li>通知(无 id):立即 POST,不需要也不等待回执(NEW 的 202 语义)。</li>
+     *   <li>NEW 的普通请求:<b>只缓存到 {@code pendingBody},不发送</b>——真正的 POST
+     *       推迟到 {@link #receiveLine()},这样首个请求才能顺带完成模式探测与降级重投。</li>
+     * </ul>
+     * 因此调用方必须 send 后紧跟 receiveLine;连续两次 send 会让前一条请求被静默丢弃。
+     *
+     * @param jsonLine 单行 JSON-RPC 文本,不含行尾换行符
+     * @throws IOException 立即触网的两类场景(LEGACY 的 POST、通知)失败,或服务端返回非 2xx
+     */
     @Override
     public synchronized void send(String jsonLine) throws IOException {
         if (mode == Mode.LEGACY) {
@@ -111,7 +203,15 @@ public final class HttpTransport implements Transport {
         // 若这是第一个请求且尚未探测,保持缓存;receiveLine 时探测并发送
     }
 
-    /** 解析一行 JSON-RPC 请求的 id(通知/解析失败返回 null)。 */
+    /**
+     * 解析一行 JSON-RPC 请求的 id。
+     *
+     * <p>解析失败时返回 {@code null} 而非抛异常:这里只是"尽力而为"地取 id,
+     * 用于 SSE 流内匹配 response,拿不到就退化成"不匹配",不会比抛异常更糟。
+     *
+     * @param jsonLine 一行 JSON-RPC
+     * @return id 的文本形式;通知(无 id)或解析失败时为 {@code null}
+     */
     private static String requestIdOf(String jsonLine) {
         try {
             JsonNode node = MAPPER.readTree(jsonLine);
@@ -121,6 +221,20 @@ public final class HttpTransport implements Transport {
         }
     }
 
+    /**
+     * 读回下一条 JSON-RPC 消息。
+     *
+     * <p>前置条件:必须先 {@link #send(String)} 过——本类的 send/receive 是成对动作,
+     * 未 send 就 receive 说明调用方破坏了协议顺序,直接报错而不是返回 {@code null}
+     * (返回 null 会被上层理解成"流已关闭",反而误导)。
+     *
+     * <p>首次调用(模式未定)会触发探测:先按 NEW 语义 POST,必要时降级成 LEGACY
+     * 并重投当前请求,详见类注释与 {@code probeAndSend}。
+     *
+     * @return 一行 JSON-RPC 响应文本;NEW 模式下若服务端回 202(无回话),返回占位串 {@code "202"}
+     * @throws IOException 尚未 send;网络或协议错误;旧协议 SSE 流关闭/读取超时;
+     *         会话过期时抛 {@link SessionExpiredException}
+     */
     @Override
     public synchronized String receiveLine() throws IOException {
         if (mode == Mode.LEGACY) {
@@ -140,7 +254,16 @@ public final class HttpTransport implements Transport {
         return doPost(body);
     }
 
-    /** 判断一行 JSON-RPC 是否为通知(无 id 字段)。 */
+    /**
+     * 判断一行 JSON-RPC 是否为通知(无 id 字段)。
+     *
+     * <p>解析失败时保守地返回 {@code false}:宁可把无法识别的报文当"请求"
+     * (走缓存 + 等待回话的路径),也不要当通知直接 fire-and-forget 丢掉——
+     * 后者的后果是请求永远等不到响应。
+     *
+     * @param jsonLine 一行 JSON-RPC
+     * @return {@code true} 表示是通知(无需回执)
+     */
     private static boolean isNotification(String jsonLine) {
         try {
             return !MAPPER.readTree(jsonLine).has("id");
@@ -149,17 +272,29 @@ public final class HttpTransport implements Transport {
         }
     }
 
-    /** 探测:先按 NEW POST;400/404/405 → 降级 LEGACY(开 GET 流等 endpoint 事件)后重投。 */
+    /**
+     * 探测并发送第一个请求:先按 NEW 语义 POST,被 400/404/405 拒绝则降级 LEGACY
+     * (开 GET 流等 endpoint 事件)后重投同一请求。
+     *
+     * @param body 已缓存的首个请求体(一行 JSON-RPC)
+     * @return 该请求的响应文本
+     * @throws IOException 新旧两种协议都失败;降级后仍拿不到 endpoint 事件也算失败
+     */
     private String probeAndSend(String body) throws IOException {
         HttpResponse<String> resp = rawPost(body, startUrl, ACCEPT);
         int status = resp.statusCode();
         if (status == 200 || status == 202) {
+            // 200 = 直接给了 JSON/SSE 回话,202 = 只接受不回话;两者都证明这是 NEW 端点
             mode = Mode.NEW;
             postEndpoint = startUrl;
             return handleResponse(resp);
         }
+        // 降级判据:405 说明该端点根本不接受 POST(旧 server 的 /sse 端点只收 GET);
+        // 400/404 说明它不认识 Streamable HTTP 的单端点语义。
         if (status == 400 || status == 404 || status == 405) {
             // 可能是旧 HTTP+SSE server:GET 同 URL 开 SSE 流,等 endpoint 事件
+            // 注意此处 sessionId 必为 null(探测只发生在首个请求上),所以上面那个 404
+            // 不可能是"会话过期",把它当作协议不匹配才是安全的。
             String endpointUri = openLegacyStream();
             mode = Mode.LEGACY;
             postEndpoint = URI.create(endpointUri);
@@ -167,10 +302,20 @@ public final class HttpTransport implements Transport {
             doLegacyPost(body);
             return readLegacyEvent();
         }
+        // 401/403/5xx 不降级:认证失败与服务端错误在两种协议下含义一致,
+        // 降级只会把真实错误掩盖成"等 endpoint 事件超时",让排障更难。
         throw new IOException("MCP HTTP " + status + ": " + truncate(resp.body()));
     }
 
-    /** GET startUrl 开 SSE 流,消费首个 endpoint 事件,返回发消息 URI(notes/22 §1)。 */
+    /**
+     * GET startUrl 开 SSE 流,消费首个 {@code endpoint} 事件,返回发消息用的 URI(notes/22 §1)。
+     *
+     * <p>旧协议要求客户端先开流、由服务端在流里告知"该往哪儿 POST",所以这一步
+     * 既是降级探测的确认,也是后续所有 {@code send} 的目标地址来源。
+     *
+     * @return 消息投递端点的绝对 URI 字符串
+     * @throws IOException GET 失败、非 200,或流在给出 endpoint 事件前就结束
+     */
     private String openLegacyStream() throws IOException {
         HttpRequest.Builder builder = HttpRequest.newBuilder(startUrl)
                 .timeout(Duration.ofSeconds(60))
@@ -199,13 +344,20 @@ public final class HttpTransport implements Transport {
             }
             String uri = ev.data().strip();
             if (!uri.isEmpty()) {
-                // endpoint 事件可能只给路径(如 "/messages")→ 相对 startUrl 解析成绝对 URI
+                // endpoint 事件可能只给路径(如 "/messages")→ 相对 startUrl 解析成绝对 URI;
+                // 若已是绝对 URL,resolve 会原样返回,两种情况用同一行代码覆盖
                 return startUrl.resolve(uri).toString();
             }
+            // 空 data 事件 = keep-alive:继续等真正的 endpoint
         }
     }
 
-    /** 从 GET SSE 流读下一个完整事件(带读超时,code review P2)。 */
+    /**
+     * 从 GET SSE 流读下一个完整事件(带读超时)。
+     *
+     * @return 下一个事件;流已结束则返回 {@code null}(由调用方决定是报错还是重试)
+     * @throws IOException 读取超时或读失败
+     */
     private SseFrameParser.SseEvent nextEvent() throws IOException {
         while (true) {
             String line = readLegacyLine();
@@ -222,6 +374,13 @@ public final class HttpTransport implements Transport {
     /**
      * 带超时读一行(code review P2):旧 server 若接受 POST 却从不回话,
      * 直接阻塞 readLine 会永久挂死。提交到守护线程池,超时即中断并抛错。
+     *
+     * <p>中断线程本身不足以唤醒阻塞在 socket 上的 readLine,所以超时后必须再
+     * {@link #closeLegacyStream()} 关掉底层流,让阻塞调用以 IOException 退出,
+     * 否则池里的线程会一直卡着。
+     *
+     * @return 读到的行(不含换行符);流结束或读取出错时返回 {@code null},交调用方按 EOF 处理
+     * @throws IOException 读取超时(已关闭底层流),或等待被中断
      */
     private String readLegacyLine() throws IOException {
         Future<String> future = LEGACY_POOL.submit(() -> {
@@ -246,7 +405,12 @@ public final class HttpTransport implements Transport {
         }
     }
 
-    /** LEGACY:读下一条 message 事件(旧协议 response 都在 GET 流上)。 */
+    /**
+     * LEGACY:读下一条 message 事件(旧协议的 response 全部走 GET 流,不走 POST 响应)。
+     *
+     * @return 事件的 data,即一行 JSON-RPC
+     * @throws IOException 流已关闭(对端断开,不可能再有回话)
+     */
     private String readLegacyEvent() throws IOException {
         while (true) {
             SseFrameParser.SseEvent ev = nextEvent();
@@ -261,7 +425,15 @@ public final class HttpTransport implements Transport {
         }
     }
 
-    /** LEGACY:POST 一条 JSON-RPC 到 endpoint(通知与请求同路,fire-and-forget)。 */
+    /**
+     * LEGACY:POST 一条 JSON-RPC 到 endpoint(通知与请求同路,fire-and-forget)。
+     *
+     * <p>响应不算失败:旧协议里 POST 只是"投递",真正的回话从 GET 流异步送达,
+     * 所以这里只校验"服务端收下了",不解析响应体。
+     *
+     * @param body 一行 JSON-RPC
+     * @throws IOException 服务端未以 200/202 确认
+     */
     private void doLegacyPost(String body) throws IOException {
         HttpResponse<String> resp = rawPost(body, postEndpoint, "application/json");
         // 202 或 200 均可;response 本身通过 GET 流送达,POST 回话忽略
@@ -270,11 +442,29 @@ public final class HttpTransport implements Transport {
         }
     }
 
-    /** NEW:POST 一条 JSON-RPC 并读回话;返回响应文本(JSON)或 202 占位。 */
+    /**
+     * NEW:POST 一条 JSON-RPC 并读回话。
+     *
+     * @param body 一行 JSON-RPC
+     * @return 响应文本(完整 JSON-RPC),或 202 时的占位串 {@code "202"}
+     * @throws IOException 非预期状态码、未知 Content-Type,或会话过期
+     */
     private String doPost(String body) throws IOException {
         return handleResponse(rawPost(body, postEndpoint, ACCEPT));
     }
 
+    /**
+     * 发一次 POST:统一装配 Accept/Content-Type、会话头、自定义头。
+     *
+     * <p>自定义头放在最后循环写入,意味着同名时可以覆盖前面写死的头——
+     * 这是有意的:鉴权等用户配置优先于默认头。
+     *
+     * @param body 请求体(一行 JSON-RPC)
+     * @param uri 目标端点
+     * @param accept Accept 头取值
+     * @return 服务端响应(字符串体)
+     * @throws IOException 网络错误,或等待被中断
+     */
     private HttpResponse<String> rawPost(String body, URI uri, String accept) throws IOException {
         HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
                 .timeout(Duration.ofSeconds(120))
@@ -298,7 +488,18 @@ public final class HttpTransport implements Transport {
         }
     }
 
-    /** 解析 200 响应(202/会话头捕获/JSON 或 SSE 体)。 */
+    /**
+     * 按 NEW 语义解释一次 POST 响应:202 占位、会话头捕获、404 判会话过期、
+     * 再按 Content-Type 分派 JSON / SSE。
+     *
+     * <p>顺序有讲究:404 必须在"非 200 报错"之前判断,否则会话过期会被当成普通
+     * HTTP 错误,上层就失去了"重新 Initialize 即可恢复"的机会。
+     *
+     * @param resp 已收到的响应
+     * @return 响应文本(完整 JSON-RPC),或 202 时的占位串 {@code "202"}
+     * @throws IOException 非预期状态码或未知 Content-Type
+     * @throws SessionExpiredException 携带会话却收到 404,需上层重新握手
+     */
     private String handleResponse(HttpResponse<String> resp) throws IOException {
         int status = resp.statusCode();
         if (status == 202) {
@@ -329,6 +530,14 @@ public final class HttpTransport implements Transport {
      * server 允许在 POST 的 SSE 流内先插发 notifications/requests 再发 response ——
      * 因此读完整流,跳过通知/其它 id 的消息,返回 id 匹配的那条;找不到则报错
      * (避免把首帧通知误当 response 交给上层导致死循环)。
+     *
+     * <p>切分用 {@code limit = -1} 是必需的:它会保留末尾的空串,从而把最后一帧
+     * "喂"给解析器(SSE 帧靠空行收尾,少了这个空行最后一帧会静默丢失,
+     * 详见 {@link SseFrameParser} 的"残留帧"约定)。
+     *
+     * @param sseBody 完整的 SSE 响应体
+     * @return id 与 {@code pendingRequestId} 匹配的那条 JSON-RPC
+     * @throws IOException 流中没有匹配当前 id 的 response
      */
     private String readSseForResponse(String sseBody) throws IOException {
         SseFrameParser parser = new SseFrameParser();
@@ -346,6 +555,24 @@ public final class HttpTransport implements Transport {
         throw new IOException("MCP SSE 流中未找到 id=" + pendingRequestId + " 的 response");
     }
 
+    /**
+     * 关闭传输:先关 legacy SSE 流;若处于 NEW 模式且已建立会话,再发 DELETE 终止会话
+     * (ADR-009 决策 3,SHOULD 级别)。
+     *
+     * <p>幂等:重复调用最多是重复一次无害的 DELETE,不会抛异常。
+     * DELETE 的失败一律忽略——会话终止失败不能阻塞进程退出,
+     * 服务端也会按自己的超时回收会话。
+     *
+     * <p>关于底层的 {@link HttpClient}:自 JDK 21 起它实现了 {@link AutoCloseable},
+     * {@code close()} 会释放其内部的 selector 线程与连接池。本类<b>没有</b>在这里关闭它,
+     * 因为 HttpClient 一旦关闭就不可再用(再 send 会抛 IllegalStateException),
+     * 而本方法并不总意味着"进程要退出了";此外 selector 线程是守护线程
+     * ({@code HttpClientImpl} 中显式 {@code setDaemon(true)}),不会阻止 JVM 退出,
+     * 实例数量又受 MCP server 配置条目数限制,泄漏风险可忽略。
+     * 这是已知取舍,若将来出现"反复创建 transport"的用法,应改为全局共享并统一关闭。
+     *
+     * <p>关闭后继续使用本传输会失败(legacy 流已置空,会话已失效),调用方不应再复用。
+     */
     @Override
     public void close() {
         closeLegacyStream();
@@ -366,7 +593,11 @@ public final class HttpTransport implements Transport {
         }
     }
 
-    /** 关闭 legacy GET SSE 流(幂等;使阻塞的 readLine 退出)。 */
+    /**
+     * 关闭 legacy GET SSE 流(幂等;使阻塞的 readLine 退出)。
+     *
+     * <p>置 {@code legacyIn = null} 既是幂等开关,也确保后续调用不会再用已关的流。
+     */
     private void closeLegacyStream() {
         if (legacyIn != null) {
             try {
@@ -377,7 +608,12 @@ public final class HttpTransport implements Transport {
         }
     }
 
-    /** 会话过期异常:上层捕获后重新 Initialize(notes/20 §2.3)。 */
+    /**
+     * 会话过期异常:上层捕获后重新 Initialize(notes/20 §2.3)。
+     *
+     * <p>单独建类而不是用普通 {@link IOException} + 消息匹配,是为了让上层能可靠地
+     * 把"会话过期(可恢复:重握手即可)"与"真正的传输故障(不可恢复)"区分开。
+     */
     public static final class SessionExpiredException extends IOException {
 
         /** 序列化版本号(阿里巴巴 Java 开发手册:异常类必须定义 serialVersionUID)。 */
@@ -388,7 +624,8 @@ public final class HttpTransport implements Transport {
         }
     }
 
+    /** 截断响应体后再放进错误信息:把整个 HTML 错误页塞进异常消息只会淹没真正的原因。 */
     private static String truncate(String s) {
-        return s == null ? "" : (s.length() <= 300 ? s : s.substring(0, 300) + "…");
+        return s == null ? "" : (s.length() <= TRUNCATE_LIMIT ? s : s.substring(0, TRUNCATE_LIMIT) + "…");
     }
 }

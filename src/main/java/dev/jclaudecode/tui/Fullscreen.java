@@ -33,9 +33,43 @@ import java.util.concurrent.atomic.AtomicReference;
  * - JLine 终端层(raw 模式/尺寸/输入),自研行缓冲差分渲染(Layout);
  * - 工作线程跑 AgentLoop,主线程读键+渲染;Listener/ToolObserver 回调接到 UiState;
  * - 非 tty / JCC_TUI=0 / 初始化失败 → Cli 回退区块模式(SP1)。
+ *
+ * <p><b>线程模型</b>:
+ * <ul>
+ *   <li><b>主线程</b>:事件循环 {@link #loop()}。做三件事——读键({@link Keys#read})、
+ *       处理按键/应答权限、按需渲染一帧。它<u>从不</u>执行模型调用,
+ *       这样流式输出到达时屏幕仍能刷新、Ctrl+C 仍能响应。</li>
+ *   <li><b>worker 线程</b>({@code worker}):跑 {@code AgentLoop.runOnce},
+ *       通过 {@code ToolObserver} 与流式回调把增量写进 {@link UiState},
+ *       写完只置一个脏标记({@code dirty}),不直接碰终端——避免两个线程竞争写 stdout。</li>
+ *   <li><b>权限协作</b>:worker 需要用户确认时提交一个 {@link PermRequest} 并
+ *       {@code wait()};主线程读键后写入结果并 {@code notifyAll()}。
+ *       这样"读键"始终只有主线程一个持有者。</li>
+ * </ul>
+ *
+ * <p><b>终端生命周期</b>(必须成对,否则用户终端会"坏掉"):
+ * <ol>
+ *   <li>进入:{@code enterRawMode()} + {@code enter_ca_mode}(切备用屏幕)+
+ *       {@code cursor_invisible};同时<u>保存进入前的 {@code Attributes}</u>;</li>
+ *   <li>退出:{@link #close()} 里 {@code exit_ca_mode} + {@code cursor_visible},
+ *       再<u>还原 Attributes</u>,最后 {@code terminal.close()}。</li>
+ * </ol>
+ * 不还原的后果很严重:用户退出后终端停在 raw 模式(不回显输入、Ctrl+C 失效),
+ * 只能手工执行 {@code reset}。详见 {@link #savedAttributes} 的注释。
+ *
+ * <p><b>resize 处理</b>:{@link #refreshSizeIfNeeded()} 每轮比对终端尺寸与上次记录,
+ * 不一致时清屏并置脏标记,下一帧按新尺寸整体重绘。选"清屏重建"而不是"增量重排",
+ * 因为终端宽度变化会导致所有区块重折行,增量重排的复杂度远高于一次全量重绘,
+ * 而 resize 本身是低频操作。
+ *
+ * <p><b>协作方</b>:{@link Keys}(键解析)、{@link Layout}(行缓冲与差分)、
+ * {@link UiState}(共享渲染状态)、{@link Palette}(主题)、
+ * {@code dev.jclaudecode.loop.AgentLoop}、{@code dev.jclaudecode.mcp.McpClient}。
+ * 失败时由 {@code Cli} 回退到区块模式。
  */
 public final class Fullscreen implements AutoCloseable {
 
+    /** 翻页步长(PgUp/PgDn 一次滚动的行数)。 */
     private static final int PAGE = 10;
 
     private final ChatProvider provider;
@@ -46,7 +80,14 @@ public final class Fullscreen implements AutoCloseable {
     private final boolean bypass;
 
     private Terminal terminal;
-    /** 进入全屏前的终端属性:退出时必须还原,否则用户终端停留在 raw 模式。 */
+    /**
+     * 进入全屏前的终端属性:退出时必须还原,否则用户终端停留在 raw 模式。
+     *
+     * <p>为什么必须自己保存:JLine 的 {@link Terminal} 只有 {@code enterRawMode()},
+     * <b>没有</b>对应的 {@code leaveRawMode()}——{@code close()} 只关闭流,不还原属性。
+     * 于是不保存/还原就会让用户在退出后得到一个"哑"终端:输入不回显、Ctrl+C 失效、
+     * 换行行为异常,只能靠 {@code reset} 命令救回来。
+     */
     private Attributes savedAttributes;
     private NonBlockingReader reader;
     private AgentLoop loop;
@@ -63,6 +104,12 @@ public final class Fullscreen implements AutoCloseable {
     private int lastWidth = -1;
     private int lastHeight = -1;
 
+    /**
+     * 私有构造:只做字段赋值,不碰终端。
+     *
+     * <p>终端的获取与 raw 模式切换推迟到 {@link #loop()},这样"构造"永远不会失败,
+     * 失败的只是"运行"——{@link #runAll} 的 try-with-resources 才能可靠地兜住清理。
+     */
     private Fullscreen(ChatProvider provider, ToolRegistry tools, PermissionGate gate,
                        Session session, Path cwd, boolean bypass) {
         this.provider = provider;
@@ -73,7 +120,14 @@ public final class Fullscreen implements AutoCloseable {
         this.bypass = bypass;
     }
 
-    /** 是否可用全屏:真实 tty + ANSI 开启 + JCC_TUI 未禁用。 */
+    /**
+     * 是否可用全屏:真实 tty + ANSI 开启 + JCC_TUI 未禁用。
+     *
+     * <p>{@link System#console()} 为 {@code null} 意味着 stdout 被重定向(管道/CI/IDE),
+     * 此时进入 raw 模式没有意义且可能挂住,因此必须优先排除。
+     *
+     * @return {@code true} 表示可以尝试进入全屏模式
+     */
     public static boolean supported() {
         if (System.console() == null) {
             return false;
@@ -85,7 +139,22 @@ public final class Fullscreen implements AutoCloseable {
         return !"0".equals(tui) && !"false".equalsIgnoreCase(tui);
     }
 
-    /** 入口:构建全屏应用并跑事件循环;任何初始化失败抛 IOException,由 Cli 回退。 */
+    /**
+     * 入口:构建全屏应用并跑事件循环;任何初始化失败抛 IOException,由 Cli 回退。
+     *
+     * <p>用 try-with-resources 保证无论正常退出还是异常,{@link #close()} 都会执行,
+     * 从而还原终端属性与备用屏幕——这是"终端不会被搞坏"的关键。
+     *
+     * @param provider 对话 provider
+     * @param tools    已注册工具的注册表(会被继续注册 MCP 工具)
+     * @param gate     权限开关(plan 模式等)
+     * @param session  会话(消息会持续落盘)
+     * @param cwd      当前工作目录(用于加载 .mcp.json)
+     * @param bypass   是否跳过权限确认
+     * @return 事件循环结束后的退出码(正常为 0)
+     * @throws IOException          终端构建失败(非 tty、dumb 终端等),调用方应回退区块模式
+     * @throws InterruptedException 事件循环被中断
+     */
     public static int runAll(ChatProvider provider, ToolRegistry tools, PermissionGate gate,
                              Session session, Path cwd, boolean bypass) throws IOException, InterruptedException {
         try (Fullscreen app = new Fullscreen(provider, tools, gate, session, cwd, bypass)) {
@@ -93,6 +162,12 @@ public final class Fullscreen implements AutoCloseable {
         }
     }
 
+    /**
+     * 主事件循环:读键 → 处理 → 按需渲染,直到 {@code running} 被置 false。
+     *
+     * @return 固定返回 0(退出路径由按键控制,不由异常区分)
+     * @throws IOException 终端读写失败
+     */
     private int loop() throws IOException {
         Terminal built = TerminalBuilder.builder().system(true).dumb(false).build();
         this.terminal = built;
@@ -139,10 +214,20 @@ public final class Fullscreen implements AutoCloseable {
         return 0;
     }
 
+    /**
+     * 上一帧使用的终端高度。
+     *
+     * @return 上次渲染时的行数;首帧前为 -1
+     */
     private int lastHeight() {
         return lastHeight;
     }
 
+    /**
+     * 终端尺寸变化时清屏并置脏标记,让下一帧按新尺寸整体重绘。
+     *
+     * @throws IOException 清屏失败
+     */
     private void refreshSizeIfNeeded() throws IOException {
         if (terminal.getWidth() != lastWidth || terminal.getHeight() != lastHeight) {
             // 尺寸变化:清空重建(简单策略)
@@ -152,6 +237,15 @@ public final class Fullscreen implements AutoCloseable {
         }
     }
 
+    /**
+     * 分发一个按键到对应动作(运行在主线程)。
+     *
+     * <p>未被任何 case 覆盖的键类型落入 {@code default},该分支<u>不做任何事</u>
+     * (连脏标记都不置),因为无副作用的键不值得触发一次全帧重绘。
+     *
+     * @param key 已解析的逻辑键;为 {@code null} 会在 {@code key.type()} 处 NPE,
+     *            调用方已保证非 null
+     */
     private void handle(Keys.Key key) {
         switch (key.type()) {
             case CHAR -> insertChar(key.code());
@@ -189,11 +283,19 @@ public final class Fullscreen implements AutoCloseable {
                 }
             }
             default -> {
-                // TAB/LEFT/RIGHT 暂不处理(SP2b)
+                // 其余键类型暂不处理(如 CTRL_U 等)。
+                // 注意:TAB(折叠工具面板)、LEFT/RIGHT(移动输入光标)已在上方 case 中实现,
+                // 不会走到这里;此处覆盖的是尚未接入动作的类型。
             }
         }
     }
 
+    /**
+     * 在光标处插入一个字符。
+     *
+     * @param c 字符码点;出于渲染安全只接受 BMP({@code 0..0xFFFF}),
+     *          增补平面字符(emoji 等)会被静默丢弃
+     */
     private void insertChar(int c) {
         if (state.busy) {
             return;
@@ -207,6 +309,7 @@ public final class Fullscreen implements AutoCloseable {
         }
     }
 
+    /** 删除光标前一个字符(Backspace);运行中输入为空或光标在行首时无操作。 */
     private void deleteChar() {
         if (state.busy || state.input.isEmpty()) {
             return;
@@ -220,6 +323,11 @@ public final class Fullscreen implements AutoCloseable {
         dirty.set(true);
     }
 
+    /**
+     * 左右移动输入光标(结果钳到 {@code [0, input.length()]})。
+     *
+     * @param delta 位移量,负数向左、正数向右
+     */
     private void moveCursor(int delta) {
         if (state.busy) {
             return;
@@ -228,11 +336,22 @@ public final class Fullscreen implements AutoCloseable {
         dirty.set(true);
     }
 
+    /**
+     * 滚动消息区(结果钳到非负;上界由 {@link Layout} 在渲染时按实际行数钳定)。
+     *
+     * @param delta 位移行数,负数向上、正数向下
+     */
     private void scrollBy(int delta) {
         state.scroll = Math.max(0, state.scroll + delta);
         dirty.set(true);
     }
 
+    /**
+     * 提交当前输入行:清空输入 → 先试斜杠命令 → 否则起 worker 跑任务。
+     *
+     * <p>运行中有任务时直接返回(不接受新输入),避免并发跑两个 AgentLoop
+     * 争抢同一个会话与终端。
+     */
     private void submit() {
         if (state.busy) {
             return;
@@ -250,7 +369,12 @@ public final class Fullscreen implements AutoCloseable {
         startWorker(text);
     }
 
-    /** /exit /compact /model;返回 true 表示已消费。 */
+    /**
+     * 处理斜杠命令:/exit /compact /model;返回 true 表示已消费。
+     *
+     * @param text 已 strip 的输入文本
+     * @return {@code true} 表示输入是斜杠命令且已处理,调用方不应再起 worker
+     */
     private boolean slashCommand(String text) {
         if (text.equals("/exit") || text.equals("/quit")) {
             running.set(false);
@@ -291,6 +415,11 @@ public final class Fullscreen implements AutoCloseable {
         return false;
     }
 
+    /**
+     * 起 worker 线程跑一轮 AgentLoop,并把用户提问与助手区块先落到 {@link UiState}。
+     *
+     * @param text 用户任务文本(非空)
+     */
     private void startWorker(String text) {
         synchronized (state) {
             state.busy = true;
@@ -344,6 +473,14 @@ public final class Fullscreen implements AutoCloseable {
         worker.start();
     }
 
+    /**
+     * 把一段助手输出(流式增量或工具事件)追加到当前助手区块。
+     *
+     * <p>由 worker 线程调用,因此块内容写入与 {@code state.busy} 的清除都在
+     * {@code synchronized (state)} 下;渲染侧同样持 {@code state} 锁读取,保证可见性。
+     *
+     * @param text 增量文本;当前无助手区块(如压缩提示发生在轮次之外)时静默丢弃
+     */
     private void appendAssistant(String text) {
         UiState.Block block = currentAssistant.get();
         if (block == null) {
@@ -355,6 +492,12 @@ public final class Fullscreen implements AutoCloseable {
         dirty.set(true);
     }
 
+    /**
+     * 构建一个不挂 ToolObserver 的 AgentLoop(斜杠命令切换模型后重建用)。
+     *
+     * @param p provider
+     * @return 新的 AgentLoop
+     */
     private AgentLoop newLoop(ChatProvider p) {
         return new AgentLoop(p, tools, gate,
                 bypass ? Approver.alwaysAllow() : approver(),
@@ -362,6 +505,13 @@ public final class Fullscreen implements AutoCloseable {
                 AgentLoop.DEFAULT_MAX_TOKENS, AgentLoop.DEFAULT_MAX_TURNS, ToolObserver.noop());
     }
 
+    /**
+     * 构建一个带 ToolObserver 的 AgentLoop(实际跑任务用)。
+     *
+     * @param p        provider
+     * @param observer 工具事件回调(会在 worker 线程被调用,写 {@link UiState})
+     * @return 新的 AgentLoop
+     */
     private AgentLoop newLoop(ChatProvider p, ToolObserver observer) {
         return new AgentLoop(p, tools, gate,
                 bypass ? Approver.alwaysAllow() : approver(),
@@ -369,6 +519,11 @@ public final class Fullscreen implements AutoCloseable {
                 AgentLoop.DEFAULT_MAX_TOKENS, AgentLoop.DEFAULT_MAX_TURNS, observer);
     }
 
+    /**
+     * 构造权限确认器。
+     *
+     * @return bypass 时为全放行;否则返回"把询问转交给主线程"的协作式 approver
+     */
     private Approver approver() {
         if (bypass) {
             return Approver.alwaysAllow();
@@ -403,7 +558,15 @@ public final class Fullscreen implements AutoCloseable {
         };
     }
 
-    /** 主线程应答权限询问;返回 true 表示已消费该键。 */
+    /**
+     * 主线程应答权限询问;返回 true 表示已消费该键。
+     *
+     * <p>非字符键也被视为一次应答:此时结果取默认的 {@code DENY}——
+     * 宁可拒绝也不让 worker 卡死在 {@code wait()} 上。
+     *
+     * @param key 本次读到的键
+     * @return {@code true} 表示当前有挂起的权限请求且已应答,该键不应再走普通按键分发
+     */
     private boolean resolvePermissionIfPending(Keys.Key key) {
         PermRequest request = permRequest;
         if (request == null) {
@@ -430,18 +593,34 @@ public final class Fullscreen implements AutoCloseable {
         return true;
     }
 
-    /** 一次权限询问的挂起请求(SP2b)。 */
+    /**
+     * 一次权限询问的挂起请求(SP2b)。
+     *
+     * <p>monitor 就是本对象自身:worker 在 {@code synchronized (request)} 里
+     * {@code wait()},主线程在同样的锁里 {@code notifyAll()},以此来跨线程传递应答。
+     */
     private static final class PermRequest {
+        /** 待确认的工具声明(渲染提示行需要 {@code spec.name()})。 */
         final dev.jclaudecode.tool.ToolSpec spec;
+        /** 用户的应答结果(主线程写入)。 */
         Approver.PermissionChoice result;
+        /** 是否已应答(防止 {@code wait()} 被虚假唤醒后提前返回)。 */
         boolean answered;
 
+        /**
+         * @param spec 待确认的工具声明
+         */
         PermRequest(dev.jclaudecode.tool.ToolSpec spec) {
             this.spec = spec;
         }
     }
 
-    /** 连接 .mcp.json(与 Cli 同行为):单 server 失败警告跳过。 */
+    /**
+     * 连接 .mcp.json(与 Cli 同行为):单 server 失败警告跳过。
+     *
+     * <p>失败只写 {@code state.notice}(一次性提示),不抛异常:
+     * 一个 MCP server 挂掉不应导致整个 TUI 起不来。
+     */
     private void connectMcp() {
         for (McpConfig.Server server : McpConfig.loadServers(cwd)) {
             try {
@@ -463,11 +642,26 @@ public final class Fullscreen implements AutoCloseable {
         }
     }
 
+    /**
+     * 会话短标签(前 8 位,状态行用)。
+     *
+     * @param session 会话
+     * @return 会话 id 的前 8 位;不足 8 位时原样返回
+     */
     private static String shortSession(Session session) {
         String id = session.sessionId();
         return id.length() <= 8 ? id : id.substring(0, 8);
     }
 
+    /**
+     * 退出清理:停循环 → 中断并等待 worker → 关闭 MCP → 还原终端。
+     *
+     * <p>顺序有讲究:必须先退出事件循环再动终端,否则主线程还在往已关闭的终端写;
+     * 且终端属性还原放在 {@code finally} 里——即使 {@code exit_ca_mode} 抛出
+     * (例如管道已关闭),也要尽力把用户终端从 raw 模式救回来。
+     *
+     * @throws IOException 终端关闭失败(属性还原失败不会抛出,仅被忽略)
+     */
     @Override
     public void close() throws IOException {
         running.set(false);

@@ -21,11 +21,22 @@ import java.util.regex.Pattern;
  * 3. mtime 过期校验:读取后被外部改动 → 拒绝;
  * 4. old_string 必须存在,且(除非 replace_all)在文件中唯一;
  * 5. 写入成功后刷新缓存记录。
+ *
+ * 不变量:本工具从不重写整个文件——只替换命中的片段,因此不会悄悄改动无关内容
+ * (注释、导入、行尾)的字节;写入固定用 UTF-8,读取失败(二进制/GBK)按可读错误拒绝。
+ *
+ * 协作:{@link PathSafety} 保证目标在 cwd 内,{@link FileStateCache} 提供 read-before-write
+ * 与 mtime 过期校验所需的读时状态,{@link PermissionGate} 在执行前按 readOnly=false 询问。
  */
 public final class EditTool implements Tool {
 
     public static final String NAME = "Edit";
 
+    /**
+     * @return 本工具的契约:必填 {@code file_path} / {@code old_string} / {@code new_string},
+     *         可选 {@code replace_all};readOnly=false、destructive=false
+     *         (覆盖既有内容是写操作,但是局部的、可回退的)
+     */
     @Override
     public ToolSpec spec() {
         ObjectNode properties = JsonNodeFactory.instance.objectNode();
@@ -47,6 +58,25 @@ public final class EditTool implements Tool {
                 parameters, false, false);
     }
 
+    /**
+     * 对目标文件做一次精确文本替换。
+     *
+     * <p>前置条件:① 该文件必须已经过 Read({@link FileStateCache} 里有记录);
+     * ② 读取之后文件 mtime 未变;③ {@code old_string} 非空且与 {@code new_string} 不同;
+     * ④ 未开 {@code replace_all} 时 {@code old_string} 在文件中恰出现一次。
+     * 任一条不满足都抛 {@link ToolException},不做任何写入(先校验后落盘)。
+     *
+     * <p>边界行为:文件路径为空 → {@link PathSafety} 抛错;目标不存在或不是普通文件 → 抛错;
+     * 写入完成后用<b>写后</b>的真实 mtime/size 刷新缓存,使同一轮内的连续 Edit 不被误判为
+     * "被外部修改过"。
+     *
+     * @param ctx   工具上下文(提供工作目录与文件状态缓存)
+     * @param input 模型入参:{@code file_path} / {@code old_string} / {@code new_string}
+     *              / {@code replace_all}(默认 false)
+     * @return 汇总文本:替换处数、文件名、旧片段与新片段
+     * @throws ToolException 参数非法、越界、未先读、mtime 过期、old_string 缺失或不唯一、非 UTF-8 文本
+     * @throws IOException   文件系统读写失败
+     */
     @Override
     public ToolResult invoke(ToolContext ctx, JsonNode input)
             throws ToolException, IOException {
@@ -109,7 +139,12 @@ public final class EditTool implements Tool {
 
     /**
      * 读取 UTF-8 文本文件;非文本(二进制/GBK 等)转成可读的 {@link ToolException},
-     * 避免把 {@code Input length = 1} 这类底层信息直接抛给模型。
+     * 避免把 {@code Input length = 1} 这类底层信息直接抛给模型(模型无法据此纠正)。
+     *
+     * @param target 已确认存在且可编辑的目标文件
+     * @return 文件全文
+     * @throws ToolException 文件不是合法 UTF-8 文本
+     * @throws IOException   其它读失败(权限、磁盘错误)
      */
     private static String readTextFile(Path target) throws ToolException, IOException {
         try {
@@ -120,6 +155,16 @@ public final class EditTool implements Tool {
         }
     }
 
+    /**
+     * 统计不重叠出现的次数(每次匹配后跳过整个 needle)。
+     *
+     * <p>按不重叠计数而非滑动窗口:后续 {@code replaceAll} 分支走 {@code String#replace},
+     * 它同样是不重叠替换,两者口径必须一致,否则"报 2 处、实际换 2 处"才对得上。
+     *
+     * @param haystack 被搜索的文本
+     * @param needle   待查找的字面量
+     * @return 出现次数(0 表示不存在)
+     */
     private static int countOccurrences(String haystack, String needle) {
         int count = 0;
         int index = 0;

@@ -26,15 +26,28 @@ import java.util.stream.Collectors;
  * 让模型"知道去哪找"而非盲目读文件。
  *
  * 实现说明:
- * - v0.2 用 Grep 近似提取(零依赖);v0.3+ 换 tree-sitter-java 精确提取 def/ref
+ * - v0.2 用正则近似提取(零依赖);v0.3+ 换 tree-sitter-java 精确提取 def/ref
  * - 输出只含签名+行号,省略方法体,token 预算可控
  * - 有 chat_files 时 repo-map 占 1/8;无文件时可占 8 倍(参照 aider map_mul_no_files)
+ *
+ * 已知偏差(不要照 schema 字面理解):
+ * - schema 里声明了 {@code max_tokens} 参数(描述称"超出则截断"),但 {@link #invoke} 当前
+ *   <b>并未读取该字段</b>;实际截断由 {@link #MAX_SYMBOLS} 与 {@link TruncateService} 兜底。
+ *   保留该参数是为了与模型侧的调用习惯对齐,实现仍待补。
+ * - 只扫描 {@code .java},且跳过 {@code .git} / {@code target} / {@code node_modules};
+ *   非 Java 仓库会直接返回"(未找到 Java 文件)"。
  */
 public final class RepoMapTool implements Tool {
 
     public static final String NAME = "RepoMap";
 
-    /** 简单提取:类/接口/枚举/record 定义 + public/private/protected 方法签名 */
+    /**
+     * 正则提取:类/接口/枚举/record 定义 + 方法签名。
+     *
+     * <p>注:{@link #extractSymbols} 当前用的是逐行 {@code String#matches} 判定,并未使用本
+     * Pattern;保留它是从"单次正则扫描"演进到逐行判定过程中的遗留,待 v0.3 上 tree-sitter
+     * 精确提取时一并清理(本轮为保证零逻辑改动,不删除)。
+     */
     private static final Pattern DEF_PATTERN = Pattern.compile(
             "^\\s*(?:public|private|protected|static|final|abstract|sealed|non-sealed|\\s)*" +
             "(?:class|interface|enum|record)\\s+(\\S+)" +
@@ -43,8 +56,15 @@ public final class RepoMapTool implements Tool {
             Pattern.MULTILINE
     );
 
+    /** 符号总数上限:即使文件再多,地图也不超过这个体量(截断会明确标注)。 */
     private static final int MAX_SYMBOLS = 200;
+    /** 单条签名超过这个字符数就截断 —— 超长泛型/参数列表会淹没其它信息。 */
+    private static final int MAX_SIGNATURE_CHARS = 120;
 
+    /**
+     * @return 本工具的契约:{@code path} 可选;{@code max_tokens} 已声明但<b>当前未实现</b>
+     *         (见类注释"已知偏差");readOnly=true、destructive=false
+     */
     @Override
     public ToolSpec spec() {
         ObjectNode properties = JsonNodeFactory.instance.objectNode();
@@ -64,6 +84,21 @@ public final class RepoMapTool implements Tool {
                 parameters, true, false);
     }
 
+    /**
+     * 生成仓库结构图:按文件组织输出类/方法签名与行号。
+     *
+     * <p>前置条件:起始目录存在且位于 cwd 内。
+     *
+     * <p>边界行为:找不到 Java 文件时返回"(未找到 Java 文件)";符号总数达到
+     * {@link #MAX_SYMBOLS} 时停止并标注"符号数超限";输出末尾再经
+     * {@link TruncateService} 兜底截断。入参 {@code max_tokens} <b>当前不参与计算</b>。
+     *
+     * @param ctx   工具上下文,提供工作目录
+     * @param input 模型入参:{@code path}(可选,默认 ".")、{@code max_tokens}(预留未实现)
+     * @return 形如 {@code 相对路径:} + {@code L行号: 签名} 的结构图文本
+     * @throws ToolException 目录不存在或路径越界
+     * @throws IOException   目录遍历失败
+     */
     @Override
     public ToolResult invoke(ToolContext ctx, JsonNode input) throws ToolException, IOException {
         String rootText = input.path("path").asText(".");
@@ -97,7 +132,8 @@ public final class RepoMapTool implements Tool {
             return ToolResult.of("(未找到 Java 文件)");
         }
 
-        // 按修改时间降序排序(参照 aider:最重要的文件排前面)
+        // 按修改时间降序排序(参照 aider:最近改过的文件最可能是当前任务相关,
+        // 而截断只保留前面的 —— 排序策略直接决定截断时留下什么)
         javaFiles.sort(Comparator.comparing((Path p) -> {
             try { return Files.getLastModifiedTime(p).toMillis(); }
             catch (IOException e) { return 0L; }
@@ -134,7 +170,18 @@ public final class RepoMapTool implements Tool {
         return ToolResult.of(result.content());
     }
 
-    /** 用正则提取 Java 文件中的类/方法签名(带行号) */
+    /**
+     * 用逐行正则从 Java 文件里提取类定义与方法签名(带行号)。
+     *
+     * <p>为什么逐行而不是整文匹配:跨行的声明(参数折行、注解堆叠)会让整文正则
+     * 指数级回溯;逐行扫描是 O(行数) 的近似,代价是跨行签名会被漏掉 —— 对"去哪找代码"
+     * 这个用途,漏掉几条签名远好过卡死。
+     *
+     * <p>读失败(权限/编码)返回空列表而非抛错:一个文件打不开不该让整张地图失败。
+     *
+     * @param file 目标 Java 文件
+     * @return 形如 {@code L12: public void foo()} 的签名列表;读失败或无符号时为空列表
+     */
     private static List<String> extractSymbols(Path file) {
         try {
             String content = Files.readString(file, StandardCharsets.UTF_8);
@@ -149,7 +196,7 @@ public final class RepoMapTool implements Tool {
                     String sig = line.replaceAll("^(public|private|protected|static|final|abstract|sealed|non-sealed|\\s)*", "").strip();
                     // 截断 extends/implements 后面的部分(如果有)
                     sig = sig.replaceAll("\\s+(extends|implements)\\s+.*", "").strip();
-                    if (sig.length() > 120) sig = sig.substring(0, 120) + "…";
+                    if (sig.length() > MAX_SIGNATURE_CHARS) sig = sig.substring(0, MAX_SIGNATURE_CHARS) + "…";
                     symbols.add("L" + (i + 1) + ": " + sig);
                 }
                 // 方法签名(简化:包含括号且不是空行)
@@ -157,7 +204,7 @@ public final class RepoMapTool implements Tool {
                     // 只取方法签名行(去掉方法体开头的 { )
                     if (line.contains("{") || (i + 1 < lines.length && lines[i + 1].strip().startsWith("{"))) {
                         String sig = line.replaceAll("\\{.*$", "").strip();
-                        if (sig.length() > 120) sig = sig.substring(0, 120) + "…";
+                        if (sig.length() > MAX_SIGNATURE_CHARS) sig = sig.substring(0, MAX_SIGNATURE_CHARS) + "…";
                         if (!sig.isEmpty() && !sig.startsWith("//") && !sig.startsWith("/*")) {
                             symbols.add("L" + (i + 1) + ": " + sig);
                         }

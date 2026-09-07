@@ -37,6 +37,18 @@ import java.util.Map;
  * - 流式:每行 data: {chunk},chunk.choices[0].delta 携带 content 片段或
  *   tool_calls:[{index,id?,function:{name?,arguments?片段}}];结束行 data: [DONE]
  * - finish_reason:"tool_calls" → 停因 tool_use;"stop" → end_turn
+ *
+ * <p><b>与 Anthropic 的形态差异(都收敛到中立模型)</b>:
+ * <ul>
+ *   <li>system 不是独立字段而是首条 {@code role:"system"} 消息;</li>
+ *   <li>工具结果不是 content 块,而是独立的 {@code role:"tool"} 消息,靠 {@code tool_call_id} 关联;</li>
+ *   <li>{@code thinking} 块在协议里没有对应物,只能丢弃;</li>
+ *   <li>assistant 侧无文本时 content 必须显式为 null,不能给空串(部分兼容实现会报错)。</li>
+ * </ul>
+ *
+ * <p>流的收尾依赖 {@code data: [DONE]} 行(Anthropic 用 message_stop)。工具入参同样需要
+ * 按 index 把 {@code arguments} 碎片累积后整体解析(见 {@code ToolCallAcc})。
+ * 与 Anthropic 一致,本类<b>没有</b>接 {@link WithRetry}:HTTP 失败直接以 IOException 抛出。
  */
 public final class OpenAICompatProvider implements ChatProvider {
 
@@ -58,15 +70,36 @@ public final class OpenAICompatProvider implements ChatProvider {
         this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(30)).build();
     }
 
+    /**
+     * 直接用工房参数创建实例。
+     *
+     * @param apiKey  API key;接本地 Ollama 等无需鉴权的端点时,填任意非空串即可
+     * @param baseUrl 兼容端点根地址(如 {@code https://api.openai.com/v1}、{@code http://localhost:11434/v1});
+     *                null 或空白时回退 {@link #DEFAULT_BASE_URL}
+     * @param model   模型名;null 或空白时回退 {@link #DEFAULT_MODEL}
+     * @return 新的 Provider 实例
+     */
     public static OpenAICompatProvider create(String apiKey, String baseUrl, String model) {
         return new OpenAICompatProvider(apiKey, baseUrl, model);
     }
 
+    /**
+     * 从环境变量构建(等价于 {@code fromEnv(null)}):读 OPENAI_API_KEY / OPENAI_BASE_URL / OPENAI_MODEL。
+     *
+     * @return 新的 Provider 实例
+     * @throws IllegalStateException OPENAI_API_KEY 未设置
+     */
     public static OpenAICompatProvider fromEnv() {
         return fromEnv(null);
     }
 
-    /** 从环境变量构建,modelOverride 非空时覆盖 OPENAI_MODEL(--model 旗标,notes/14 D1)。 */
+    /**
+     * 从环境变量构建,modelOverride 非空时覆盖 OPENAI_MODEL(--model 旗标,notes/14 D1)。
+     *
+     * @param modelOverride CLI {@code --model} 指定的模型名;null 或空白表示不覆盖
+     * @return 新的 Provider 实例
+     * @throws IllegalStateException OPENAI_API_KEY 未设置
+     */
     public static OpenAICompatProvider fromEnv(String modelOverride) {
         String key = System.getenv("OPENAI_API_KEY");
         if (key == null || key.isBlank()) {
@@ -79,11 +112,27 @@ public final class OpenAICompatProvider implements ChatProvider {
         return new OpenAICompatProvider(key, System.getenv("OPENAI_BASE_URL"), model);
     }
 
+    /**
+     * 供应商标识:{@code id} 固定为 {@code openai-compatible},展示名含模型与端点,
+     * 便于用户确认自己连的是官方端点还是本地 Ollama。
+     *
+     * @return 本实例的标识信息
+     */
     @Override
     public ProviderInfo info() {
         return new ProviderInfo("openai-compatible", "OpenAI 兼容 (" + model + ") @ " + baseUrl, model);
     }
 
+    /**
+     * 发起一次流式 chat completions 调用,读到 {@code data: [DONE]} 或流末后返回完整结果。
+     *
+     * @param request  system(会转成首条 system 消息)+ 消息历史 + 工具定义 + 输出上限
+     * @param listener 文本增量回调(可为 null);流读完时还会收到一次 onTurnFinished
+     * @return 本轮内容块与停因;停因为 {@code tool_use}(由 finish_reason "tool_calls" 映射而来)
+     *         表示模型在等工具结果
+     * @throws IOException          非 2xx 响应(消息里含状态码与截断后的响应体)、网络或读流错误
+     * @throws InterruptedException 请求或读流期间线程被中断
+     */
     @Override
     public AssistantTurn stream(TurnRequest request, ChatProvider.Listener listener)
             throws IOException, InterruptedException {
@@ -123,6 +172,14 @@ public final class OpenAICompatProvider implements ChatProvider {
      * 把中立消息转成 OpenAI chat messages:
      * - system 单独一条;user 文本一条;tool_result 拆成 role:"tool" 消息(紧随其 assistant);
      * - assistant 的 tool_use 合进 tool_calls;thinking 丢弃(chat completions 无此概念)。
+     *
+     * <p>同一条 USER 消息里若既有 tool_result 又有文本,会先产出 role:"tool" 消息、
+     * 再把文本合并成一条 role:"user" 消息 —— 因为该协议下工具结果必须是独立消息,
+     * 无法与用户文本混在一条里。
+     *
+     * @param system   系统提示词;为空时不生成 system 消息
+     * @param messages 中立消息历史
+     * @return OpenAI chat messages 数组
      */
     private static ArrayNode toApiMessages(String system, List<Message> messages) {
         ArrayNode array = NODES.arrayNode();
@@ -204,7 +261,14 @@ public final class OpenAICompatProvider implements ChatProvider {
         return array;
     }
 
-    /** 消费 chat completions SSE:累积 content 与按 index 累积 tool_calls arguments。 */
+    /**
+     * 消费 chat completions SSE:累积 content 与按 index 累积 tool_calls arguments。
+     *
+     * @param reader   SSE 流
+     * @param listener 文本增量回调(可为 null)
+     * @return 本轮内容块(文本在前、工具调用按 index 序在后)与归一化后的停因
+     * @throws IOException 底层读流失败(单个坏 JSON 帧会被跳过而非抛出)
+     */
     private AssistantTurn consumeSse(BufferedReader reader, ChatProvider.Listener listener) throws IOException {
         StringBuilder content = new StringBuilder();
         Map<Integer, ToolCallAcc> toolCalls = new LinkedHashMap<>();
@@ -219,6 +283,8 @@ public final class OpenAICompatProvider implements ChatProvider {
             if (data.isEmpty()) {
                 continue;
             }
+            // [DONE] 是 chat completions 约定的流终止哨兵。必须主动 break 而不是继续读:
+            // 部分兼容实现会在 [DONE] 之后继续发送 usage 帧或保持连接,继续读既无意义也可能阻塞。
             if ("[DONE]".equals(data)) {
                 break;
             }
@@ -250,6 +316,8 @@ public final class OpenAICompatProvider implements ChatProvider {
                     listener.onTextDelta(textDelta);
                 }
             }
+            // 工具入参(arguments)是任意切分的 JSON 碎片,且 id/name 只在首个分片出现 ——
+            // 因此按 index 归集到一个累加器,后续分片只补 arguments,最后整体解析一次。
             JsonNode calls = delta.path("tool_calls");
             if (calls.isArray()) {
                 for (JsonNode call : calls) {
@@ -302,6 +370,8 @@ public final class OpenAICompatProvider implements ChatProvider {
             }
         }
 
+        // 把各家 finish_reason 归一成 Anthropic 的停因,让 AgentLoop 只需认一套字符串;
+        // 未知取值原样透传(default 分支),便于排查新出现的停因而不会静默变成 end_turn。
         String stopReason = switch (finishReason == null ? "" : finishReason) {
             case "tool_calls" -> "tool_use";
             case "stop" -> "end_turn";
@@ -322,6 +392,16 @@ public final class OpenAICompatProvider implements ChatProvider {
         private final StringBuilder arguments = new StringBuilder();
     }
 
+    /**
+     * 读取响应体的前 max 字节用于错误提示。
+     *
+     * <p>必须限量:错误响应体可能很大(网关返回的 HTML 等),全量读进异常消息会污染终端输出。
+     * 读取本身失败也不抛新异常,而是把失败原因拼进返回文本 —— 诊断信息优先于异常链完整性。
+     *
+     * @param in  响应流
+     * @param max 最多读取的字节数
+     * @return 截断后的响应体文本,或读取失败的原因说明
+     */
     private static String readLimited(InputStream in, int max) {
         try {
             byte[] bytes = in.readNBytes(max);

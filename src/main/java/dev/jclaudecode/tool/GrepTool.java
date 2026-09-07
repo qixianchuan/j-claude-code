@@ -19,13 +19,32 @@ import java.util.stream.Stream;
 /**
  * Grep 工具(FR-14 / ADR-003):按正则搜索文件内容(只读)。
  * 输出 file:line:内容,默认最多 100 行,超出标注。
+ *
+ * 设计取舍:
+ * - 逐行 {@code BufferedReader} + {@code Matcher#find()},不做整文件载入:仓库里可能有
+ *   几十 MB 的日志/构建产物,整读会 OOM;超过 {@link #MAX_FILE_BYTES} 的文件直接跳过。
+ * - 单文件读失败(权限、非 UTF-8)只跳过该文件,不中断整个搜索 —— 一次 Grep 的价值在于
+ *   全局视图,不能因为一个打不开的文件全盘皆输。
+ * - 文件顺序按<b>文件名</b>排序(与 Glob 一致),行内超长会被 {@code clip} 截断,
+ *   保证返回的文本始终在可控预算内。
+ *
+ * 协作:{@link PathSafety} 限制搜索起点在 cwd 内;本工具 readOnly=true,
+ * 路径在 cwd 内时 {@link PermissionGate} 自动放行。
  */
 public final class GrepTool implements Tool {
 
     public static final String NAME = "Grep";
+    /** 最多输出多少行匹配;超出仍统计总数并标注"仅显示前 N 行"。 */
     private static final int MAX_RESULTS = 100;
+    /** 超过此体积的文件跳过:逐行扫描超大文件会拖垮一次搜索,且多半是构建产物/日志。 */
     private static final long MAX_FILE_BYTES = 4 * 1024 * 1024; // 跳过超大文件
+    /** 单行输出的最大字符数(与 {@link #MAX_RESULTS} 共同约束返回体积)。 */
+    private static final int MAX_LINE_CHARS = 200;
 
+    /**
+     * @return 本工具的契约:必填 {@code pattern}(正则),可选 {@code path}(默认 ".");
+     *         readOnly=true、destructive=false
+     */
     @Override
     public ToolSpec spec() {
         ObjectNode properties = JsonNodeFactory.instance.objectNode();
@@ -43,6 +62,21 @@ public final class GrepTool implements Tool {
                 parameters, true, false);
     }
 
+    /**
+     * 在起始目录下按正则逐行搜索文件内容。
+     *
+     * <p>前置条件:{@code pattern} 非空白且是合法正则;起始目录必须存在且位于 cwd 内。
+     *
+     * <p>边界行为:无匹配时返回"(无匹配…)"提示;命中行数超过 {@link #MAX_RESULTS} 时
+     * 只输出前 {@link #MAX_RESULTS} 行并附"匹配 N 个文件 / M 行"的总览;
+     * 超过 {@link #MAX_FILE_BYTES} 的文件、以及读取失败的文件静默跳过。
+     *
+     * @param ctx   工具上下文,提供工作目录
+     * @param input 模型入参:{@code pattern}(必填正则)、{@code path}(可选,默认 ".")
+     * @return 形如 {@code 文件:行号: 行内容} 的列表,前置一行总览
+     * @throws ToolException pattern 为空、正则非法、目录不存在
+     * @throws IOException   目录遍历失败
+     */
     @Override
     public ToolResult invoke(ToolContext ctx, JsonNode input)
             throws ToolException, IOException {
@@ -115,6 +149,14 @@ public final class GrepTool implements Tool {
         return ToolResult.of(head + content);
     }
 
+    /**
+     * 安全地取文件大小;取不到时返回 {@link Long#MAX_VALUE}(而不是 0),
+     * 让调用方的"超过阈值则跳过"判定把它当作超大文件排除掉 —— 取不到大小通常意味着
+     * 权限受限或是特殊文件,宁可跳过也不要冒险逐行扫描。
+     *
+     * @param p 目标文件
+     * @return 文件字节数,取不到时返回 {@link Long#MAX_VALUE}
+     */
     private static long safeSize(Path p) {
         try {
             return Files.size(p);
@@ -123,7 +165,14 @@ public final class GrepTool implements Tool {
         }
     }
 
+    /**
+     * 裁剪过长的行:一行几万字符(压缩后的 JS、base64 资源)会挤占整个上下文预算,
+     * 而命中位置附近的几十个字符通常已足够判断要不要 Read 该文件。
+     *
+     * @param line 原始行
+     * @return 不超过 {@link #MAX_LINE_CHARS} 个字符的行(截断时以 "…" 收尾)
+     */
     private static String clip(String line) {
-        return line.length() <= 200 ? line : line.substring(0, 200) + "…";
+        return line.length() <= MAX_LINE_CHARS ? line : line.substring(0, MAX_LINE_CHARS) + "…";
     }
 }

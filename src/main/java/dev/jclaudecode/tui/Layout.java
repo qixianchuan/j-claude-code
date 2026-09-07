@@ -7,16 +7,59 @@ import java.util.List;
  * 全屏布局纯函数(ADR-008 §2):UiState → 屏幕行缓冲;与上一帧逐行 diff 输出变化行。
  * 布局:首行状态栏;末行输入行;中间消息区(可滚动,scroll 单位:行,待用整块滚动优化)。
  * 单测友好:不触碰终端。
+ *
+ * <p><b>不变量(下游 {@code Fullscreen} 强依赖)</b>:
+ * {@link #compose(int, int, UiState, boolean)} 及其重载<b>必须始终返回恰好 {@code height} 行</b>,
+ * 且<u>末行固定为输入行</u>。原因是 {@code Fullscreen} 用
+ * {@code ESC[row;1H ESC[2K <content>} 逐行定位重写:行数少于 height 时底部残留旧内容,
+ * 多于 height 时行号越界、终端把多余内容顶到屏幕外并造成滚动错乱。
+ * 因此本类在返回前会做一次"对齐":超产的部分截掉,不足的补空行(见 compose 尾部)。
+ * 新增渲染分支时务必保持这个契约,否则表现为"画面错位"而非报错,很难定位。
+ *
+ * <p><b>为什么是纯函数</b>:入参只有 (height, width, state, ansi, palette),
+ * 不读写任何静态/实例状态,不碰终端。这样布局逻辑可以在单测里直接断言行内容与行数,
+ * 不必启动 pseudo-terminal;也让"渲染"与"IO"彻底分离——
+ * 本类只产出字符串,输出时机与转义序列由 {@code Fullscreen} 负责。
+ *
+ * <p><b>协作方</b>:{@link UiState}(输入状态快照)、{@link Palette}(主题色)、
+ * {@link Tui}(ANSI 常量与 {@link Tui#stripAnsi(String)})、
+ * {@code Fullscreen}(调用方,负责定位输出)。
  */
 public final class Layout {
 
     /** 工具面板最多占用的行数(超出部分不渲染,避免挤爆消息区)。 */
     private static final int MAX_PANEL_ROWS = 6;
 
+    /**
+     * 一帧渲染结果。
+     *
+     * @param rows         屏幕行缓冲;契约上长度恒等于 compose 的 {@code height} 入参
+     * @param changedStart 变化起始行(预留给"区间重绘"优化;当前实现恒为 0,
+     *                     即由 {@link #diff(Frame, Frame)} 逐行比较决定重绘范围)
+     */
     public record Frame(List<String> rows, int changedStart) {
     }
 
-    /** 行差分:cursor 定位输出序列(整行重写,超简单)。 */
+    /**
+     * 行差分:比较上一帧与当前帧,返回需要重写的行(cursor 定位输出序列,整行重写,超简单)。
+     *
+     * <p><b>为什么除了"比较共有行"还要补发新增行</b>:见方法内注释——
+     * 终端变高(resize)后,新增的那些行此前从未输出过,屏幕上对应位置是空白
+     * (甚至是上一屏的残留),必须补发,否则它们永远是空白(审查 round 28 修复)。
+     *
+     * <p><b>边界行为</b>:
+     * <ul>
+     *   <li>{@code previous == null}(首帧):输出全部行;</li>
+     *   <li>{@code current} 比 {@code previous} 短(终端变矮):多出来的行不产生 Diff。
+     *       这是安全的,因为 {@code Fullscreen} 在 resize 时会先清屏并置脏标记,
+     *       下一帧按新尺寸从头渲染;</li>
+     *   <li>内容相同的行不产生 Diff,这是差分渲染省 IO 的主要来源。</li>
+     * </ul>
+     *
+     * @param previous 上一帧;首帧传 {@code null}
+     * @param current  当前帧
+     * @return 需要重写的行列表,按行号升序;无变化时为空列表(永不返回 {@code null})
+     */
     public static List<Diff> diff(Frame previous, Frame current) {
         List<Diff> diffs = new ArrayList<>();
         if (previous == null) {
@@ -39,6 +82,12 @@ public final class Layout {
         return diffs;
     }
 
+    /**
+     * 一条待重写的行。
+     *
+     * @param row     行号(0 基;调用方输出时需 +1,因为 ANSI 光标定位是 1 基)
+     * @param content 该行的完整内容(已按列宽截断/补齐,可直接整行重写)
+     */
     public record Diff(int row, String content) {
     }
 
@@ -46,18 +95,45 @@ public final class Layout {
     }
 
     /**
-     * 渲染一帧。
+     * 渲染一帧(默认主题)。
      *
-     * @param height 终端行数
-     * @param width  终端列数
-     * @param state  状态快照
-     * @param ansi   是否输出 SGR 颜色
+     * @param height 终端行数;必须 &gt; 0。过小(如 1、2)时消息区会被压成 0 行,
+     *               但契约上仍返回恰好 {@code height} 行
+     * @param width  终端列数;每行会被截断/补齐到该显示宽度
+     * @param state  状态快照(调用方应在持锁状态下传入,见 {@code Fullscreen})
+     * @param ansi   是否输出 SGR 颜色;{@code false} 时产出纯文本
+     * @return 帧;不变量:行数恒等于 {@code height},末行为输入行
      */
     public static Frame compose(int height, int width, UiState state, boolean ansi) {
         return compose(height, width, state, ansi, Palette.defaults());
     }
 
-    /** 带主题渲染(SP2c):区块色/工具面板/弱化文本按 palette 取色。 */
+    /**
+     * 带主题渲染(SP2c):区块色/工具面板/弱化文本按 palette 取色。
+     *
+     * <p><b>不变量</b>:返回帧的行数<u>恒等于</u> {@code height},且末行固定为输入行。
+     * 中间区域按"状态栏 1 行 + 工具面板 N 行 + 消息区剩余行 + 输入行 1 行"分配,
+     * 面板或高度挤压导致的超产/不足会在返回前统一对齐,详见类注释。
+     *
+     * <p><b>ANSI 处理</b>:颜色通过 {@link #emit(boolean, String, String)} 包一层
+     * SGR 前缀 + {@link Tui#RESET} 后缀;{@code ansi=false} 或 palette 给出空色码时
+     * 直接返回原文本(纯文本降级,便于 {@code NO_COLOR} 环境与单测断言)。
+     * 每个可见行都会再过一次 {@link #truncate(String, int)}——即使内容中已含
+     * 模型输出的转义序列,也会被正确计量并在截断处补 {@link Tui#RESET},
+     * 防止颜色泄漏到后续行。
+     *
+     * <p><b>滚动边界</b>:{@code state.scroll == Integer.MAX_VALUE} 被当作"滚到底"哨兵
+     * (因为追加区块时无法预知总行数),会钳到 {@code scrollMax};
+     * 其余取值直接钳到 {@code [0, scrollMax]}。
+     *
+     * @param height  终端行数;必须 &gt; 0
+     * @param width   终端列数
+     * @param state   状态快照;读 {@code blocks / toolEvents / panelOpen / scroll / input /
+     *                cursor / busy / model / session / tokenStatus / notice / permissionText}
+     * @param ansi    是否输出 SGR 颜色
+     * @param palette 主题色板;为 {@code null} 会在取色处抛 {@link NullPointerException}
+     * @return 帧;不变量:行数恒等于 {@code height},末行为输入行
+     */
     public static Frame compose(int height, int width, UiState state, boolean ansi, Palette palette) {
         List<String> rows = new ArrayList<>(height);
         // 状态栏(首行)
@@ -136,7 +212,14 @@ public final class Layout {
         return new Frame(rows, 0);
     }
 
-    /** 主题化输出:色码空或 ansi=false 时不加 SGR。 */
+    /**
+     * 主题化输出:色码空或 ansi=false 时不加 SGR。
+     *
+     * @param ansi  是否启用颜色
+     * @param color SGR 前缀(如 {@link Tui#CYAN});可为 {@code null} 或空串表示"不着色"
+     * @param text  待着色文本
+     * @return 着色后文本(含 {@link Tui#RESET} 收尾),或原文本
+     */
     private static String emit(boolean ansi, String color, String text) {
         if (!ansi || color == null || color.isEmpty()) {
             return text;
@@ -144,6 +227,12 @@ public final class Layout {
         return color + text + Tui.RESET;
     }
 
+    /**
+     * 状态栏里的模型名占位:空白时显示 "?"。
+     *
+     * @param model 模型名;可为 {@code null}
+     * @return 去空白后的模型名,空白则 {@code "?"}
+     */
     private static String model(String model) {
         return model.isBlank() ? "?" : model;
     }
@@ -152,7 +241,22 @@ public final class Layout {
      * 按显示宽度截断(不足补空格)。
      *
      * <p>ANSI 转义序列不计入可见宽度;若原文含 SGR 且被截断,补 {@link Tui#RESET} 闭合,
-     * 否则颜色会泄漏到后续所有行。增补平面字符(emoji)按 2 列计,组合附加符号按 0 列计。
+     * 否则颜色会泄漏到后续所有行。
+     *
+     * <p><b>宽度计量规则</b>(见 {@link #charWidth(int)}):
+     * <ul>
+     *   <li>组合附加符号(含变体选择符 U+FE00–U+FE0F)—— <b>0 列</b>;</li>
+     *   <li>CJK 及更宽的东亚字符(码点 &gt; U+2E7F)—— <b>2 列</b>;</li>
+     *   <li>增补平面字符(码点 &gt; U+FFFF,主要是 emoji)—— <b>2 列</b>;</li>
+     *   <li>其余 —— 1 列;</li>
+     *   <li>ANSI 转义序列(CSI / OSC)—— 整段跳过,不计宽度。</li>
+     * </ul>
+     * 只做"整字符粒度"的截断:某个字符(如 2 列汉字)放不下时整体丢弃,
+     * 不会切成半个字符,因此返回值的显示宽度恒 {@code <= width}。
+     *
+     * @param text  原文;可为 {@code null}(返回 {@code ""})
+     * @param width 目标显示列数;{@code <= 0} 时返回 {@code ""}
+     * @return 显示宽度恰为 {@code width} 的行(不足补空格);含 SGR 时以 {@link Tui#RESET} 收尾
      */
     static String truncate(String text, int width) {
         if (text == null || width <= 0) {
@@ -189,9 +293,16 @@ public final class Layout {
         return sb.toString();
     }
 
+    /** ESC 控制字符:ANSI 转义序列的引导字节,宽度计量时必须整段跳过。 */
     private static final char ESC = 0x1B;
 
-    /** 返回从 start 起的 ANSI 转义序列结束下标(不含)。 */
+    /**
+     * 返回从 start 起的 ANSI 转义序列结束下标(不含)。
+     *
+     * @param text  原文
+     * @param start ESC 所在下标
+     * @return 序列结束后的下标(即下一个普通字符的位置);序列残缺时返回 {@code text.length()}
+     */
     private static int ansiSequenceEnd(String text, int start) {
         int i = start + 1;
         if (i >= text.length()) {
@@ -228,7 +339,17 @@ public final class Layout {
         return Math.min(i + 1, text.length());
     }
 
-    /** 单个码点的显示列宽:组合符号 0 列,CJK/增补平面 2 列,其余 1 列。 */
+    /**
+     * 单个码点的显示列宽:组合符号 0 列,CJK/增补平面 2 列,其余 1 列。
+     *
+     * <p>这是终端宽度计量的近似实现:未查 East Asian Width 表,
+     * 而是用 {@code codePoint > 0x2E7F} 一刀切判定 CJK。优点是零依赖、够快;
+     * 代价是个别字符(如全角标点、希伯来文组合标记)可能判偏差 1 列。
+     * 对本项目"保证行数与大致对齐"的目标可以接受。
+     *
+     * @param codePoint Unicode 码点
+     * @return 该码点占的终端列数(0 / 1 / 2)
+     */
     private static int charWidth(int codePoint) {
         if (codePoint == 0) {
             return 0;

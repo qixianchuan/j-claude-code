@@ -3,18 +3,53 @@ package dev.jclaudecode.loop;
 import com.fasterxml.jackson.databind.JsonNode;
 
 /**
- * 工具执行观察者(FR-30:让 CLI 显示"正在执行工具…")。
- * headless 模式可借此输出结构化工具事件。
+ * 工具执行观察者(FR-30:让 CLI 显示"正在执行工具…"),headless 模式可借此输出结构化工具事件。
+ *
+ * <p><b>并发契约(重要)</b>:{@code AgentLoop} 会把只读工具批量提交到虚拟线程池并发执行,
+ * 因此 {@link #onToolStart} / {@link #onToolEnd} <b>可能同时从多个虚拟线程回调</b>,
+ * 且同一批内 onToolEnd 的到达顺序不保证与提交顺序一致。实现方需自行保证线程安全
+ * (内部加锁或用并发容器),不要在回调里做"必须串行"的终端绘制而不加锁。
+ * 相比之下 {@link #onCompaction} 只在主线程触发。
+ *
+ * <p>回调失败会直接打断工具执行,故实现应尽量轻量、不抛异常。
  */
 public interface ToolObserver {
 
+    /**
+     * 工具开始执行前回调。
+     *
+     * @param toolName 工具名
+     * @param input    模型给出的原始入参(JsonNode,可能为缺失节点);只读,勿修改
+     */
     void onToolStart(String toolName, JsonNode input);
 
+    /**
+     * 工具执行结束后回调(成功、失败、被拒、被中断都会回调)。
+     *
+     * @param toolName       工具名
+     * @param toolUseId      配对的 tool_use id,可用于把事件与具体调用关联起来
+     * @param success        true = 正常返回;false = 报错/被拒/被中断
+     * @param resultPreview  结果摘要:成功时为内容预览(约 80 字符,换行已折叠),失败时为原因
+     */
     void onToolEnd(String toolName, String toolUseId, boolean success, String resultPreview);
-    /** 上下文压缩发生后的回调(v0.2,FR-07b);默认空实现,不影响已有观察者。 */
+
+    /**
+     * 上下文压缩发生后的回调(FR-07b)。
+     *
+     * <p>默认空实现,已有观察者无需改动即可编译通过。压缩只在主线程进行,故该回调不存在并发问题。
+     *
+     * @param summaryPreview    本次生成的摘要预览(约 80 字符)
+     * @param preservedMessages 压缩后原样保留的最近消息条数
+     */
     default void onCompaction(String summaryPreview, int preservedMessages) {
     }
 
+    /**
+     * 空实现:所有回调什么都不做。用于 headless 场景或构造器默认值,
+     * 避免调用方到处写 null 判断。
+     *
+     * @return 无副作用的观察者实例
+     */
     static ToolObserver noop() {
         return new ToolObserver() {
             @Override

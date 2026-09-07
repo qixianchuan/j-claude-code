@@ -43,14 +43,24 @@ Env vars: `ANTHROPIC_MODEL` (default `claude-sonnet-4-6`), `JCC_PROVIDER`
 
 ## Documentation
 
-- [docs/srs.md](docs/srs.md) — Software Requirements Specification (v0.2)
-- [docs/design/](docs/design/) — ADR-001..004 (data model, provider abstraction,
-  tool/permission framework, compaction plan)
-- [docs/notes/](docs/notes/) — study notes 01..05 (agent loop, compaction &
-  tool contracts, opencode comparison, official permissions reading, deep-dive PDF)
+New here? Start with [ARCHITECTURE](docs/ARCHITECTURE.md) → [Development guide](docs/开发指南.md) → [SRS](docs/srs.md) → [ADRs](docs/design/).
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — layering & package duties, full request/data flow,
+  concurrency model, key invariants, known trade-offs
+- [docs/开发指南.md](docs/开发指南.md) — build/test/debug, how to add a tool / provider / transport /
+  slash command, coding standards, pre-commit checklist *(Chinese)*
+- [docs/srs.md](docs/srs.md) — Software Requirements Specification (v0.8)
+- [docs/design/](docs/design/) — ADR-001..011 (data model, provider abstraction, tool/permission
+  framework, compaction, MCP client, GraalVM, fullscreen TUI, MCP HTTP transport, MCP
+  resources/prompts, system-prompt layering)
+- [docs/notes/](docs/notes/) — study notes 00..31 (concepts, compaction & tool contracts, official
+  permissions, MCP transports, TUI testing, bash timeout, tool search, parallel tool execution, …)
+- [docs/代码审查报告-2026-09-07.md](docs/代码审查报告-2026-09-07.md) — code review: JDK 21
+  compatibility, test coverage, coding standards *(Chinese)*
 
 ## Layout
 
-`cli/` console + headless · `loop/` agent loop · `llm/` providers (Anthropic
-SSE) · `model/` neutral messages · `session/` JSONL persistence ·
-`tool/` tool framework + permission gate + built-in tools.
+`Main` / `cli/` console + headless + resume · `loop/` agent loop, compaction, token estimation ·
+`llm/` `ChatProvider` + Anthropic & OpenAI-compatible adapters · `model/` neutral messages ·
+`session/` JSONL persistence · `tool/` tool framework + permission gate + 8 built-in tools ·
+`mcp/` MCP client (stdio / Streamable HTTP / legacy HTTP+SSE) · `tui/` fullscreen renderer.

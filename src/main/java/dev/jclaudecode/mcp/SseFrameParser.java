@@ -4,35 +4,70 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * SSE 帧解析器(notes/20 §4.5,ADR-009):
- * 把逐行输入流解析为 SSE 事件。事件以空行分隔;data: 行可多条(以 \n 拼接);
- * 忽略以 ":" 开头的注释行。本协议事件 data 即 JSON-RPC 消息文本。
+ * SSE(Server-Sent Events)帧解析器(notes/20 §4.5,ADR-009):
+ * 把"逐行喂进来"的输入流还原成一条条 SSE 事件。MCP 里每个事件的 data 就是一行 JSON-RPC 消息。
  *
- * 纯函数、无状态:每次喂一行,产出完整事件时回调。与 AnthropicProvider 的
- * SSE 解析保持独立(事件语义不同,notes/20 §4.5 决策)。
+ * <p><b>帧格式与本实现的取舍:</b>
+ * <ul>
+ *   <li>一帧由若干 {@code field: value} 行组成,以<b>空行</b>结束。因此必须先收到空行
+ *       才能确定一帧完整——这正是 {@link #feedLine} 在帧未完成时返回 {@code null} 的原因,
+ *       也是流式解析绕不开的中间态。</li>
+ *   <li>{@code data:} 可以在一帧内出现多次,按出现顺序以 {@code \n} 拼接。MCP 的
+ *       JSON-RPC 消息本身不含裸换行,实践中一帧只有一条 {@code data};支持多行是为了
+ *       忠实于 SSE 规范,而不是为了本项目当前的数据形态。</li>
+ *   <li>{@code data:} 后紧跟的一个空格按规范剥除;以 {@code :} 开头的行是注释/心跳,忽略;
+ *       {@code event}/{@code data} 之外的字段({@code id}/{@code retry} 等)一律忽略,
+ *       因为 MCP 只使用默认事件类型,不按 {@code event} 分派。</li>
+ * </ul>
+ *
+ * <p><b>流结束时的残留帧(最容易踩的坑):</b>帧只在遇到空行时才产出,所以如果流在半帧处
+ * 结束(末尾没有空行),最后那部分 data 会永远留在内部缓冲里。本类<b>没有</b> {@code flush()}
+ * 方法,残留内容也无法通过公开 API 取出,于是约定落在调用方一侧:
+ * <ul>
+ *   <li>要么确保服务端按 SSE 规范用空行收尾每一帧(正常情况下本应如此);</li>
+ *   <li>要么在流结束时自己补喂一个空行来冲刷残留——可先用 {@link #hasPartialFrame()}
+ *       判断是否确实卡在半帧;</li>
+ *   <li>要么明确接受"末尾半帧被丢弃"这一后果。</li>
+ * </ul>
+ * {@code HttpTransport#readSseForResponse} 用的是第一种思路:它按行切分响应体时给
+ * {@code split} 传了 {@code limit = -1},从而保留末尾的空串,把最后一帧"喂"出来。
+ *
+ * <p><b>注意本类是有状态的</b>(内部累积 data 行),一个实例只服务一条流、不可跨流复用,
+ * 也不保证线程安全——不要像"纯函数"那样共享它。
+ *
+ * <p>与 AnthropicProvider 里的 SSE 解析刻意保持两套实现:两者事件语义不同
+ * (notes/20 §4.5 决策),合并反而会让彼此的特殊分支互相污染。
  */
 public final class SseFrameParser {
 
-    /** 一个已完成的 SSE 事件。 */
+    /** 一个已完成的 SSE 事件:data 行为该帧的完整负载(MCP 场景下即 JSON-RPC 文本)。 */
     public record SseEvent(String data) {
     }
 
     private final List<String> dataLines = new ArrayList<>();
     private String eventType = "";
 
+    /** 创建一个空白解析器,从帧边界开始接收新流的第一行。 */
     public SseFrameParser() {
     }
 
     /**
-     * 喂一行(不含行尾符)。返回解析出的完整事件;当前帧未完成时返回 null。
-     * 返回后内部状态已清理,可继续喂下一帧。
+     * 喂一行(不含行尾符),返回解析出的完整事件;当前帧尚未完成时返回 {@code null}。
+     *
+     * <p>返回非 {@code null} 后内部状态已清空,可直接继续喂下一帧。
+     * 本方法不抛受检异常:非法输入都被当作"可忽略的行",因为 SSE 是宽容格式,
+     * 单行异常不应让整条流解析失败。
+     *
+     * @param line 一行原始 SSE 文本,不含 {@code \r}/{@code \n};为 {@code null} 时按空行之前的
+     *             状态处理并返回 {@code null}
+     * @return 本行收尾的那一帧;帧未结束、或空行但无 data 时返回 {@code null}
      */
     public SseEvent feedLine(String line) {
         if (line == null) {
             return null;
         }
         if (line.isEmpty()) {
-            // 空行 = 帧结束;无 data 的帧丢弃
+            // 空行 = 帧结束;无 data 的帧丢弃(否则会向上层吐出空消息)
             if (dataLines.isEmpty()) {
                 return null;
             }
@@ -60,11 +95,26 @@ public final class SseFrameParser {
         return null;
     }
 
-    /** 是否处于半帧状态(有 data 已收但未收到空行)。 */
+    /**
+     * 是否处于半帧状态(已收到 data 行但还没等到结束用的空行)。
+     *
+     * <p>调用方主要用它判断"流结束前是否有残留帧需要冲刷"——为 {@code true} 时,
+     * 最后一帧不会自己产出,需要补喂一个空行,否则数据会静默丢失。
+     *
+     * @return {@code true} 表示当前有未成帧的 data 残留
+     */
     public boolean hasPartialFrame() {
         return !dataLines.isEmpty();
     }
 
+    /**
+     * 当前帧已解析出的 {@code event:} 字段值(默认事件类型为 {@code ""})。
+     *
+     * <p>注意它随帧结束被清空,因此只有"半帧期间"读取才有意义。
+     * MCP 不使用事件类型分派,保留读取能力仅用于调试与协议兼容。
+     *
+     * @return 当前帧的事件名;无则为 {@code ""}
+     */
     public String eventType() {
         return eventType;
     }

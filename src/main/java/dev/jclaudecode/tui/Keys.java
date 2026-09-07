@@ -8,15 +8,58 @@ import java.io.IOException;
  * 全屏 TUI 键解析(ADR-008 §1):把 JLine raw 输入流解析为逻辑键。
  * 覆盖:字符(含 UTF-8)、Enter、Backspace、方向/翻页(ESC 序列)、Ctrl+C/L、Tab、ESC。
  * 单测友好:输入接 NonBlockingReader。
+ *
+ * <p><b>为什么需要"超时"而不是阻塞读</b>:全屏循环是单线程的——主线程既要读键,
+ * 又要在 worker 跑任务时持续渲染(显示流式输出、响应 Ctrl+C)。
+ * 若 {@code read} 阻塞,模型输出就无法刷新到屏幕上。
+ * 因此 {@link #read(NonBlockingReader)} 用 {@code reader.read(TIMEOUT_MS)} 带超时读取,
+ * 超时({@code -2})与 EOF({@code -1})都返回 {@code null},
+ * 让 {@code Fullscreen} 把"没按键"当成一次正常的渲染心跳。
+ *
+ * <p><b>转义序列解析:为什么必须区分 CSI 与 SS3</b>。方向键等"扩展键"在不同终端/
+ * 不同模式下有<u>两种</u>不同的编码:
+ * <ul>
+ *   <li><b>CSI</b>({@code ESC [}):光标键的"ANSI 标准"形式,如 {@code ESC [ A} 是上箭头。
+ *       这是 DEC VT 终端在<u>光标键应用模式</u>(DECCKM)下的输出,也是绝大多数现代终端
+ *       (xterm、Windows Terminal、iTerm2)的默认行为。</li>
+ *   <li><b>SS3</b>({@code ESC O}):同一批键的"应用模式"短形式,如 {@code ESC O A}。
+ *       xterm 在 DECCKM 置位且处于特定 keypad 模式时会输出 SS3;
+ *       一些远端终端、screen/tmux 转发、以及部分老终端也走这条路。</li>
+ * </ul>
+ * 二者的<u>终止字母相同</u>(A/B/C/D 都是上/下/右/左),区别只在前缀是 {@code [} 还是 {@code O}。
+ * 若不区分,就会把 {@code ESC O A} 误判成"ESC 键 + 字符 O + 字符 A"三连击——
+ * 表现为按上箭头却在输入框里插入 {@code "OA"}。因此这里先读第二个字节,
+ * 按 {@code [} / {@code O} 分派到两套解析分支。
+ *
+ * <p><b>协作方</b>:{@code Fullscreen}(唯一调用方),{@code org.jline.utils.NonBlockingReader}。
  */
 public final class Keys {
 
+    /** 读键超时(毫秒):超时即认为"本轮无输入",让出控制权给渲染循环。 */
     private static final short TIMEOUT_MS = 100;
 
+    /**
+     * 逻辑键类型。
+     *
+     * <p>{@code CHAR} 之外的类型 {@link Key#code()} 恒为 0(无附加信息);
+     * {@code CHAR} 的 {@code code()} 是 Unicode 码点(可能 &gt; 0xFFFF,如 emoji)。
+     */
     public enum Type { CHAR, ENTER, BACKSPACE, UP, DOWN, PAGE_UP, PAGE_DOWN, LEFT, RIGHT, HOME, END, TAB, CTRL_C, CTRL_L, CTRL_U, ESC }
 
+    /**
+     * 一个逻辑键。
+     *
+     * @param type 键类型
+     * @param code 仅 {@link Type#CHAR} 有意义:字符的 Unicode 码点;其余类型为 0
+     */
     public record Key(Type type, int code) {
 
+        /**
+         * 构造字符键。
+         *
+         * @param code 字符的 Unicode 码点
+         * @return 类型为 {@link Type#CHAR} 的键
+         */
         public static Key charKey(int code) {
             return new Key(Type.CHAR, code);
         }
@@ -25,7 +68,26 @@ public final class Keys {
     private Keys() {
     }
 
-    /** 读一个键;超时/EOF 返回 null。 */
+    /**
+     * 读一个键;超时/EOF 返回 null。
+     *
+     * <p><b>边界行为</b>:
+     * <ul>
+     *   <li>无输入(超时)或流已关闭:返回 {@code null};</li>
+     *   <li>读到 {@code ESC} 后,后续字节用同样的超时读取。若超时(用户在终端里
+     *       单独按了 ESC 键),返回 {@link Type#ESC};若是 {@code [}/{@code O} 开头
+     *       则继续解析为方向/翻页键;</li>
+     *   <li>无法识别的 ESC 序列(未知终止字母):退化返回 {@link Type#ESC},
+     *       而不是抛异常或吞掉——宁可当成"用户按了 ESC",也不能把残余字节当字符插入输入框;</li>
+     *   <li>CR({@code 0x0D})与 LF({@code 0x0A})都判为 {@link Type#ENTER},
+     *       因为不同终端的 Enter 键编码不一致;</li>
+     *   <li>DEL({@code 0x7F})与 BS({@code 0x08})都判为 {@link Type#BACKSPACE},同理。</li>
+     * </ul>
+     *
+     * @param reader JLine 非阻塞输入流(raw 模式下)
+     * @return 解析出的键;本轮无输入时为 {@code null}
+     * @throws IOException 底层读取失败(终端已关闭等)
+     */
     public static Key read(NonBlockingReader reader) throws IOException {
         int c = reader.read(TIMEOUT_MS);
         if (c == -2 || c == -1) {
@@ -91,7 +153,13 @@ public final class Keys {
         return Key.charKey(c);
     }
 
-    /** 序列后续字节;超时返回 -1(当作序列结束)。 */
+    /**
+     * 序列后续字节;超时返回 -1(当作序列结束)。
+     *
+     * @param reader JLine 非阻塞输入流
+     * @return 下一字节;超时或 EOF 返回 -1
+     * @throws IOException 底层读取失败
+     */
     private static int readRest(NonBlockingReader reader) throws IOException {
         return reader.read(TIMEOUT_MS);
     }

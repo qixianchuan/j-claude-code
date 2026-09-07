@@ -41,17 +41,85 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 极简 CLI(FR-30):交互模式 + headless 预留(-p,FR-33)。
- * v0.1 用 stdin 逐行输入;真正的 TUI(区块渲染)是 P2(FR-32)。
+ * 命令行入口与 REPL 主循环(FR-30):负责参数解析、provider/工具/会话的组装,
+ * 然后按模式分派到三条执行路径——headless(非交互,{@code -p})、
+ * resume(恢复已有会话,{@code --resume})、interactive(交互 REPL,默认)。
  *
- * 注意:交互模式的用户输入与权限确认必须共享同一个 BufferedReader,
- * 避免两个缓冲层抢 System.in 导致丢行。
+ * <p><b>两种运行形态</b>:
+ * <ul>
+ *   <li><b>非交互(headless)</b>:{@code -p "<任务>"}。跑一轮就退出,
+ *       输出单行 JSON 供 CI 消费;写操作默认拒绝(没有人在场确认),
+ *       因此权限策略是 {@code Approver.alwaysDeny()}。</li>
+ *   <li><b>交互(REPL)</b>:默认。真机 tty 且未禁用时会优先进入全屏 TUI
+ *       ({@code dev.jclaudecode.tui.Fullscreen}),初始化失败再回退到区块模式;
+ *       循环内支持 {@code /exit} {@code /compact} {@code /model} {@code /plan} 斜杠命令。</li>
+ * </ul>
+ *
+ * <p><b>设计取舍</b>:本类是 {@code static} 方法集合(构造私有),不持有实例状态,
+ * 因为一次进程只有一次 CLI 生命周期,做成单例反而要处理线程安全。
+ * 所有可失败路径都返回退出码而不是抛异常,便于 {@link dev.jclaudecode.Main} 直接
+ * {@code System.exit};这也让测试可以断言退出码而不会被 exit 杀掉 JVM。
+ *
+ * <p><b>已知约束</b>:交互模式的用户输入与权限确认必须共享同一个 {@code BufferedReader}。
+ * 若各建一个缓冲层去包 {@code System.in},先创建的那个会预读并吃掉后者的字节,
+ * 表现是"莫名其妙丢一行输入"。因此 {@code approverFor(bypass, reader)} 接收主循环
+ * 那个 reader,headless 场景传 {@code null} 表示"无人可问"。
+ *
+ * <p><b>协作方</b>:{@code dev.jclaudecode.llm.Providers}(provider 构建)、
+ * {@code dev.jclaudecode.tool.ToolRegistry} 与各内置工具、
+ * {@code dev.jclaudecode.session.Session}、
+ * {@code dev.jclaudecode.loop.AgentLoop}、
+ * {@code dev.jclaudecode.mcp.McpClient}(MCP 工具扩展)、
+ * {@code dev.jclaudecode.tui.Tui} / {@code Fullscreen}。
  */
 public final class Cli {
 
     private Cli() {
     }
 
+    /**
+     * CLI 主入口:解析参数 → 组装依赖 → 分派到 resume / headless / interactive。
+     *
+     * <p><b>参数表</b>:
+     * <table border="1" cellpadding="4" summary="命令行参数">
+     *   <caption>支持的命令行参数</caption>
+     *   <tr><th>参数</th><th>含义</th></tr>
+     *   <tr><td>{@code -p}, {@code --print}</td>
+     *       <td>headless 模式:后跟(或紧邻的)任务描述,跑一轮输出 JSON 后退出。
+     *           写操作默认拒绝。</td></tr>
+     *   <tr><td>{@code --dangerously-skip-permissions}</td>
+     *       <td>跳过所有权限确认(危险)。与 {@code --plan} 冲突时以本旗标为准(plan 被禁用)。</td></tr>
+     *   <tr><td>{@code -h}, {@code --help}</td>
+     *       <td>打印帮助到 stdout 并返回 0。</td></tr>
+     *   <tr><td>{@code --resume <id|路径>}</td>
+     *       <td>恢复已有会话:可传会话 id 前缀或 {@code .jsonl} 路径;沿用会话 meta 记录的模型。</td></tr>
+     *   <tr><td>{@code --plan}</td>
+     *       <td>启动即进入 plan 模式(只读探索,不修改文件)。</td></tr>
+     *   <tr><td>{@code --system-prompt <文件>}</td>
+     *       <td>用文件内容覆盖内置默认系统提示词;文件缺失时告警并退回默认。</td></tr>
+     *   <tr><td>{@code --model <名>}, {@code -m <名>}</td>
+     *       <td>指定模型;优先级高于会话 meta 里记录的模型。</td></tr>
+     * </table>
+     * 参数按顺序扫描;缺少选项值立即返回 2,不会落到"未知参数"分支。
+     *
+     * <p><b>返回值(退出码)含义</b>:
+     * <ul>
+     *   <li>{@code 0} —— 正常结束,或 {@code -h/--help};</li>
+     *   <li>{@code 1} —— 运行期错误:会话创建/落盘失败、provider 初始化之外的异常、
+     *       恢复会话失败、交互循环中的 {@link IOException};</li>
+     *   <li>{@code 2} —— 命令行参数错误(未知参数、{@code --model}/{@code --system-prompt}
+     *       缺值、provider 构建失败如密钥缺失),以及 headless 命中
+     *       {@code max_turns} 上限(便于 CI 区分"没跑完"和"跑失败");</li>
+     *   <li>{@code 130} —— 被 {@link InterruptedException} 中断(128+SIGINT 惯例)。</li>
+     * </ul>
+     *
+     * <p>本方法<u>不</u>调用 {@code System.exit},退出码由调用方决定如何使用,
+     * 这样单测可以直接断言返回值。
+     *
+     * @param args 命令行参数;为 {@code null} 时会在 {@code args.length} 处抛
+     *             {@link NullPointerException}(约定 JVM 传入非 null,故不做判空)
+     * @return 进程退出码,见上表
+     */
     public static int run(String[] args) {
         String printPrompt = null;
         boolean bypass = false;

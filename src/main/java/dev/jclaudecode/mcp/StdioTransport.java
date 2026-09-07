@@ -10,8 +10,23 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /**
- * stdio 传输(notes/15 §3):子进程 stdin=请求、stdout=响应、stderr 透传终端。
- * 关闭时先 destroy,3s 不退出再强杀。
+ * stdio 传输(notes/15 §3):以子进程为服务端,stdin 写请求、stdout 读响应。
+ *
+ * <p>设计取舍:
+ * <ul>
+ *   <li><b>stderr 继承终端</b>(ADR-006):子进程的日志直接打到用户屏幕上。
+ *       代价是它与 Agent 自己的输出混在一起,但 MCP server 启动失败时,这条日志
+ *       往往是唯一的线索,可读性收益大于混杂成本。</li>
+ *   <li><b>关闭时先 {@code destroy}、3 秒不退出再 {@code destroyForcibly}</b>:
+ *       给 server 一个体面退出的窗口(例如 flush 状态、关数据库连接);
+ *       超时则强杀,避免一个卡住的子进程拖住整个 CLI 退出。</li>
+ *   <li><b>{@code receiveLine} 直接抛异常而不是返回 {@code null}</b>:
+ *       stdout 关闭等价于"server 进程没了",这是一个需要立刻上报给用户的终态,
+ *       没有"重试"的价值(契约允许两种表达,见 {@link Transport#receiveLine()})。</li>
+ * </ul>
+ *
+ * <p>协作方:由 {@link Transports} 按 {@code McpConfig.Server} 的 command 创建,
+ * 交给 {@link JsonRpcClient} 驱动,再被 {@code McpClient} 用于握手。
  */
 public final class StdioTransport implements Transport {
 
@@ -19,6 +34,12 @@ public final class StdioTransport implements Transport {
     private final BufferedWriter writer;
     private final BufferedReader reader;
 
+    /**
+     * 启动服务端子进程并接管它的 stdio。
+     *
+     * @param command 完整命令行(首元素为可执行文件),原样交给 {@link ProcessBuilder}
+     * @throws IOException 进程无法启动(可执行文件不存在、无权限等)
+     */
     public StdioTransport(List<String> command) throws IOException {
         // 服务端日志透传到用户终端,便于诊断(ADR-006)
         ProcessBuilder builder = new ProcessBuilder(command);
@@ -28,6 +49,15 @@ public final class StdioTransport implements Transport {
         this.reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8));
     }
 
+    /**
+     * 写一行 JSON-RPC 并立即 flush。
+     *
+     * <p>必须 flush:对端进程正阻塞在 stdin 上等完整一行,若留在 BufferedWriter 里,
+     * 请求永远不会发出,表现为"调用工具后永久挂起"。
+     *
+     * @param jsonLine 单行 JSON-RPC 文本,不含换行符(换行由本方法补)
+     * @throws IOException 管道已断开,即子进程已退出
+     */
     @Override
     public synchronized void send(String jsonLine) throws IOException {
         writer.write(jsonLine);
@@ -35,6 +65,15 @@ public final class StdioTransport implements Transport {
         writer.flush();
     }
 
+    /**
+     * 阻塞读子进程 stdout 的一行。
+     *
+     * <p>本实现不返回 {@code null}:stdout 关闭意味着进程已退出,这里直接抛
+     * {@link IOException} 把这个终态报上去(契约允许两种表达,见 {@link Transport#receiveLine()})。
+     *
+     * @return 一行 JSON-RPC 响应文本,不含行尾换行符
+     * @throws IOException 子进程 stdout 已关闭(进程退出),或读取出错
+     */
     @Override
     public String receiveLine() throws IOException {
         String line = reader.readLine();
@@ -44,6 +83,14 @@ public final class StdioTransport implements Transport {
         return line;
     }
 
+    /**
+     * 关闭 stdin 并终止子进程:先 {@code destroy},3 秒内未退出则 {@code destroyForcibly}。
+     *
+     * <p>幂等:{@code writer.close()} 的异常被吞掉(管道早已断开是常态),
+     * 对已结束的进程调 {@code destroy}/{@code waitFor} 也是无害的,因此可重复调用。
+     *
+     * @throws IOException 关闭 reader 失败;子进程的终止失败不会抛出
+     */
     @Override
     public void close() throws IOException {
         try {

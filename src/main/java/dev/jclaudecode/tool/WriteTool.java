@@ -15,11 +15,22 @@ import java.nio.file.attribute.FileTime;
  * - 路径必须在 cwd 内(PathSafety);
  * - 覆盖既有文件视为写操作,由权限门询问(本工具 readOnly=false);
  * - 写入成功后记录到 FileStateCache(后续 Edit 直接可用)。
+ *
+ * 与 Edit 的分工:Write 是整文件覆盖,适合新建或大改;小改动优先 Edit,
+ * 因为 Edit 不会触碰无关字节。覆盖既有文件前应当先读(否则会丢掉模型没看到的内容),
+ * 这条纪律由系统提示词约束,本工具不强制。
+ *
+ * 协作:{@link PathSafety} 保证目标在 cwd 内,禁止借 {@code ../../} 或符号链接写到别处;
+ * {@link FileStateCache} 在写后登记真实 mtime,使紧随其后的 Edit 能直接通过校验。
  */
 public final class WriteTool implements Tool {
 
     public static final String NAME = "Write";
 
+    /**
+     * @return 本工具的契约:必填 {@code file_path} / {@code content};
+     *         readOnly=false、destructive=true(整文件覆盖,可能覆盖用户已有内容)
+     */
     @Override
     public ToolSpec spec() {
         ObjectNode properties = JsonNodeFactory.instance.objectNode();
@@ -37,6 +48,22 @@ public final class WriteTool implements Tool {
                 parameters, false, true);
     }
 
+    /**
+     * 新建或覆盖一个文件(整文件写入 UTF-8)。
+     *
+     * <p>前置条件:{@code file_path} 非空且解析结果位于 cwd 内,否则
+     * {@link PathSafety} 抛 {@link ToolException}。
+     *
+     * <p>边界行为:{@code content} 缺失时按空串写入(等价于清空/新建空文件);
+     * 父目录不存在时自动创建;写入完成后用<b>写后</b>的真实 mtime/size 登记到
+     * {@link FileStateCache},让紧随其后的 Edit 无需再读一遍。
+     *
+     * @param ctx   工具上下文(提供工作目录与文件状态缓存)
+     * @param input 模型入参:{@code file_path}(必填)、{@code content}(必填)
+     * @return "已新建/已覆盖 文件名(字符数)"
+     * @throws ToolException 路径为空或越界
+     * @throws IOException   创建目录或写文件失败
+     */
     @Override
     public ToolResult invoke(ToolContext ctx, JsonNode input)
             throws ToolException, IOException {
@@ -50,6 +77,7 @@ public final class WriteTool implements Tool {
         boolean existed = Files.exists(target);
         Files.writeString(target, content, StandardCharsets.UTF_8);
 
+        // 必须取写后的 mtime:写入已经改变了它,登记写前的值会让随后的 Edit 误判"被外部修改过"
         FileTime mtime = Files.getLastModifiedTime(target);
         ctx.fileState().markRead(target, mtime.toMillis(), Files.size(target));
 

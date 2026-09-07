@@ -24,21 +24,47 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Agent loop 主循环(FR-01/02/03,ADR-001/002/003):
- * 输入 → 流式调用(带工具定义)→ tool_use → 权限门+执行 → tool_result 回填 → 循环,
- * 直到模型输出无工具调用的回复(end_turn)或达到 max_turns。
+ * Agent 主循环(FR-01/02/03,ADR-001/002/003):把一条用户消息推进到"模型给出不再调用工具的最终答复"。
  *
- * 关键点(依据 notes/05 §2.1):
- * - 发 API 前做消息规范化:合并相邻同角色消息(API 要求 user/assistant 严格交替);
- * - 每条消息先经 Session 落盘再进入下一轮(崩溃可恢复,FR-04);
- * - 工具被拒/报错 → is_error tool_result 回给模型,让模型换策略(FR-21)。
+ * <p><b>一轮 turn 的完整流程</b>(下面 2~5 步在 {@code runOnce} 内反复执行,直到命中终止条件):
+ * <ol>
+ *   <li><b>用户输入落盘</b>:先写入 {@link Session},保证崩溃/中断后可恢复(FR-04);</li>
+ *   <li><b>准备请求消息</b>:先做压缩判定 —— 估算超过有效窗口时,先试零成本的微压缩视图
+ *       ({@link MicroCompactor}),仍超阈值才做全量 LLM 摘要压缩({@link AutoCompactor});
+ *       再做消息规范化,合并相邻同角色消息,因为 API 要求 user/assistant 严格交替;</li>
+ *   <li><b>请求模型</b>:带上系统提示、消息历史与全部工具定义发起流式调用,拿回一个 {@link AssistantTurn};</li>
+ *   <li><b>执行工具并回填</b>:assistant 消息先落盘,再执行其 {@code tool_use} 块,
+ *       结果以 {@code tool_result} 形式追加为一条 user 消息。工具被拒绝或执行报错时,
+ *       不是中断循环,而是把 {@code is_error} 结果回给模型,让模型自行换策略(FR-21);</li>
+ *   <li><b>回到第 2 步</b>,由 token 估算决定是否需要压缩。</li>
+ * </ol>
+ * 终止条件只有三个:模型本轮不再请求工具(停因 {@code end_turn},正常结束)、
+ * 工具轮数达到 {@code maxTurns}(返回提示文本而非抛异常)、或线程被中断(抛 {@link InterruptedException})。
+ *
+ * <p><b>工具并行判据</b>:模型可能在一轮里一次请求多个 {@code tool_use}。能否并发取决于
+ * {@code tool.spec().readOnly()}(见 {@code isParallelSafe}):只读工具直接并发;
+ * 非只读工具中仅 {@code Bash} 再按命令级只读判定({@link PermissionGate#isReadOnlyCommand})
+ * 决定,其余写工具一律主线程串行 —— 因为并发写同一文件会带来副作用顺序不确定和 mtime 竞争(notes/31 D1)。
+ *
+ * <p><b>协作方</b>:{@link ChatProvider}(模型协议)、{@link ToolRegistry} + {@link PermissionGate} +
+ * {@link Approver}(工具与权限)、{@link Session}(持久化)、{@link AutoCompactor} / {@link MicroCompactor}
+ * (上下文压缩)、{@link TokenEstimator}(触发阈值)、{@link ToolObserver}(进度回调)。
  */
 public final class AgentLoop {
 
+    /** 单次模型输出 token 上限的默认值;构造器传入 maxTokens &lt;= 0 时使用。 */
     public static final int DEFAULT_MAX_TOKENS = 8192;
+    /** 一条用户消息允许的工具轮数上限默认值;构造器传入 maxTurns &lt;= 0 时使用。 */
     public static final int DEFAULT_MAX_TURNS = 30;
 
-    /** 一次 runOnce 的出口信息。 */
+    /**
+     * 一次 runOnce 的出口信息。
+     *
+     * @param finalText    模型最终答复的纯文本(assistant 消息中所有 text 块拼接);命中 max_turns 时为提示文本
+     * @param toolTurns    本轮实际执行的工具轮数(不含最终答复那一轮)
+     * @param stopReason   模型停因(如 {@code end_turn}),或 {@code "max_turns"} 表示轮数用尽
+     * @param tokenStatus  结束时上下文占用状态文本,由 {@link TokenEstimator#statusText} 生成
+     */
     public record TurnResult(String finalText, int toolTurns, String stopReason, String tokenStatus) {
     }
 
@@ -59,6 +85,22 @@ public final class AgentLoop {
     private final int compactSummaryMaxTokens;
     private final dev.jclaudecode.tool.FileStateCache fileState = new dev.jclaudecode.tool.FileStateCache();
 
+    /**
+     * 便捷构造器:不传观察者(用 {@link ToolObserver#noop()}),压缩配置全部读取环境变量。
+     *
+     * @param provider     模型供应商适配层,屏蔽各家协议差异,只经 {@link ChatProvider#stream} 使用
+     * @param tools        工具注册表,同时提供 {@code ToolSpec} 定义(发给模型的工具清单)与执行入口
+     * @param gate         权限网关,判定 allow / deny / ask;本类只读判定结果,不修改规则集
+     * @param approver     交互层裁决者:gate 判 ask 时向用户弹选择。headless 或测试可注入
+     *                     {@link Approver#alwaysAllow()} / {@link Approver#alwaysDeny()}
+     * @param session      会话存储;每条消息都先落盘再进入下一轮,故进程崩溃后可用 --resume 恢复(FR-04)
+     * @param cwd          当前工作目录,内部会转成绝对路径;工具执行与权限规则落盘均以它为基准
+     * @param systemPrompt 系统提示词;传 null 时回退 {@link SystemPrompts#DEFAULT}。
+     *                     生产路径通常先由 {@link SystemPrompts#build} 分层组装后再传入
+     * @param maxTokens    单次请求的模型输出上限;{@code <= 0} 时取 {@link #DEFAULT_MAX_TOKENS}(8192)
+     * @param maxTurns     一条用户消息最多执行多少轮工具;{@code <= 0} 时取 {@link #DEFAULT_MAX_TURNS}(30),
+     *                     用尽后不再执行工具,直接把提示文本返回给用户
+     */
     public AgentLoop(
             ChatProvider provider,
             ToolRegistry tools,
@@ -73,6 +115,22 @@ public final class AgentLoop {
                 ToolObserver.noop());
     }
 
+    /**
+     * 带进度观察者的构造器:压缩配置仍全部读取环境变量(缺失或非法值回退下列默认值)。
+     *
+     * @param provider     模型供应商适配层,见同族构造器的同名参数
+     * @param tools        工具注册表
+     * @param gate         权限网关
+     * @param approver     交互层裁决者
+     * @param session      会话存储
+     * @param cwd          当前工作目录
+     * @param systemPrompt 系统提示词,传 null 回退 {@link SystemPrompts#DEFAULT}
+     * @param maxTokens    单次输出上限,{@code <= 0} 取 8192
+     * @param maxTurns     工具轮数上限,{@code <= 0} 取 30
+     * @param observer     工具开始/结束与压缩的回调,用于 TUI 实时显示;传 null 等价 {@link ToolObserver#noop()}。
+     *                     回调可能来自并发的虚拟线程,实现方需自行保证线程安全
+     * @see #AgentLoop(ChatProvider, ToolRegistry, PermissionGate, Approver, Session, Path, String, int, int, ToolObserver, int, int, int, int)
+     */
     public AgentLoop(
             ChatProvider provider,
             ToolRegistry tools,
@@ -91,7 +149,28 @@ public final class AgentLoop {
                 envInt("JCC_COMPACT_SUMMARY_TOKENS", 4_096));
     }
 
-    /** 测试/内部用构造器:显式传入压缩配置,复现触发阈值。 */
+    /**
+     * 测试/内部用构造器:显式传入压缩配置,便于复现触发阈值(包内可见,不属于对外 API)。
+     * 前 9 个参数(provider … observer)语义同公开构造器,此处一并列出以免文档缺项。
+     *
+     * @param provider     模型供应商适配层
+     * @param tools        工具注册表
+     * @param gate         权限网关
+     * @param approver     交互层裁决者
+     * @param session      会话存储
+     * @param cwd          当前工作目录
+     * @param systemPrompt 系统提示词,传 null 回退 {@link SystemPrompts#DEFAULT}
+     * @param maxTokens    单次输出上限,{@code <= 0} 取 8192
+     * @param maxTurns     工具轮数上限,{@code <= 0} 取 30
+     * @param observer     进度回调,传 null 等价 {@link ToolObserver#noop()}
+     * @param contextLimit            模型上下文窗口总容量(典型值 200_000),token 估算的分母
+     * @param compactBuffer           安全垫:为下一轮模型输出预留的 token,实际触发阈值为
+     *                                {@code contextLimit - compactBuffer}(典型值 20_000)
+     * @param compactKeepTokens       全量压缩时"最近尾段"保留的 token 预算(典型值 8_000),
+     *                                超出预算的旧消息才交给 LLM 总结
+     * @param compactSummaryMaxTokens 总结模型一次输出的 token 上限(典型值 4_096,不宜过大,
+     *                                否则摘要本身会挤占上下文)
+     */
     AgentLoop(
             ChatProvider provider,
             ToolRegistry tools,
@@ -123,7 +202,16 @@ public final class AgentLoop {
         this.compactSummaryMaxTokens = compactSummaryMaxTokens;
     }
 
-    /** 环境变量整数:缺失/非法时回退默认值。 */
+    /**
+     * 环境变量整数:缺失/非法时回退默认值。
+     *
+     * <p>为什么不直接让非法值抛异常:这些都是可选的调优开关,配错了应该静默用默认值继续跑,
+     * 而不是让 Agent 启动失败。
+     *
+     * @param name 环境变量名
+     * @param def  缺失或无法解析时使用的默认值
+     * @return 解析后的整数,或默认值
+     */
     private static int envInt(String name, int def) {
         String v = System.getenv(name);
         if (v == null || v.isBlank()) {
@@ -137,10 +225,17 @@ public final class AgentLoop {
     }
 
     /**
-     * 处理一条用户消息直到回合结束。
+     * 处理一条用户消息,循环推进直到模型不再请求工具、轮数用尽或被中断。
      *
-     * @throws IOException          模型/网络/会话落盘错误(FR-08:上层转可读提示)
-     * @throws InterruptedException 用户中断(Ctrl+C,FR-02)
+     * <p>方法本身不捕获异常:模型/网络错误与会话落盘失败以 {@link IOException} 上抛(由上层转成
+     * 可读提示,FR-08),用户中断以 {@link InterruptedException} 上抛。工具自身的失败不会上抛 ——
+     * 会转成 {@code is_error} 的 tool_result 回给模型,让模型换策略(FR-21)。
+     *
+     * @param userText 本轮用户输入文本;会立即写入会话
+     * @param listener 流式文本增量回调,用于 TUI 实时显示;可为 null(例如压缩时的总结调用)
+     * @return 本轮出口信息:最终答复文本、执行的工具轮数、停因与上下文占用状态
+     * @throws IOException          模型请求失败、网络/协议错误,或会话消息落盘失败
+     * @throws InterruptedException 用户中断(Ctrl+C,FR-02);线程中断标记会被保留
      */
     public TurnResult runOnce(String userText, ChatProvider.Listener listener)
             throws IOException, InterruptedException {
@@ -174,6 +269,9 @@ public final class AgentLoop {
             toolTurns++;
 
             // 执行本轮的多个工具调用(FR-17/notes/31:只读工具并行,写工具串行;结果按原顺序收集)
+            // 工具结果必须以 user 角色紧跟在含 tool_use 的 assistant 消息之后:
+            // Anthropic 要求 tool_use 与其配对的 tool_result 相邻,顺序/配对被打断会以 400 拒绝,
+            // 这也是 AutoCompactor 选边界时要回退的原因。整批结果按 toolUses 原顺序回填(notes/31 D2)。
             List<ContentBlock> resultBlocks = executeBatch(turn.toolUses());
             session.add(new Message(Role.USER, resultBlocks));
         }
@@ -184,6 +282,11 @@ public final class AgentLoop {
      * - 主线程先逐条裁决权限(deny/ask 交互);ask 条目不入并行批,回退串行询问执行(D4);
      * - 只读工具 / Bash 只读命令 → 虚拟线程并发执行(D1);写工具主线程串行(副作用/mtime 竞争);
      * - 结果按 toolUses 原顺序回填(D2,与官方"id 配对"兼容);单条失败回 is_error 不中断整批(D3)。
+     *
+     * @param toolUses 本轮模型请求的工具调用,按模型给出的顺序
+     * @return 与 toolUses 一一对应的 tool_result 块列表(顺序一致,便于 API 配对)
+     * @throws InterruptedException 串行执行的写工具被中断时会保留中断标记并转成 is_error 结果,
+     *                              仅在交互询问被中断时才向上抛出
      */
     private List<ContentBlock> executeBatch(List<ContentBlock.ToolUse> toolUses) throws InterruptedException {
         int n = toolUses.size();
@@ -206,6 +309,9 @@ public final class AgentLoop {
             }
         }
         if (!parallelUses.isEmpty()) {
+            // 只读工具用虚拟线程池:一次并行批里可能有几十个 Read/Glob/Grep,它们大部分时间阻塞在
+            // 文件 IO 与子进程 IO 上。平台线程(默认 ForkJoin/固定池)会被这些阻塞调用占满而拖慢整批,
+            // 虚拟线程在阻塞时会自动卸载,批内条数再多也不会耗尽线程;用完即关,不做跨轮复用。
             try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
                 List<java.util.concurrent.Future<ContentBlock>> futures = new ArrayList<>();
                 for (ContentBlock.ToolUse tu : parallelUses) {
@@ -231,6 +337,10 @@ public final class AgentLoop {
     /**
      * 执行前裁决(ADR-003):未注册 → 错误;deny → 错误;ask → 交互(approver),拒绝 → 错误。
      *
+     * <p>为什么在主线程逐条裁决而不放进并发批:ask 需要向用户提问,终端交互本身不可并发
+     * (两个提示同时打出来用户没法回答),所以 ask 的条目天然走串行路径。
+     *
+     * @param toolUse 待执行的工具调用
      * @return 直接结论(错误结果)或 null(= 通过裁决,进入 invoke)
      */
     private ContentBlock preflightTool(ContentBlock.ToolUse toolUse) {
@@ -258,7 +368,18 @@ public final class AgentLoop {
         return null;
     }
 
-    /** 并行安全判定(notes/31 D1):只读工具或 Bash 只读命令 → 可并发;写工具/交互工具 → 串行。 */
+    /**
+     * 并行安全判定(notes/31 D1):决定某个 tool_use 能否放进并发批。
+     *
+     * <p>判据只有一个核心信号 —— {@code tool.spec().readOnly()}:
+     * 只读工具(Read/Glob/Grep 等)天然无副作用,可安全并发;其余工具默认串行。
+     * 唯一的例外是 {@code Bash}:它的 spec 标记为非只读(可能写文件),但对明显只读的命令
+     * (ls/cat/git status 等,见 {@link PermissionGate#isReadOnlyCommand})仍放行并发,
+     * 否则一次"批量查看"会退化成串行,latency 显著变差。
+     *
+     * @param toolUse 待判定的工具调用块
+     * @return true = 可与其他只读调用并发执行;false = 必须主线程串行(含未注册工具)
+     */
     private boolean isParallelSafe(ContentBlock.ToolUse toolUse) {
         Tool tool = tools.get(toolUse.name());
         if (tool == null) {
@@ -275,7 +396,16 @@ public final class AgentLoop {
         return false;
     }
 
-    /** 执行单个工具调用(裁决已通过);工具内 ask 走 gate + approver 回调(notes/13 D5)。 */
+    /**
+     * 执行单个工具调用(裁决已通过);工具运行期再次申请的权限走 gate + approver 回调(notes/13 D5)。
+     *
+     * <p>契约:任何失败都不抛给调用方,而是转成 {@code is_error} 的 tool_result —— 单条工具失败不应
+     * 打断整批或整轮循环(FR-21/notes/31 D3)。注意本方法可能运行在虚拟线程上(见
+     * {@code executeBatch}),因此 {@code observer} 与 {@code fileState} 的并发访问是实现方的责任。
+     *
+     * @param toolUse 已通过 preflightTool 裁决的工具调用
+     * @return 成功或失败的 tool_result 块,始终与 toolUse.id() 配对
+     */
     private ContentBlock invokeTool(ContentBlock.ToolUse toolUse) {
         Tool tool = tools.get(toolUse.name());
         observer.onToolStart(toolUse.name(), toolUse.input());
@@ -312,6 +442,13 @@ public final class AgentLoop {
     /**
      * 请求前压缩检查(FR-07b):超过有效窗口(contextLimit - buffer)→ 先试微压缩视图(免费),
      * 仍超 → 全量 LLM 压缩。微压缩视图仅用于本次请求不落盘;全量压缩会改写会话。
+     *
+     * <p>为什么先试微压缩:它不花钱也不需要网络,且能保住完整历史(会话不被改写)。
+     * 只有当"清掉旧工具输出后仍放不下"时,才值得付出一次 LLM 总结的代价。
+     *
+     * @return 规范化后可直接发给 API 的消息列表
+     * @throws IOException          全量压缩过程中会话落盘失败
+     * @throws InterruptedException 全量压缩的总结调用被中断
      */
     private List<Message> prepareRequestMessages() throws IOException, InterruptedException {
         List<Message> messages = session.messages();
@@ -326,7 +463,16 @@ public final class AgentLoop {
         return normalizeMessages(session.messages());
     }
 
-    /** 手动(/compact,FR-31)或自动触发一次全量压缩;成功返回摘要,无需压/失败返回 null。 */
+    /**
+     * 手动({@code /compact},FR-31)或自动触发一次全量 LLM 摘要压缩。
+     *
+     * <p>本方法不自行判断是否需要压缩 —— 调用即尝试。以下几种情况返回 null 且会话保持原样:
+     * 历史短到没有可压缩内容、总结模型调用失败、摘要为空、或压缩结果落盘失败。
+     * 也就是说调用方无需为"压不动"写兜底逻辑。
+     *
+     * @return 压缩成功时返回摘要文本;无需压缩或任一步失败时返回 null
+     * @throws InterruptedException 总结模型调用期间线程被中断(尊重用户中断,不上吞)
+     */
     public String fullCompactNow() throws InterruptedException {
         var result = AutoCompactor.compact(session, provider, compactKeepTokens, compactSummaryMaxTokens);
         if (result.isEmpty()) {
@@ -337,7 +483,14 @@ public final class AgentLoop {
         return r.summary();
     }
 
-    /** 摘要前置 system(notes/12 §2 D5:Claude Code 权威做法);无压缩记录时原样返回。 */
+    /**
+     * 摘要前置 system(notes/12 §2 D5:Claude Code 权威做法);无压缩记录时原样返回。
+     *
+     * <p>摘要放在 system 最前面而不是塞进消息历史:摘要是对"已被丢弃的历史"的说明,
+     * 混进对话会破坏 user/assistant 交替,也会在下一轮压缩时被重复总结。
+     *
+     * @return 本次请求使用的完整 system 文本
+     */
     private String resolveSystem() {
         String summaryBlock = session.systemSummary();
         if (summaryBlock == null) {
@@ -347,7 +500,15 @@ public final class AgentLoop {
                 + summaryBlock + "\n\n------------------------------\n\n" + systemPrompt;
     }
 
-    /** 提取 ExecutionException 根因消息(并行批中某工具抛未检查异常时,notes/31 D3)。 */
+    /**
+     * 提取 ExecutionException 根因消息(并行批中某工具抛未检查异常时,notes/31 D3)。
+     *
+     * <p>为什么一路剥到最内层:并发执行会把工具的原始异常包成 ExecutionException,
+     * 直接取 message 得到的只是包装类的类名,对模型排查毫无帮助。
+     *
+     * @param e 异常链起点
+     * @return 最内层异常的消息;消息为空时退化为异常类名
+     */
     private static String rootMessage(Throwable e) {
         Throwable cause = e;
         while (cause.getCause() != null && cause.getCause() != cause) {
@@ -362,6 +523,12 @@ public final class AgentLoop {
      * - ALLOW_SESSION → gate 会话记忆(Tool(exact) 入内存,不落盘);
      * - ALLOW_FOREVER → 仅 Bash 写入项目设置文件并加入内存规则;其余工具降级为 ALLOW_ONE;
      * - DENY → 拒绝(以 is_error 回给模型)。
+     *
+     * @param tool     触发询问的工具(用于读取只读标记等契约信息)
+     * @param toolName 工具名
+     * @param primary  权限规则主值(Bash=命令,文件类=路径);可为 null
+     * @param input    模型给出的原始入参,交给 approver 展示
+     * @return 用户的选择;副作用(写入会话规则/项目设置)已在本方法内完成
      */
     private Approver.PermissionChoice approveWithMemory(Tool tool, String toolName, String primary, com.fasterxml.jackson.databind.JsonNode input) {
         Approver.PermissionChoice choice = approver.choose(tool.spec(), input);
@@ -382,10 +549,22 @@ public final class AgentLoop {
         return choice;
     }
 
-    /** 规则形态 <Tool>(exact):primary 为空时退化为整工具匹配。 */
+    /**
+     * 规则形态 {@code <Tool>(exact)}:primary 为空时退化为整工具匹配。
+     *
+     * @param toolName 工具名
+     * @param primary  规则主值;null 或空白表示不限定具体目标
+     * @return 形如 {@code Bash(git status)} 或 {@code Read} 的规则串
+     */
     private static String ruleFor(String toolName, String primary) {
         return primary == null || primary.isBlank() ? toolName : toolName + "(" + primary + ")";
     }
+    /**
+     * 把工具结果压成一行预览(折叠换行并截断到 80 字符),供 observer 展示。
+     *
+     * @param content 工具输出原文;可为 null
+     * @return 单行预览文本;content 为 null 时返回空串
+     */
     private static String preview(String content) {
         if (content == null) {
             return "";
@@ -396,7 +575,11 @@ public final class AgentLoop {
 
     /**
      * 消息规范化(notes/05 §2.1 的简化版):合并相邻同角色消息,
-     * 保证发给 API 的消息严格 user/assistant 交替。不修改会话本身。
+     * 不修改会话本身 —— 规范化只是"发出去之前的形状修正",会话里保留原始的分条消息,
+     * 这样压缩、恢复与审计看到的仍是真实对话流。
+     *
+     * @param messages 原始消息列表
+     * @return 相邻同角色已合并、空消息已剔除的新列表
      */
     static List<Message> normalizeMessages(List<Message> messages) {
         List<Message> normalized = new ArrayList<>();
@@ -420,7 +603,12 @@ public final class AgentLoop {
         return normalized;
     }
 
-    /** 拼接 assistant 消息中的全部文本块(最终答复)。 */
+    /**
+     * 拼接 assistant 消息中的全部文本块(最终答复)。
+     *
+     * @param blocks 本轮内容块
+     * @return 所有 text 块拼接的结果;不含思考块与工具调用,无文本时为空串
+     */
     static String textOf(List<ContentBlock> blocks) {
         StringBuilder text = new StringBuilder();
         for (ContentBlock block : blocks) {
@@ -431,7 +619,16 @@ public final class AgentLoop {
         return text.toString();
     }
 
-    /** 权限规则匹配用主值(Bash=命令;文件类=路径)。 */
+    /**
+     * 权限规则匹配用主值(Bash=命令;文件类=路径)。
+     *
+     * <p>只有内置工具有主值:MCP 工具与未知工具返回 null,规则退化为整工具匹配
+     * (见 {@code ruleFor}),即"允许/拒绝这个工具的一切调用"。
+     *
+     * @param toolName 工具名
+     * @param input    模型给出的原始入参
+     * @return 用于权限匹配的主值;无对应主值或字段缺失时为 null
+     */
     private static String primaryValue(String toolName, JsonNode input) {
         return switch (toolName) {
             case "Bash" -> input.path("command").asText(null);

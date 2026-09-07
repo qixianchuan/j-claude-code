@@ -10,12 +10,35 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * MCP 客户端(notes/15 §2/§6 + notes/21 §3):握手(initialize → initialized 通知 →
- * tools/list),调用工具(tools/call),消费 resources/prompts(FR-54,ADR-010)。
- * 失败给可读错误不崩。协议版本 2025-03-26。
+ * MCP 客户端(notes/15 §2/§6 + notes/21 §3):面向一个 MCP server 的门面。
+ *
+ * <p>职责:建立连接并完成握手({@code initialize} → {@code notifications/initialized} →
+ * {@code tools/list}),提供工具调用({@code tools/call}),并消费 resources / prompts
+ * (FR-54,ADR-010)。
+ *
+ * <p>设计取舍:
+ * <ul>
+ *   <li><b>握手即连接</b>:{@link #connect} 返回的对象已经完成能力协商与工具发现,
+ *       因此不存在"连上了但没准备好"的中间状态,调用方拿到就能用;
+ *       代价是连接成本集中在一次调用里,失败也一次性暴露。</li>
+ *   <li><b>能力驱动</b>:只有 server 在握手时声明了 {@code resources}/{@code prompts}
+ *       能力,才去拉对应清单并注册包装工具(ADR-010);不声明就不打扰,
+ *       避免对不支持的 server 发出注定失败的请求。</li>
+ *   <li><b>失败给可读错误而不崩</b>:整体设计成"单个 MCP server 不可用不影响主流程",
+ *       所以异常都携带中文可读信息,由上层决定是警告跳过还是上报。</li>
+ *   <li><b>只消费文本</b>:二进制 / 多媒体内容块统一跳过并计数标注(ADR-010 §4),
+ *       因为本项目的工具结果最终要拼进 LLM 提示词,塞二进制没有意义。</li>
+ * </ul>
+ *
+ * <p>协作方:由配置加载({@link McpConfig})与传输工厂({@link Transports})支撑,
+ * 内部持有 {@link JsonRpcClient};三个适配器 {@code McpTool} / {@code McpResourceTool} /
+ * {@code McpPromptTool} 消费本类暴露的清单,把 MCP 能力包装成普通 Tool。
+ *
+ * <p>协议版本默认 {@value #PROTOCOL_VERSION},但实际以服务端应答为准(允许降级)。
  */
 public final class McpClient implements AutoCloseable {
 
+    /** 客户端声明的协议版本(2025-03-26);服务端可协商为其它版本,见 {@code handshake}。 */
     public static final String PROTOCOL_VERSION = "2025-03-26";
 
     /** 服务端暴露的一个工具(名称/描述/参数 JSON Schema)。 */
@@ -56,7 +79,19 @@ public final class McpClient implements AutoCloseable {
         this.hasPrompts = hasPrompts;
     }
 
-    /** 连接并握手;失败抛 IOException(上层警告跳过,不崩)。 */
+    /**
+     * 在给定传输上完成握手并返回可用客户端。
+     *
+     * <p><b>失败即关闭传输</b>:握手一旦失败就立刻 {@code transport.close()},
+     * 否则会泄漏资源——stdio 场景残留一个永不退出的子进程,
+     * HTTP 场景残留一个服务端会话(审查 round 28 修复)。
+     * 关闭本身的异常会被附加为 suppressed,不掩盖原始失败原因。
+     *
+     * @param transport 已建立的传输通道;无论成败,其所有权都转移给本方法
+     * @param serverName 配置里的 server 名字,用于拼工具名与错误信息
+     * @return 已完成握手的客户端
+     * @throws IOException 握手失败(传输故障或协议层错误);传输已随之关闭
+     */
     public static McpClient connect(Transport transport, String serverName) throws IOException {
         JsonRpcClient rpc = new JsonRpcClient(transport);
         try {
@@ -73,6 +108,18 @@ public final class McpClient implements AutoCloseable {
         }
     }
 
+    /**
+     * 握手:initialize → 版本协商 → initialized 通知 → 按能力拉清单。
+     *
+     * <p>顺序不可调换:{@code notifications/initialized} 必须在 initialize 之后
+     * (否则 server 尚未就绪),而 {@code tools/list} 等必须在该通知之后
+     * (否则 server 可以合法地拒绝服务)。
+     *
+     * @param rpc 已绑定传输的 JSON-RPC 客户端
+     * @param serverName server 名字,仅用于最终构造
+     * @return 装配好的客户端
+     * @throws IOException 任一步失败;{@code resources/templates/list} 除外(非必须,忽略)
+     */
     private static McpClient handshake(JsonRpcClient rpc, String serverName) throws IOException {
         ObjectNode params = JsonNodeFactory.instance.objectNode();
         params.put("protocolVersion", PROTOCOL_VERSION);
@@ -82,7 +129,8 @@ public final class McpClient implements AutoCloseable {
         clientInfo.put("name", "jcc");
         clientInfo.put("version", "0.4");
         JsonNode initResult = rpc.call("initialize", params);
-        // 版本协商:以服务端应答为准(允许降级;我们用到的原语跨版本稳定)
+        // 版本协商:以服务端应答为准(我们用到的原语跨版本稳定,所以允许它降级;
+        // 这里只记录结果,不做强校验——强校验会让 server 的轻微版本差异变成连不上)
         String negotiated = initResult.path("protocolVersion").asText(PROTOCOL_VERSION);
         rpc.notify("notifications/initialized", null);
 
@@ -136,11 +184,20 @@ public final class McpClient implements AutoCloseable {
         return new McpClient(rpc, serverName, tools, resources, templates, prompts, hasResources, hasPrompts);
     }
 
+    /**
+     * 配置里的 server 名字。
+     *
+     * @return server 名,同时是各包装工具名的前缀
+     */
     public String serverName() {
         return serverName;
     }
 
-    /** 服务端暴露的工具列表(不可变)。 */
+    /**
+     * 服务端暴露的工具列表(不可变)。
+     *
+     * @return 握手时拉取到的工具;server 无工具时为空列表
+     */
     public List<ToolSpec> tools() {
         return Collections.unmodifiableList(tools);
     }
@@ -150,7 +207,11 @@ public final class McpClient implements AutoCloseable {
         return Collections.unmodifiableList(resources);
     }
 
-    /** 服务端暴露的资源模板(不可变)。 */
+    /**
+     * 服务端暴露的资源模板(不可变;server 未声明 resources 或不支持模板时为空)。
+     *
+     * @return 资源模板列表,uri 为 RFC 6570 模板
+     */
     public List<ResourceTemplateSpec> resourceTemplates() {
         return Collections.unmodifiableList(resourceTemplates);
     }
@@ -160,15 +221,37 @@ public final class McpClient implements AutoCloseable {
         return Collections.unmodifiableList(prompts);
     }
 
+    /**
+     * 服务端是否在握手中声明了 resources 能力。
+     *
+     * @return {@code true} 表示可以安全调用 {@link #readResource(String)}
+     */
     public boolean hasResources() {
         return hasResources;
     }
 
+    /**
+     * 服务端是否在握手中声明了 prompts 能力。
+     *
+     * @return {@code true} 表示可以安全调用 {@link #getPrompt(String, JsonNode)}
+     */
     public boolean hasPrompts() {
         return hasPrompts;
     }
 
-    /** 调用工具;isError=true 视为失败并抛可读异常。 */
+    /**
+     * 调用服务端工具。
+     *
+     * <p>注意 MCP 的 {@code isError} 是<b>响应体里的业务失败标记</b>,不是协议错误:
+     * 工具执行失败时 HTTP/JSON-RPC 层面仍然是成功的,所以这里主动把它翻译成异常,
+     * 让上层不必每次都去检查 {@code isError}。
+     *
+     * @param name 服务端原始工具名(不含 server 名前缀)
+     * @param arguments 工具入参;非对象(含 null)时被忽略,等价于无参调用
+     * @return 工具结果里所有 text 块按换行拼接的文本
+     * @throws IOException 传输或协议层错误
+     * @throws McpProtocolException 工具返回 {@code isError=true}
+     */
     public String callTool(String name, JsonNode arguments) throws IOException {
         ObjectNode params = JsonNodeFactory.instance.objectNode();
         params.put("name", name);
@@ -182,7 +265,16 @@ public final class McpClient implements AutoCloseable {
         return flattenText(result);
     }
 
-    /** 读资源内容(仅消费 text 块;blob/二进制跳过并计数,ADR-010 §4)。 */
+    /**
+     * 读资源内容(仅消费 text 块;blob/二进制跳过并计数,ADR-010 §4)。
+     *
+     * <p>被跳过的块会在结果末尾追加一行说明,而不是静默丢弃——
+     * 让模型/用户知道"内容不完整",避免把它当成完整资料去推理。
+     *
+     * @param uri 资源 URI
+     * @return 资源文本;无文本块时为空串
+     * @throws IOException 传输或协议层错误(如资源不存在)
+     */
     public String readResource(String uri) throws IOException {
         ObjectNode params = JsonNodeFactory.instance.objectNode();
         params.put("uri", uri);
@@ -209,7 +301,17 @@ public final class McpClient implements AutoCloseable {
         return sb.toString();
     }
 
-    /** 取提示词模板渲染结果(仅消费 text 消息;image/audio 跳过,ADR-010 §4)。 */
+    /**
+     * 取提示词模板的渲染结果(仅消费 text 消息;image/audio 等非文本跳过,ADR-010 §4)。
+     *
+     * <p>消息带 role 时会加 {@code [role]} 前缀:渲染结果通常被整段塞进提示词,
+     * 保留角色标记才能维持原本的对话结构。
+     *
+     * @param name 提示词名称,取自 {@link #prompts()}
+     * @param arguments 模板参数;非对象(含 null)时被忽略
+     * @return 渲染后的文本;无文本消息时为空串
+     * @throws IOException 传输或协议层错误(如模板名不存在、缺必填参数)
+     */
     public String getPrompt(String name, JsonNode arguments) throws IOException {
         ObjectNode params = JsonNodeFactory.instance.objectNode();
         params.put("name", name);
@@ -256,7 +358,15 @@ public final class McpClient implements AutoCloseable {
         return sb.toString();
     }
 
-    /** 展平 result.content 里的 text 块(仅 text 类型;其余忽略,v0.3 范围)。 */
+    /**
+     * 展平 MCP 的 {@code result.content} 数组:只取 type=text 的块,按换行拼接。
+     *
+     * <p>约定:非数组(字段缺失或类型不符)时返回空串而不是抛异常——
+     * 工具结果形态由 server 决定,形态不符应当"降级为空"而非让整个调用失败。
+     *
+     * @param result {@code tools/call} 的 result 节点
+     * @return 所有 text 块拼接的文本;无文本块时为空串
+     */
     static String flattenText(JsonNode result) {
         StringBuilder sb = new StringBuilder();
         JsonNode content = result.path("content");
@@ -273,6 +383,13 @@ public final class McpClient implements AutoCloseable {
         return sb.toString();
     }
 
+    /**
+     * 关闭底层传输(继而关闭子进程或 HTTP 连接)。
+     *
+     * <p>未做额外清理:会话终止等语义由传输实现自行处理(见 {@code HttpTransport#close})。
+     *
+     * @throws IOException 关闭过程中的传输错误
+     */
     @Override
     public void close() throws IOException {
         rpc.close();

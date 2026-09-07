@@ -19,6 +19,16 @@ import java.util.List;
  *   {"permissions": {"allow": ["Bash(npm run lint)"], "deny": ["Read(./.env)"]}}
  * - "永久允许"(仅 Bash 命令)写入项目文件 permissions.allow(exact 规则);
  * - 破 JSON → 警告并跳过该层,不崩(NFR-4,notes/13 D7)。
+ *
+ * 设计取舍:
+ * - 全是静态方法、无实例状态:设置文件读取是低频的一次性动作,没必要持有连接或缓存;
+ * - 只允许"追加"不允许"删除":落盘路径只有 {@link #saveProjectAllow},且写入前复用
+ *   已有的 JSON 结构,不会顺手清理用户手写的其它键;
+ * - deny 优先是在 {@link PermissionGate} 的裁决顺序里体现的,加载期只做列表累加,
+ *   保持本类纯粹。
+ *
+ * 协作:加载结果喂给 {@link PermissionGate} 构造;{@link #loadSystemAppend} 的结果
+ * 进入系统提示词的 L1 追加层(ADR-011)。
  */
 public final class SettingsManager {
 
@@ -27,38 +37,69 @@ public final class SettingsManager {
     private SettingsManager() {
     }
 
-    /** 合并后的权限规则(承载引用可变,仅为加载期堆积)。 */
+    /**
+     * 合并后的权限规则。
+     *
+     * <p>两个 List 是可变的引用,仅为"加载期逐层堆积"服务 —— 用 {@code List} 而非
+     * 不可变副本,是为了让 {@link #appendLayer} 能原地累加;加载完成后调用方
+     * ({@link PermissionGate})会自己拷贝一份,不再共享本引用。
+     *
+     * @param allow 允许规则
+     * @param deny  拒绝规则
+     */
     public record PermissionSettings(List<String> allow, List<String> deny) {
 
+        /** @return 两个空列表构成的空设置(非 null,便于调用方无条件 addAll) */
         public static PermissionSettings empty() {
             return new PermissionSettings(new ArrayList<>(), new ArrayList<>());
         }
     }
 
-    /** 合并后的系统提示词追加(system_append,ADR-011 L1;规则与 append 分属两个 schema 键)。 */
+    /**
+     * 系统提示词追加段(system_append,ADR-011 L1;与 permissions 分属两个 schema 键)。
+     *
+     * @param systemAppend 追加文本;未配置时为 null
+     */
     public record PromptSettings(String systemAppend) {
 
+        /** @return 无追加内容的实例 */
         public static PromptSettings none() {
             return new PromptSettings(null);
         }
     }
 
+    /**
+     * @return 全局设置文件路径 {@code ~/.jcc/settings.json}
+     */
     public static Path globalSettingsFile() {
         return Path.of(System.getProperty("user.home"), ".jcc", "settings.json");
     }
 
+    /**
+     * @param cwd 工作目录
+     * @return 项目设置文件路径 {@code <cwd>/.jcc/settings.json}
+     */
     public static Path projectSettingsFile(Path cwd) {
         return cwd.toAbsolutePath().normalize().resolve(".jcc").resolve("settings.json");
     }
 
-    /** 加载并合并 全局 → 项目 两层权限设置(列表累加;破 JSON 警告跳过该层)。 */
+    /**
+     * 加载并合并 全局 → 项目 两层权限设置(列表累加;破 JSON 只警告跳过该层,不抛异常)。
+     *
+     * @param cwd 工作目录
+     * @return 合并后的规则;文件缺失时为空规则集(绝不是 null)
+     */
     public static PermissionSettings load(Path cwd) {
         return load(globalSettingsFile(), projectSettingsFile(cwd));
     }
 
     /**
-     * 加载 system_append(ADR-011 L1):项目层优先,缺失回退全局层。
-     * 破 JSON/无该键 → null(不崩,NFR-4)。
+     * 加载 system_append(ADR-011 L1):项目层优先,项目层缺失才回退全局层
+     * (项目内的约定应当能盖过个人全局习惯)。
+     * 破 JSON 或无该键 → 内容为 null(不崩,NFR-4)。
+     *
+     * @param cwd 工作目录
+     * @return 提示词设置;{@code systemAppend()} 为 null 表示没有追加
      */
     public static PromptSettings loadSystemAppend(Path cwd) {
         String global = readAppend(globalSettingsFile(), "全局设置");
@@ -66,6 +107,13 @@ public final class SettingsManager {
         return new PromptSettings(project != null ? project : global);
     }
 
+    /**
+     * 读取单层设置里的 system_append。
+     *
+     * @param file  设置文件
+     * @param label 用于警告文案的层名("全局设置"/"项目设置")
+     * @return 追加文本;文件不存在、解析失败、键缺失或为空白时返回 null
+     */
     private static String readAppend(Path file, String label) {
         if (!Files.isRegularFile(file)) {
             return null;
@@ -80,7 +128,13 @@ public final class SettingsManager {
         }
     }
 
-    /** 显式两文件的加载(测试用)。 */
+    /**
+     * 显式指定两个文件的加载(测试用,便于构造临时目录而不动真实的 ~/.jcc)。
+     *
+     * @param globalFile  全局设置文件
+     * @param projectFile 项目设置文件
+     * @return 合并后的规则
+     */
     static PermissionSettings load(Path globalFile, Path projectFile) {
         PermissionSettings merged = PermissionSettings.empty();
         appendLayer(merged, readFile(globalFile, "全局设置"));
@@ -88,7 +142,18 @@ public final class SettingsManager {
         return merged;
     }
 
-    /** 把一条 allow 规则永久写入项目设置文件(仅 Bash 命令使用,notes/13 D2)。 */
+    /**
+     * 把一条 allow 规则永久写入项目设置文件(仅 Bash 命令使用,notes/13 D2)。
+     *
+     * <p>不变量:已存在的同文规则直接返回(幂等,不会把 allow 越点越长);
+     * 复用文件里已有的 JSON 结构,只在 {@code permissions.allow} 上追加,
+     * 用户手写的其它键原样保留。原文件损坏时重建一个新对象 —— 只丢损坏的设置,
+     * 不影响其它文件。
+     *
+     * @param cwd  工作目录
+     * @param rule 要持久化的规则串(通常是 {@code Bash(<命令>)} 精确形态)
+     * @throws IOException 创建目录或写文件失败
+     */
     public static void saveProjectAllow(Path cwd, String rule) throws IOException {
         Path file = projectSettingsFile(cwd);
         ObjectNode root = MAPPER.createObjectNode();
@@ -122,11 +187,19 @@ public final class SettingsManager {
                 java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.TRUNCATE_EXISTING);
     }
 
+    /** 把一层的规则累加到合并结果上;顺序敏感(先全局后项目,deny 优先在裁决侧实现)。 */
     private static void appendLayer(PermissionSettings merged, PermissionSettings layer) {
         merged.allow().addAll(layer.allow());
         merged.deny().addAll(layer.deny());
     }
 
+    /**
+     * 读取单层设置文件的 permissions 段;任何异常都降级为"这一层不存在",只打警告。
+     *
+     * @param file  设置文件
+     * @param label 层名,用于警告文案
+     * @return 该层的规则;文件不存在或解析失败时为空规则集
+     */
     private static PermissionSettings readFile(Path file, String label) {
         PermissionSettings result = PermissionSettings.empty();
         if (!Files.isRegularFile(file)) {
@@ -143,6 +216,7 @@ public final class SettingsManager {
         return result;
     }
 
+    /** 只收文本且非空白的规则:JSON 里出现 null / 对象 / 空串不应变成一条永远匹配不了的规则。 */
     private static void readRules(JsonNode node, List<String> target) {
         if (node.isArray()) {
             for (JsonNode rule : node) {

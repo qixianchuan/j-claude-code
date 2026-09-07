@@ -11,6 +11,11 @@ import java.time.LocalDate;
  */
 public final class SystemPrompts {
 
+    /**
+     * L2 内置默认提示词:角色定位 + 工具使用纪律 + 输出要求。
+     * 被 {@link #build} 在无 {@code overridePrompt} 时作为底座;也是 AgentLoop 在
+     * systemPrompt 传 null 时的最终回退值。
+     */
     public static final String DEFAULT = """
             你是 jClaudeCode —— 一个运行在终端里的 AI 编程助手,工作在一个本地代码仓库中。
             你的任务:帮用户阅读、修改、测试代码。需要动手时请调用工具,不要凭空假设文件内容。
@@ -40,6 +45,7 @@ public final class SystemPrompts {
      * @param systemAppend   L1 settings system_append(追加在末尾;null/空 → 无)
      * @param cwd            当前工作目录(动态上下文)
      * @param platform       操作系统(如 Windows/Linux/macOS)
+     * @return 组装好的完整系统提示词(含尾部动态上下文段)
      */
     public static String build(String overridePrompt, String systemAppend, String cwd, String platform) {
         StringBuilder sb = new StringBuilder();
@@ -54,7 +60,18 @@ public final class SystemPrompts {
         return sb.toString();
     }
 
-    /** 动态上下文段(notes/05 §2.9:每轮注入 cwd/platform/date)。 */
+    /**
+     * 动态上下文段(notes/05 §2.9:每轮注入 cwd/platform/date)。
+     *
+     * <p>为什么要每轮现算而不缓存:cwd 可被 {@code cd} 类操作改变、日期会跨天,
+     * 缓存会让模型拿着过期的环境信息去拼路径。三个占位符任一为 null 时替换为空串,
+     * 保证模板里不会残留 {@code {cwd}} 之类的字面量。
+     *
+     * @param cwd      当前工作目录
+     * @param platform 操作系统名
+     * @param date     当前日期(ISO 局部日期字符串)
+     * @return 渲染后的 Markdown 片段
+     */
     static String dynamicContext(String cwd, String platform, String date) {
         return """
                 ## 当前环境

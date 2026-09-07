@@ -34,6 +34,22 @@ import java.util.Map;
  * - SSE 解析要点(notes/01):content_block_start / content_block_delta /
  *   content_block_stop / message_delta;tool_use 的 input 由 input_json_delta
  *   分片累积,block 结束才能整体解析。
+ *
+ * <p><b>SSE 事件各自的作用</b>:
+ * <ul>
+ *   <li>{@code content_block_start}:开一个新块(带 index 与初始内容),后续增量按 index 归位;</li>
+ *   <li>{@code content_block_delta}:真正的增量 —— 文本片段(text_delta)、思考片段
+ *       (thinking_delta)或工具入参的 JSON 碎片(input_json_delta)。Anthropic 不保证按完整
+ *       JSON 切分,所以必须把 {@code partial_json} 逐片拼起来(见 BlockBuilder),
+ *       在块结束后一次性解析,中途解析必然失败;</li>
+ *   <li>{@code message_delta}:本帧携带 {@code stop_reason}(end_turn / tool_use …),
+ *       是决定循环是否继续的唯一依据;</li>
+ *   <li>{@code message_stop}:流结束。本实现不依赖它做收尾 —— 循环读到流末(EOF)即统一
+ *       按 index 排序产出所有块,因此即使对端漏发该帧也能正常结束。</li>
+ * </ul>
+ *
+ * <p>协作方:由 {@link Providers} 工厂创建,被 {@code AgentLoop} 通过 {@link ChatProvider} 接口调用。
+ * 注意本类<b>没有</b>接 {@link WithRetry}:HTTP 失败会直接以 IOException 抛出。
  */
 public final class AnthropicProvider implements ChatProvider {
 
@@ -54,16 +70,34 @@ public final class AnthropicProvider implements ChatProvider {
         this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(30)).build();
     }
 
+    /**
+     * 直接用工房参数创建实例。
+     *
+     * @param apiKey Anthropic API key({@code sk-ant-...})
+     * @param model  模型名;null 或空白时回退 {@link #DEFAULT_MODEL}
+     * @return 新的 Provider 实例
+     */
     public static AnthropicProvider create(String apiKey, String model) {
         return new AnthropicProvider(apiKey, model);
     }
 
-    /** 从环境变量构建;缺少 ANTHROPIC_API_KEY 时抛出可读错误。 */
+    /**
+     * 从环境变量构建;缺少 ANTHROPIC_API_KEY 时抛出可读错误(等价于 {@code fromEnv(null)})。
+     *
+     * @return 新的 Provider 实例
+     * @throws IllegalStateException ANTHROPIC_API_KEY 缺失或为空白
+     */
     public static AnthropicProvider fromEnv() {
         return fromEnv(null);
     }
 
-    /** 从环境变量构建,modelOverride 非空时覆盖 ANTHROPIC_MODEL(--model 旗标,notes/14 D1)。 */
+    /**
+     * 从环境变量构建,modelOverride 非空时覆盖 ANTHROPIC_MODEL(--model 旗标,notes/14 D1)。
+     *
+     * @param modelOverride CLI {@code --model} 指定的模型名;null 或空白表示不覆盖
+     * @return 新的 Provider 实例
+     * @throws IllegalStateException 环境变量 ANTHROPIC_API_KEY 缺失或为空白
+     */
     public static AnthropicProvider fromEnv(String modelOverride) {
         String key = System.getenv("ANTHROPIC_API_KEY");
         if (key == null || key.isBlank()) {
@@ -75,11 +109,29 @@ public final class AnthropicProvider implements ChatProvider {
         return new AnthropicProvider(key, model);
     }
 
+    /**
+     * 供应商标识:{@code id} 固定为 {@code anthropic},展示名与模型名取自构造参数。
+     *
+     * @return 本实例的标识信息
+     */
     @Override
     public ProviderInfo info() {
         return new ProviderInfo("anthropic", "Anthropic (" + model + ")", model);
     }
 
+    /**
+     * 发起一次流式 Messages 调用,读完整个 SSE 流后返回完整结果。
+     *
+     * <p>全过程同步阻塞:{@link HttpClient} 连接超时 30 秒、整体请求超时 10 分钟;
+     * 文本增量通过 listener 实时吐出,但最终内容块要等流读完才可用。
+     *
+     * @param request  系统提示 + 消息历史 + 工具定义 + 输出上限;system 为空时不发送该字段
+     * @param listener 文本增量回调(可为 null);流读完时还会收到一次 onTurnFinished
+     * @return 本轮 assistant 的内容块与停因;停因为 {@code tool_use} 表示模型在等工具结果
+     * @throws IOException          非 2xx 响应(消息里含状态码与截断后的响应体)、
+     *                              网络错误或流读取错误。当前不做重试,需调用方自行处理
+     * @throws InterruptedException 请求或读流期间线程被中断
+     */
     @Override
     public AssistantTurn stream(TurnRequest request, ChatProvider.Listener listener)
             throws IOException, InterruptedException {
@@ -144,7 +196,17 @@ public final class AnthropicProvider implements ChatProvider {
         return array;
     }
 
-    /** 逐行消费 SSE:仅依赖 data: 里的 JSON type 字段,不依赖 event: 行名。 */
+    /**
+     * 逐行消费 SSE:仅依赖 data: 里的 JSON type 字段,不依赖 event: 行名。
+     *
+     * <p>不依赖 {@code event:} 行是刻意的:不同网关对 event 行的命名与发送与否并不一致,
+     * 而 {@code data:} 里的 {@code type} 才是协议保证的判别依据,按它分派最稳。
+     *
+     * @param reader   SSE 流
+     * @param listener 文本增量回调(可为 null)
+     * @return 本轮完整结果(内容块按 index 排序 + 停因)
+     * @throws IOException 读流失败或 JSON 帧结构异常到无法继续(单个坏帧会被跳过而非抛出)
+     */
     private AssistantTurn consumeSse(BufferedReader reader, ChatProvider.Listener listener) throws IOException {
         Map<Integer, BlockBuilder> builders = new LinkedHashMap<>();
         String stopReason = null;
@@ -173,14 +235,20 @@ public final class AnthropicProvider implements ChatProvider {
             String type = data.path("type").asText();
             switch (type) {
                 case "message_start", "message_stop", "ping", "error" -> {
-                    // message_delta 之外的事件帧无需处理;error 帧由连接终止兜底
+                    // message_start 只带空 message 壳;message_stop 只是结束信号 ——
+                    // 本实现以流 EOF 作为收尾依据,故无需在此处理;ping 为保活帧;
+                    // error 帧之后连接必然关闭,错误会以非 2xx 或截断流的形式暴露,无需额外分支。
                 }
+                // message_delta 是唯一携带 stop_reason 的帧:它决定 AgentLoop 是结束还是继续调工具,
+                // 必须保留最后一次取值(某些实现会先发 null 再发真值,故用 asText(stopReason) 兜底)。
                 case "message_delta" -> stopReason = data.path("delta").path("stop_reason").asText(stopReason);
                 case "content_block_start" -> {
                     int index = data.path("index").asInt();
                     JsonNode block = data.path("content_block");
                     builders.put(index, new BlockBuilder(block.path("type").asText(), block));
                 }
+                // 增量帧:文本/思考直接追加,工具入参的 partial_json 逐片累积,
+                // 都不在收到帧时解析(见 BlockBuilder.toBlock)。index 缺失的增量直接丢弃。
                 case "content_block_delta" -> {
                     int index = data.path("index").asInt();
                     BlockBuilder builder = builders.get(index);
@@ -189,7 +257,9 @@ public final class AnthropicProvider implements ChatProvider {
                     }
                 }
                 case "content_block_stop" -> {
-                    // 块在 message_stop 后按 index 统一产出
+                    // 块在此结束,但刻意不在这里解析产出:块结束帧本身不带内容,
+                    // 而后续仍有 message_delta 需要记录,统一在流结束后按 index 排序产出,
+                    // 才能保证内容块顺序与模型生成顺序一致。
                 }
                 default -> {
                     // 未知帧,忽略
@@ -264,6 +334,8 @@ public final class AnthropicProvider implements ChatProvider {
                     }
                 }
                 case "thinking_delta" -> thinking.append(delta.path("thinking").asText(""));
+                // 工具入参被切成任意位置的 JSON 碎片(可能把一个字符串字面量劈成两半),
+                // 只有全部拼完才是合法 JSON,所以这里只累积、不解析。
                 case "input_json_delta" -> {
                     inputJson.append(delta.path("partial_json").asText(""));
                     inputStarted = true;
@@ -274,6 +346,15 @@ public final class AnthropicProvider implements ChatProvider {
             }
         }
 
+        /**
+         * 把累积的内容定稿为中立内容块(流读完后调用一次)。
+         *
+         * <p>工具入参在此才解析:拼好的 JSON 若仍解析失败,不抛异常中断整轮,
+         * 而是产出带 {@code _parse_error} 的入参对象 —— 工具会因为参数不对返回错误,
+         * 模型从而有机会自行修正,好过整个 turn 崩掉。
+         *
+         * @return 内容块;未知块类型返回 null(调用方跳过)
+         */
         ContentBlock toBlock() {
             return switch (type) {
                 case "text" -> new ContentBlock.Text(text.toString());
@@ -297,6 +378,16 @@ public final class AnthropicProvider implements ChatProvider {
         }
     }
 
+    /**
+     * 读取响应体的前 max 字节用于错误提示。
+     *
+     * <p>必须限量:错误响应体可能很大(网关返回的 HTML 等),全量读进异常消息会污染终端输出。
+     * 读取本身失败也不抛新异常,而是把失败原因拼进返回文本 —— 诊断信息优先于异常链完整性。
+     *
+     * @param in  响应流
+     * @param max 最多读取的字节数
+     * @return 截断后的响应体文本,或读取失败的原因说明
+     */
     private static String readLimited(InputStream in, int max) {
         try {
             byte[] bytes = in.readNBytes(max);

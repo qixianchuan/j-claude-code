@@ -6,24 +6,54 @@ import java.util.Map;
 
 /**
  * 工具注册表(ADR-003):登记内置工具,统一取 spec 列表(发给 Provider)与按名取执行器。
+ *
+ * 设计取舍:
+ * - 用 {@link LinkedHashMap} 而非 {@code HashMap}:工具在发给模型的列表里出现顺序
+ *   应保持注册顺序,顺序不稳定会让模型输出与缓存命中率产生无谓抖动;
+ * - 同名重复注册是"后者覆盖前者"(而不是抛错),这样 MCP 工具可以按需要覆盖内置同名工具;
+ * - 本类<b>非线程安全</b>:约定是启动期一次性登记完,之后只读;运行期再注册需外部同步。
+ *
+ * 协作:内置工具由初始化流程 register;{@link ToolSearchTool} 通过 {@link #all()}
+ * 做能力检索;{@link PermissionGate} 依据 {@link ToolSpec#readOnly()} 等标记裁决。
  */
 public final class ToolRegistry {
 
+    /** 工具名 → 工具实例;保持注册顺序。 */
     private final Map<String, Tool> tools = new LinkedHashMap<>();
 
+    /**
+     * 登记一个工具;已存在同名工具时被覆盖。
+     *
+     * @param tool 待登记的工具(其 {@link Tool#spec()} 不得返回 null 名称)
+     */
     public void register(Tool tool) {
         tools.put(tool.spec().name(), tool);
     }
 
+    /**
+     * 按名取执行器。
+     *
+     * @param name 工具名
+     * @return 已登记的工具;未登记返回 {@code null}(调用方负责转成给模型的错误提示)
+     */
     public Tool get(String name) {
         return tools.get(name);
     }
 
+    /**
+     * 全部工具的契约列表,按注册顺序。
+     *
+     * @return 不可变的 spec 列表,用于组装发给 Provider 的 tools
+     */
     public List<ToolSpec> specs() {
         return tools.values().stream().map(Tool::spec).toList();
     }
 
-    /** 全部已注册工具(内置 + MCP;ToolSearch 检索用,FR-18/notes/30)。 */
+    /**
+     * 全部已注册工具(内置 + MCP;ToolSearch 检索用,FR-18/notes/30)。
+     *
+     * @return 不可变快照:遍历期间注册表被改动也不会抛 {@code ConcurrentModificationException}
+     */
     public List<Tool> all() {
         return List.copyOf(tools.values());
     }

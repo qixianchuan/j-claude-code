@@ -16,6 +16,10 @@ import java.util.concurrent.TimeUnit;
  *
  * 执行说明:每命令独立进程(官方口径,notes/04 §3);env 不跨命令(每次新进程,天然满足);
  * 会话级 cd 状态由 loop 维护 ToolContext.cwd,本工具不感知。
+ *
+ * 协作:{@link ShellRunner} 负责平台命令行与输出字符集,{@link PermissionGate#isReadOnlyCommand(String)}
+ * 负责在执行前判定是否免确认(本工具 destructive=false,写命令由交互层询问),
+ * 最终文本经 {@link TruncateService} 统一截断后回填模型。
  */
 public final class BashTool implements Tool {
 
@@ -24,6 +28,7 @@ public final class BashTool implements Tool {
     public static final long DEFAULT_TIMEOUT_MS = 120_000;
     /** 超时上限:官方 BASH_MAX_TIMEOUT_MS = 10 分钟(notes/29 D1);env 可覆盖。 */
     public static final long MAX_TIMEOUT_MS = 600_000;
+    /** 单条流(stdout / stderr 各自计算)的字符上限;超出部分丢弃并标注,不硬塞上下文(FR-17)。 */
     public static final long DEFAULT_MAX_OUTPUT_CHARS = 30_000;
 
     /** env 双界(notes/29 D2):覆盖默认与上限;上限 < 默认时以默认为准(官方语义)。 */
@@ -31,12 +36,21 @@ public final class BashTool implements Tool {
         return envLong("JCC_BASH_DEFAULT_TIMEOUT_MS", DEFAULT_TIMEOUT_MS);
     }
 
+    /** 生效的超时上限;环境变量把上限配得比默认值还小时以默认值为准(避免配置手误导致命令立刻超时)。 */
     static long maxTimeoutMs() {
         long max = envLong("JCC_BASH_MAX_TIMEOUT_MS", MAX_TIMEOUT_MS);
         long def = defaultTimeoutMs();
         return Math.max(max, def); // 有效上限 = max(MAX, DEFAULT)(notes/29 官方)
     }
 
+    /**
+     * 读取环境变量的数值配置;缺失、空白、非数字或非正数一律回退默认值 —— 环境变量是
+     * 用户手改的外部输入,不能让它把工具变成不可用状态。
+     *
+     * @param name     环境变量名
+     * @param fallback 读不到(或非法)时的取值
+     * @return 解析出的正数,否则 fallback
+     */
     private static long envLong(String name, long fallback) {
         String value = System.getenv(name);
         if (value == null || value.isBlank()) {
@@ -50,6 +64,10 @@ public final class BashTool implements Tool {
         }
     }
 
+    /**
+     * @return 本工具的契约:必填 {@code command},可选 {@code timeout} / {@code description};
+     *         readOnly=false、destructive=false(是否免确认交给 PermissionGate 按命令内容判定)
+     */
     @Override
     public ToolSpec spec() {
         ObjectNode properties = JsonNodeFactory.instance.objectNode();
@@ -74,6 +92,26 @@ public final class BashTool implements Tool {
                 parameters, false, false);
     }
 
+    /**
+     * 在 {@code ctx.cwd()} 下执行一条 shell 命令,回传 stdout / stderr / 退出码。
+     *
+     * <p>前置条件:{@code command} 必须非空白,否则抛 {@link ToolException};
+     * 命令串不解析结构,整串交给 {@link ShellRunner} 选定的平台 shell 解释。
+     *
+     * <p>边界行为:{@code timeout} 缺失或 &lt;= 0 时取 {@link #defaultTimeoutMs()};
+     * 请求值超过 {@link #maxTimeoutMs()} 时被夹到上限。超时后先 {@code destroy}
+     * 再 {@code destroyForcibly} 兜底;若进程仍存活(Windows 孙进程常见),退出码记为 -1
+     * 而不是调用 {@code exitValue()}(后者会抛未检查异常炸掉整个回合)。
+     * stdout/stderr 各自超过 {@link #DEFAULT_MAX_OUTPUT_CHARS} 时截断并标注。
+     *
+     * @param ctx   工具上下文,提供工作目录
+     * @param input 模型入参:{@code command}(必填)、{@code timeout}(毫秒,可选)、
+     *              {@code description}(给人看的说明,可选,本方法不消费)
+     * @return 形如 {@code $ cmd / [stdout] / [stderr] / [exit N]} 的文本结果,末尾已统一截断
+     * @throws ToolException      command 为空
+     * @throws IOException        进程启动或流读取失败
+     * @throws InterruptedException 等待进程结束或汇流线程时被中断
+     */
     @Override
     public ToolResult invoke(ToolContext ctx, JsonNode input)
             throws ToolException, IOException, InterruptedException {
@@ -102,6 +140,8 @@ public final class BashTool implements Tool {
         Charset charset = ShellRunner.outputCharset();
         StreamCapture out = new StreamCapture(process.getInputStream(), charset);
         StreamCapture err = new StreamCapture(process.getErrorStream(), charset);
+        // 两个流必须用两条线程并发排空:任一管道缓冲区被写满而没人读,子进程会阻塞在
+        // write 上,即使另一端还有空间 —— 顺序读先 out 后 err 会死锁在 stderr 满的场景
         Thread outThread = new Thread(out, "bash-stdout");
         Thread errThread = new Thread(err, "bash-stderr");
         outThread.setDaemon(true);
@@ -120,6 +160,8 @@ public final class BashTool implements Tool {
                 process.waitFor(5, TimeUnit.SECONDS);
             }
         }
+        // 带上限地等待汇流线程:脱离控制的子进程(守护进程/被强杀失败的孙进程)可能一直
+        // 持有管道写端,无限 join 会让本回合永久卡死;宁可丢掉尾部输出也要保证工具能返回
         outThread.join(2000);
         errThread.join(2000);
 
@@ -152,7 +194,13 @@ public final class BashTool implements Tool {
         return ToolResult.of(TruncateService.truncate(content.toString(), 0).content());
     }
 
-    /** 带字符上限的子进程输出捕获。 */
+    /**
+     * 带字符上限的子进程输出捕获(一个实例对应一条流,跑在独立线程上)。
+     *
+     * <p>不变量:{@code text} / {@code truncated} 只被自己的那一条捕获线程写、被主线程在读
+     * 之前 join 之后读,故无需同步;达到上限后仍继续读并丢弃,目的是把管道排空
+     * (否则子进程阻塞在 write 上,永远等不到退出)。
+     */
     private static final class StreamCapture implements Runnable {
         private final InputStream in;
         private final Charset charset;

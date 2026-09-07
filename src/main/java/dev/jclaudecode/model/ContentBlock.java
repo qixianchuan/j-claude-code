@@ -6,8 +6,44 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 /**
- * 消息内容块,对应 Anthropic Messages API 中 content 数组的成员。
- * 覆盖四类:文本、思考、工具调用请求、工具结果。
+ * 消息内容块:对应 Anthropic Messages API 中 {@code content} 数组的成员,
+ * 是 agent loop 里最小的语义单元。
+ *
+ * <p><b>形态:sealed 接口 + 四个 record 实现</b>。本类型是 {@code sealed interface},
+ * 只允许 {@link Text}、{@link Thinking}、{@link ToolUse}、{@link ToolResult} 四个实现
+ * (见 {@code permits} 子句,均在同一个源文件中定义)。选 sealed 而非普通接口+实现类,
+ * 是为了让"内容块有哪些种类"在编译期封闭:{@code switch} 可以穷尽匹配而不必写兜底分支,
+ * 将来新增一种块类型时所有匹配点会同时报编译错误,不会出现"静默漏处理"。
+ * 四个实现用 record 而非普通类,是因为它们都是不可变的值对象——
+ * 消息会在 worker 线程产生、主线程渲染、并序列化落盘,不可变能免除整条链路的同步与防御性拷贝。
+ *
+ * <p><b>各子类型的语义</b>:
+ * <ul>
+ *   <li>{@link Text} —— 纯文本。assistant 的自然语言回复、user 的自然语言提问都是它。</li>
+ *   <li>{@link Thinking} —— 扩展思考(extended thinking)的思考过程文本。
+ *       目前是骨架期预留:模型未开启思考时不会产生该块,落盘与回放路径已支持但上游暂不写入。</li>
+ *   <li>{@link ToolUse} —— assistant 侧发出的工具调用请求。携带 {@code id},{@code name}
+ *       与结构化入参 {@code input},模型据此"请求执行某个工具"。</li>
+ *   <li>{@link ToolResult} —— user 侧喂回的工具执行结果。必须回填对应 {@link ToolUse} 的
+ *       {@code id}({@code tool_use_id}),模型靠这个 id 把结果和请求配对。</li>
+ * </ul>
+ *
+ * <p><b>为什么模型要"中立"</b>。这里的"中立"指:本类型是本项目自己的领域模型,
+ * 不引入任何厂商 SDK 的类型。但四个子类型的 JSON 形态({@code type} 字段取值
+ * {@code text / thinking / tool_use / tool_result})刻意与 Anthropic Messages API 保持一致,
+ * 原因是:
+ * <ul>
+ *   <li>agent loop 与会话转写共用同一份形态,{@link #toJsonNode()} 的输出既能直接进请求体,
+ *       也能直接落 JSONL,回放时不需要二次翻译;</li>
+ *   <li>将来接 OpenAI 时,只需在 provider 层把这四个 JSON 形态映射成 OpenAI 的
+ *       {@code content}/{@code tool_calls} 形态,领域层(loop / tool / session)零改动。
+ *       若现在就把领域模型绑死到某一家的 SDK 类型上,接入第二家就要改穿全栈。</li>
+ * </ul>
+ * 也就是说:命名与不变量是自己的,线格式(wire format)是兼容 Anthropic 的。
+ *
+ * <p><b>协作方</b>:{@link Message}(容器,持有一组内容块)、
+ * {@code dev.jclaudecode.llm} 的 provider 层(序列化进请求 / 从响应解析)、
+ * {@code dev.jclaudecode.session.Session}(JSONL 落盘与恢复)。
  *
  * 学习依据:docs/notes/01 —— SDK 消息生命周期里 assistant 的 content blocks
  * (text / tool_use)与 user 侧喂回的 tool_result,是 agent loop 的最小数据单元。
@@ -18,10 +54,23 @@ public sealed interface ContentBlock
                 ContentBlock.ToolUse,
                 ContentBlock.ToolResult {
 
-    /** 转成 Anthropic Messages API 的消息内容块 JSON 表示。 */
+    /**
+     * 序列化为 Anthropic Messages API 的 {@code content} 数组成员(JSON 对象)。
+     *
+     * <p>各实现必须写出 {@code type} 字段,取值分别为
+     * {@code text} / {@code thinking} / {@code tool_use} / {@code tool_result}。
+     * 返回值既用于组装 API 请求体,也用于会话 JSONL 落盘(见 {@code Session}),
+     * 因此这里的输出就是本项目的持久化线格式,改动需同时考虑历史转写的兼容性。
+     *
+     * @return 该内容块的 JSON 对象表示;永不返回 {@code null}
+     */
     JsonNode toJsonNode();
 
-    /** 纯文本块。 */
+    /**
+     * 纯文本块(assistant 的自然语言回复、user 的自然语言输入)。
+     *
+     * @param text 文本内容;允许空串(空串会被原样序列化,不会退化成 {@code null})
+     */
     record Text(String text) implements ContentBlock {
         @Override
         public JsonNode toJsonNode() {
@@ -29,7 +78,14 @@ public sealed interface ContentBlock
         }
     }
 
-    /** 思考块(仅扩展思考场景,骨架期预留)。 */
+    /**
+     * 思考块(仅扩展思考场景,骨架期预留)。
+     *
+     * <p>当前上游 provider 不会产出该块;保留它是为了让落盘/回放路径提前具备能力,
+     * 将来开启扩展思考时不必改动 {@code Session} 的解析分支。
+     *
+     * @param thinking 模型的思考过程文本
+     */
     record Thinking(String thinking) implements ContentBlock {
         @Override
         public JsonNode toJsonNode() {
@@ -39,9 +95,26 @@ public sealed interface ContentBlock
 
     /**
      * 工具调用请求块(assistant 侧输出):由模型发出,id 用于回填 tool_result。
+     *
+     * @param id    本次调用的唯一 id;后续 {@link ToolResult} 必须回填同样的值,模型据此配对
+     * @param name  工具名(如 {@code Bash}、{@code Read}),对应 {@code ToolRegistry} 里注册的名字
+     * @param input 结构化入参;建议用 {@link #withInput(String, String, JsonNode)} 构造以规避 null
      */
     record ToolUse(String id, String name, JsonNode input) implements ContentBlock {
 
+        /**
+         * 构造工具调用块,并把缺失的入参规约成空对象。
+         *
+         * <p>模型在"无参工具"场景下可能不返回 {@code input} 字段,或显式返回 JSON
+         * {@code null}。这两种情况若直接透传,下游 {@code node.set("input", null)}
+         * 会写出 {@code "input":null},部分模型/网关会拒绝非对象的 input。
+         * 因此这里统一替换成空 {@code ObjectNode}。
+         *
+         * @param id    本次调用的唯一 id
+         * @param name  工具名
+         * @param input 入参 JSON;可为 {@code null} 或 JSON {@code null}
+         * @return 入参保证为 JSON 对象(非 null)的 {@link ToolUse}
+         */
         public static ToolUse withInput(String id, String name, JsonNode input) {
             JsonNode effective = input == null || input.isNull()
                     ? JsonNodeFactory.instance.objectNode()
@@ -63,13 +136,35 @@ public sealed interface ContentBlock
     /**
      * 工具结果块(user 侧喂回):必须携带对应的 tool_use id。
      * 失败时 isError=true,模型会看到拒绝/错误消息并调整策略。
+     *
+     * @param toolUseId 对应的 {@link ToolUse#id()};若对不上,模型无法把结果归因到某次调用
+     * @param content   结果文本(成功时为工具输出,失败时为错误原因/拒绝理由)
+     * @param isError   是否为失败结果;为 {@code true} 时序列化会额外写 {@code is_error}
      */
     record ToolResult(String toolUseId, String content, boolean isError) implements ContentBlock {
 
+        /**
+         * 成功结果。
+         *
+         * @param toolUseId 对应的 {@link ToolUse#id()}
+         * @param content   工具输出文本
+         * @return {@code isError=false} 的结果块
+         */
         public static ToolResult ok(String toolUseId, String content) {
             return new ToolResult(toolUseId, content, false);
         }
 
+        /**
+         * 失败结果(工具执行异常,或被权限/plan 模式拒绝)。
+         *
+         * <p>失败也必须以 tool_result 形式回给模型,而不是丢弃这次调用:
+         * Anthropic API 要求每个 tool_use 都对应一个 tool_result,缺失会导致请求被拒;
+         * 同时让模型看到具体失败原因,它才有机会改参数重试或换方案。
+         *
+         * @param toolUseId 对应的 {@link ToolUse#id()}
+         * @param content   失败原因(异常信息或拒绝理由)
+         * @return {@code isError=true} 的结果块
+         */
         public static ToolResult error(String toolUseId, String content) {
             return new ToolResult(toolUseId, content, true);
         }

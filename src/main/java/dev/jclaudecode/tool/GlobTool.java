@@ -15,13 +15,27 @@ import java.util.stream.Stream;
 
 /**
  * Glob 工具(FR-14 / ADR-003):按模式在目录树下找文件(只读)。
- * 输出按路径排序、默认最多 200 条,超出标注。
+ *
+ * 设计取舍:
+ * - 输出按<b>文件名</b>({@code getFileName()})排序,而不是按完整路径:同一目录下的条目
+ *   聚在一起更接近 {@code ls} 的直觉;跨目录时顺序是"同深度里按名字排"而非字典序路径。
+ * - 匹配对象是"相对起始目录的相对路径"({@code root.relativize(file)}),所以模式必须带
+ *   递归通配符(两个星号加斜杠)才能跨层,裸 {@code *.java} 只命中起始目录这一层。
+ * - 先全量命中再截断到 {@link #MAX_RESULTS} 条,并如实报出总数,避免模型误以为"只有这些文件"。
+ *
+ * 协作:{@link PathSafety} 限制搜索起点在 cwd 内;本工具 readOnly=true,
+ * 路径在 cwd 内时 {@link PermissionGate} 自动放行。
  */
 public final class GlobTool implements Tool {
 
     public static final String NAME = "Glob";
+    /** 最多输出多少条路径;超出仍统计总数并标注"仅显示前 N 个"。 */
     private static final int MAX_RESULTS = 200;
 
+    /**
+     * @return 本工具的契约:必填 {@code pattern},可选 {@code path}(默认 ".");
+     *         readOnly=true、destructive=false
+     */
     @Override
     public ToolSpec spec() {
         ObjectNode properties = JsonNodeFactory.instance.objectNode();
@@ -39,6 +53,21 @@ public final class GlobTool implements Tool {
                 parameters, true, false);
     }
 
+    /**
+     * 在起始目录下按 glob 模式查找文件,输出相对路径列表(路径分隔符统一为 '/')。
+     *
+     * <p>前置条件:{@code pattern} 非空白;起始目录必须存在且位于 cwd 内。
+     *
+     * <p>边界行为:无匹配时返回"(无匹配文件…)"而不是空串(空结果会让模型以为工具坏了);
+     * 命中数超过 {@link #MAX_RESULTS} 时只输出前 {@link #MAX_RESULTS} 条并附总数;
+     * 模式本身非法(如括号不配对)转成可读的 {@link ToolException} 而非让未检查异常穿透。
+     *
+     * @param ctx   工具上下文,提供工作目录
+     * @param input 模型入参:{@code pattern}(必填)、{@code path}(可选,默认 ".")
+     * @return 换行分隔的相对路径列表
+     * @throws ToolException pattern 为空、目录不存在、glob 表达式非法
+     * @throws IOException   目录遍历失败
+     */
     @Override
     public ToolResult invoke(ToolContext ctx, JsonNode input)
             throws ToolException, IOException {
@@ -60,6 +89,7 @@ public final class GlobTool implements Tool {
             throw new ToolException("glob 表达式无效: " + pattern + "(" + e.getMessage() + ")");
         }
         StringBuilder content = new StringBuilder();
+        // total 与 shown 分开记:先按文件名排序全量扫完,才能在截断时如实报出命中总数
         int total = 0;
         int shown = 0;
         try (Stream<Path> walk = Files.walk(root)) {

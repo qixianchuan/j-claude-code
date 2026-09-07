@@ -10,7 +10,7 @@
 ## 特性(v0.1+)
 
 - **Agent loop**:流式对话循环,模型自主调用工具直到任务完成;支持 `max_turns` 防失控、Ctrl+C 中断
-- **7 个工具**:`Bash`(执行命令) · `Read`(读文件/列目录) · `Edit`(精确替换,带 read-before-write 与 mtime 校验) · `Write`(新建/覆盖) · `Glob`(按模式找文件) · `Grep`(正则搜内容) · `RepoMap`(仓库结构图)
+- **8 个工具**:`Bash`(执行命令) · `Read`(读文件/列目录) · `Edit`(精确替换,带 read-before-write 与 mtime 校验) · `Write`(新建/覆盖) · `Glob`(按模式找文件) · `Grep`(正则搜内容) · `RepoMap`(仓库结构图) · `ToolSearch`(按需检索工具,避免全量 schema 占上下文)
 - **权限门**:只读自动放行,写/命令默认确认;支持 `--dangerously-skip-permissions`;权限拒绝时模型能自主调整策略
 - **权限规则文件**:分层设置(`~/.jcc/settings.json` 全局 → `<cwd>/.jcc/settings.json` 项目,列表合并、deny 优先);交互四档决策 **y=允许一次 / s=本次会话 / p=永久允许(仅 Bash,写入项目设置) / n=拒绝**
 - **工具内 ask**:工具可动态请求权限(如 Read 越界读取),回调走权限门+决策;headless 默认拒绝
@@ -66,12 +66,17 @@ java -jar target/jcc.exe --help
 
 ## 文档导航
 
+**新人建议阅读顺序**：[ARCHITECTURE](docs/ARCHITECTURE.md)（建立整体认知）→ [开发指南](docs/开发指南.md)（动手改代码）→ [srs](docs/srs.md)（需求细节）→ [ADR](docs/design/)（逐个决策的来龙去脉）。
+
 | 文档 | 内容 |
 |---|---|
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | **架构总览**:分层与包职责、一次对话的完整数据流、并发模型、关键不变量、已知设计取舍 |
+| [docs/开发指南.md](docs/开发指南.md) | **开发者手册**:构建/测试/调试、四个扩展点教程(加工具 / 加 Provider / 加传输 / 加斜杠命令)、编码规范、提交前检查清单 |
 | [docs/srs.md](docs/srs.md) | **SRS v0.8**:功能需求 + 非功能需求 + 验收标准 —— 一切开发的唯一依据 |
-| [docs/design/](docs/design/) | **ADR-001~010**:数据模型/Provider/工具权限/压缩/多 Provider/会话持久化/MCP HTTP 传输/MCP resources prompts/GraalVM/全屏 TUI/旧 HTTP+SSE 兼容 |
-| [docs/notes/](docs/notes/) | **学习笔记 01~22**:概念地基/压缩/权限/源码解析/aider/opencode/预飞行/真机/Java 生态/resume/compaction/权限规则/模型切换/MCP/区块 UI/GraalVM/全屏 TUI/Native 验证/MCP 传输/resources prompts/旧 HTTP+SSE |
-| [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md) | 五轮迭代的完整过程记录 |
+| [docs/design/](docs/design/) | **ADR-001~011**:数据模型 / Provider 抽象 / 工具权限 / 上下文压缩 / MCP 客户端 / GraalVM / 全屏 TUI / MCP HTTP 传输 / MCP resources·prompts / 系统提示词分层 |
+| [docs/notes/](docs/notes/) | **学习笔记 00~31**:概念地基、压缩与工具契约、权限官方口径、源码精读、MCP 传输、TUI 测试策略、Bash 超时、ToolSearch、并行工具执行等 |
+| [docs/代码审查报告-2026-09-07.md](docs/代码审查报告-2026-09-07.md) | **代码审查**:JDK21 兼容性、测试覆盖度、阿里手册规范;含已修 20 项与遗留 14 项缺陷清单 |
+| [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md) | 多轮迭代的完整过程记录 |
 
 ## 代码结构
 
@@ -92,10 +97,13 @@ src/main/java/dev/jclaudecode/
 │   └── McpProtocolException
 └── tool/                          # 工具框架
     ├── PermissionGate / SettingsManager(权限规则)
-    ├── 7 个内置工具 + PathSafety / ShellRunner / FileStateCache
-    ├── TruncateService / TokenEstimator / MicroCompactor
-    └── ToolRegistry / ToolResult / ToolException
+    ├── 8 个内置工具: Bash / Read / Edit / Write / Glob / Grep / RepoMap / ToolSearch
+    ├── PathSafety(越界防护) / ShellRunner(跨平台 shell) / FileStateCache(read-before-write)
+    ├── TruncateService(输出截断)
+    └── ToolRegistry / ToolResult / ToolSpec / ToolException
 ```
+
+> 更详细的分层说明、数据流与关键不变量见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
 ## 迭代过程
 

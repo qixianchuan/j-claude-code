@@ -18,6 +18,14 @@ import java.util.Set;
  *
  * 规则形态:`Tool` | `Tool(exact)` | `Tool(prefix *)`(FR-23 简化版);
  * 复合命令拆分、wrapper 剥离、参数级规则等官方细节暂不实现(记录于 ADR-003 开放问题)。
+ *
+ * 不变量:
+ * - deny 永远压倒一切(包括 bypassAll 与 plan 模式),用户显式禁止的命令不会被任何开关打开;
+ * - 裁决是纯函数式判定(只读内存规则集),真正的"弹窗询问"发生在返回 ASK 之后,由交互层做;
+ * - "本次会话允许"只进内存不落盘,"永久允许"由 {@link SettingsManager#saveProjectAllow} 写入项目文件。
+ *
+ * 协作:规则来源 {@link SettingsManager};只读命令判定 {@link #isReadOnlyCommand(String)}
+ * 供 Bash 工具执行前与门内两处共用,保证"门说放行"与"实际执行"口径一致。
  */
 public final class PermissionGate {
 
@@ -48,6 +56,7 @@ public final class PermissionGate {
     private static final List<String> DANGEROUS_TOKENS =
             List.of(">", "|", "&", ";", "$(", "`", "\n", "-delete", "-exec", "-ok");
 
+    /** 裁决结果:放行 / 拒绝 / 需询问(三态而非布尔,便于交互层区分"不许做"与"要确认")。 */
     public enum Verdict {
         ALLOWED,
         DENIED,
@@ -58,7 +67,14 @@ public final class PermissionGate {
     public record Request(String toolName, String description, JsonArgument input) {
     }
 
-    // 简化占位:保持构造简单,规则以字符串承载
+    /**
+     * 规则匹配用的参数载体。
+     *
+     * <p>简化占位:规则一律以字符串承载(命令串 / 文件路径),避免本类依赖 JSON 实现,
+     * 也让 settings.json 里的规则可以被人直接读懂。
+     *
+     * @param value 原始参数值
+     */
     public record JsonArgument(Object value) {
     }
 
@@ -70,10 +86,19 @@ public final class PermissionGate {
     /** plan 模式(ADR-003 round 25 / notes/25 D1):非只读工具一律拒绝,只读照常。 */
     private boolean planMode;
 
+    /** 构造一个空规则集(默认:无 deny、无 allow,一切非只读操作都要询问)。 */
     public PermissionGate() {
     }
 
-    /** 从设置文件合并结果构造(settings 层,notes/13 D1)。 */
+    /**
+     * 从设置文件合并结果构造(settings 层,notes/13 D1)。
+     *
+     * <p>入参为 null 时视为空列表:settings.json 里只有 allow 没有 deny 是常态,
+     * 不应强迫调用方补一个空集合。
+     *
+     * @param allowRules 允许规则(可为 null)
+     * @param denyRules  拒绝规则(可为 null)
+     */
     public PermissionGate(List<String> allowRules, List<String> denyRules) {
         if (allowRules != null) {
             this.allowRules.addAll(allowRules);
@@ -83,27 +108,56 @@ public final class PermissionGate {
         }
     }
 
+    /**
+     * @return 使用内置默认规则(空规则集)的门实例
+     */
     public static PermissionGate defaults() {
         return new PermissionGate();
     }
 
+    /**
+     * 追加一条 deny 规则;命中即拒绝,优先级高于 allow / bypassAll / plan 模式。
+     *
+     * @param rule 规则串,形态见类注释(`Tool` / `Tool(exact)` / `Tool(prefix *)`)
+     */
     public void addDenyRule(String rule) {
         denyRules.add(rule);
     }
 
+    /**
+     * 追加一条 allow 规则;在 deny、只读豁免之后才参与判定。
+     *
+     * @param rule 规则串,形态见类注释
+     */
     public void addAllowRule(String rule) {
         allowRules.add(rule);
     }
 
-    /** "本次会话允许":以 Tool(exact) 规则入内存(无副作用,进程结束即失效)。 */
+    /**
+     * "本次会话允许":以 Tool(exact) 规则入内存(无副作用,进程结束即失效)。
+     *
+     * <p>不落盘是刻意的:用户在一次调试里点了"本次会话允许",不该让下个会话也免确认。
+     *
+     * @param rule 精确形态的规则串
+     */
     public void allowForSession(String rule) {
         sessionAllows.add(rule);
     }
 
+    /**
+     * 开关"跳过全部权限检查"(对应 {@code --dangerously-skip-permissions})。
+     *
+     * <p>注意:deny 规则仍优先于本开关 —— 显式禁止的命令即便在 bypass 下也不放行。
+     *
+     * @param bypass true 表示绕过询问
+     */
     public void setBypassAll(boolean bypass) {
         this.bypassAll = bypass;
     }
 
+    /**
+     * @return 当前是否处于 plan 模式
+     */
     public boolean isPlanMode() {
         return planMode;
     }
@@ -120,6 +174,7 @@ public final class PermissionGate {
      * @param primaryValue 规则匹配用主值:Bash 为命令串,文件工具为 file_path;其余可为 null
      * @param toolReadOnly 工具是否只读(spec().readOnly())
      * @param insideCwd    文件操作是否在 cwd 内(目录外读取不自动放行;由调用方/工具判定真值)
+     * @return {@link Verdict#ALLOWED} 放行 / {@link Verdict#DENIED} 拒绝 / {@link Verdict#ASK} 需询问
      */
     public Verdict check(String toolName, String primaryValue, boolean toolReadOnly, boolean insideCwd) {
         if (matchesAny(denyRules, toolName, primaryValue)) {
@@ -173,6 +228,8 @@ public final class PermissionGate {
                 return false;
             }
         }
+        // limit=3:只切出 "命令 子命令 其余",既不丢首词/子命令,也不会把一整条长命令
+        // 切成几十段(我们只需要前两个词)
         String[] words = trimmed.split("\\s+", 3);
         String first = words[0];
         if ("git".equals(first)) {
@@ -182,6 +239,7 @@ public final class PermissionGate {
         return READ_ONLY_COMMANDS.contains(first);
     }
 
+    /** 顺序敏感的列表扫描:规则按用户书写顺序生效,先命中的先决断(不做"最具体者优先"的隐式排序)。 */
     private static boolean matchesAny(List<String> rules, String toolName, String primaryValue) {
         for (String rule : rules) {
             if (matchRule(rule, toolName, primaryValue)) {
@@ -191,6 +249,7 @@ public final class PermissionGate {
         return false;
     }
 
+    /** 会话记忆(Set)扫描:与 {@link #matchesAny} 同语义,只是容器无序 —— 命中即放行,不存在优先级问题。 */
     private static boolean matchesIn(Set<String> rules, String toolName, String primaryValue) {
         for (String rule : rules) {
             if (matchRule(rule, toolName, primaryValue)) {
@@ -200,7 +259,17 @@ public final class PermissionGate {
         return false;
     }
 
-    /** 规则形态:`Tool` | `Tool(exact)` | `Tool(prefix *)`。 */
+    /**
+     * 单条规则匹配。规则形态:`Tool` | `Tool(exact)` | `Tool(prefix *)`。
+     *
+     * <p>{@code primaryValue} 为 null 时,带参数的规则一律判不匹配(而不是当空串处理):
+     * 拿不到命令串/路径就无法确认"就是这条规则说的那个操作",放行等于绕过权限。
+     *
+     * @param rule         规则串;null/空白视为不匹配
+     * @param toolName     工具名
+     * @param primaryValue 规则匹配用主值(Bash 命令串 / 文件路径),可为 null
+     * @return true 表示该规则命中
+     */
     static boolean matchRule(String rule, String toolName, String primaryValue) {
         if (rule == null || rule.isBlank()) {
             return false;

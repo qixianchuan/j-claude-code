@@ -10,11 +10,18 @@ import dev.jclaudecode.tool.ToolSpec;
 import java.io.IOException;
 
 /**
- * MCP 工具适配器(notes/15 §4/§6):把服务端工具包装成 Tool。
- * - 工具名 = <server>_<tool>(防跨 server 冲突);
- * - parameters 透传 inputSchema;
- * - readOnly=false → 权限门默认 ASK(调用前用户同意,官方安全强制);
- * - 描述视为不可信,只原样透传。
+ * MCP 工具适配器(notes/15 §4/§6):把服务端的一个工具包装成本项目的 {@link Tool}。
+ *
+ * <p>设计取舍:
+ * <ul>
+ *   <li><b>工具名 = {@code <server>_<tool>}</b>:MCP 工具名只在单个 server 内唯一,
+ *       多个 server 可能暴露同名工具,加 server 前缀可防冲突、也便于模型分辨来源。</li>
+ *   <li><b>parameters 透传 inputSchema</b>:不做转换,让 server 自己定义参数形态。</li>
+ *   <li><b>readOnly=false → 权限门默认 ASK</b>:MCP 工具是外部能力、副作用不可知,
+ *       官方安全要求调用前取得用户同意;宁可多问一次,也不静默执行。</li>
+ *   <li><b>描述视为不可信</b>:原文透传,但按"提示词注入"对待——它只用于展示/供模型参考,
+ *       不参与任何权限决策。</li>
+ * </ul>
  */
 public final class McpTool implements Tool {
 
@@ -22,6 +29,12 @@ public final class McpTool implements Tool {
     private final String toolName;
     private final ToolSpec spec;
 
+    /**
+     * 为一个 MCP 工具生成适配器。工具名与描述在构造期即固定,与 server 清单保持一致。
+     *
+     * @param client 已握手的 MCP 客户端
+     * @param mcpTool 服务端声明的工具规格(名称/描述/inputSchema)
+     */
     public McpTool(McpClient client, McpClient.ToolSpec mcpTool) {
         this.client = client;
         this.toolName = mcpTool.name();
@@ -32,11 +45,28 @@ public final class McpTool implements Tool {
                 false, false);
     }
 
+    /**
+     * 工具规格:名称、描述、参数 schema 与权限标记,构造期固定。
+     *
+     * @return 本适配器的工具规格
+     */
     @Override
     public ToolSpec spec() {
         return spec;
     }
 
+    /**
+     * 调用远端 MCP 工具。
+     *
+     * <p>入参直接透传,不在本地做 schema 校验:真正的权威校验在 server 侧
+     * (schema 由它声明),本地重复校验只会与远端行为产生分歧。
+     *
+     * @param ctx 工具执行上下文(本适配器不使用,由 MCP 客户端承载状态)
+     * @param input 工具入参,与 server 声明的 inputSchema 对应
+     * @return 工具结果中的文本内容
+     * @throws ToolException 远端返回 {@code isError} 或协议层错误
+     * @throws IOException 传输故障
+     */
     @Override
     public ToolResult invoke(ToolContext ctx, JsonNode input) throws ToolException, IOException {
         try {

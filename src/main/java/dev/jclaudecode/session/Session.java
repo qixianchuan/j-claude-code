@@ -21,6 +21,44 @@ import java.util.UUID;
 /**
  * 会话:持有内存消息列表,并把每条消息以 API 形态逐行写入 JSONL 转写文件。
  *
+ * <p><b>转写格式(JSONL,每行一个 JSON 对象,UTF-8)</b>:
+ * <ul>
+ *   <li>{@code {"type":"session_meta", "sessionId":..., "provider":..., "model":..., "createdAt":...}}
+ *       —— 可选首行,记录会话创建时的 provider/model,{@code resume} 时用它恢复默认模型;</li>
+ *   <li>{@code {"type":"compaction", "summary":..., "preservedMessages":N}}
+ *       —— 压缩点行。每次压缩追加一行,压缩时的历史消息行会被丢弃,只保留压缩点;</li>
+ *   <li>{@code {"role":"user"|"assistant", "content":[ ...块... ]}}
+ *       —— 消息行,即 {@link Message#toJsonNode()} 的原样输出。</li>
+ * </ul>
+ * 三类行都<u>按产生顺序</u>追加在 {@code transcript} 列表里;落盘时若 {@code meta != null} 会先写 meta 行。
+ *
+ * <p><b>落盘策略:全量重写,而非增量追加</b>。每次 {@link #add(Message)} / {@link #compact(List, String)}
+ * 都会把整个 {@code transcript} 写到一个 {@code <file>.tmp} 临时文件,再用
+ * {@code ATOMIC_MOVE} rename 覆盖目标文件。这么做是为了避免"进程被杀时最后一行只写了一半"
+ * 导致整个转写文件不可解析——rename 在多数文件系统上是原子的,读到的要么是全旧要么是全新。
+ * 代价是 O(n) 写放大,对单会话几千行的量级可以接受。
+ *
+ * <p><b>会话目录命名规则</b>:{@code ~/.jcc/projects/<cwd-safe>/<sessionId>.jsonl},
+ * 其中 {@code cwd-safe} 是把当前工作目录的绝对路径做
+ * {@code replaceAll("[^A-Za-z0-9_.\\-]", "_")} 后的结果(按项目隔离转写文件,
+ * 与官方 {@code ~/.claude/projects/} 的组织方式一致),{@code sessionId} 是随机 UUID。
+ *
+ * <p><b>已知缺陷(如实记录,未修)</b>:上面的"净化"规则把<u>所有非 ASCII 字符</u>
+ * (包括中文、日文、西里尔字母等)一并替换成下划线(逐字符替换,一个字符一个下划线),
+ * 因此路径中<u>仅</u>非 ASCII 部分不同的两个目录会<u>碰撞到同一个目录名</u>。
+ * 例如 {@code D:/项目/甲} 与 {@code D:/项目/乙} 只有最后一个非 ASCII 字符不同,
+ * 净化后却得到完全相同的目录名(差异字符各自变成一个下划线),于是两个项目的会话会混在同一个目录里,
+ * {@link #listSessions(Path)} 也会把别项目的会话列出来、{@code --resume <id前缀>}
+ * 甚至可能恢复错会话。修法方向:改成对原路径做 URL 安全编码或哈希摘要(如 SHA-256 前 16 位),
+ * 而不是逐字符替换。未修的原因是它会改变已有会话文件的落盘位置,属于逻辑+数据迁移改动。
+ *
+ * <p><b>并发契约</b>:所有会改动 {@code messages} / {@code transcript} / {@code meta} 的
+ * 公开方法都加了 {@code synchronized}(锁 {@code this}),因此单次调用是原子的;
+ * 但"读-改-写"的复合操作(例如先 {@link #messages()} 再 {@link #add(Message)})
+ * 不是原子的,调用方需要时须自行在外层加同步。
+ * {@link #messages()} 与 {@link #compactions()} 返回的是不可修改视图,
+ * 遍历时若另一线程正在写入会抛 {@link java.util.ConcurrentModificationException}。
+ *
  * 学习依据:
  * - docs/notes/01:官方会话以 JSONL 存于 ~/.claude/projects/,支持 resume/fork;
  *   "先落盘再进 API 循环"保证中途被杀也能恢复。
@@ -33,6 +71,7 @@ import java.util.UUID;
  */
 public final class Session {
 
+    /** 数据根目录 {@code ~/.jcc}(其下 {@code projects/<项目>/<sessionId>.jsonl} 存放转写)。 */
     public static final Path ROOT = Path.of(System.getProperty("user.home"), ".jcc");
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -51,7 +90,19 @@ public final class Session {
         this.transcriptFile = transcriptFile;
     }
 
-    /** 基于当前工作目录新建会话(转写文件按项目隔离)。 */
+    /**
+     * 基于当前工作目录新建会话(转写文件按项目隔离)。
+     *
+     * <p>会创建 {@code ~/.jcc/projects/<cwd-safe>/} 目录(已存在则无操作),
+     * 但<u>不会</u>立即创建转写文件本身——首次 {@link #add(Message)} 或
+     * {@link #writeMeta(String)} 时才落盘。因此新建会话后立刻退出,
+     * 磁盘上不会出现空的 jsonl 文件。
+     *
+     * @param cwd 当前工作目录;会先做 {@code toAbsolutePath().normalize()},
+     *            因此传相对路径或含 {@code .}/{@code ..} 的路径也是安全的
+     * @return 空会话(消息列表为空,meta 为 null)
+     * @throws IOException 目录创建失败(如无写权限、路径被文件占用)
+     */
     public static Session create(Path cwd) throws IOException {
         String id = UUID.randomUUID().toString();
         Path file = transcriptPathFor(id, cwd);
@@ -59,14 +110,38 @@ public final class Session {
         return new Session(id, file);
     }
 
-    /** 基于转写文件路径直接打开已有会话(不新建;测试与工具使用)。 */
+    /**
+     * 基于转写文件路径直接打开已有会话(不新建、不读盘;测试与工具使用)。
+     *
+     * <p>会话 id 由文件名推导:去掉末尾的 {@code .jsonl} 后缀(若有)。
+     * 本方法<u>不校验文件是否存在</u>,也不读取内容,因此永远不会因文件问题抛异常。
+     *
+     * @param transcriptFile 转写文件路径;为 {@code null} 会在
+     *                       {@code getFileName()} 处抛 {@link NullPointerException}
+     * @return 一个空的内存会话对象,其 {@link #transcriptFile()} 为给定路径
+     */
     public static Session open(Path transcriptFile) {
         String fileName = transcriptFile.getFileName().toString();
         String id = fileName.endsWith(".jsonl") ? fileName.substring(0, fileName.length() - 6) : fileName;
         return new Session(id, transcriptFile);
     }
 
-    /** 从 JSONL 恢复会话(notes/10:resume;notes/12:压缩点一并恢复)。 */
+    /**
+     * 从 JSONL 恢复会话(notes/10:resume;notes/12:压缩点一并恢复)。
+     *
+     * <p>逐行解析,按 {@code type} / {@code role} 分派:
+     * {@code session_meta} 行原文存入 meta,{@code compaction} 行解析成压缩点,
+     * {@code role} 为 {@code user}/{@code assistant} 的行解析成 {@link Message};
+     * 其余行(未知 type)保留原文但不解析,以免将来新格式的行被静默丢弃。
+     *
+     * <p><b>容错</b>:单行 JSON 解析失败只跳过该行,不中断整体恢复——
+     * 一行损坏不该导致整个历史会话不可用。
+     *
+     * @param transcriptFile 转写文件路径;必须已存在
+     * @return 已加载历史消息与压缩点的会话;其 {@code transcript} 与原文件逐行对应,
+     *         下次落盘时会把未识别行一并写回
+     * @throws IOException 文件不存在(消息为 {@code "会话文件不存在: <路径>"}),或读取失败
+     */
     public static Session resume(Path transcriptFile) throws IOException {
         if (!Files.exists(transcriptFile)) {
             throw new IOException("会话文件不存在: " + transcriptFile);
@@ -107,7 +182,12 @@ public final class Session {
         return session;
     }
 
-    /** 从 JSON node 解析 Message(简化版,仅处理 text/tool_use/tool_result)。 */
+    /**
+     * 从 JSON node 解析 Message(简化版,仅处理 text/tool_use/tool_result)。
+     *
+     * @param node 单行 JSON 对象,期望含 {@code role} 与 {@code content} 数组
+     * @return 解析出的消息;未知块类型被丢弃,role 非 "user" 一律按 assistant 处理
+     */
     private static Message parseMessage(JsonNode node) {
         String role = node.path("role").asText();
         var blocks = new ArrayList<ContentBlock>();
@@ -128,12 +208,32 @@ public final class Session {
         return new Message(r, blocks);
     }
 
+    /**
+     * 推导转写文件路径:{@code ~/.jcc/projects/<cwd-safe>/<sessionId>.jsonl}。
+     *
+     * @param sessionId 会话 id(UUID 字符串)
+     * @param cwd       当前工作目录
+     * @return 转写文件路径;注意非 ASCII 目录会碰撞,详见类注释"已知缺陷"
+     */
     private static Path transcriptPathFor(String sessionId, Path cwd) {
         String safe = cwd.toAbsolutePath().normalize().toString().replaceAll("[^A-Za-z0-9_.\\-]", "_");
         return ROOT.resolve("projects").resolve(safe).resolve(sessionId + ".jsonl");
     }
 
-    /** 追加消息:先入内存,再整体原子写盘(防半写且保证历史持续累积,FR-04)。 */
+    /**
+     * 追加消息:先入内存,再整体原子写盘(防半写且保证历史持续累积,FR-04)。
+     *
+     * <p><b>落盘时机</b>:同步落盘,方法返回前数据已到文件系统(tmp + ATOMIC_MOVE 覆盖)。
+     * 不做批量/延迟刷新——"先落盘再进 API 循环"是刻意的选择,这样即使进程在
+     * 模型调用过程中被杀,用户输入也不会丢。
+     *
+     * <p><b>失败行为</b>:写盘失败时抛 {@link IOException},但<u>消息已经进入内存列表</u>,
+     * 即内存与磁盘会短暂不一致(内存有、磁盘无),且不会回滚。调用方
+     * (如 {@code AgentLoop})应当把该异常当作"本轮持久化失败"上报,而不是假定消息已丢。
+     *
+     * @param message 待追加的消息;不允许为 {@code null}
+     * @throws IOException 序列化或写盘失败(目录被删、磁盘满、无写权限等)
+     */
     public synchronized void add(Message message) throws IOException {
         messages.add(message);
         transcript.add(MAPPER.writeValueAsString(message.toJsonNode()));
@@ -143,6 +243,22 @@ public final class Session {
     /**
      * 执行一次全量压缩(v0.2,notes/12):用 [保留消息] 替换会话消息,
      * 追加 compaction 压缩点行并重写转写文件(旧消息行丢弃)。
+     *
+     * <p><b>落盘时机与不可逆性</b>:同步落盘。压缩会<u>清空</u> {@code transcript} 再按
+     * "全部压缩点 + 保留消息"重建,因此被压缩掉的历史消息行在磁盘上<b>永久丢失</b>,
+     * 只留下摘要。这是压缩的本意(换取上下文空间),但意味着本操作不可逆,
+     * 调用方应在压缩前确认摘要质量(如 {@code AgentLoop} 的压缩流程)。
+     *
+     * <p><b>失败行为</b>:写盘失败抛 {@link IOException},此时内存中的
+     * {@code messages} / {@code compactions} / {@code transcript} <b>已被改写</b>且不会回滚,
+     * 于是内存是压缩后的状态、磁盘仍是压缩前的状态。下次成功落盘会把压缩后的状态刷上去,
+     * 因此不会损坏文件,但中间态下若进程退出,已压缩的历史会"复活"。
+     *
+     * @param preserved 压缩后保留的消息(通常是最近若干轮);会被拷进本会话,
+     *                  调用方后续修改原列表不影响本会话
+     * @param summary   压缩摘要文本;会写入 compaction 行,
+     *                  并可通过 {@link #systemSummary()} 取回
+     * @throws IOException 序列化或写盘失败
      */
     public synchronized void compact(List<Message> preserved, String summary) throws IOException {
         messages.clear();
@@ -158,6 +274,12 @@ public final class Session {
         flushTranscript();
     }
 
+    /**
+     * 压缩记录 → compaction 行 JSON。
+     *
+     * @param record 一条压缩记录
+     * @return {@code {"type":"compaction","summary":...,"preservedMessages":N}}
+     */
     private static ObjectNode compactionNode(CompactionRecord record) {
         ObjectNode node = MAPPER.createObjectNode();
         node.put("type", "compaction");
@@ -169,18 +291,34 @@ public final class Session {
     /**
      * 写入/更新 session_meta 首行(notes/14 D3):新会话首行落盘,resume 读出作为默认模型;
      * 会内 /model 切换时更新。压缩重写自动保留。
+     *
+     * <p>本方法只替换内存里的 meta 串并整体重写文件,不做 JSON 校验,
+     * 因此传入非法 JSON 会写进首行;{@code resume} 遇到无法解析的 meta 行会按"其它行"处理
+     * (保留原文、不解析),不会崩。
+     *
+     * @param metaJson session_meta 行的完整 JSON 文本(由 {@code Cli.metaFor} 组装)
+     * @throws IOException 写盘失败;此时 {@code meta} 已在内存中更新但磁盘未写入
      */
     public synchronized void writeMeta(String metaJson) throws IOException {
         this.meta = metaJson;
         flushTranscript();
     }
 
-    /** session_meta 首行(JSON 文本);无则 null。 */
+    /**
+     * session_meta 首行(JSON 文本);无则 null。
+     *
+     * @return meta 行原文,或 {@code null}(新建会话尚未写 meta、或恢复的文件里本来就没有)
+     */
     public String meta() {
         return meta;
     }
 
-    /** 原子落盘:meta 行(如有)+ 全量转写行写临时文件后 rename 替换(防进程中途崩溃导致半写)。 */
+    /**
+     * 原子落盘:meta 行(如有)+ 全量转写行写临时文件后 rename 替换(防进程中途崩溃导致半写)。
+     *
+     * @throws IOException 写临时文件失败,或 ATOMIC_MOVE 不被底层文件系统支持/
+     *                     rename 失败(此时临时文件可能残留在同目录,后缀 {@code .tmp})
+     */
     private void flushTranscript() throws IOException {
         List<String> lines = new ArrayList<>(transcript.size() + 1);
         if (meta != null) {
@@ -193,7 +331,19 @@ public final class Session {
         Files.move(tmp, transcriptFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
     }
 
-    /** 扫描指定项目的会话列表(返回最近的会话文件,按修改时间降序)。 */
+    /**
+     * 扫描指定项目的会话列表(返回最近的会话文件,按修改时间降序)。
+     *
+     * <p>项目目录不存在时返回空列表(而非抛异常)——"这个项目还没有会话"是正常状态,
+     * 不该让 {@code --resume} 因此失败。
+     * 排序时若某个文件的修改时间读取失败,则把它与相邻文件视为相等(返回 0),
+     * 以保持比较器的自反性(返回任意非零值可能让某些排序算法抛
+     * {@code IllegalArgumentException: Comparison method violates its general contract})。
+     *
+     * @param cwd 当前工作目录;用于推导项目目录(同样的净化规则与已知碰撞缺陷)
+     * @return {@code .jsonl} 文件路径列表,按最后修改时间降序;无会话时为空列表
+     * @throws IOException 项目目录存在但无法列出(如无读权限)
+     */
     public static List<Path> listSessions(Path cwd) throws IOException {
         String safe = cwd.toAbsolutePath().normalize().toString().replaceAll("[^A-Za-z0-9_.\\-]", "_");
         Path projectDir = ROOT.resolve("projects").resolve(safe);
@@ -214,6 +364,9 @@ public final class Session {
     /**
      * 全部压缩摘要拼成 system 前置文本(notes/12 §2 D5:摘要前置 system,Claude Code 权威做法)。
      * 无压缩记录时返回 null。
+     *
+     * @return 形如 {@code "【早期上下文摘要 1/2】\n<摘要>\n..."} 的文本;
+     *         无压缩记录时返回 {@code null}(调用方便于用 {@code null} 判断是否要前置)
      */
     public String systemSummary() {
         if (compactions.isEmpty()) {
@@ -230,24 +383,49 @@ public final class Session {
         return sb.toString();
     }
 
+    /**
+     * 会话 id(UUID,或由转写文件名推导)。
+     *
+     * @return 会话 id 字符串
+     */
     public String sessionId() {
         return sessionId;
     }
 
+    /**
+     * 转写文件路径。
+     *
+     * @return 本会话的 JSONL 文件路径;文件可能尚未创建(新建会话尚未落盘时)
+     */
     public Path transcriptFile() {
         return transcriptFile;
     }
 
+    /**
+     * 内存中的消息列表(不可修改视图,按产生顺序)。
+     *
+     * @return 不可修改视图;与内部列表共享底层数据,
+     *         因此并发写入时遍历可能抛 {@link java.util.ConcurrentModificationException}
+     */
     public List<Message> messages() {
         return Collections.unmodifiableList(messages);
     }
 
-    /** 压缩点列表(按时间序)。 */
+    /**
+     * 压缩点列表(按时间序)。
+     *
+     * @return 不可修改视图;无压缩时为空列表(永不返回 {@code null})
+     */
     public List<CompactionRecord> compactions() {
         return Collections.unmodifiableList(compactions);
     }
 
-    /** 一次压缩的记录:摘要文本 + 压缩后保留的消息条数。 */
+    /**
+     * 一次压缩的记录:摘要文本 + 压缩后保留的消息条数。
+     *
+     * @param summary           压缩摘要文本
+     * @param preservedMessages 压缩后保留下来的消息条数(仅用于展示/诊断,不参与会话重建)
+     */
     public record CompactionRecord(String summary, int preservedMessages) {
     }
 }

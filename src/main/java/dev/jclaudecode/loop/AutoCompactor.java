@@ -14,15 +14,28 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * 完整摘要压缩(FR-07b,v0.2)。
+ * 全量摘要压缩(FR-07b):把"早期对话"换成一段结构化摘要,只保留最近尾段原样消息。
  *
- * 学习依据:notes/12 —— opencode V2 compaction.ts 关键算法
- * (尾部按条贪心选边界 / 序列化瘦身 / LLM 总结 tools=[] / 失败跳过)+
- * Claude Code "摘要前置 system" 权威口径(notes/11 §4)。
+ * <p><b>与 {@link MicroCompactor} 的分工</b>:两者都由 {@code AgentLoop} 在发请求前触发,但代价与效果不同 ——
+ * <ul>
+ *   <li>{@link MicroCompactor}:零成本、无 LLM 调用,只是把旧 tool_result 的内容换成占位符。
+ *       先试它;够用就不往下走,且结果<b>只用于本次请求</b>,不改写会话;</li>
+ *   <li>本类:需要一次额外的 LLM 总结调用(收费、有延迟、可能失败),但能把大量历史压成
+ *       一段可接续的交接文档,并<b>真正改写会话</b>。只在微压缩视图仍超出窗口时才启用。</li>
+ * </ul>
+ * 触发时机统一由 {@link #needsCompaction} 判定:{@code estimate(messages) > contextLimit - buffer}。
  *
- * 流程:estimate(session) 超阈值 → 微压缩视图(免费,见 AgentLoop)仍超 →
- * 尾部贪心找边界 → head 序列化瘦身 → LLM 总结(tools=[],maxTokens≤4096)→
- * session.compact(摘要 + 保留尾段)。任一步不可行 → 返回 Optional.empty,循环继续(notes/03 共同本质 #5)。
+ * <p><b>必须保证的 API 不变量</b>:assistant 消息里的每个 {@code tool_use} 必须紧随其配对的
+ * {@code tool_result}(中间不能插入别的内容,更不能拆到不同的保留/丢弃段)。
+ * Anthropic 对配对被打断的请求直接返回 400,所以选边界时一旦检测到
+ * {@code tool_use}/{@code tool_result} 被切开,必须把边界前移(见 {@link #findBoundary})。
+ *
+ * <p>流程:估算超阈值 → 尾部贪心选边界 → 旧段序列化瘦身 → LLM 总结({@code tools=[]},
+ * maxTokens ≤ 4096)→ {@code session.compact(摘要 + 保留尾段)}。
+ * 任一步不可行即返回 {@link java.util.Optional#empty()},让循环继续而不是崩掉(notes/03 共同本质 #5)。
+ *
+ * <p>算法学习自 notes/12(opencode V2 compaction.ts:尾部按条贪心选边界 / 序列化瘦身 /
+ * 总结时不给工具 / 失败跳过)+ Claude Code "摘要前置 system" 的权威口径(notes/11 §4)。
  */
 public final class AutoCompactor {
 
@@ -32,7 +45,17 @@ public final class AutoCompactor {
     private AutoCompactor() {
     }
 
-    /** 压缩是否必要:estimate(messages) > contextLimit - buffer(notes/12 §1.6 compactIfNeeded)。 */
+    /**
+     * 压缩是否必要:估算 token 数超过有效窗口 {@code contextLimit - buffer} 即需要压缩。
+     *
+     * <p>减去的 buffer 是给下一轮模型输出留的安全垫 —— 不能等真正贴着窗口上限才压,
+     * 那时一次工具输出就可能把请求顶爆(notes/12 §1.6 compactIfNeeded)。
+     *
+     * @param messages     待估算的消息列表(通常传会话全量消息或微压缩后的视图)
+     * @param contextLimit 上下文窗口总容量(典型值 200_000)
+     * @param buffer       安全垫 token(典型值 20_000)
+     * @return true = 估算值已超过 {@code contextLimit - buffer},需要压缩
+     */
     public static boolean needsCompaction(List<Message> messages, int contextLimit, int buffer) {
         return TokenEstimator.estimate(messages) > (contextLimit - buffer);
     }
@@ -42,8 +65,13 @@ public final class AutoCompactor {
      * 预算吞不下的一条定为其前一条为边界;并保证不拆开 tool_use/tool_result 对。
      * 至少保留最近 1 条。
      *
+     * <p>为什么"往回累加"而不是从头部切固定比例:对话尾部才是模型下一步最需要的上下文,
+     * 保留段必须由"最近"定义,头部的量随历史增长自然被压掉,无需额外启发式。
+     *
+     * @param messages   会话全量消息
      * @param keepTokens 保留尾段的 token 预算(默认 8000)
-     * @return 保留尾段的起始下标;0 表示预算能覆盖全部(没得压)
+     * @return 保留尾段的起始下标;尾段为 {@code messages[boundary, size)}。
+     *         返回 0 表示预算已覆盖全部消息(没得压,调用方应跳过本次压缩)
      */
     public static int findBoundary(List<Message> messages, int keepTokens) {
         if (messages.isEmpty()) {
@@ -65,14 +93,23 @@ public final class AutoCompactor {
         if (boundary > messages.size() - 1) {
             boundary = messages.size() - 1; // 至少保留最近一条
         }
-        // 不拆工具对:保留段第一条若是 tool_result,且它前面的 assistant 消息含对应 tool_use,
-        // 则把边界前移,让整对留在保留段。
+        // 不拆工具对:若保留段的第一条(USER)含 tool_result,而它前面的 assistant 消息正是发出该
+        // tool_use 的那条,则当前边界会把这一对切开 —— 旧的 tool_use 被总结掉、tool_result 却留在
+        // 上下文里。这样发出去的请求里 tool_result 找不到配对的 tool_use,Anthropic 会以 400 拒绝。
+        // 所以把边界逐条前移,直到这一对完整地落进保留段(宁可少压一点,也不能产出非法消息序列)。
         while (boundary > 0 && isToolPairSplit(messages, boundary)) {
             boundary--;
         }
         return boundary;
     }
 
+    /**
+     * 判断给定边界是否把一对 tool_use / tool_result 切开了。
+     *
+     * @param messages 会话全量消息
+     * @param boundary 候选边界:保留段从该下标开始
+     * @return true = 保留段首条是 tool_result 且配对的 tool_use 落在被丢弃段,需要回退边界
+     */
     private static boolean isToolPairSplit(List<Message> messages, int boundary) {
         Message first = messages.get(boundary);
         if (first.role() != Role.USER) {
@@ -96,7 +133,12 @@ public final class AutoCompactor {
         return resultIds.stream().anyMatch(useIds::contains);
     }
 
-    /** 序列化一条消息为扁平文本(notes/12 §1.2 serialize:角色前缀 + 截断)。 */
+    /**
+     * 序列化一条消息为扁平文本(notes/12 §1.2 serialize:角色前缀 + 截断)。
+     *
+     * @param message 待序列化的消息
+     * @return 该消息的纯文本表示;空消息返回空串
+     */
     static String serializeMessage(Message message) {
         StringBuilder sb = new StringBuilder();
         for (ContentBlock block : message.content()) {
@@ -118,6 +160,15 @@ public final class AutoCompactor {
         return sb.toString();
     }
 
+    /**
+     * 截断超长工具输出后再喂给总结模型(notes/12 §1.1 TOOL_OUTPUT_MAX_CHARS)。
+     *
+     * <p>单条工具输出可能几万字符,而它对摘要的价值往往只在开头几行;不截断会把总结请求
+     * 本身顶爆,等于用一次超限失败换来压缩失败。
+     *
+     * @param value 原文;可为 null
+     * @return 不超过 {@link #TOOL_OUTPUT_MAX_CHARS} 的文本,超长时追加 {@code [truncated]} 标记
+     */
     static String truncate(String value) {
         if (value == null) {
             return "";
@@ -125,7 +176,15 @@ public final class AutoCompactor {
         return value.length() <= TOOL_OUTPUT_MAX_CHARS ? value : value.substring(0, TOOL_OUTPUT_MAX_CHARS) + "\n[truncated]";
     }
 
-    /** 把要总结的旧段序列化成一份对话文本(notes/12 §1.4:conversation)。 */
+    /**
+     * 把要总结的旧段序列化成一份扁平对话文本(notes/12 §1.4 conversation)。
+     *
+     * <p>为什么不用原始 JSON:总结模型只需要看懂"谁说了什么",JSON 里的结构噪声
+     * (嵌套 content 数组、id 字段)会白白吃掉 token 预算,故压成带角色前缀的纯文本。
+     *
+     * @param head 待丢弃(即待总结)的消息段,通常是 {@code messages[0, boundary)}
+     * @return 以空行分隔的对话文本;全部消息都为空内容时返回空串
+     */
     static String serializeHead(List<Message> head) {
         List<String> parts = new ArrayList<>();
         for (Message message : head) {
@@ -138,8 +197,13 @@ public final class AutoCompactor {
     }
 
     /**
-     * 组装总结 prompt(notes/12 §1.4 buildPrompt):无旧摘要直接建新;
-     * 有旧摘要走合并更新指令(冲突 conversation 赢)。
+     * 组装总结 prompt(notes/12 §1.4 buildPrompt):无旧摘要时直接建新;
+     * 有旧摘要时走合并更新指令 —— 旧摘要会被丢弃,所以必须显式要求"冲突时以新对话为准",
+     * 否则模型可能把已完成的旧状态重新带回摘要。
+     *
+     * @param conversation    旧段序列化后的对话文本
+     * @param previousSummary 上一轮压缩留下的摘要;null 或空白表示首次压缩
+     * @return 交给总结模型的完整 prompt
      */
     static String buildSummaryPrompt(String conversation, String previousSummary) {
         String conversationBlock = "这是目前的对话内容:\n\n<conversation>\n" + conversation + "\n</conversation>";
@@ -157,14 +221,28 @@ public final class AutoCompactor {
                 + SystemPrompts.SUMMARY_TEMPLATE;
     }
 
-    /** 一次全量压缩的结果。 */
+    /**
+     * 一次全量压缩的结果。
+     *
+     * @param summary           新生成的摘要文本(已写入会话,会作为后续请求的 system 前置块)
+     * @param preservedMessages 压缩后原样保留的最近消息条数;可用于向用户报告"清掉了多少"
+     */
     public record FullCompactionResult(String summary, int preservedMessages) {
     }
 
     /**
-     * 执行一次全量压缩(边界 → 序列化 → LLM 总结 → session.compact)。
-     * LLM 失败/空摘要/边界无意义 → Optional.empty,调用方应优雅跳过(notes/12 §1.5)。
-     * 网络等 IOException 在此被吞掉并转 Optional.empty;InterruptedException 上抛(尊重用户中断)。
+     * 执行一次全量压缩(选边界 → 序列化 → LLM 总结 → {@code session.compact})。
+     *
+     * <p>设计取舍:宁可压缩失败也不让主流程崩。LLM 调用失败、摘要为空、边界无意义、
+     * 会话落盘失败,一律返回 {@link java.util.Optional#empty()} 让调用方优雅跳过(notes/12 §1.5)。
+     * 唯一的例外是用户中断:{@code InterruptedException} 直接上抛,不做吞异常处理。
+     *
+     * @param session          会话:既提供待压缩消息,也接收压缩结果
+     * @param provider         用于生成摘要的模型供应商;会被以"无工具、单条 user 消息"的方式调用
+     * @param keepTokens       保留尾段的 token 预算,见 {@link #findBoundary}
+     * @param summaryMaxTokens 总结输出的 token 上限
+     * @return 压缩成功时返回摘要与保留条数;无需压缩或任一步失败时返回 empty
+     * @throws InterruptedException 总结模型调用期间线程被中断
      */
     public static Optional<FullCompactionResult> compact(
             Session session, ChatProvider provider, int keepTokens, int summaryMaxTokens)
@@ -197,7 +275,19 @@ public final class AutoCompactor {
         return Optional.of(new FullCompactionResult(summary, preserved.size()));
     }
 
-    /** 调用总结模型:不给工具、单条 user 消息、流式后取全部文本(notes/12 §1.5)。 */
+    /**
+     * 调用总结模型生成摘要:不传 system、不给工具、只发一条 user 消息,流式读完取全部文本。
+     *
+     * <p>不给工具是刻意的:总结是一次"内部调用",若给它工具定义,模型可能试图调用工具而不是
+     * 直接产出摘要,既浪费轮次也污染结果(notes/12 §1.5)。
+     *
+     * @param provider  模型供应商
+     * @param prompt    由 {@link #buildSummaryPrompt} 组装的总结指令
+     * @param maxTokens 摘要输出上限
+     * @return 去掉首尾空白的摘要文本
+     * @throws IOException          网络/协议错误,由 {@link #compact} 转成 empty
+     * @throws InterruptedException 调用被中断
+     */
     static String summarize(ChatProvider provider, String prompt, int maxTokens)
             throws IOException, InterruptedException {
         TurnRequest request = new TurnRequest(null, List.of(Message.userText(prompt)), List.of(), maxTokens);
