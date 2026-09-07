@@ -48,7 +48,8 @@ HTTP 服务(如 https://mcp.example.com/mcp),stdio 无法连接。官方 2025-06
 ## 备选与理由
 - 引官方 Java SDK 支持 Streamable HTTP:仍需 Reactor 依赖,与 NFR-7 冲突;HTTP 客户端
   语义(单 POST + 读帧)用 java.net.http 足够,自研成本低 → 维持自研。
-- GET 长连推送:官方仅 MAY 提供,消费 tools 的客户端用 POST 同步往返即可 → 不做。
+- GET 长连推送:官方仅 MAY 提供,消费 tools 的客户端用 POST 同步往返即可 → v0.3 不做;
+  round 34 补充实现(见下方更新),消费侧仍以 POST 同步为主。
 
 ## 后果
 - 新增 2 个文件(HttpTransport、SseFrameParser)+ McpConfig/McpClient 小幅扩展;
@@ -57,3 +58,13 @@ HTTP 服务(如 https://mcp.example.com/mcp),stdio 无法连接。官方 2025-06
 - HTTP 传输的工具权限语义与 stdio 相同(McpTool readOnly=false → ASK)。
 - 验收:SSE 帧解析单测;HttpTransport 用本地假 server(com.sun.net.httpserver)集成测
   (NEW + LEGACY 双路径);真机连一个公开 MCP server(若网络允许)。
+
+> **2026-09-07 round 34 更新(notes/35)**:GET 下行长连(开放项落地)。
+> 决策:
+> 1. NEW 模式 initialize 握手成功后可选开 GET SSE 流(`Accept: text/event-stream`),
+>    接收 server 主动 requests/notifications,解析后入**推送队列**(notes/35 D1/D2)。
+> 2. GET 非 2xx(405/404 等)→ 关流置 null,静默降级纯 POST(notes/35 D4)。
+> 3. 可配开关:`JCC_MCP_GET_STREAM=0` 关、默认开(notes/35 D5)。
+> 4. 不做:`Last-Event-ID` 重放(断线按新会话)、下行 response 处理(GET 流不传 response)、
+>    后台线程阻塞等待(避免线程泄漏,队列空返回"暂无推送"占位,notes/35 D6)。
+> 5. 上游 McpClient 消费推送(处理 server 主动请求)记录开放项,本轮只做到"入队可查询"。

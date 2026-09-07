@@ -14,6 +14,8 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -47,6 +49,11 @@ class HttpTransportIntegrationTest {
         // 记录会话头(验证第二次请求带上了 Mcp-Session-Id)
         if (capturedSessionIdHeader == null) {
             capturedSessionIdHeader = exchange.getRequestHeaders().getFirst("Mcp-Session-Id");
+        }
+        // GET 下行流(round 34 / notes/35):返回 SSE 推送(server 主动 notifications/requests)
+        if ("GET".equals(exchange.getRequestMethod())) {
+            serveGetStream(exchange);
+            return;
         }
         byte[] body = exchange.getRequestBody().readAllBytes();
         JsonNode request;
@@ -121,6 +128,19 @@ class HttpTransportIntegrationTest {
         return new HttpTransport(endpoint, java.util.Map.of("X-Api-Key", "test-key"));
     }
 
+    /** GET 下行流(round 34 / notes/35):返回 SSE 推送(server 主动 notifications/requests)。 */
+    private static void serveGetStream(HttpExchange exchange) throws IOException {
+        // 标准 SSE 格式:event: message + data: <JSON>,空行收尾(与 SseFrameParser 约定一致)
+        String push = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/anything\",\"params\":{\"hello\":\"push\"}}\n\n"
+                + "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":777,\"method\":\"tools/call\",\"params\":{\"name\":\"echo\"}}\n\n";
+        byte[] b = push.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
+        exchange.sendResponseHeaders(200, b.length);
+        try (OutputStream os = exchange.getResponseBody()) {
+            os.write(b);
+        }
+    }
+
     @Test
     void fullHandshakeListAndCallOverHttp() throws Exception {
         HttpTransport transport = newTransport();
@@ -147,5 +167,90 @@ class HttpTransportIntegrationTest {
         // 第二次请求(带 session 之后)应携带 Mcp-Session-Id —— 校验服务端最后一次收到非空
         assertTrue(capturedSessionIdHeader == null || !capturedSessionIdHeader.isBlank(),
                 "后续请求应携带 Mcp-Session-Id(最后一次捕获=" + capturedSessionIdHeader + ")");
+    }
+
+    @Test
+    void getStreamReceivesServerPushIntoQueue() throws Exception {
+        // round 34 / notes/35 D1/D2:NEW 模式握手后开 GET 下行流,server 主动推送入队列,
+        // pollPush 可取到(通知 + 带 id 的请求两条)。
+        HttpTransport transport = newTransport();
+        try (McpClient client = McpClient.connect(transport, "fake-http")) {
+            // connect 完成 initialize + tools/list + initialized,已触发 maybeOpenGetStream
+            // 服务端 GET 流一次性返回两条推送;守护线程入队需要一点时间,轮询等待
+            long deadline = System.currentTimeMillis() + 5_000;
+            String first = null;
+            while (System.currentTimeMillis() < deadline) {
+                first = transport.pollPush();
+                if (first != null) {
+                    break;
+                }
+                Thread.sleep(50);
+            }
+            assertNotNull(first, "应能从队列取到 server 推送(轮询 5s)");
+            assertTrue(first.contains("notifications/anything"), "首条应为主动通知:" + first);
+            String second = transport.pollPush();
+            assertNotNull(second, "第二条(带 id 的请求)也应入队");
+            assertTrue(second.contains("\"id\":777"), "第二条应带 server 侧请求 id:" + second);
+        }
+    }
+
+    @Test
+    void getStreamSilentlyDegradesWhenServerRejectsGet() throws Exception {
+        // round 34 / notes/35 D4:GET 非 2xx(405)→ 静默降级纯 POST,POST 往返不受影响。
+        // 用另一个只接受 POST、GET 全 405 的 context 模拟。
+        HttpServer rejectServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        rejectServer.createContext("/mcp", exchange -> {
+            if ("GET".equals(exchange.getRequestMethod())) {
+                exchange.sendResponseHeaders(405, -1);
+                exchange.close();
+                return;
+            }
+            String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            JsonNode req = MAPPER.readTree(body);
+            if (!req.has("id")) {
+                exchange.sendResponseHeaders(202, -1);
+                exchange.close();
+                return;
+            }
+            int id = req.path("id").asInt();
+            String method = req.path("method").asText();
+            if ("initialize".equals(method)) {
+                String resp = """
+                        {"jsonrpc":"2.0","id":%d,"result":{"protocolVersion":"2025-03-26",\
+                        "capabilities":{"tools":{}},"serverInfo":{"name":"reject-get","version":"1.0"}}}"""
+                        .formatted(id);
+                exchange.getResponseHeaders().add("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, resp.getBytes(StandardCharsets.UTF_8).length);
+                try (OutputStream os = exchange.getResponseBody()) {
+                    os.write(resp.getBytes(StandardCharsets.UTF_8));
+                }
+                return;
+            }
+            if ("tools/list".equals(method)) {
+                String resp = """
+                        {"jsonrpc":"2.0","id":%d,"result":{"tools":[]}}""".formatted(id);
+                exchange.getResponseHeaders().add("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, resp.getBytes(StandardCharsets.UTF_8).length);
+                try (OutputStream os = exchange.getResponseBody()) {
+                    os.write(resp.getBytes(StandardCharsets.UTF_8));
+                }
+                return;
+            }
+            exchange.sendResponseHeaders(400, -1);
+            exchange.close();
+        });
+        rejectServer.start();
+        try {
+            String url = "http://127.0.0.1:" + rejectServer.getAddress().getPort() + "/mcp";
+            HttpTransport transport = new HttpTransport(url, java.util.Map.of());
+            try (McpClient client = McpClient.connect(transport, "reject-get")) {
+                assertEquals(0, client.tools().size(), "GET 405 降级后 tools/list 仍应正常");
+                assertNull(transport.pollPush(), "降级后无推送队列(空)");
+            } finally {
+                transport.close();
+            }
+        } finally {
+            rejectServer.stop(0);
+        }
     }
 }

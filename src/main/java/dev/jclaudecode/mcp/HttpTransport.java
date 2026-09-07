@@ -125,6 +125,14 @@ public final class HttpTransport implements Transport {
     private BufferedReader legacyIn = null;   // LEGACY:GET SSE 流
     private SseFrameParser legacyParser = new SseFrameParser();
 
+    // GET 下行流(round 34 / notes/35 D1~D6):NEW 模式握手后另开 GET SSE 流,
+    // 收 server 主动 requests/notifications 入推送队列;405 静默降级;JCC_MCP_GET_STREAM=0 可关。
+    private BufferedReader getIn = null;      // NEW:GET 下行流;null = 未开(开关关/405 降级)
+    private SseFrameParser getParser = new SseFrameParser();
+    private final java.util.ArrayDeque<String> pushQueue = new java.util.ArrayDeque<>();
+    private final boolean getStreamEnabled;   // env JCC_MCP_GET_STREAM(默认开;0 关)
+    private Thread getThread = null;          // 守护线程:读 GET 流帧入队(close 时随流关闭退出)
+
     /**
      * 创建 HTTP 传输。此构造方法<b>不发起任何网络请求</b>:模式要等首次
      * {@link #receiveLine()} 才探测,因此构造成功不代表 server 可达。
@@ -145,6 +153,9 @@ public final class HttpTransport implements Transport {
         this.http = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(30))
                 .build();
+        // JCC_MCP_GET_STREAM=0 关闭 GET 下行流(notes/35 D5);默认开。
+        String env = System.getenv("JCC_MCP_GET_STREAM");
+        this.getStreamEnabled = !"0".equals(env == null ? "" : env.strip());
     }
 
     /**
@@ -251,7 +262,82 @@ public final class HttpTransport implements Transport {
             return result;
         }
         pendingBody = null;
+        maybeOpenGetStream(); // NEW 模式:握手后惰性开 GET 下行流(notes/35 D1)
         return doPost(body);
+    }
+
+    /**
+     * NEW 模式开 GET 下行流(round 34 / notes/35 D1/D4/D5):
+     * - 开关关(JCC_MCP_GET_STREAM=0)或已开过或非 NEW 模式 → 直接返回;
+     * - GET 同 URL(Accept: text/event-stream)非 2xx(405/404 等)→ 静默降级,不开;
+     * - 2xx → 存 BufferedReader,起守护线程读 SSE 帧入推送队列(线程随流关闭退出,不泄漏)。
+     */
+    private void maybeOpenGetStream() {
+        if (!getStreamEnabled || getIn != null || mode != Mode.NEW) {
+            return;
+        }
+        HttpRequest.Builder builder = HttpRequest.newBuilder(startUrl)
+                .timeout(Duration.ofSeconds(30))
+                .header("Accept", ACCEPT_SSE)
+                .GET();
+        if (sessionId != null) {
+            builder.header("Mcp-Session-Id", sessionId);
+        }
+        if (protocolVersion != null) {
+            builder.header("MCP-Protocol-Version", protocolVersion);
+        }
+        for (var e : headers.entrySet()) {
+            builder.header(e.getKey(), e.getValue());
+        }
+        try {
+            HttpResponse<InputStream> resp = http.send(builder.build(),
+                    HttpResponse.BodyHandlers.ofInputStream());
+            if (resp.statusCode() != 200) {
+                return; // 405/404 等:静默降级纯 POST(notes/35 D4)
+            }
+            BufferedReader in = new BufferedReader(
+                    new InputStreamReader(resp.body(), StandardCharsets.UTF_8));
+            getIn = in; // 先赋值:守护线程与 close 可能并发,持锁读
+            Thread t = new Thread(() -> drainGetStream(in), "jcc-mcp-get-stream");
+            t.setDaemon(true); // 守护线程:不阻止 JVM 退出(notes/35 D6 线程纪律)
+            getThread = t;
+            t.start();
+        } catch (Exception e) {
+            getIn = null; // 网络异常同样降级,不抛出(下行流是增强,不能破坏 POST 往返)
+        }
+    }
+
+    /** 守护线程主体:读 GET 流 SSE 帧,data 非空的 events 入推送队列;流关闭/EOF 即退出。 */
+    private void drainGetStream(BufferedReader in) {
+        try {
+            String line;
+            while ((line = in.readLine()) != null) {
+                SseFrameParser.SseEvent ev = getParser.feedLine(line);
+                if (ev != null && ev.data() != null && !ev.data().isBlank()) {
+                    synchronized (pushQueue) {
+                        pushQueue.addLast(ev.data());
+                    }
+                }
+            }
+        } catch (IOException ignored) {
+            // 流被 close() 关闭或网络中断:退出线程(notes/35 D6,不重试)
+        } finally {
+            try {
+                in.close();
+            } catch (IOException ignored) {
+            }
+        }
+    }
+
+    /**
+     * 取一条 server 主动推送(round 34 / notes/35 D2/D6):无则返回 {@code null},不阻塞。
+     * 供上层(McpClient)在轮询间隙消费 server 主动 requests/notifications;
+     * 阻塞式等待记录为开放项,本轮不做。
+     *
+     * @return 一条推送的 JSON-RPC 文本(requests/notifications);队列空时 {@code null}
+     */
+    public synchronized String pollPush() {
+        return pushQueue.pollFirst();
     }
 
     /**
@@ -576,6 +662,14 @@ public final class HttpTransport implements Transport {
     @Override
     public void close() {
         closeLegacyStream();
+        // GET 下行流(round 34 / notes/35 D6):关闭流 → 守护线程 readLine 抛 IOException 退出
+        if (getIn != null) {
+            try {
+                getIn.close();
+            } catch (IOException ignored) {
+            }
+            getIn = null;
+        }
         // NEW 模式且已握手带会话:发 DELETE 终止会话(ADR-009 决策 3,SHOULD;失败忽略)
         if (mode == Mode.NEW && sessionId != null) {
             try {

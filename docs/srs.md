@@ -315,12 +315,12 @@ cache_control 分块留 P2(Anthropic 专属,OpenAI 兼容不可用)。
 | FR | 优先级 | 规格 | 依据 |
 |---|---|---|---|
 | 50 | P1 | **配置**:读 `<cwd>/.mcp.json`(生态约定):`{"mcpServers":{"名字":{"command":"...","args":[...]}}}`(stdio,缺省)或 `{"url":"https://...","headers":{...}}`(Streamable HTTP);文件缺失→无 MCP;解析失败→警告跳过 | 生态约定, notes/15 §6, notes/20 §4 |
-| 51 | P1 | **JSON-RPC + 传输**:stdio(默认)或 Streamable HTTP(v0.3+,ADR-009);id 递增关联请求响应;忽略通知与无关 id;JSON-RPC error→可读异常;握手:initialize(协议版本 2025-03-26)→ initialized 通知 →tools/list;HTTP 会话:`Mcp-Session-Id` 带后续请求,404→重握手;**POST SSE 响应流容忍**:读完整流返回 id 匹配的 response,流内 server 插发的通知/请求跳过(notes/23);**旧 HTTP+SSE 兼容(2024-11-05)**:POST init 成功→新协议;400/404/405→GET 等 SSE `endpoint` 事件→旧双端点(send=POST endpoint、receive=读 GET 流 message 事件);401/403/5xx 不降级直接报错 | 官方 spec §1/§2, notes/20 §2, notes/22, notes/23 |
+| 51 | P1 | **JSON-RPC + 传输**:stdio(默认)或 Streamable HTTP(v0.3+,ADR-009);id 递增关联请求响应;忽略通知与无关 id;JSON-RPC error→可读异常;握手:initialize(协议版本 2025-03-26)→ initialized 通知 →tools/list;HTTP 会话:`Mcp-Session-Id` 带后续请求,404→重握手;**POST SSE 响应流容忍**:读完整流返回 id 匹配的 response,流内 server 插发的通知/请求跳过(notes/23);**旧 HTTP+SSE 兼容(2024-11-05)**:POST init 成功→新协议;400/404/405→GET 等 SSE `endpoint` 事件→旧双端点(send=POST endpoint、receive=读 GET 流 message 事件);401/403/5xx 不降级直接报错;**GET 下行流(NEW 模式,round 34,notes/35)**:initialize 握手后可选开 GET SSE 流接收 server 主动 requests/notifications 入推送队列;GET 非 2xx(如 405)→ 静默降级纯 POST;`JCC_MCP_GET_STREAM=0` 可关 | 官方 spec §1/§2, notes/20 §2, notes/22, notes/23, notes/35 |
 | 52 | P1 | **工具适配**:MCP 工具包装为 Tool(`工具名 = <server>_<tool>`);parameters 透传 inputSchema;readOnly=false → 默认 ASK(调用前用户同意,官方安全强制);description 视为不可信,原样透传 | notes/15 §4 |
 | 53 | P1 | **生命周期与容错**:交互/resume 会话启动时连接并注册工具;单 server 连接失败→警告跳过不崩;会话退出统一关闭(destroy 子进程 / DELETE 会话);headless(-p)不连 MCP | notes/15 §3/§5, notes/20 §2.3 |
 | 54 | P1 | **resources/prompts 消费**(v0.3+,ADR-010):握手读 capabilities;声明则注册包装工具 `mcp_<server>_read_resource`(参数 uri;附可用资源/模板清单)与 `mcp_<server>_get_prompt`(参数 name+可选 arguments);只消费 text 块,image/audio/blob 跳过并标注;权限:list 自动、read_resource **ASK**(读 server 数据)、get_prompt 自动 | notes/21 §1~§5, ADR-010 |
 
-**不做(v0.3)**:sampling / 订阅与变更通知 / 二进制内容 / 分页追页 / annotations 过滤 / completion API / 旧 HTTP+SSE 传输探测 / GET 长连推送流 / 批处理发送(官方 MAY,按需再加)。
+**不做(v0.3)**:sampling / 订阅与变更通知 / 二进制内容 / 分页追页 / annotations 过滤 / completion API / 旧 HTTP+SSE 传输探测 / 批处理发送(官方 MAY,按需再加)。GET 下行流已实现(round 34,见 FR-51);Last-Event-ID 重放、下行 response 处理仍不做(notes/35 D6)。
 
 ### 3.9 GraalVM 打包(FR-60,v0.3,来自 notes/17)
 
