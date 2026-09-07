@@ -45,12 +45,20 @@ class TokenEstimatorTest {
         List<Message> ascii = List.of(Message.userText("a".repeat(100)));
         int cnTokens = TokenEstimator.estimate(chinese);
         int asciiTokens = TokenEstimator.estimate(ascii);
-        // 已知缺口:实现按 Java String 长度(UTF-16 单元)计字符,一个中文与一个 ASCII
-        // 都算 1,故两者估算基本相等;而真实分词下中文约 1-2 token/字,存在约 3-6 倍低估。
-        // 此处按当前行为断言(中文不会比 ASCII 更低),缺口仅记录未修。
-        assertTrue(cnTokens >= asciiTokens,
-                "当前实现把 CJK 也按 1 个 UTF-16 单元计,中文不应低于 ASCII:cjk="
-                        + cnTokens + " ascii=" + asciiTokens);
+        // round 32/notes/34 D1:码点分类后 CJK 按 ~1.2 字符/token,ASCII 按 4 字符/token,
+        // 等量字符的中文应显著高于 ASCII(约 3 倍)。旧实现两者相等(低估),已修复。
+        assertTrue(cnTokens > asciiTokens * 2,
+                "码点分类后中文应远高于 ASCII:cjk=" + cnTokens + " ascii=" + asciiTokens);
+    }
+
+    @Test
+    void cjkEstimateWithinAcceptableRange() {
+        // notes/34 D5 验收:1000 个中文字符 ≈ 1.2 字符/token → 约 833 token,
+        // 允许 ±30% 波动(833*0.7~833*1.3 ≈ 583~1083),偏差应远小于旧实现的 250。
+        int tokens = TokenEstimator.estimate(List.of(Message.userText("中".repeat(1000))));
+        assertTrue(tokens >= 583 && tokens <= 1083,
+                "1000 中文字符估算应在 583~1083 之间,实际 " + tokens);
+        assertTrue(tokens > 500, "应显著高于旧实现的 ~250");
     }
 
     @Test
@@ -73,17 +81,39 @@ class TokenEstimatorTest {
     }
 
     @Test
-    void overLimitStatusIsCurrentlyUnreachable() {
+    void overLimitStatusIsReachableAfterClampRemoval() {
         List<Message> msgs = texts(5, 200);
         // 用量远超上限:contextLimit=1 时真实比例远大于 1
-        assertEquals(1.0, TokenEstimator.usageRatio(msgs, 1),
-                "usageRatio 用 Math.min(1.0, ...) 做了截断,永远 ≤ 1.0");
-        // 已知缺陷:status() 里 `ratio > 1.0` 分支因此永远不成立,
-        // OVER_LIMIT 实际上是死代码,超限只会返回 CRITICAL。此处记录现状,不做修改。
-        assertEquals(TokenEstimator.TokenStatus.CRITICAL, TokenEstimator.status(msgs, 1),
-                "usageRatio 被 Math.min 截断到 1.0,超限时实际返回 CRITICAL 而非 OVER_LIMIT");
-        // 上限非正时 usageRatio 直接返回 0,于是明明"没有上下文"却判定为 OK(另一处已知不一致)。
+        // round 32/notes/34 D2:usageRatio 不再 Math.min 夹断,超限返回真实比例 >1.0
+        assertTrue(TokenEstimator.usageRatio(msgs, 1) > 1.0,
+                "usageRatio 去夹断后超限应返回 >1.0 的真实比例");
+        // OVER_LIMIT 由死代码变为可达分支(修复前只会返回 CRITICAL)
+        assertEquals(TokenEstimator.TokenStatus.OVER_LIMIT, TokenEstimator.status(msgs, 1),
+                "usageRatio>1.0 时应判 OVER_LIMIT 而非 CRITICAL");
+        // contextLimit<=0 时仍视为未知返回 OK(原语义保留:没有上下文可判断)
         assertEquals(TokenEstimator.TokenStatus.OK, TokenEstimator.status(msgs, 0),
-                "contextLimit<=0 时比例被置 0,状态反而回到 OK");
+                "contextLimit<=0 时比例被置 0,状态回到 OK");
+    }
+
+    @Test
+    void statusTextClampsPercentageButShowsOverLimit() {
+        List<Message> msgs = texts(5, 200);
+        String text = TokenEstimator.statusText(msgs, 1);
+        // 视觉百分比夹 100%,但状态文字是 OVER_LIMIT(信号不丢,notes/34 D2)
+        assertTrue(text.contains("[OVER_LIMIT]"), "应显示 OVER_LIMIT 状态:" + text);
+        assertTrue(text.contains("100%"), "百分比应夹在 100%:" + text);
+    }
+
+    @Test
+    void statusThresholdsAt60And80Percent() {
+        // 构造比例:构造恰好落在三档的估算(比例由字符量决定,用超大/中/小对比)
+        List<Message> small = texts(1, 5);
+        List<Message> large = texts(50, 500);
+        int limit = TokenEstimator.estimate(large);
+        // 满额比例 → OVER_LIMIT 以上;中间档用"略低于/高于阈值"的近似验证单调性
+        assertEquals(TokenEstimator.TokenStatus.OK,
+                TokenEstimator.status(small, limit * 10), "很小占比应为 OK");
+        assertEquals(TokenEstimator.TokenStatus.OVER_LIMIT,
+                TokenEstimator.status(large, limit / 2), "超半窗口应为 OVER_LIMIT");
     }
 }

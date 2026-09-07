@@ -6,45 +6,50 @@ import dev.jclaudecode.model.Message;
 import java.util.List;
 
 /**
- * Token 估算工具(notes/09/10 学习):粗估消息列表的 token 数,用于压缩触发判断与上下文占用显示。
+ * Token 估算工具(notes/09/10 学习;round 32/notes/34 修订):粗估消息列表的 token 数,
+ * 用于压缩触发判断与上下文占用显示。
  *
  * <p><b>这是估算,不是精确计数</b>:实现上没有接真正的 tokenizer(那需要引入模型侧的词表),
- * 而是把消息序列化成 JSON 后按 {@code 字符数 / 4.0} 折算(见 {@code CHARS_PER_TOKEN})。
- * 该经验法则来自英文语料,对中文严重失真:一个 CJK 字符在主流 tokenizer 下通常要 1~2 个 token,
- * 而这里只算 0.25~0.5 个,<b>即中文内容被低估约 3~6 倍</b>。
+ * 而是把消息序列化成 JSON 后按<b>码点分类</b>折算(notes/34 D1)。旧实现统一按
+ * {@code 字符数 / 4.0} 折算,对中文严重失真(1 个 CJK 字符通常要 1~2 个 token,只算
+ * 0.25~0.5 个,低估 3~6 倍),导致中文会话压缩触发偏晚、可能溢出上下文。
  *
- * <p>后果必须知道:{@link #estimate} 偏低意味着 {@link AutoCompactor#needsCompaction} 会<b>偏晚</b>触发,
- * 中文会话可能在真正贴满窗口后才开始压缩,甚至先撞上 API 的上下文报错。
- * 因此本类只适合做"趋势与阈值"判断,不要拿它的数字去做计费或硬截断。
+ * <p><b>分类规则</b>(notes/34 D1,Claude tokenizer 行为:汉/韩/emoji 无词界、逐字符 token 化):
+ * <ul>
+ *   <li>ASCII(0x00~0x7F):约 4 字符 ≈ 1 token(英文经验法则);</li>
+ *   <li>CJK 表意区(0x4E00~0x9FFF 等):约 1.2 字符 ≈ 1 token(逐字符,常见字 1 字 ≈ 1 token);</li>
+ *   <li>其余(emoji/符号/其它非 ASCII):约 2 字符 ≈ 1 token(介于两者之间)。</li>
+ * </ul>
  */
 public final class TokenEstimator {
 
     /**
-     * 每 token 折算的字符数(英文经验法则)。
-     *
-     * <p>注意方向:这个系数对中文是<b>偏乐观</b>(低估)而非保守。中文 1 字通常占 1~2 个 token,
-     * 按 4 字符/token 只算到 0.25~0.5 个,低估约 3~6 倍,详见类注释。
+     * 各类码点的折算:每 token 对应的字符数(notes/34 D1)。
+     * 数值越小表示该字符类越"费 token"。
      */
-    private static final double CHARS_PER_TOKEN = 4.0;
+    private static final double ASCII_CHARS_PER_TOKEN = 4.0;
+    private static final double CJK_CHARS_PER_TOKEN = 1.2;
+    private static final double OTHER_CHARS_PER_TOKEN = 2.0;
 
     private TokenEstimator() {
     }
 
     /**
-     * 估算消息列表的 token 数:把每条消息序列化成 JSON,按字符总数折算。
+     * 估算消息列表的 token 数:把每条消息序列化成 JSON,按码点分类累计折算。
      *
      * <p>用序列化后的 JSON 而不是纯文本,是为了把 role、tool_use 的 id/name 与参数名等结构性开销
-     * 也算进去 —— 这些在真实请求里同样占 token。
+     * 也算进去 —— 这些在真实请求里同样占 token。JSON 的引号/花括号属 ASCII 按 4 字符/token,
+     * 中文内容按 ~1.2 字符/token(round 32 修复,误差压到 ±30% 内,NFR-10)。
      *
      * @param messages 待估算的消息列表
-     * @return 估算 token 数(向上取整);中文内容会显著低估
+     * @return 估算 token 数(向上取整)
      */
     public static int estimate(List<Message> messages) {
-        long chars = 0;
+        double tokens = 0;
         for (Message m : messages) {
-            chars += m.toJsonNode().toString().length();
+            tokens += tokensOf(m.toJsonNode().toString());
         }
-        return (int) Math.ceil(chars / CHARS_PER_TOKEN);
+        return (int) Math.ceil(tokens);
     }
 
     /**
@@ -54,7 +59,34 @@ public final class TokenEstimator {
      * @return 估算 token 数(向上取整)
      */
     public static int estimateMessage(Message message) {
-        return (int) Math.ceil(message.toJsonNode().toString().length() / CHARS_PER_TOKEN);
+        return (int) Math.ceil(tokensOf(message.toJsonNode().toString()));
+    }
+
+    /** 按码点分类折算一段文本为 token 数(notes/34 D1)。 */
+    private static double tokensOf(String text) {
+        double tokens = 0;
+        int i = 0;
+        while (i < text.length()) {
+            int cp = text.codePointAt(i);
+            i += Character.charCount(cp);
+            if (cp < 0x80) {
+                tokens += 1.0 / ASCII_CHARS_PER_TOKEN;
+            } else if (isCjk(cp)) {
+                tokens += 1.0 / CJK_CHARS_PER_TOKEN;
+            } else {
+                tokens += 1.0 / OTHER_CHARS_PER_TOKEN;
+            }
+        }
+        return tokens;
+    }
+
+    /** CJK 表意区(notes/34:汉/韩/日表意字符逐字符 token 化,按 ~1.2 字符/token)。 */
+    private static boolean isCjk(int cp) {
+        return (cp >= 0x4E00 && cp <= 0x9FFF)          // CJK 统一表意文字(基本区)
+                || (cp >= 0x3400 && cp <= 0x4DBF)      // 扩展 A
+                || (cp >= 0x20000 && cp <= 0x2A6DF)    // 扩展 B
+                || (cp >= 0xAC00 && cp <= 0xD7AF)      // 韩文音节
+                || (cp >= 0x3040 && cp <= 0x30FF);     // 日文假名(平/片)
     }
 
     /**
@@ -67,11 +99,14 @@ public final class TokenEstimator {
      *
      * @param messages     待估算的消息列表
      * @param contextLimit 上下文窗口总容量;{@code <= 0} 时视为未知,返回 0
-     * @return 0.0~1.0 的占用比例(超过 1.0 也会被夹成 1.0)
+     * @return 占用比例;可超过 1.0(超限信号,notes/34 D2 去夹断,供 {@link #status} 判 OVER_LIMIT)
      */
     public static double usageRatio(List<Message> messages, int contextLimit) {
         if (contextLimit <= 0) return 0;
-        return Math.min(1.0, (double) estimate(messages) / contextLimit);
+        // round 32/notes/34 D2:不再 Math.min 夹断 —— 夹断会吞掉"已超限"信号,
+        // 使 status 的 ratio>1.0 分支永不成立(OVER_LIMIT 不可达)。真实比例直接返回,
+        // 显示层需要夹 100 的地方自行处理(statusText)。
+        return (double) estimate(messages) / contextLimit;
     }
 
     /** token 警告状态(notes/05b PDF ch19.1:60%/80%/100%)。 */
@@ -79,21 +114,21 @@ public final class TokenEstimator {
         OK,         // <60%
         WARNING,    // 60-80%
         CRITICAL,   // 80-100%
-        OVER_LIMIT  // >100%(当前不可达,原因见 status 的注释)
+        OVER_LIMIT  // >100%(round 32/notes/34 D2:usageRatio 去夹断后可达)
     }
 
     /**
      * 判定 token 警告等级(notes/05b PDF ch19.1 的 60%/80%/100% 三档)。
      *
-     * <p>注意:由于 {@link #usageRatio} 把比例夹在 1.0 以内,{@link TokenStatus#OVER_LIMIT} 实际上
-     * 永远不会返回 —— 真正超限也只会表现为 {@link TokenStatus#CRITICAL}。保留该枚举值是为了
-     * 语义完整与后续修复,不要依赖它做分支。
+     * <p>round 32/notes/34 D2 修订:{@link #usageRatio} 不再夹断,超限时返回真实比例 >1.0,
+     * 因此本方法先判 {@link TokenStatus#OVER_LIMIT}(>100%)再判 80%/60% 档 —— 判定顺序不可倒,
+     * 否则超限会被误判成 CRITICAL。
      *
      * @param messages     待估算的消息列表
      * @param contextLimit 上下文窗口总容量
-     * @return {@link TokenStatus#OK} / {@link TokenStatus#WARNING} / {@link TokenStatus#CRITICAL}
+     * @return {@link TokenStatus#OK} / {@link TokenStatus#WARNING} / {@link TokenStatus#CRITICAL} /
+     *         {@link TokenStatus#OVER_LIMIT}
      */
-
     public static TokenStatus status(List<Message> messages, int contextLimit) {
         double ratio = usageRatio(messages, contextLimit);
         if (ratio > 1.0) return TokenStatus.OVER_LIMIT;
@@ -105,15 +140,16 @@ public final class TokenEstimator {
     /**
      * 生成一行给人看的状态文本(显示在每轮答复末尾)。
      *
-     * <p>百分比取自 {@link #usageRatio},因此同样被夹在 100% 以内;真实超限时也只能看到 100%。
+     * <p>状态判定用真实比例(可 OVER_LIMIT);百分比仅作视觉展示,夹在 100% 以内
+     * (notes/34 D2:超限时显示 100%,但状态文字是 OVER_LIMIT,信号不丢)。
      *
      * @param messages     当前会话消息
      * @param contextLimit 上下文窗口总容量
-     * @return 形如 {@code [WARNING] ~12345 tokens (62% of 200000)} 的文本
+     * @return 形如 {@code [OVER_LIMIT] ~12345 tokens (100% of 200000)} 的文本
      */
     public static String statusText(List<Message> messages, int contextLimit) {
         int tokens = estimate(messages);
-        double pct = usageRatio(messages, contextLimit) * 100;
+        double pct = Math.min(100.0, usageRatio(messages, contextLimit) * 100);
         return String.format("[%s] ~%d tokens (%.0f%% of %d)",
                 status(messages, contextLimit), tokens, pct, contextLimit);
     }

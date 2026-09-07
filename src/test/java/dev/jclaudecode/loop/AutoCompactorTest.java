@@ -39,6 +39,21 @@ class AutoCompactorTest {
     }
 
     @Test
+    void chineseLongSessionTriggersCompaction() {
+        // round 32/notes/34 D5 验收:中文长会话应能触发压缩(旧实现低估 3~6 倍,
+        // 中文会话永远不触发、贴满窗口才压缩甚至溢出上下文,已修复)。
+        // 1000 中文字符按 ~1.2 字符/token ≈ 833 token;有效窗口 = 600-40 = 560,
+        // 新估算 833 > 560 触发;旧估算(字符/4 ≈ 250+JSON 壳)会误判为不触发。
+        List<Message> chinese = List.of(Message.userText("中".repeat(1000)));
+        assertTrue(AutoCompactor.needsCompaction(chinese, 600, 40),
+                "中文长会话在新估算下应触发压缩(修复前低估而不触发)");
+        // 同量英文:1000 ASCII 字符 ≈ 250 token < 560,不触发 —— 英文不受影响(notes/34 D3)
+        List<Message> ascii = List.of(Message.userText("a".repeat(1000)));
+        assertFalse(AutoCompactor.needsCompaction(ascii, 600, 40),
+                "等量英文不触发,码点分类不误伤英文会话");
+    }
+
+    @Test
     void findBoundaryKeepsTailWithinBudget() {
         List<Message> msgs = messages(5, 200); // 每条 ≈50+ token
         int boundary = AutoCompactor.findBoundary(msgs, 120);

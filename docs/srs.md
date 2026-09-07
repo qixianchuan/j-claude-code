@@ -40,7 +40,7 @@
 | 04 | P0 | 每条消息以中立JSON格式追加JSONL(角色+内容块),先落盘再进下一轮API调用 | 落盘延迟<10ms(SSD) | notes/01 §7, notes/05 §2.1 |
 | 05 | P1 | `--resume <session-id>` 恢复:读JSONL→重建messages→恢复FileStateCache | **v0.1+ 已实现**(读JSONL重建;FileStateCache 恢复留待) | notes/05b §22 |
 | 06 | P0 | 默认系统提示词内置;`--system`覆盖;每次请求注入动态上下文{cwd,platform,date} | 见§3.6 | notes/05 §2.9, notes/05b §7 |
-| 07 | P1 | 粗token估算:序列化消息→4字符≈1 token;阈值60%/80%/100%分级提示;**v0.2 叠加自动压缩触发** | **已实现**(TokenEstimator + 交互模式显示 + AgentLoop 每轮触发) | notes/05 §2.2, notes/12 §1.6 |
+| 07 | P1 | token估算:序列化消息→**按码点分类折算**(ASCII 4字符≈1 token;CJK ~1.2字符≈1 token;notes/34 D1);阈值60%/80%/100%分级提示;**v0.2 叠加自动压缩触发** | **已实现**(TokenEstimator + 交互模式显示 + AgentLoop 每轮触发;round 32 修 CJK 低估) | notes/05 §2.2, notes/12 §1.6, notes/34 |
 | 08 | P0 | 模型/网络/解析错误→可读错误文本→回到输入态;prompt过长→触发压缩/重试路径 | **自动重试**(notes/32):429/529/500-504 指数退避+Retry-After;401/403/422 不重试;SSE error 帧→重试判定(notes/32 D1~D6);max_turns 退出补孤立 tool_result(is_error) | notes/05 §2.4, notes/32 |
 
 **消息规范化**(FR-01 内部步骤,发送 API 前):
@@ -346,6 +346,7 @@ cache_control 分块留 P2(Anthropic 专属,OpenAI 兼容不可用)。
 | NFR-7 依赖最小 | jackson-databind+junit-jupiter;**v0.4 豁免追加 jline(全屏 TUI 终端层专用)**;无其它框架 | 编译后jcc.jar~2.3MB(+jline ~1MB v0.4) |
 | NFR-8 语言 | v0.1 UI中文输出(与开发者语言一致) | 可改 |
 | NFR-9 可测性(round 31,notes/33) | llm 覆盖率 ≥60%、cli ≥50%;Provider 包私有构造器接缝(URL/HttpClient 可注入,public 工厂保生产默认);Cli 参数解析为纯函数(parseArgs→CliConfig);interactive/resume 共用 runRepl;守护测试锁定默认行为 | 构造器注入 + 包私有接缝 + 函数抽取(notes/33 D1~D6) |
+| NFR-10 估算精度(round 32,notes/34) | token 估算对 CJK 误差压到 ±30% 内(码点分类:ASCII 4 字符/token、CJK ~1.2 字符/token、其余 ~2);超限时 OVER_LIMIT 可达(usageRatio 不夹断);不引 tokenizer 库(NFR-7),精确计数留 count_tokens API 升级路径 | 码点分类估算 + 去夹断(notes/34 D1/D2/D4) |
 
 **性能常量**(来自 spec/PDF,硬编码或env可配):
 | 常量 | 值 | 说明 |

@@ -50,3 +50,16 @@ SRS 已把完整压缩放 v0.2。v0.1 只做:**token 估算 + 接近上限的可
 ## 开放问题
 - contextLimit 数值:按 provider/model 元数据表提供(Anthropic 200k 档、OpenAI 128k 档…),
   v0.1 内置一张模型→上下文上限的映射表(可被 env 覆盖),实现时补全常用模型。
+
+> **2026-09-07 round 32 更新(notes/34)**:token 估算策略修订。
+> 决策:
+> 1. **按码点分类估算**(notes/34 D1):遍历消息 JSON 字符串的 codePoint 分类计数——
+>    ASCII(0x00~0x7F)按 4 字符/token;CJK(0x4E00~0x9FFF 等表意区)按 ~1.2 字符/token;
+>    其余(emoji/符号)按 ~2 字符/token。替代旧的"统一 4 字符/token"(中文低估 3~6 倍,
+>    导致压缩触发偏晚、可能溢出上下文)。
+> 2. **usageRatio 去夹断**(notes/34 D2):去掉 `Math.min(1.0, ratio)`,超限返回真实比例(>1.0),
+>    `status` 判定顺序改为先判 `>1.0`(OVER_LIMIT)再判 0.8/0.6;显示层百分比仍夹 100(仅视觉)。
+> 3. **不引 tokenizer 库**(notes/34 D4,NFR-7):码点分类足够把误差压到 ±30% 内;
+>    精确计数留 `count_tokens` API 升级路径(opencode 用 `@anthropic-ai/tokenizer`,本项目不引)。
+> 4. 触发阈值不变(AutoCompactor 仍用 `contextLimit - buffer`);估算变准后中文会话
+>    能按时触发压缩,英文会话不受影响(notes/34 D3)。
