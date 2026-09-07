@@ -100,7 +100,7 @@
 | 输出 | `"已替换 N 处"` + 文件名 + 旧/新文本片段 |
 | 写后 | 更新FileStateCache(新mtime+size) |
 | 引号 | 可选:直引/弯引归一化(先不做,v0.2) |
-| 多文件编辑 | **不做批量 Edit 工具**(生态一致:官方 Edit 即单文件;多文件 = 单轮多次 Edit 调用,AgentLoop 已支持逐执行/同批喂回;notes/28 D1)。并行加速由 A4 并行工具执行兑现 |
+| 多文件编辑 | **不做批量 Edit 工具**(生态一致:官方 Edit 即单文件;多文件 = 单轮多次 Edit 调用,AgentLoop 已支持逐执行/同批喂回;notes/28 D1)。并行加速由 **D4 并行工具执行**兑现(方向编号说明见 §7 表前注) |
 | 依据 | notes/02 §D, spec 03 §4.3, notes/05 §2.5, notes/28 |
 
 #### FR-13 Write
@@ -152,7 +152,7 @@
 | 超限 | 超 maxChars → 截断内容 + 生成 outputPath(落盘到 tool-results/目录,参照 notes/05 tool-results/) |
 | 依据 | opencode Truncate, notes/05 §2.6, notes/06 §2 |
 
-#### FR-17 工具并发标记(v0.1 起)与并行执行(v0.4+,来自 notes/31,A4)
+#### FR-17 工具并发标记(v0.1 起)与并行执行(v0.4+,来自 notes/31,方向 D4)
 
 | 项 | 规格 |
 |---|---|
@@ -165,7 +165,7 @@
 | 不做 | 流式半途执行、幂等键注入(写串行,不需要)、限流 semaphore(D7) |
 | 依据 | notes/01 §5, notes/31 |
 
-#### FR-18 ToolSearch 工具检索(v0.4+,来自 notes/30,A3)
+#### FR-18 ToolSearch 工具检索(v0.4+,来自 notes/30,方向 D3)
 
 | 项 | 规格 |
 |---|---|
@@ -373,6 +373,11 @@ cache_control 分块留 P2(Anthropic 专属,OpenAI 兼容不可用)。
 | 进程 | JDK ProcessBuilder | Bash/PowerShell;每命令独立进程 |
 
 ## 6. 验收标准(DoD)
+
+> **编号约定(2026-09-07 补)**:本表 **A1~A6 = 验收项**(Acceptance)。
+> 另有 **D1~D4 = 改进方向**(Direction,见 notes/28~31:多文件编辑 / Bash 超时 /
+> ToolSearch / 并行工具执行)。历史上两者都用过 A1~A4 造成同号异义,
+> 自 round 29 起统一:验收用 A,方向用 D。
 
 | 编号 | 验收 | 验证方法 |
 |---|---|---|
