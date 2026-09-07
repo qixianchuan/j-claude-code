@@ -182,7 +182,12 @@ public final class BashTool implements Tool {
                 content.append("\n[stderr 超长已截断]");
             }
         }
-        content.append("\n[exit ").append(exitCode).append(']');
+        content.append("\n[exit ").append(exitCode);
+        String desc = exitDescription(exitCode);
+        if (!desc.isEmpty()) {
+            content.append(" ").append(desc);
+        }
+        content.append(']');
         if (timedOut) {
             // 含生效上限提示(notes/29 D5),便于模型下次调参
             content.append("\n[命令超过 ").append(timeoutMs).append("ms 未完成,已被终止;"
@@ -233,5 +238,24 @@ public final class BashTool implements Tool {
                 // 进程被杀时的读错误无需处理
             }
         }
+    }
+
+    /**
+     * 常见退出码的可读描述(notes/48 D1/D2):仅覆盖高频码(0/1/2/126/127/130/137/255);
+     * 其余码返回空串(不追加描述,避免噪音)。
+     * 语义基于 POSIX/Linux/macOS 通用约定。
+     */
+    static String exitDescription(int code) {
+        return switch (code) {
+            case 0 -> "";
+            case 1 -> "(命令内部错误)";
+            case 2 -> "(误用-shell 命令)";
+            case 126 -> "(命令不可执行——权限不足)";
+            case 127 -> "(命令未找到——拼写错误或未安装)";
+            case 130 -> "(被 Ctrl+C 中断——SIGINT)";
+            case 137 -> "(被强制终止——SIGKILL/超时强杀)";
+            case 255 -> "(SSH 连接失败或退出码超出范围)";
+            default -> "";
+        };
     }
 }
