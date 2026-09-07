@@ -63,6 +63,10 @@ public final class AnthropicProvider implements ChatProvider {
     private final String apiKey;
     private final String model;
     private final HttpClient http;
+    /** SSE error 帧提取的类型(notes/32 D4):overloaded_error / rate_limit_error 等 */
+    private String sseErrorType;
+    /** SSE error 帧提取的消息 */
+    private String sseErrorMessage;
 
     private AnthropicProvider(String apiKey, String model) {
         this.apiKey = apiKey;
@@ -162,7 +166,11 @@ public final class AnthropicProvider implements ChatProvider {
         HttpResponse<InputStream> response = http.send(httpRequest, HttpResponse.BodyHandlers.ofInputStream());
         if (response.statusCode() >= 300) {
             String errorBody = readLimited(response.body(), 800);
-            throw new IOException("Anthropic API 错误 " + response.statusCode() + ": " + errorBody);
+            Map<String, String> hdrs = response.headers().map().entrySet().stream()
+                    .collect(java.util.stream.Collectors.toMap(
+                            Map.Entry::getKey, e -> String.join("; ", e.getValue()), (a, b) -> a));
+            throw new HttpStatusException(response.statusCode(), hdrs,
+                    errorBody.length() > 500 ? errorBody.substring(0, 500) + "…" : errorBody);
         }
 
         try (InputStream in = response.body();
@@ -234,10 +242,19 @@ public final class AnthropicProvider implements ChatProvider {
             }
             String type = data.path("type").asText();
             switch (type) {
-                case "message_start", "message_stop", "ping", "error" -> {
-                    // message_start 只带空 message 壳;message_stop 只是结束信号 ——
-                    // 本实现以流 EOF 作为收尾依据,故无需在此处理;ping 为保活帧;
-                    // error 帧之后连接必然关闭,错误会以非 2xx 或截断流的形式暴露,无需额外分支。
+                case "message_start", "message_stop", "ping" -> {
+                    // message_start 只带空 message 壳;message_stop 只是结束信号;
+                    // ping 为保活帧。
+                }
+                case "error" -> {
+                    // SSE error 帧携带结构化错误信息(notes/32 D4):
+                    // error.type(如 overloaded_error/rate_limit_error) + error.message;
+                    // 若之后连接关闭,错误仍会通过 HttpStatusException 暴露;
+                    // 但提前提取可给出更精确的重试判定信息。
+                    String errorType = data.path("error").path("type").asText("unknown");
+                    String errorMsg = data.path("error").path("message").asText("");
+                    sseErrorType = errorType;
+                    sseErrorMessage = errorMsg;
                 }
                 // message_delta 是唯一携带 stop_reason 的帧:它决定 AgentLoop 是结束还是继续调工具,
                 // 必须保留最后一次取值(某些实现会先发 null 再发真值,故用 asText(stopReason) 兜底)。
@@ -276,6 +293,12 @@ public final class AnthropicProvider implements ChatProvider {
                 blocks.add(block);
             }
         }
+        // SSE error 帧后置检查(notes/32 D4):若流中有 error 帧但未产生有效 content,
+        // 抛出 IOException 触发重试(如 overloaded/rate_limit)。
+        if (sseErrorType != null && !sseErrorType.isEmpty() && blocks.isEmpty()) {
+            throw new IOException("Anthropic SSE error: [" + sseErrorType + "] " + sseErrorMessage);
+        }
+
         AssistantTurn turn = new AssistantTurn(blocks, stopReason);
         if (listener != null) {
             listener.onTurnFinished(turn);

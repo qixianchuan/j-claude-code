@@ -1,6 +1,7 @@
 package dev.jclaudecode.loop;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import dev.jclaudecode.llm.AssistantTurn;
 import dev.jclaudecode.llm.ChatProvider;
 import dev.jclaudecode.llm.TurnRequest;
@@ -18,6 +19,8 @@ import dev.jclaudecode.tool.ToolResult;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import dev.jclaudecode.llm.WithRetry;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -250,7 +253,28 @@ public final class AgentLoop {
             List<Message> requestMessages = prepareRequestMessages();
             TurnRequest request = new TurnRequest(
                     resolveSystem(), requestMessages, tools.specs(), maxTokens);
-            AssistantTurn turn = provider.stream(request, listener);
+            // 重试链(notes/32 D3):429/529/5xx/网络错误自动重试,指数退避+Retry-After;
+            // 401/403/422 等客户端错误不重试,直接抛出。
+            AssistantTurn turn = null;
+            IOException lastException = null;
+            for (int attempt = 0; attempt <= WithRetry.MAX_ATTEMPTS; attempt++) {
+                try {
+                    turn = provider.stream(request, listener);
+                    lastException = null;
+                    break;
+                } catch (IOException e) {
+                    long delay = WithRetry.shouldRetry(e, attempt);
+                    if (delay < 0) {
+                        throw e; // 不可重试,直接抛出
+                    }
+                    lastException = e;
+                    observer.onToolStart("重试", JsonNodeFactory.instance.objectNode().put("error", e.getMessage()));
+                    WithRetry.sleep(delay);
+                }
+            }
+            if (turn == null) {
+                throw lastException != null ? lastException : new IOException("重试耗尽,无有效响应");
+            }
 
             Message assistantMessage = Message.assistant(turn.blocks());
             session.add(assistantMessage);
@@ -262,6 +286,16 @@ public final class AgentLoop {
                 return new TurnResult(text, toolTurns, turn.stopReason(), tokenStatus);
             }
             if (toolTurns >= maxTurns) {
+                // max_turns 孤立 tool_use 修复(notes/32 D5):
+                // assistant 消息已入 session(含 tool_use blocks),若不补 is_error tool_result,
+                // 下一轮发送时模型收到无配对 tool_use 的 user 消息会 400。
+                // 官方原则:跳过也要回 result(is_error=true)。
+                List<ContentBlock> toolResults = new ArrayList<>();
+                for (ContentBlock.ToolUse tu : turn.toolUses()) {
+                    toolResults.add(ContentBlock.ToolResult.error(tu.id(),
+                            "已达 max_turns=" + maxTurns + " 上限,该工具调用被跳过。"));
+                }
+                session.add(new Message(Role.USER, toolResults));
                 return new TurnResult(
                         "已达 max_turns=" + maxTurns + " 上限,本轮工具未执行。回复继续,或换个更小的任务。",
                         toolTurns, "max_turns", TokenEstimator.statusText(session.messages(), contextLimit));

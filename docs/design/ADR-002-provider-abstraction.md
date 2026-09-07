@@ -52,3 +52,18 @@ record TurnRequest(String system, List<Message> messages, List<ToolSpec> tools, 
 ## 开放问题
 - OpenAI 兼容端工具调用稳定性参差(有的模型不会用工具):v0.1 记录、不特判;
   必要时 `--no-tools` 关工具给纯问答用(P1)。
+
+> **2026-09-07 更新(round 30 规划,notes/32)**:错误处理与重试。
+> 现状三条缺陷:①WithRetry 零调用,429/529 直接失败;②SSE error 帧被静默跳过,重试判定无结构化信息;
+> ③max_turns 退出后孤立 tool_use 下一轮必 400。
+>
+> 设计决策(notes/32 D1~D7):
+> 1. 引入 `HttpStatusException extends IOException`,承载 `statusCode` + `headers`(含 `Retry-After`);
+>    WithRetry.shouldRetry 改用 statusCode+类型判定替代消息串匹配。
+> 2. 两个 Provider 改抛 `HttpStatusException`(>=300 时解析 JSON error body + 读 Retry-After 头);
+>    重试封装在 Provider 层或包装层,AgentLoop 不感知。
+> 3. SSE error 帧处理:AnthropicProvider consumeSse 遇 error 帧,若流末无有效 content →
+>    作为 `HttpStatusException` 抛出;OpenAI chunk 含 error 字段 → 同理。
+> 4. max_turns 退出前,补 is_error tool_result 进 session(孤立 tool_use 修复)。
+> 5. 范围:重试 429/529/500-504+网络错误;不重试 401/403/422/400;Retry-After 支持秒数/日期两种格式。
+> 6. 测试:JDK HttpServer 模拟,覆盖各状态码 + Retry-After + SSE error 帧 + 孤立 tool_use。

@@ -159,7 +159,11 @@ public final class OpenAICompatProvider implements ChatProvider {
         HttpResponse<InputStream> response = http.send(httpRequest, HttpResponse.BodyHandlers.ofInputStream());
         if (response.statusCode() >= 300) {
             String errorBody = readLimited(response.body(), 800);
-            throw new IOException("OpenAI 兼容 API 错误 " + response.statusCode() + ": " + errorBody);
+            Map<String, String> hdrs = response.headers().map().entrySet().stream()
+                    .collect(java.util.stream.Collectors.toMap(
+                            Map.Entry::getKey, e -> String.join("; ", e.getValue()), (a, b) -> a));
+            String truncated = errorBody.length() > 500 ? errorBody.substring(0, 500) + "…" : errorBody;
+            throw new HttpStatusException(response.statusCode(), hdrs, truncated);
         }
 
         try (InputStream in = response.body();
