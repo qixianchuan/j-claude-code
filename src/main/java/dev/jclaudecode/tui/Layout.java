@@ -164,8 +164,18 @@ public final class Layout {
         for (UiState.Block block : state.blocks) {
             String color = "你".equals(block.title()) ? palette.userColor() : palette.assistantColor();
             messageLines.add(emit(ansi, color, "┌─ " + block.title()));
-            for (String line : block.lines()) {
-                messageLines.add(line.isEmpty() ? " " : line);
+            if (ansi && !"你".equals(block.title())) {
+                // 助手块整块高亮(notes/45 D5):围栏可能跨行,先 join 再高亮再按行拆分;
+                // 高亮自带 SGR,不再包外层区块色,避免内层 RESET 截断外层颜色
+                String joined = String.join("\n", block.lines());
+                String highlighted = MarkdownHighlighter.highlight(joined, palette);
+                for (String line : highlighted.split("\n", -1)) {
+                    messageLines.add(line.isEmpty() ? " " : line);
+                }
+            } else {
+                for (String line : block.lines()) {
+                    messageLines.add(line.isEmpty() ? " " : line);
+                }
             }
             messageLines.add(emit(ansi, palette.dim(), "└──────"));
         }
