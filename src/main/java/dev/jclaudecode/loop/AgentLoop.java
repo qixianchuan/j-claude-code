@@ -13,6 +13,7 @@ import dev.jclaudecode.tool.SettingsManager;
 import dev.jclaudecode.tool.PermissionGate;
 import dev.jclaudecode.tool.Tool;
 import dev.jclaudecode.tool.ToolContext;
+import dev.jclaudecode.tool.ToolSpec;
 import dev.jclaudecode.tool.ToolException;
 import dev.jclaudecode.tool.ToolRegistry;
 import dev.jclaudecode.tool.ToolResult;
@@ -252,7 +253,7 @@ public final class AgentLoop {
             // 先准备请求消息(可能触发压缩、改写会话),再组装 system(摘要在压缩后已就绪)
             List<Message> requestMessages = prepareRequestMessages();
             TurnRequest request = new TurnRequest(
-                    resolveSystem(), requestMessages, tools.specs(), maxTokens);
+                    resolveSystem(), requestMessages, resolveTools(), maxTokens);
             // 重试链(notes/32 D3):429/529/5xx/网络错误自动重试,指数退避+Retry-After;
             // 401/403/422 等客户端错误不重试,直接抛出。
             AssistantTurn turn = null;
@@ -533,6 +534,41 @@ public final class AgentLoop {
             }
             return Math.round((1f - (float) afterTokens / beforeTokens) * 100);
         }
+    }
+
+    /**
+     * 工具过滤(notes/49 D1~D3):工具总数 ≤ 阈值时全量发送(现状不变);
+     * 超过阈值时只保留核心工具(Bash/Read/Edit/Write/Glob/Grep/ToolSearch),
+     * 其余靠 ToolSearch 按需发现。阈值可通过 JCC_MAX_DIRECT_TOOLS 覆盖。
+     *
+     * @return 发给 Provider 的工具 spec 列表
+     */
+    List<ToolSpec> resolveTools() {
+        List<ToolSpec> all = tools.specs();
+        int limit = maxDirectTools();
+        if (all.size() <= limit) {
+            return all;
+        }
+        // 超阈值:只保留核心工具(notes/49 D2)
+        return all.stream()
+                .filter(s -> CORE_TOOLS.contains(s.name()))
+                .toList();
+    }
+
+    /** 核心工具名集(notes/49 D2):延迟加载时始终发送的工具。 */
+    private static final java.util.Set<String> CORE_TOOLS = java.util.Set.of(
+            "Bash", "Read", "Edit", "Write", "Glob", "Grep", "ToolSearch");
+
+    /** 最大直发工具数(notes/49 D1);env 可覆盖,默认 50。 */
+    static int maxDirectTools() {
+        String env = System.getenv("JCC_MAX_DIRECT_TOOLS");
+        if (env != null && !env.isBlank()) {
+            try {
+                return Integer.parseInt(env.strip());
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return 50;
     }
 
     /**
