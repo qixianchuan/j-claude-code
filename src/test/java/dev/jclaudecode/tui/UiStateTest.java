@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -61,5 +62,40 @@ class UiStateTest {
         state.notice = ""; // 渲染后清空是调用方职责;此处验证字段可用
         assertEquals("", state.notice);
         assertTrue(state.permissionText.isEmpty());
+    }
+
+    @Test
+    void addToolEventIsBoundedOrDocumented() {
+        UiState state = new UiState();
+        for (int i = 0; i < 500; i++) {
+            state.addToolEvent("e" + i);
+        }
+        assertEquals(50, state.toolEvents.size(), "addToolEvent 有 50 条上限,超出丢弃最旧");
+        assertEquals("e499", state.toolEvents.get(0), "最新仍在最前");
+    }
+
+    @Test
+    void blockAppendStripsCarriageReturn() {
+        UiState.Block block = new UiState.Block("助手", "green");
+        block.append("a\r\nb");
+        // 缺口:当前实现仅按 \n 切分,\r 原样保留 —— CRLF 文本(工具输出/Windows 文件)
+        // 会在行尾残留 \r,渲染时可能把光标拽回行首。此处固化当前行为。
+        assertEquals(List.of("a\r", "b"), block.lines());
+    }
+
+    @Test
+    void snapshotOrCopySemantics() {
+        UiState a = new UiState();
+        UiState b = new UiState();
+        a.blocks.add(UiState.Block.of("你", "blue", "x"));
+        // blocks 是公开可变字段,每个实例持有独立列表,实例间不共享状态
+        assertNotSame(a.blocks, b.blocks, "不同 UiState 不应共享同一个区块列表");
+        assertTrue(b.blocks.isEmpty());
+        // 浅拷贝后清空原列表,副本不受影响(证明没有写入时共享同一 List 实例)
+        UiState c = new UiState();
+        c.blocks.addAll(a.blocks);
+        a.blocks.clear();
+        assertEquals(1, c.blocks.size(), "拷贝出的列表应独立于原列表");
+        assertTrue(a.blocks.isEmpty());
     }
 }

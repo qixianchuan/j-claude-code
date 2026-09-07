@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Grep/Glob 工具基础行为测试。 */
@@ -59,5 +60,25 @@ class SearchToolsTest {
         assertTrue(result.content().contains("src/main/A.java"));
         assertTrue(result.content().contains("src/main/B.java"));
         assertFalse(result.content().contains("README"));
+    }
+
+    /** 非法正则:转成 ToolException 让模型自行纠正,而不是 PatternSyntaxException 穿透回合。 */
+    @Test
+    void grepInvalidRegexReturnsToolError() {
+        GrepTool tool = new GrepTool();
+        ToolException e = assertThrows(ToolException.class,
+                () -> tool.invoke(new ToolContext(dir), grepInput(".", "foo(")));
+        assertTrue(e.getMessage().contains("正则"), "错误信息应说明是正则问题");
+    }
+
+    /** 非法 glob:同 GrepTool,转成可读的 ToolException。 */
+    @Test
+    void globInvalidPatternReturnsToolError() {
+        GlobTool tool = new GlobTool();
+        var node = JsonNodeFactory.instance.objectNode();
+        node.put("pattern", "[a-");
+        ToolException e = assertThrows(ToolException.class,
+                () -> tool.invoke(new ToolContext(dir), node));
+        assertTrue(e.getMessage().contains("glob"), "错误信息应说明是 glob 问题");
     }
 }

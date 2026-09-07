@@ -5,12 +5,13 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Edit 工具(FR-12 / ADR-003):基于字符串的精确替换。
@@ -75,7 +76,7 @@ public final class EditTool implements Tool {
                     + target.getFileName());
         }
 
-        String content = Files.readString(target, StandardCharsets.UTF_8);
+        String content = readTextFile(target);
 
         // 统计出现次数
         int first = content.indexOf(oldString);
@@ -88,9 +89,12 @@ public final class EditTool implements Tool {
                     + "请补充上下文使其唯一,或显式设置 replace_all=true。");
         }
 
+        // 两条分支必须同为"字面替换":newString 是替换串,$ / \ 在其中是元字符。
+        // 未 quoteReplacement 时 "cost: $1" 抛 IndexOutOfBoundsException,
+        // "C:\tmp" 被静默吞掉反斜杠 —— 与 replace_all 分支语义不一致(审查 round 28 修复)。
         String updated = replaceAll
                 ? content.replace(oldString, newString)
-                : content.replaceFirst(java.util.regex.Pattern.quote(oldString), newString);
+                : content.replaceFirst(Pattern.quote(oldString), Matcher.quoteReplacement(newString));
         Files.writeString(target, updated, StandardCharsets.UTF_8);
 
         // 写后刷新缓存(必须用写后的真实 mtime —— 写入已改变 mtime,若记录写前的旧值,
@@ -101,6 +105,19 @@ public final class EditTool implements Tool {
                 + "\n旧: " + oldString
                 + "\n新: " + newString;
         return ToolResult.of(summary);
+    }
+
+    /**
+     * 读取 UTF-8 文本文件;非文本(二进制/GBK 等)转成可读的 {@link ToolException},
+     * 避免把 {@code Input length = 1} 这类底层信息直接抛给模型。
+     */
+    private static String readTextFile(Path target) throws ToolException, IOException {
+        try {
+            return Files.readString(target, StandardCharsets.UTF_8);
+        } catch (CharacterCodingException e) {
+            throw new ToolException("文件不是 UTF-8 文本(疑似二进制或 GBK 编码),无法按文本编辑: "
+                    + target.getFileName());
+        }
     }
 
     private static int countOccurrences(String haystack, String needle) {

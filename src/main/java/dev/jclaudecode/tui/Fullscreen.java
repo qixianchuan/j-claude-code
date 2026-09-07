@@ -15,6 +15,7 @@ import dev.jclaudecode.mcp.Transports;
 import dev.jclaudecode.session.Session;
 import dev.jclaudecode.tool.PermissionGate;
 import dev.jclaudecode.tool.ToolRegistry;
+import org.jline.terminal.Attributes;
 import org.jline.terminal.Terminal;
 import org.jline.terminal.TerminalBuilder;
 import org.jline.utils.InfoCmp;
@@ -45,6 +46,8 @@ public final class Fullscreen implements AutoCloseable {
     private final boolean bypass;
 
     private Terminal terminal;
+    /** 进入全屏前的终端属性:退出时必须还原,否则用户终端停留在 raw 模式。 */
+    private Attributes savedAttributes;
     private NonBlockingReader reader;
     private AgentLoop loop;
     private final UiState state = new UiState();
@@ -93,6 +96,9 @@ public final class Fullscreen implements AutoCloseable {
     private int loop() throws IOException {
         Terminal built = TerminalBuilder.builder().system(true).dumb(false).build();
         this.terminal = built;
+        // JLine 的 Terminal 没有 leaveRawMode():close() 只关闭流,不还原属性。
+        // 不保存/还原会让用户退出后终端停在 raw 模式(不回显、Ctrl+C 失效),只能 reset。
+        this.savedAttributes = built.getAttributes();
         built.enterRawMode();
         built.puts(InfoCmp.Capability.enter_ca_mode);
         built.puts(InfoCmp.Capability.cursor_invisible);
@@ -254,8 +260,13 @@ public final class Fullscreen implements AutoCloseable {
             try {
                 String summary = loop.fullCompactNow();
                 state.notice = summary == null ? "(无需压缩或压缩失败)" : "(已压缩: " + Tui.stripAnsi(summary) + ")";
-            } catch (Exception e) {
-                state.notice = "(压缩出错 " + e.getMessage() + ")";
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                state.notice = "(压缩已中断)";
+            } catch (RuntimeException e) {
+                // 收窄兜底范围:原本的 catch (Exception) 会掩盖 NPE 这类编程错误
+                // (字段 loop 未赋值时 /compact 必 NPE,却只提示 "(压缩出错 null)")。
+                state.notice = "(压缩出错 " + e.getClass().getSimpleName() + ": " + e.getMessage() + ")";
             }
             dirty.set(true);
             return true;
@@ -308,6 +319,10 @@ public final class Fullscreen implements AutoCloseable {
             }
         };
         AgentLoop currentLoop = newLoop(provider, observer);
+        // 必须发布到字段:斜杠命令 /compact 依赖 this.loop,此前只有 /model 分支赋值,
+        // 导致 /compact 必然 NPE 并被下面的宽 catch 吞成 "(压缩出错 null)"
+        // (审查 round 28 修复)。
+        this.loop = currentLoop;
         worker = new Thread(() -> {
             AgentLoop.TurnResult result;
             try {
@@ -476,6 +491,14 @@ public final class Fullscreen implements AutoCloseable {
                 terminal.puts(InfoCmp.Capability.cursor_visible);
                 terminal.flush();
             } finally {
+                // 还原 raw 模式之前的终端属性,再关闭
+                if (savedAttributes != null) {
+                    try {
+                        terminal.setAttributes(savedAttributes);
+                    } catch (RuntimeException e) {
+                        // 终端已失效(如管道已关闭),忽略
+                    }
+                }
                 terminal.close();
             }
         }

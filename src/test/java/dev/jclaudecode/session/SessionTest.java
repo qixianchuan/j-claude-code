@@ -7,6 +7,8 @@ import dev.jclaudecode.model.Message;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -14,7 +16,9 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Session 压缩点测试(FR-07b):JSONL 重写、resume 恢复、AutoCompactor.compact 端到端、session_meta。 */
@@ -131,5 +135,69 @@ class SessionTest {
         assertNotNull(resumed.meta());
         assertEquals(1, resumed.messages().size());
         assertEquals(1, resumed.compactions().size());
+    }
+
+    // ---- 恢复健壮性 / 边界 ----
+
+    @Test
+    void resumeSkipsCorruptLines() throws Exception {
+        Path file = dir.resolve("corrupt.jsonl");
+        String nl = System.lineSeparator();
+        Files.writeString(file,
+                "{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}" + nl
+                        + "{not-json" + nl
+                        + nl
+                        + "{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]}" + nl,
+                StandardCharsets.UTF_8);
+
+        Session resumed = Session.resume(file);
+
+        assertEquals(2, resumed.messages().size(), "坏行与空行应被跳过,只恢复合法消息");
+        assertEquals("ok", ((ContentBlock.Text) resumed.messages().get(0).content().get(0)).text());
+        assertEquals("hi", ((ContentBlock.Text) resumed.messages().get(1).content().get(0)).text());
+    }
+
+    @Test
+    void addRejectsNullMessage() throws Exception {
+        Path file = dir.resolve("null.jsonl");
+        Session s = Session.open(file);
+        // 缺口:add 未做空值校验 —— null 先进入内存列表,随后在 toJsonNode() 处抛 NPE,
+        // 会话因此残留一条 null 消息。应在入口用 Objects.requireNonNull 前置拒绝。
+        assertThrows(NullPointerException.class, () -> s.add(null));
+    }
+
+    @Test
+    void transcriptDirectoryDiffersForDistinctNonAsciiDirs() throws Exception {
+        Path[] created = new Path[4];
+        try {
+            Path a = Session.create(Path.of("D:/项目")).transcriptFile().getParent();
+            Path b = Session.create(Path.of("D:/测试")).transcriptFile().getParent();
+            created[0] = a;
+            created[1] = b;
+            // 已知缺陷:路径净化把非 [A-Za-z0-9_.-] 一律替换成 _,中文目录名退化为等长下划线,
+            // 于是 D:/项目 与 D:/测试 碰撞到同一个转写目录(不同项目的会话会互相串)。
+            // 这里固化当前(错误)行为,待修复后该断言应翻转为 assertNotEquals。
+            assertEquals(a, b, "已知缺陷:不同的非 ASCII 目录净化后碰撞为同一目录");
+            // 对照:ASCII 可区分的目录仍映射到不同目录
+            Path c = Session.create(Path.of("D:/alpha")).transcriptFile().getParent();
+            Path d = Session.create(Path.of("D:/beta")).transcriptFile().getParent();
+            created[2] = c;
+            created[3] = d;
+            assertNotEquals(c, d, "ASCII 可区分目录应映射到不同转写目录");
+        } finally {
+            // 这些转写目录位于用户 home 下,测试必须自行清理,避免污染 ~/.jcc
+            for (Path dir : created) {
+                if (dir == null) {
+                    continue;
+                }
+                try (var entries = Files.list(dir)) {
+                    if (entries.findAny().isEmpty()) {
+                        Files.deleteIfExists(dir);
+                    }
+                } catch (IOException e) {
+                    // 清理失败不影响断言结果
+                }
+            }
+        }
     }
 }

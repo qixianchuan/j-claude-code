@@ -5,6 +5,8 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** WithRetry 重试判定与退避计算测试(notes/08:429 限流实测触发)。 */
@@ -57,5 +59,48 @@ class WithRetryTest {
         // MAX_ATTEMPTS=3 → attempt=2 是最后一次可重试(attempt>=3 返回 -1)
         long a2 = WithRetry.shouldRetry(err("429 rate limit"), 2);
         assertTrue(a2 >= a1, "a2 应继续增长,a1=" + a1 + " a2=" + a2);
+    }
+
+    @Test
+    void doesNotRetryBeyondMaxAttempts() {
+        for (int attempt = WithRetry.MAX_ATTEMPTS; attempt <= WithRetry.MAX_ATTEMPTS + 3; attempt++) {
+            assertEquals(-1, WithRetry.shouldRetry(err("429 rate limit"), attempt), "attempt=" + attempt);
+            assertEquals(-1, WithRetry.shouldRetry(err("529 overloaded"), attempt), "attempt=" + attempt);
+            assertEquals(-1, WithRetry.shouldRetry(err("timed out"), attempt), "attempt=" + attempt);
+        }
+    }
+
+    /**
+     * 各档基准 1000/2000/4000,jitter ±25% → 取值区间 [750,1250]/[1500,2500]/[3000,5000],
+     * 区间互不重叠,所以即便带随机 jitter,档位之间的严格递增关系也是确定的(非概率断言)。
+     */
+    @Test
+    void delayGrowsWithAttempts() {
+        for (int i = 0; i < 20; i++) {
+            long a0 = WithRetry.shouldRetry(err("429 rate limit"), 0);
+            long a1 = WithRetry.shouldRetry(err("429 rate limit"), 1);
+            long a2 = WithRetry.shouldRetry(err("429 rate limit"), 2);
+            assertTrue(a1 > a0, "attempt1 应严格大于 attempt0:a0=" + a0 + " a1=" + a1);
+            assertTrue(a2 > a1, "attempt2 应严格大于 attempt1:a1=" + a1 + " a2=" + a2);
+            assertTrue(a2 <= WithRetry.MAX_DELAY_MS, "延迟不应超过上限:" + a2);
+        }
+    }
+
+    @Test
+    void sleepPropagatesInterrupt() {
+        // Thread.sleep 在中断标记已置位时立即抛 InterruptedException 并清除标记,
+        // WithRetry.sleep 直接透传该异常(尊重用户中断,不上吞)。
+        Thread.currentThread().interrupt();
+        try {
+            assertThrows(InterruptedException.class, () -> WithRetry.sleep(1));
+        } finally {
+            Thread.interrupted(); // 清掉可能残留的标记,避免污染后续测试
+        }
+        assertFalse(Thread.currentThread().isInterrupted(), "异常抛出后中断标记已被清除");
+    }
+
+    @Test
+    void sleepReturnsNormallyWhenNotInterrupted() throws Exception {
+        WithRetry.sleep(1); // 不抛异常即为通过(远低于 100ms)
     }
 }

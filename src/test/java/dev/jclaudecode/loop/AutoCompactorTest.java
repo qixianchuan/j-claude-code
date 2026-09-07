@@ -4,11 +4,15 @@ import dev.jclaudecode.TestProvider;
 import dev.jclaudecode.model.ContentBlock;
 import dev.jclaudecode.model.Message;
 import dev.jclaudecode.model.Role;
+import dev.jclaudecode.session.Session;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -98,5 +102,55 @@ class AutoCompactorTest {
     void summarizePropagatesIOException() {
         TestProvider provider = new TestProvider(true);
         assertThrows(IOException.class, () -> AutoCompactor.summarize(provider, "prompt", 4096));
+    }
+
+    // ---- 边界补充用例 ----
+
+    @Test
+    void findBoundaryOnEmptyHistory() {
+        assertEquals(0, AutoCompactor.findBoundary(List.of(), 8000), "空历史无边界可言");
+        assertEquals(0, AutoCompactor.findBoundary(List.of(), 0), "空历史 + 零预算同样返回 0");
+    }
+
+    @Test
+    void findBoundaryOnSingleMessage() {
+        // 只有一条消息时无论预算大小都返回 0:
+        // 预算够 → 吞下后 boundary=0;预算不够 → break 后 boundary=1,
+        // 但"至少保留最近一条"把它拉回 size-1=0。两种情况都无旧段可总结。
+        List<Message> one = messages(1, 200);
+        assertEquals(0, AutoCompactor.findBoundary(one, 1), "预算极小也返回 0(至少保留最近一条)");
+        assertEquals(0, AutoCompactor.findBoundary(one, 1_000_000), "预算充裕同样返回 0");
+    }
+
+    @Test
+    void needsCompactionAtThresholdBoundary() {
+        List<Message> msgs = messages(3, 100);
+        int tokens = TokenEstimator.estimate(msgs);
+        int buffer = 20;
+        // 判定式是严格大于:estimate(messages) > contextLimit - buffer,
+        // 所以"刚好等于有效窗口"不算超限(边界为开区间),多 1 个 token 才触发。
+        assertFalse(AutoCompactor.needsCompaction(msgs, tokens + buffer, buffer),
+                "estimate 恰等于有效窗口时不压缩(严格 >)");
+        assertTrue(AutoCompactor.needsCompaction(msgs, tokens + buffer - 1, buffer),
+                "超出有效窗口 1 token 即触发压缩");
+    }
+
+    @Test
+    void compactReturnsEmptyWhenSummaryIsBlank(@TempDir Path dir) throws Exception {
+        TestProvider provider = new TestProvider(false);
+        provider.summaryReply = "   \n  "; // 空白摘要:等价于没有摘要,应跳过压缩
+
+        Session session = Session.open(dir.resolve("s.jsonl"));
+        for (int i = 0; i < 5; i++) {
+            session.add(Message.userText("早期历史消息,内容较长,用来抬高 token 估算。" + "x".repeat(200) + i));
+        }
+
+        Optional<AutoCompactor.FullCompactionResult> result =
+                AutoCompactor.compact(session, provider, 50, 4096);
+
+        assertTrue(result.isEmpty(), "摘要为空白应返回 empty(notes/12 §1.5 不可行则跳过)");
+        assertEquals(1, provider.summaryCalls, "总结模型确实被调用了一次");
+        assertEquals(0, session.compactions().size(), "不应写入压缩点");
+        assertEquals(5, session.messages().size(), "会话保持原样,不丢消息");
     }
 }

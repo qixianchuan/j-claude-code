@@ -59,6 +59,21 @@ public final class McpClient implements AutoCloseable {
     /** 连接并握手;失败抛 IOException(上层警告跳过,不崩)。 */
     public static McpClient connect(Transport transport, String serverName) throws IOException {
         JsonRpcClient rpc = new JsonRpcClient(transport);
+        try {
+            return handshake(rpc, serverName);
+        } catch (IOException | RuntimeException e) {
+            // 握手失败必须关闭传输:stdio 场景会残留一个永不退出的子进程,
+            // HTTP 场景会残留服务端会话(审查 round 28 修复)。
+            try {
+                transport.close();
+            } catch (Exception suppressed) {
+                e.addSuppressed(suppressed);
+            }
+            throw e;
+        }
+    }
+
+    private static McpClient handshake(JsonRpcClient rpc, String serverName) throws IOException {
         ObjectNode params = JsonNodeFactory.instance.objectNode();
         params.put("protocolVersion", PROTOCOL_VERSION);
         ObjectNode capabilities = params.putObject("capabilities");

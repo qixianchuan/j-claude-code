@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -64,5 +65,55 @@ class McpClientTest {
         transport.responses.add("{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32601,\"message\":\"method not found\"}}");
         JsonRpcClient client = new JsonRpcClient(transport);
         assertThrows(McpProtocolException.class, () -> client.call("tools/unknown", null));
+    }
+
+    @Test
+    void connectClosesTransportWhenHandshakeFails() {
+        // 握手失败必须关闭传输:否则 stdio 残留子进程 / HTTP 残留会话(审查 round 28 修复)
+        boolean[] closed = {false};
+        Transport failing = new Transport() {
+            @Override
+            public void send(String jsonLine) {
+            }
+
+            @Override
+            public String receiveLine() throws IOException {
+                throw new IOException("boom: 握手失败");
+            }
+
+            @Override
+            public void close() {
+                closed[0] = true;
+            }
+        };
+
+        assertThrows(IOException.class, () -> McpClient.connect(failing, "filesystem"));
+
+        assertTrue(closed[0], "握手失败后传输必须被关闭");
+    }
+
+    @Test
+    void templatesListErrorIsTolerated() throws Exception {
+        ScriptedTransport transport = new ScriptedTransport();
+        // 握手:initialize(能力声明 resources + prompts)
+        transport.responses.add("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-03-26\","
+                + "\"capabilities\":{\"tools\":{},\"resources\":{},\"prompts\":{}}}}");
+        transport.responses.add("{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":"
+                + "{\"tools\":[{\"name\":\"echo\",\"description\":\"echo text\"}]}}");
+        transport.responses.add("{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":"
+                + "{\"resources\":[{\"uri\":\"docs://readme\",\"name\":\"readme\"}]}}");
+        // 模板列表返回 error 帧:McpClient 必须容忍(模板非必须),不影响握手与 prompts
+        transport.responses.add("{\"jsonrpc\":\"2.0\",\"id\":4,\"error\":"
+                + "{\"code\":-32601,\"message\":\"method not found: resources/templates/list\"}}");
+        transport.responses.add("{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":"
+                + "{\"prompts\":[{\"name\":\"summarize\"}]}}");
+
+        McpClient client = McpClient.connect(transport, "fake");
+
+        assertTrue(client.hasResources());
+        assertEquals(1, client.resources().size());
+        assertTrue(client.resourceTemplates().isEmpty(), "error 帧被吞掉 → 模板为空");
+        assertEquals(1, client.prompts().size());
+        assertEquals("summarize", client.prompts().get(0).name());
     }
 }

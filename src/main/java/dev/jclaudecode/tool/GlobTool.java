@@ -52,7 +52,13 @@ public final class GlobTool implements Tool {
             throw new ToolException("目录不存在: " + root);
         }
 
-        PathMatcher matcher = FileSystems.getDefault().getPathMatcher("glob:" + pattern);
+        // 同 GrepTool:非法 glob 抛未检查异常,转成可读的 ToolException(审查 round 28 修复)
+        PathMatcher matcher;
+        try {
+            matcher = FileSystems.getDefault().getPathMatcher("glob:" + pattern);
+        } catch (IllegalArgumentException e) {
+            throw new ToolException("glob 表达式无效: " + pattern + "(" + e.getMessage() + ")");
+        }
         StringBuilder content = new StringBuilder();
         int total = 0;
         int shown = 0;

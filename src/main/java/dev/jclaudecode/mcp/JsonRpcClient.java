@@ -35,6 +35,11 @@ public final class JsonRpcClient {
         transport.send(request.toString());
         while (true) {
             String line = transport.receiveLine();
+            // 传输返回 null 表示流已关闭;readTree(null) 抛的是 IllegalArgumentException
+            // (未检查),会被 catch (IOException) 漏掉并穿透上层,故显式转换。
+            if (line == null) {
+                throw new IOException("MCP 传输返回空响应(流已关闭)");
+            }
             JsonNode node;
             try {
                 node = MAPPER.readTree(line);

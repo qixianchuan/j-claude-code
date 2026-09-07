@@ -91,7 +91,8 @@ public final class AnthropicProvider implements ChatProvider {
         if (request.system() != null && !request.system().isBlank()) {
             body.put("system", request.system());
         }
-        body.put("messages", toApiMessages(request.messages()));
+        // Jackson 2.16+ 弃用 ObjectNode#put(String, JsonNode),语义等价替代为 set(...)
+        body.set("messages", toApiMessages(request.messages()));
         ArrayNode tools = toAnthropicTools(request.tools());
         if (tools.size() > 0) {
             body.set("tools", tools);

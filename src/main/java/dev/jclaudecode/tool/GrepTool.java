@@ -13,6 +13,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 import java.util.stream.Stream;
 
 /**
@@ -50,7 +51,15 @@ public final class GrepTool implements Tool {
         if (patternText.isBlank()) {
             throw new ToolException("pattern 不能为空(正则)。");
         }
-        Pattern pattern = Pattern.compile(patternText);
+        // 非法正则是模型的高频失误,PatternSyntaxException 是未检查异常,
+        // 不转换会穿透 AgentLoop 炸掉整个回合;转成 ToolException 可让模型自行纠正
+        // (审查 round 28 修复)。
+        Pattern pattern;
+        try {
+            pattern = Pattern.compile(patternText);
+        } catch (PatternSyntaxException e) {
+            throw new ToolException("正则表达式无效: " + patternText + "(" + e.getMessage() + ")");
+        }
         Path root = PathSafety.resolveInside(ctx.cwd(), rootText);
         if (!Files.isDirectory(root)) {
             throw new ToolException("目录不存在: " + root);

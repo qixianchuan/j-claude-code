@@ -21,10 +21,32 @@ import java.util.Set;
  */
 public final class PermissionGate {
 
-    /** 工具内置只读命令清单(notes/04 §4-1):首词匹配,不解析参数(简化版,文档注明)。 */
+    /**
+     * 工具内置只读命令清单(notes/04 §4-1)。
+     *
+     * <p>仅收录"无论给什么参数都不会写盘"的命令。{@code git} / {@code echo} / {@code find}
+     * / {@code cd} / {@code du} 已移除:{@code git push}、{@code git reset --hard}、
+     * {@code echo x > f}、{@code find . -delete} 都是写操作,首词匹配会把它们误判为只读
+     * (审查 round 28 修复)。
+     */
     private static final Set<String> READ_ONLY_COMMANDS =
-            Set.of("ls", "cat", "echo", "pwd", "head", "tail", "grep", "find", "wc",
-                    "which", "diff", "stat", "du", "cd", "git");
+            Set.of("ls", "cat", "pwd", "head", "tail", "grep", "wc",
+                    "which", "diff", "stat");
+
+    /**
+     * git 只读子命令白名单。
+     *
+     * <p>{@code git} 本身既能读也能写({@code push} / {@code reset --hard} / {@code clean -fd}),
+     * 不能整体当只读;按子命令判定的前提是已排除重定向与连接符,故
+     * {@code git log > f}、{@code git status && git push} 会先被危险标记拦下。
+     */
+    private static final Set<String> GIT_READ_ONLY_SUBCOMMANDS =
+            Set.of("status", "log", "diff", "show", "branch", "ls-files", "rev-parse",
+                    "describe", "blame", "ls-remote", "config", "remote", "tag");
+
+    /** 出现任一子串即视为"复合/改写意图",不再享受只读免确认。 */
+    private static final List<String> DANGEROUS_TOKENS =
+            List.of(">", "|", "&", ";", "$(", "`", "\n", "-delete", "-exec", "-ok");
 
     public enum Verdict {
         ALLOWED,
@@ -127,17 +149,36 @@ public final class PermissionGate {
         return Verdict.ASK;
     }
 
-    /** 内置只读命令集判定(简化:取首词)。 */
+    /**
+     * 内置只读命令集判定。
+     *
+     * <p>除首词匹配外,还必须确认整条命令里没有重定向 / 管道 / 连接符 / 命令替换 /
+     * 换行 / 破坏性参数 —— 否则 {@code ls && rm -rf /}、{@code echo hi > f} 这类
+     * "首词合法、尾部改写"的命令会被免确认放行(审查 round 28 修复)。
+     *
+     * @param command 待判定的命令串
+     * @return true 表示该命令可免确认执行
+     */
     public static boolean isReadOnlyCommand(String command) {
+        if (command == null) {
+            return false;
+        }
         String trimmed = command.strip();
         if (trimmed.isEmpty()) {
             return false;
         }
-        // 仅当命令不以重定向/管道/连接符开头时取首词
-        if (trimmed.startsWith(">") || trimmed.startsWith("|") || trimmed.startsWith("&")) {
-            return false;
+        // 仅当命令不含任何复合/改写意图标记时,才按首词匹配
+        for (String token : DANGEROUS_TOKENS) {
+            if (trimmed.contains(token)) {
+                return false;
+            }
         }
-        String first = trimmed.split("\\s+", 2)[0];
+        String[] words = trimmed.split("\\s+", 3);
+        String first = words[0];
+        if ("git".equals(first)) {
+            // git 按子命令判定:仅白名单内的只读子命令可免确认
+            return words.length >= 2 && GIT_READ_ONLY_SUBCOMMANDS.contains(words[1]);
+        }
         return READ_ONLY_COMMANDS.contains(first);
     }
 
@@ -174,7 +215,14 @@ public final class PermissionGate {
         if (primaryValue == null) {
             return false;
         }
-        String spec = rule.substring(paren + 1, rule.lastIndexOf(')'));
+        // 缺右括号时 lastIndexOf 返回 -1,substring(paren+1,-1) 会抛
+        // StringIndexOutOfBoundsException。用户手改 settings.json 少写一个括号就会
+        // 让每次工具调用崩溃,故形态非法直接判不匹配(审查 round 28 修复)。
+        int close = rule.lastIndexOf(')');
+        if (close < paren) {
+            return false;
+        }
+        String spec = rule.substring(paren + 1, close);
         if (spec.endsWith("*")) {
             String prefix = spec.substring(0, spec.length() - 1);
             return primaryValue.startsWith(prefix);

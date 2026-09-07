@@ -124,4 +124,66 @@ class EditToolTest {
         assertEquals("ALPHA uno", Files.readString(a, StandardCharsets.UTF_8));
         assertEquals("BETA dos", Files.readString(b, StandardCharsets.UTF_8));
     }
+
+    /** new_string 里的 {@code $1} 是字面文本,不是分组引用(审查 round 28 修复)。 */
+    @Test
+    void editReplacementWithDollarSignIsLiteral() throws Exception {
+        Path file = write("f.txt", "price: X");
+        EditTool tool = new EditTool();
+        ToolContext ctx = new ToolContext(dir, readCache(file));
+
+        ToolResult result = tool.invoke(ctx, input("f.txt", "X", "cost: $1", null));
+        assertTrue(result.content().contains("已替换 1 处"));
+        assertEquals("price: cost: $1", Files.readString(file, StandardCharsets.UTF_8),
+                "$ 在 new_string 中应按字面写入,不做分组替换");
+    }
+
+    /** new_string 里的反斜杠必须原样保留(Windows 路径高频)。 */
+    @Test
+    void editReplacementWithBackslashIsLiteral() throws Exception {
+        Path file = write("f.txt", "path=OLD");
+        EditTool tool = new EditTool();
+        ToolContext ctx = new ToolContext(dir, readCache(file));
+
+        tool.invoke(ctx, input("f.txt", "OLD", "C:\\tmp\\x", null));
+        assertEquals("path=C:\\tmp\\x", Files.readString(file, StandardCharsets.UTF_8),
+                "\\ 在 new_string 中应按字面写入,不被转义吞掉");
+    }
+
+    /** 二进制/非 UTF-8 文件 → 可读的 ToolException,而不是 "Input length = 1"。 */
+    @Test
+    void editBinaryFileReportsFriendlyError() throws Exception {
+        Path file = dir.resolve("bin.dat");
+        Files.write(file, new byte[]{(byte) 0xFF, (byte) 0xFE, 0x00, 0x41});
+        EditTool tool = new EditTool();
+        ToolContext ctx = new ToolContext(dir, readCache(file));
+
+        ToolException e = assertThrows(ToolException.class,
+                () -> tool.invoke(ctx, input("bin.dat", "A", "B", null)));
+        assertTrue(e.getMessage().contains("UTF-8"), "错误信息应提示 UTF-8,便于模型自查");
+    }
+
+    @Test
+    void editRejectsIdenticalOldAndNew() throws Exception {
+        Path file = write("f.txt", "hello world");
+        EditTool tool = new EditTool();
+        ToolContext ctx = new ToolContext(dir, readCache(file));
+
+        ToolException e = assertThrows(ToolException.class,
+                () -> tool.invoke(ctx, input("f.txt", "hello", "hello", null)));
+        assertTrue(e.getMessage().contains("不同"));
+        assertEquals("hello world", Files.readString(file, StandardCharsets.UTF_8), "被拒绝时不应改动文件");
+    }
+
+    @Test
+    void editRejectsMissingOldString() throws Exception {
+        Path file = write("f.txt", "hello world");
+        EditTool tool = new EditTool();
+        ToolContext ctx = new ToolContext(dir, readCache(file));
+
+        ToolException e = assertThrows(ToolException.class,
+                () -> tool.invoke(ctx, input("f.txt", "zzz-not-there", "bye", null)));
+        assertTrue(e.getMessage().contains("不存在"));
+        assertEquals("hello world", Files.readString(file, StandardCharsets.UTF_8), "被拒绝时不应改动文件");
+    }
 }

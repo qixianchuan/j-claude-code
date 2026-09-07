@@ -6,6 +6,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** 全屏布局与差分渲染纯函数测试(ADR-008 §2)。 */
@@ -136,5 +137,82 @@ class LayoutTest {
         Layout.Frame frame = Layout.compose(4, 30, state(), false);
         List<Layout.Diff> diffs = Layout.diff(null, frame);
         assertEquals(4, diffs.size(), "首帧应全量输出");
+    }
+
+    // ---- round 28 修复项回归 ----
+
+    @Test
+    void composeAlwaysReturnsExactlyHeightRowsWithPanelOpen() {
+        UiState s = state();
+        for (int i = 0; i < 6; i++) {
+            s.addToolEvent("⚙ Bash 事件-" + i);
+        }
+        s.panelOpen = true; // 面板展开:工具行数(1 标题 + 6 事件)远超小终端可用行
+        for (int height : new int[]{3, 5, 6, 7, 8, 12}) {
+            Layout.Frame frame = Layout.compose(height, 60, s, true, Palette.defaults());
+            assertEquals(height, frame.rows().size(),
+                    "面板展开且 height=" + height + " 时必须恰好返回 " + height + " 行");
+        }
+    }
+
+    @Test
+    void composeWithDegenerateWidths() {
+        UiState s = state();
+        s.blocks.add(UiState.Block.of("你", Tui.CYAN, "hello"));
+        for (int width : new int[]{-1, 0, 1}) {
+            Layout.Frame frame = Layout.compose(6, width, s, true, Palette.defaults());
+            assertEquals(6, frame.rows().size(), "width=" + width + " 是退化宽度,行数仍应为 height");
+        }
+    }
+
+    @Test
+    void truncateWithAnsiDoesNotCountEscapeWidth() {
+        String colored = Tui.CYAN + "hello" + Tui.RESET;
+        String row = Layout.truncate(colored, 40);
+        assertTrue(row.contains(Tui.CYAN), "ANSI 颜色应保留");
+        assertEquals(40, displayWidth(Tui.stripAnsi(row)), "转义序列不计入可见宽度,补齐后应为 40");
+    }
+
+    @Test
+    void truncateAppendsResetWhenColoredAndTruncated() {
+        String colored = Tui.CYAN + "hello world" + Tui.RESET;
+        String row = Layout.truncate(colored, 5);
+        assertEquals("hello", Tui.stripAnsi(row), "按可见宽度截断");
+        assertTrue(row.endsWith(Tui.RESET), "被截断的彩色串必须补 RESET,否则颜色泄漏到后续行");
+    }
+
+    @Test
+    void diffEmitsRowsWhenFrameGrows() {
+        // 让两帧的公共前缀(0..4 行)全部不同,以便直接断言 diff 覆盖整帧;
+        // 核心不变量是:终端变高后新增的第 5..8 行必须补发,否则屏幕上永远是空白。
+        UiState a = state();
+        a.model = "model-a";
+        a.session = "sess-a";
+        a.blocks.add(UiState.Block.of("你", Tui.CYAN, "A"));
+
+        UiState b = new UiState();
+        b.model = "model-b";
+        b.session = "sess-b";
+        b.blocks.add(UiState.Block.of("助手", Tui.MAGENTA, "B\nC"));
+
+        Layout.Frame prev = Layout.compose(5, 30, a, false);
+        Layout.Frame cur = Layout.compose(9, 30, b, false);
+
+        List<Layout.Diff> diffs = Layout.diff(prev, cur);
+
+        for (int r = prev.rows().size(); r < cur.rows().size(); r++) {
+            int row = r;
+            assertTrue(diffs.stream().anyMatch(d -> d.row() == row),
+                    "终端变高后新增行 " + row + " 必须补发,否则该行始终空白");
+        }
+        assertEquals(cur.rows().size(), diffs.size(), "公共前缀全变化时 diff 应覆盖整帧");
+    }
+
+    @Test
+    void composeRejectsOrHandlesNullState() {
+        // 缺口:compose 无入参校验,state 为 null 时在解引用 tokenStatus 处抛 NPE,
+        // 非空契约只能靠调用方保证;此处固化当前行为,便于将来补校验时察觉。
+        assertThrows(NullPointerException.class,
+                () -> Layout.compose(5, 30, null, false, Palette.defaults()));
     }
 }

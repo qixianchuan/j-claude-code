@@ -379,6 +379,10 @@ public final class HttpTransport implements Transport {
 
     /** 会话过期异常:上层捕获后重新 Initialize(notes/20 §2.3)。 */
     public static final class SessionExpiredException extends IOException {
+
+        /** 序列化版本号(阿里巴巴 Java 开发手册:异常类必须定义 serialVersionUID)。 */
+        private static final long serialVersionUID = 1L;
+
         public SessionExpiredException(String message) {
             super(message);
         }

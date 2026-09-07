@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -72,11 +73,14 @@ public final class ReadTool implements Tool {
                 ? input.path("limit").asLong()
                 : Long.MAX_VALUE;
 
-        List<String> lines = Files.readAllLines(target, StandardCharsets.UTF_8);
+        List<String> lines = readTextLines(target);
         StringBuilder content = new StringBuilder();
         content.append("### ").append(target.getFileName()).append(" (").append(lines.size()).append(" 行)\n");
         if (windowed) {
-            long end = Math.min(lines.size(), offset + limit - 1);
+            // 未给 limit 时 limit 为 Long.MAX_VALUE,`offset + limit - 1` 对 offset >= 2 会溢出成负数,
+            // 导致静默返回空内容(模型误以为文件为空)。故先按剩余行数夹紧。
+            long end = (limit >= Long.MAX_VALUE - offset) ? lines.size() : Math.min(lines.size(), offset + limit - 1);
+            end = Math.max(end, offset - 1);
             if (offset > lines.size()) {
                 content.append("(起始行超出文件行数)");
             }
@@ -104,12 +108,27 @@ public final class ReadTool implements Tool {
         return ToolResult.of(TruncateService.truncate(content.toString(), 0).content());
     }
 
+    /**
+     * 按 UTF-8 读取全部行;非文本内容(二进制 / GBK 等)转成可读的 {@link ToolException},
+     * 避免把 {@code Input length = 1} 这类底层信息抛给模型导致其无法自行纠正。
+     */
+    private static List<String> readTextLines(Path target) throws ToolException, IOException {
+        try {
+            return Files.readAllLines(target, StandardCharsets.UTF_8);
+        } catch (CharacterCodingException e) {
+            throw new ToolException("文件不是 UTF-8 文本(疑似二进制或 GBK 编码),无法按文本读取: "
+                    + target.getFileName());
+        }
+    }
+
     private static ToolResult listDirectory(Path dir) throws IOException {
         List<Path> entries;
         try (Stream<Path> stream = Files.list(dir)) {
             entries = stream.sorted(Comparator.comparing(p -> p.getFileName().toString())).toList();
         }
-        StringBuilder content = new StringBuilder("### ").append(dir.getFileName().toString()).append("/\n");
+        // 根目录 getFileName() 返回 null,直接 toString 会 NPE
+        String dirName = dir.getFileName() == null ? dir.toString() : dir.getFileName().toString();
+        StringBuilder content = new StringBuilder("### ").append(dirName).append("/\n");
         int shown = 0;
         for (Path entry : entries) {
             if (shown >= MAX_DIR_ENTRIES) {

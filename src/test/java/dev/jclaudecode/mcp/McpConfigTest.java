@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** .mcp.json 配置加载测试(notes/15 §6):解析/缺失/坏文件容错。 */
@@ -48,5 +49,23 @@ class McpConfigTest {
         List<McpConfig.Server> servers = McpConfig.loadServers(dir);
         assertEquals(1, servers.size());
         assertEquals("ok", servers.get(0).name());
+    }
+
+    @Test
+    void loadsHttpServerWithHeaders() throws Exception {
+        // Streamable HTTP server:url + headers(notes/20 §4.3)
+        Files.writeString(dir.resolve(".mcp.json"),
+                "{\"mcpServers\":{\"remote\":{\"url\":\"https://example.com/mcp\","
+                        + "\"headers\":{\"Authorization\":\"Bearer token-123\"}},"
+                        + "\"fs\":{\"command\":\"npx\",\"args\":[]}}}");
+
+        List<McpConfig.Server> servers = McpConfig.loadServers(dir);
+
+        assertEquals(2, servers.size());
+        McpConfig.Server remote = servers.stream().filter(s -> s.name().equals("remote")).findFirst().orElseThrow();
+        assertEquals(McpConfig.TransportKind.HTTP, remote.kind());
+        assertEquals("https://example.com/mcp", remote.url());
+        assertNotNull(remote.headers());
+        assertEquals("Bearer token-123", remote.headers().get("Authorization"));
     }
 }

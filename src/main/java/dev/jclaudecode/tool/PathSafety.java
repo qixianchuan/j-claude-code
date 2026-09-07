@@ -1,5 +1,7 @@
 package dev.jclaudecode.tool;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 
 /**
@@ -20,9 +22,39 @@ public final class PathSafety {
         return cwd.toAbsolutePath().normalize().resolve(userPath).normalize();
     }
 
-    /** target 是否落在 cwd 内(规范化比较)。 */
+    /**
+     * target 是否落在 cwd 内。
+     *
+     * <p>先做词法 {@code normalize()} 快速判否,再对已存在的路径解析真实路径
+     * ({@link Path#toRealPath()}),防止 cwd 内的符号链接指向 cwd 之外
+     * (词法 normalize 不解析链接,单纯 startsWith 会被 {@code link -> /etc/passwd} 绕过)。
+     *
+     * <p>target 尚不存在时(如 Write 新建文件)无法解析真实路径,退化为校验其
+     * 最近的已存在祖先目录 —— 保证"新建文件的父目录"本身未被链接到 cwd 外。
+     *
+     * @param cwd    工作目录
+     * @param target 待判定的目标路径
+     * @return true 表示目标确实位于 cwd 内
+     */
     public static boolean isInside(Path cwd, Path target) {
-        return target.normalize().startsWith(cwd.toAbsolutePath().normalize());
+        Path root = cwd.toAbsolutePath().normalize();
+        Path normalized = target.normalize();
+        if (!normalized.startsWith(root)) {
+            return false;
+        }
+        Path anchor = normalized;
+        while (anchor != null && !Files.exists(anchor)) {
+            anchor = anchor.getParent();
+        }
+        if (anchor == null) {
+            return normalized.startsWith(root);
+        }
+        try {
+            return anchor.toRealPath().startsWith(root.toRealPath());
+        } catch (IOException e) {
+            // 真实路径解析失败(权限不足/悬空链接)→ 保守拒绝
+            return false;
+        }
     }
 
     /**

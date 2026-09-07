@@ -90,6 +90,14 @@ public final class BashTool implements Tool {
         ProcessBuilder pb = ShellRunner.newProcess(command, ctx.cwd());
         pb.redirectErrorStream(false);
         Process process = pb.start();
+        // 必须立刻关闭子进程 stdin:默认 Redirect.PIPE 时 Java 端持有写端且不关闭,
+        // 任何读 stdin 的命令(cat / sort / python -i / read)都会阻塞到超时被杀
+        // (审查 round 28 修复)。
+        try {
+            process.getOutputStream().close();
+        } catch (IOException e) {
+            // 子进程已退出时关闭 stdin 失败,无需处理
+        }
 
         Charset charset = ShellRunner.outputCharset();
         StreamCapture out = new StreamCapture(process.getInputStream(), charset);
@@ -115,7 +123,9 @@ public final class BashTool implements Tool {
         outThread.join(2000);
         errThread.join(2000);
 
-        int exitCode = process.exitValue();
+        // 强杀后进程仍可能存活(Windows 孙进程 / 被保护进程),此时 exitValue()
+        // 抛 IllegalThreadStateException(未检查),会穿透 AgentLoop 炸掉整个回合。
+        int exitCode = process.isAlive() ? -1 : process.exitValue();
         StringBuilder content = new StringBuilder();
         content.append("$ ").append(command).append('\n');
         if (!out.text.isEmpty()) {
@@ -135,6 +145,9 @@ public final class BashTool implements Tool {
             // 含生效上限提示(notes/29 D5),便于模型下次调参
             content.append("\n[命令超过 ").append(timeoutMs).append("ms 未完成,已被终止;"
                     + "上限为 ").append(maxTimeoutMs()).append("ms,可传更大 timeout 重试]");
+            if (process.isAlive()) {
+                content.append("\n[警告] 进程未能终止,可能仍在后台运行");
+            }
         }
         return ToolResult.of(TruncateService.truncate(content.toString(), 0).content());
     }

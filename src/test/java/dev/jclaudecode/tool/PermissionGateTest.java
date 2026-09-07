@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -128,5 +129,56 @@ class PermissionGateTest {
         assertFalse(PermissionGate.matchRule("Read(src)", "Read", "sr"));
         assertTrue(PermissionGate.matchRule("Bash(npm run *)", "Bash", "npm run dev"));
         assertFalse(PermissionGate.matchRule("Bash(npm run *)", "Bash", "npm install"));
+    }
+
+    /**
+     * "首词合法、尾部改写"的命令不得免确认(审查 round 28 修复):
+     * 连接符 / 重定向 / 换行 / 破坏性参数都说明有写意图。
+     */
+    @Test
+    void chainedCommandsAreNotAutoApproved() {
+        List<String> dangerous = List.of(
+                "ls && rm -rf /",
+                "ls\nrm -rf /",
+                "echo hi > /tmp/x",
+                "git push origin main",
+                "git commit -am x",
+                "git reset --hard HEAD~1",
+                "git clean -fd",
+                "find . -delete",
+                "cd /tmp && rm -rf *");
+        for (String command : dangerous) {
+            assertFalse(PermissionGate.isReadOnlyCommand(command),
+                    "不应被判为只读命令: " + command.replace("\n", "\\n"));
+        }
+        // 真正的只读命令仍然免确认,修复不能误伤
+        List<String> safe = List.of("ls -la", "cat f", "grep x f");
+        for (String command : safe) {
+            assertTrue(PermissionGate.isReadOnlyCommand(command), "应判为只读命令: " + command);
+        }
+    }
+
+    /** git 按子命令判定:只有白名单子命令免确认,push/commit/reset/clean 都属于写操作。 */
+    @Test
+    void gitReadOnlySubcommandsOnly() {
+        List<String> readOnly = List.of("git status", "git log --oneline", "git diff");
+        for (String command : readOnly) {
+            assertTrue(PermissionGate.isReadOnlyCommand(command), "应判为只读命令: " + command);
+        }
+        List<String> writing = List.of("git push origin main", "git commit -am x",
+                "git reset --hard HEAD~1", "git clean -fd");
+        for (String command : writing) {
+            assertFalse(PermissionGate.isReadOnlyCommand(command), "不应被判为只读命令: " + command);
+        }
+    }
+
+    /** 缺少右括号的畸形规则(手改 settings.json 常见)判为不匹配,而不是抛异常。 */
+    @Test
+    void matchRuleWithoutClosingParenIsIgnored() {
+        assertDoesNotThrow(() -> {
+            PermissionGate.matchRule("Bash(rm *", "Bash", "rm -rf x");
+        });
+        assertFalse(PermissionGate.matchRule("Bash(rm *", "Bash", "rm -rf x"));
+        assertFalse(PermissionGate.matchRule("Read(", "Read", "a"));
     }
 }

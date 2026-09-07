@@ -10,23 +10,31 @@ import java.util.List;
  */
 public final class Layout {
 
+    /** 工具面板最多占用的行数(超出部分不渲染,避免挤爆消息区)。 */
+    private static final int MAX_PANEL_ROWS = 6;
+
     public record Frame(List<String> rows, int changedStart) {
     }
 
     /** 行差分:cursor 定位输出序列(整行重写,超简单)。 */
     public static List<Diff> diff(Frame previous, Frame current) {
         List<Diff> diffs = new ArrayList<>();
-        int rows = Math.min(previous == null ? 0 : previous.rows().size(), current.rows().size());
         if (previous == null) {
             for (int r = 0; r < current.rows().size(); r++) {
                 diffs.add(new Diff(r, current.rows().get(r)));
             }
             return diffs;
         }
-        for (int r = 0; r < rows; r++) {
+        int shared = Math.min(previous.rows().size(), current.rows().size());
+        for (int r = 0; r < shared; r++) {
             if (!previous.rows().get(r).equals(current.rows().get(r))) {
                 diffs.add(new Diff(r, current.rows().get(r)));
             }
+        }
+        // 终端变高(如 resize 后)时,新增的行此前从未输出过,必须补发,
+        // 否则这些行在屏幕上永远是空白(审查 round 28 修复)。
+        for (int r = shared; r < current.rows().size(); r++) {
+            diffs.add(new Diff(r, current.rows().get(r)));
         }
         return diffs;
     }
@@ -65,14 +73,17 @@ public final class Layout {
             for (String event : state.toolEvents) {
                 panel.add("  " + event);
             }
-            panelRows = Math.min(panel.size(), 6);
+            // 面板行数必须同时受 MAX_PANEL_ROWS 与 height 约束:只受前者约束时,
+            // 小终端(height=5)+ 面板展开会产出超过 height 的行,渲染后光标定位越界、
+            // 画面错乱(审查 round 28 修复)。
+            panelRows = Math.min(Math.min(panel.size(), MAX_PANEL_ROWS), Math.max(0, height - 2));
             for (int i = 0; i < panelRows; i++) {
                 rows.add(truncate(panel.get(i), width));
             }
         }
 
-        // 消息区(中间 height-2-panelRows 行)
-        int messageRows = height - 2 - panelRows;
+        // 消息区(中间 height-2-panelRows 行);height 过小时钳到 0,不能为负
+        int messageRows = Math.max(0, height - 2 - panelRows);
         List<String> messageLines = new ArrayList<>();
         for (UiState.Block block : state.blocks) {
             String color = "你".equals(block.title()) ? palette.userColor() : palette.assistantColor();
@@ -91,6 +102,16 @@ public final class Layout {
         for (int r = 0; r < messageRows; r++) {
             int index = offset + r;
             rows.add(index < total ? truncate(messageLines.get(index), width) : truncate("", width));
+        }
+
+        // 不变量:末行固定为输入行,故此处必须恰好 height-1 行。
+        // 面板展开或 height 极小时上面可能超产或不足,统一对齐。
+        int beforeInput = Math.max(0, height - 1);
+        if (rows.size() > beforeInput) {
+            rows.subList(beforeInput, rows.size()).clear();
+        }
+        while (rows.size() < beforeInput) {
+            rows.add(truncate("", width));
         }
 
         // 权限/斜杠提示行(SP2b/SP2c):覆盖输入行上一行(倒数第二行),保持总行数=height;权限优先
@@ -127,25 +148,99 @@ public final class Layout {
         return model.isBlank() ? "?" : model;
     }
 
-    /** 按显示宽度截断(简单按字符数;中文按 2 宽估算,超宽截断)。 */
+    /**
+     * 按显示宽度截断(不足补空格)。
+     *
+     * <p>ANSI 转义序列不计入可见宽度;若原文含 SGR 且被截断,补 {@link Tui#RESET} 闭合,
+     * 否则颜色会泄漏到后续所有行。增补平面字符(emoji)按 2 列计,组合附加符号按 0 列计。
+     */
     static String truncate(String text, int width) {
         if (text == null || width <= 0) {
             return "";
         }
         int w = 0;
-        StringBuilder sb = new StringBuilder(width);
-        for (int i = 0; i < text.length(); i++) {
+        boolean colored = false;
+        StringBuilder sb = new StringBuilder(width + 16);
+        int i = 0;
+        while (i < text.length()) {
             char c = text.charAt(i);
-            int cw = c > 0x2E7F ? 2 : 1; // CJK 宽字符近似
+            if (c == ESC) {
+                int end = ansiSequenceEnd(text, i);
+                colored = true;
+                sb.append(text, i, end);
+                i = end;
+                continue;
+            }
+            int cp = text.codePointAt(i);
+            int cw = charWidth(cp);
             if (w + cw > width) {
                 break;
             }
-            sb.append(c);
+            sb.appendCodePoint(cp);
             w += cw;
+            i += Character.charCount(cp);
+        }
+        if (colored) {
+            sb.append(Tui.RESET);
         }
         if (w < width) {
             sb.append(" ".repeat(width - w));
         }
         return sb.toString();
+    }
+
+    private static final char ESC = 0x1B;
+
+    /** 返回从 start 起的 ANSI 转义序列结束下标(不含)。 */
+    private static int ansiSequenceEnd(String text, int start) {
+        int i = start + 1;
+        if (i >= text.length()) {
+            return text.length();
+        }
+        char kind = text.charAt(i);
+        if (kind == '[') {
+            // CSI:参数/中间字节后以 0x40-0x7E 的终止字节结束
+            i++;
+            while (i < text.length()) {
+                char c = text.charAt(i);
+                if (c >= 0x40 && c <= 0x7E) {
+                    return i + 1;
+                }
+                i++;
+            }
+            return text.length();
+        }
+        if (kind == ']') {
+            // OSC:以 BEL(0x07)或 ST(ESC \)结束
+            i++;
+            while (i < text.length()) {
+                char c = text.charAt(i);
+                if (c == 0x07) {
+                    return i + 1;
+                }
+                if (c == ESC && i + 1 < text.length() && text.charAt(i + 1) == '\\') {
+                    return i + 2;
+                }
+                i++;
+            }
+            return text.length();
+        }
+        return Math.min(i + 1, text.length());
+    }
+
+    /** 单个码点的显示列宽:组合符号 0 列,CJK/增补平面 2 列,其余 1 列。 */
+    private static int charWidth(int codePoint) {
+        if (codePoint == 0) {
+            return 0;
+        }
+        int type = Character.getType(codePoint);
+        if (type == Character.NON_SPACING_MARK || type == Character.ENCLOSING_MARK
+                || (codePoint >= 0xFE00 && codePoint <= 0xFE0F)) {
+            return 0; // 组合附加符号 / 变体选择符不占列
+        }
+        if (codePoint > 0xFFFF) {
+            return 2; // emoji 等增补平面字符
+        }
+        return codePoint > 0x2E7F ? 2 : 1; // CJK 宽字符近似
     }
 }

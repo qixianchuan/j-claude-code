@@ -27,7 +27,11 @@ public final class TruncateService {
     /**
      * 截断输出内容。
      *
-     * @param content  原始内容
+     * <p>{@code maxChars} 会被夹到 {@link Integer#MAX_VALUE}:{@code String#substring}
+     * 只接受 int,超大 maxChars 强转后变负数会抛
+     * {@link StringIndexOutOfBoundsException}(审查 round 28 修复)。
+     *
+     * @param content  原始内容,允许为 null
      * @param maxChars 允许的最大字符数;<=0 则用默认值
      * @return 截断结果(含是否截断标记)
      */
@@ -35,7 +39,7 @@ public final class TruncateService {
         if (content == null) {
             return Result.ok("");
         }
-        long limit = maxChars > 0 ? maxChars : DEFAULT_MAX_CHARS;
+        long limit = Math.min(maxChars > 0 ? maxChars : DEFAULT_MAX_CHARS, Integer.MAX_VALUE);
         if (content.length() <= limit) {
             return Result.ok(content);
         }

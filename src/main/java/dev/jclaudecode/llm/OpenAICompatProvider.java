@@ -92,7 +92,8 @@ public final class OpenAICompatProvider implements ChatProvider {
         body.put("model", model);
         body.put("max_tokens", request.maxTokens());
         body.put("stream", true);
-        body.put("messages", toApiMessages(request.system(), request.messages()));
+        // Jackson 2.16+ 弃用 ObjectNode#put(String, JsonNode),语义等价替代为 set(...)
+        body.set("messages", toApiMessages(request.system(), request.messages()));
         ArrayNode tools = toApiTools(request.tools());
         if (tools.size() > 0) {
             body.set("tools", tools);
