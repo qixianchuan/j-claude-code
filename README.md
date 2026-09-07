@@ -29,7 +29,7 @@
 
 ## 快速开始
 
-要求:JDK 21+、Maven 3.9+。
+要求:JDK 21+、Maven 3.9+。支持的环境变量见 `.env.example`。
 
 ```bash
 # 构建(产出 target/jcc.jar,~2.3MB)
