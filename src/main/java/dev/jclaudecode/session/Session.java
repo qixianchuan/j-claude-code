@@ -147,7 +147,9 @@ public final class Session {
             throw new IOException("会话文件不存在: " + transcriptFile);
         }
         Session session = open(transcriptFile);
+        int lineIndex = 0;
         for (String line : Files.readAllLines(transcriptFile, StandardCharsets.UTF_8)) {
+            lineIndex++;
             String trimmed = line.strip();
             if (trimmed.isEmpty()) {
                 continue;
@@ -175,8 +177,10 @@ public final class Session {
                 else {
                     session.transcript.add(trimmed);
                 }
-            } catch (IOException e) {
-                // 坏行跳过,不中断恢复
+            } catch (Exception e) {
+                // 坏行跳过+警告(notes/52):不中断恢复,打印行号与原因便于排查
+                System.err.println("[警告] 会话文件第 " + (lineIndex + 1) + " 行解析失败,已跳过: "
+                        + e.getMessage() + " 内容: " + (trimmed.length() > 80 ? trimmed.substring(0, 80) + "…" : trimmed));
             }
         }
         return session;
