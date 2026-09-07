@@ -1,0 +1,208 @@
+package dev.jclaudecode.cli;
+
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import dev.jclaudecode.llm.AssistantTurn;
+import dev.jclaudecode.llm.ChatProvider;
+import dev.jclaudecode.llm.ProviderInfo;
+import dev.jclaudecode.llm.TurnRequest;
+import dev.jclaudecode.loop.AgentLoop;
+import dev.jclaudecode.loop.Approver;
+import dev.jclaudecode.loop.ToolObserver;
+import dev.jclaudecode.session.Session;
+import dev.jclaudecode.tool.PermissionGate;
+import dev.jclaudecode.tool.ToolRegistry;
+import org.junit.jupiter.api.Test;
+
+import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * Cli headless/runRepl 可注入路径测试(notes/33):headless 用脚本化 provider 驱动
+ * AgentLoop;runRepl 注入 BufferedReader/PrintStream 覆盖循环体与斜杠命令分支。
+ */
+class CliReplTest {
+
+    /** 脚本化 provider:返回 end_turn,不调工具,便于 headless 全链路。 */
+    private static ChatProvider endTurnProvider() {
+        return new ChatProvider() {
+            @Override
+            public AssistantTurn stream(TurnRequest request, ChatProvider.Listener listener) {
+                return new AssistantTurn(List.of(
+                        new dev.jclaudecode.model.ContentBlock.Text("最终答复")), "end_turn");
+            }
+
+            @Override
+            public ProviderInfo info() {
+                return new ProviderInfo("test", "Test", "m");
+            }
+        };
+    }
+
+    private AgentLoop loop() throws Exception {
+        Path dir = Files.createTempDirectory("jcc-repl");
+        Session session = Session.create(dir);
+        ToolRegistry tools = Cli.defaultTools();
+        PermissionGate gate = PermissionGate.defaults();
+        return Cli.newLoop(endTurnProvider(), tools, gate, Approver.alwaysDeny(),
+                session, dir, ToolObserver.noop(), "system");
+    }
+
+    @Test
+    void headlessRunsOnceAndOutputsJson() throws Exception {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        PrintStream originalOut = System.out;
+        try {
+            System.setOut(new PrintStream(bos, true, StandardCharsets.UTF_8));
+            int code = Cli.headless(loop(), "帮我看看这个项目");
+            assertEquals(0, code, "end_turn 正常结束应返回 0");
+        } finally {
+            System.setOut(originalOut);
+        }
+        String json = bos.toString(StandardCharsets.UTF_8);
+        assertTrue(json.contains("\"stopReason\":\"end_turn\""), "JSON 应含停因:" + json);
+        assertTrue(json.contains("最终答复"), "JSON 应含最终答复:" + json);
+    }
+
+    @Test
+    void runReplExitsOnQuitCommand() throws Exception {
+        Path dir = Files.createTempDirectory("jcc-repl");
+        Session session = Session.create(dir);
+        ToolRegistry tools = Cli.defaultTools();
+        PermissionGate gate = PermissionGate.defaults();
+        BufferedReader reader = new BufferedReader(new StringReader("hello\n/exit\n"));
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        PrintStream out = new PrintStream(bos, true, StandardCharsets.UTF_8);
+        Approver approver = Cli.approverFor(false, reader);
+
+        int code = Cli.runRepl(endTurnProvider(), tools, gate, approver, session, dir,
+                ToolObserver.noop(), "system", reader, out, false, false);
+        assertEquals(0, code, "用户输入 /exit 应正常退出");
+        String text = bos.toString(StandardCharsets.UTF_8);
+        assertTrue(text.contains("你>"), "应有输入提示:" + text);
+    }
+
+    @Test
+    void runReplHandlesCompactCommand() throws Exception {
+        Path dir = Files.createTempDirectory("jcc-repl");
+        Session session = Session.create(dir);
+        ToolRegistry tools = Cli.defaultTools();
+        PermissionGate gate = PermissionGate.defaults();
+        // /compact 触发 fullCompactNow(消息太少 → 返回 null → 提示无需压缩)
+        BufferedReader reader = new BufferedReader(new StringReader("/compact\nquit\n"));
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        PrintStream out = new PrintStream(bos, true, StandardCharsets.UTF_8);
+        Approver approver = Cli.approverFor(false, reader);
+
+        int code = Cli.runRepl(endTurnProvider(), tools, gate, approver, session, dir,
+                ToolObserver.noop(), "system", reader, out, false, false);
+        assertEquals(0, code);
+        String text = bos.toString(StandardCharsets.UTF_8);
+        assertTrue(text.contains("无需压缩") || text.contains("继续对话"),
+                "消息太少时 /compact 应提示无需压缩:" + text);
+    }
+
+    @Test
+    void runReplNullLineBreaksLoop() throws Exception {
+        Path dir = Files.createTempDirectory("jcc-repl");
+        Session session = Session.create(dir);
+        ToolRegistry tools = Cli.defaultTools();
+        PermissionGate gate = PermissionGate.defaults();
+        // StringReader 读到末尾返回 -1 → readLine 返回 null → 循环 break
+        BufferedReader reader = new BufferedReader(new StringReader(""));
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        PrintStream out = new PrintStream(bos, true, StandardCharsets.UTF_8);
+        Approver approver = Cli.approverFor(false, reader);
+
+        int code = Cli.runRepl(endTurnProvider(), tools, gate, approver, session, dir,
+                ToolObserver.noop(), "system", reader, out, false, false);
+        assertEquals(0, code);
+    }
+
+    @Test
+    void runReplUnknownSlashFallsThroughToLoop() throws Exception {
+        Path dir = Files.createTempDirectory("jcc-repl");
+        Session session = Session.create(dir);
+        ToolRegistry tools = Cli.defaultTools();
+        PermissionGate gate = PermissionGate.defaults();
+        // 非斜杠命令(普通文本)→ runOnce;end_turn provider 一轮结束
+        BufferedReader reader = new BufferedReader(new StringReader("帮我看看\nquit\n"));
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        PrintStream out = new PrintStream(bos, true, StandardCharsets.UTF_8);
+        Approver approver = Cli.approverFor(false, reader);
+
+        int code = Cli.runRepl(endTurnProvider(), tools, gate, approver, session, dir,
+                ToolObserver.noop(), "system", reader, out, false, false);
+        assertEquals(0, code);
+        String text = bos.toString(StandardCharsets.UTF_8);
+        assertTrue(text.contains("┌─") && text.contains("模型: m"),
+                "普通输入应走 runOnce 并回显 assistant 头部与状态行:" + text);
+    }
+
+    @Test
+    void runReplModelCommandPrintsCurrent() throws Exception {
+        Path dir = Files.createTempDirectory("jcc-repl");
+        Session session = Session.create(dir);
+        ToolRegistry tools = Cli.defaultTools();
+        PermissionGate gate = PermissionGate.defaults();
+        // /model 无参 → 打印当前模型并返回原 provider
+        BufferedReader reader = new BufferedReader(new StringReader("/model\nquit\n"));
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        PrintStream out = new PrintStream(bos, true, StandardCharsets.UTF_8);
+        Approver approver = Cli.approverFor(false, reader);
+
+        int code = Cli.runRepl(endTurnProvider(), tools, gate, approver, session, dir,
+                ToolObserver.noop(), "system", reader, out, false, false);
+        assertEquals(0, code);
+        String text = bos.toString(StandardCharsets.UTF_8);
+        assertTrue(text.contains("当前模型: Test"), "应打印当前模型展示名:" + text);
+    }
+
+    @Test
+    void runReplPlanToggleAndApproval() throws Exception {
+        Path dir = Files.createTempDirectory("jcc-repl");
+        Session session = Session.create(dir);
+        ToolRegistry tools = Cli.defaultTools();
+        PermissionGate gate = PermissionGate.defaults();
+        // planFeatures=true:先 /plan 开(plan+bypass 互斥,bypass=false 可开),再普通输入触发轮末审批
+        BufferedReader reader = new BufferedReader(new StringReader("/plan\n帮我做个计划\nn\nquit\n"));
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        PrintStream out = new PrintStream(bos, true, StandardCharsets.UTF_8);
+        Approver approver = Cli.approverFor(false, reader);
+
+        int code = Cli.runRepl(endTurnProvider(), tools, gate, approver, session, dir,
+                ToolObserver.noop(), "system", reader, out, false, true);
+        assertEquals(0, code);
+        String text = bos.toString(StandardCharsets.UTF_8);
+        assertTrue(text.contains("plan 模式开"), "应提示进入 plan 模式:" + text);
+        assertTrue(text.contains("仍在 plan 模式"), "拒绝批准应留在 plan 模式:" + text);
+    }
+
+    @Test
+    void runReplPlanToggleBlockedByBypass() throws Exception {
+        Path dir = Files.createTempDirectory("jcc-repl");
+        Session session = Session.create(dir);
+        ToolRegistry tools = Cli.defaultTools();
+        PermissionGate gate = PermissionGate.defaults();
+        gate.setBypassAll(true);
+        // bypass 下开 plan 被拒(ADR-003 round 25 D6:plan 与 bypass 互斥)
+        BufferedReader reader = new BufferedReader(new StringReader("/plan\nquit\n"));
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        PrintStream out = new PrintStream(bos, true, StandardCharsets.UTF_8);
+        Approver approver = Cli.approverFor(true, reader);
+
+        int code = Cli.runRepl(endTurnProvider(), tools, gate, approver, session, dir,
+                ToolObserver.noop(), "system", reader, out, false, true);
+        assertEquals(0, code);
+        String text = bos.toString(StandardCharsets.UTF_8);
+        assertTrue(text.contains("不可用 plan 模式"), "bypass 下应拒绝 plan:" + text);
+    }
+}

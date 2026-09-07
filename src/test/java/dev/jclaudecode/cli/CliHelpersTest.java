@@ -1,0 +1,297 @@
+package dev.jclaudecode.cli;
+
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import dev.jclaudecode.llm.AssistantTurn;
+import dev.jclaudecode.llm.ChatProvider;
+import dev.jclaudecode.llm.ProviderInfo;
+import dev.jclaudecode.llm.TurnRequest;
+import dev.jclaudecode.loop.AgentLoop;
+import dev.jclaudecode.loop.Approver;
+import dev.jclaudecode.loop.ToolObserver;
+import dev.jclaudecode.session.Session;
+import dev.jclaudecode.tool.PermissionGate;
+import dev.jclaudecode.tool.ToolRegistry;
+import org.junit.jupiter.api.Test;
+
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * Cli 纯函数辅助方法测试(notes/33):覆盖 shortSession/summarize/help/escape/jsonString/
+ * version/metaFor/defaultTools/assembledSystemPrompt 等包私有方法,把 cli 覆盖率推过 50%。
+ */
+class CliHelpersTest {
+
+    @Test
+    void shortSessionTruncatesTo8() throws Exception {
+        Path dir = Files.createTempDirectory("jcc-helpers");
+        Session session = Session.create(dir); // 真实 Session(生成随机 id)
+        String shortId = Cli.shortSession(session);
+        assertTrue(shortId.length() <= 8, "应截断到 ≤8:" + shortId);
+    }
+
+    @Test
+    void shortSessionKeepsShortId() throws Exception {
+        Path dir = Files.createTempDirectory("jcc-helpers");
+        Session session = Session.create(dir);
+        String full = session.sessionId();
+        String expected = full.length() <= 8 ? full : full.substring(0, 8);
+        assertEquals(expected, Cli.shortSession(session));
+    }
+
+    @Test
+    void summarizeNullIsEmpty() {
+        assertEquals("", Cli.summarize(null));
+    }
+
+    @Test
+    void summarizeShortJsonKeepsAsIs() {
+        ObjectNode node = JsonNodeFactory.instance.objectNode().put("a", 1);
+        assertEquals(node.toString(), Cli.summarize(node));
+    }
+
+    @Test
+    void summarizeLongJsonTruncates() {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 200; i++) sb.append('x');
+        ObjectNode node = JsonNodeFactory.instance.objectNode().put("k", sb.toString());
+        String s = Cli.summarize(node);
+        assertTrue(s.length() <= 121, "应截断到 ~120 字符,实际 " + s.length());
+        assertTrue(s.endsWith("…"));
+    }
+
+    @Test
+    void escapeHandlesNullAndQuotes() {
+        assertEquals("", Cli.escape(null));
+        assertEquals("a\\\"b\\\\c", Cli.escape("a\"b\\c"));
+    }
+
+    @Test
+    void jsonStringWrapsInQuotes() {
+        assertEquals("\"\"", Cli.jsonString(""));
+        assertEquals("\"a\\\"b\"", Cli.jsonString("a\"b"));
+    }
+
+    @Test
+    void helpPrintsUsage() {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        Cli.help(new PrintStream(bos, true, StandardCharsets.UTF_8));
+        String text = bos.toString(StandardCharsets.UTF_8);
+        assertTrue(text.contains("jClaudeCode"));
+        assertTrue(text.contains("--resume"));
+        assertTrue(text.contains("--dangerously-skip-permissions"));
+    }
+
+    @Test
+    void versionNeverBlank() {
+        assertFalse(Cli.version().isBlank());
+    }
+
+    @Test
+    void defaultToolsRegistersEight() {
+        var tools = Cli.defaultTools();
+        var specs = tools.specs();
+        assertNotNull(specs);
+        assertEquals(8, specs.size(), "内置工具应有 8 个:" + specs);
+        assertTrue(specs.stream().anyMatch(s -> s.name().equals("Bash")));
+        assertTrue(specs.stream().anyMatch(s -> s.name().equals("ToolSearch")));
+    }
+
+    @Test
+    void assembledSystemPromptFallsBackToDefaultOnMissingOverride() throws Exception {
+        Path cwd = Files.createTempDirectory("jcc-helpers");
+        // 无 override 文件、无 settings → 返回内置默认 + 动态段
+        String prompt = Cli.assembledSystemPrompt(cwd, null);
+        assertNotNull(prompt);
+        assertTrue(prompt.contains("工作目录") || prompt.contains("cwd")
+                || prompt.contains("当前"), "默认提示词应含动态上下文段:" + prompt.substring(0, Math.min(80, prompt.length())));
+    }
+
+    @Test
+    void assembledSystemPromptWarnsAndFallsBackOnMissingFile() throws Exception {
+        Path cwd = Files.createTempDirectory("jcc-helpers");
+        String prompt = Cli.assembledSystemPrompt(cwd, "no-such-file.txt");
+        assertNotNull(prompt);
+        assertFalse(prompt.isEmpty());
+    }
+
+    @Test
+    void metaForContainsProviderAndModel() throws Exception {
+        Path dir = Files.createTempDirectory("jcc-helpers");
+        Session session = Session.create(dir);
+        ChatProvider provider = new ChatProvider() {
+            @Override
+            public AssistantTurn stream(TurnRequest request, Listener listener) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public ProviderInfo info() {
+                return new ProviderInfo("test-provider", "Test Provider", "test-model");
+            }
+        };
+        String meta = Cli.metaFor(provider, session);
+        assertTrue(meta.contains("session_meta"), "meta 应含类型:" + meta);
+        assertTrue(meta.contains("test-provider"));
+        assertTrue(meta.contains("test-model"));
+        assertTrue(meta.contains(session.sessionId()));
+    }
+
+    @Test
+    void metaModelOfReadsModelFromMeta() throws Exception {
+        Path dir = Files.createTempDirectory("jcc-helpers");
+        Session session = Session.create(dir);
+        // transcriptFile 在 ~/.jcc/projects/<项目>/ 下;文件可能尚未创建,用 CREATE 模式写首行
+        Path tf = session.transcriptFile();
+        Files.createDirectories(tf.getParent());
+        Files.writeString(tf, "{\"type\":\"session_meta\",\"model\":\"m-from-meta\"}\n",
+                java.nio.charset.StandardCharsets.UTF_8,
+                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.WRITE);
+        // Session.open 只构造空会话;必须 resume 才会解析 meta 行并写入 session.meta
+        Session resumed = Session.resume(tf);
+        String model = Cli.metaModelOf(resumed);
+        assertEquals("m-from-meta", model);
+    }
+
+    @Test
+    void metaModelOfBlankMetaReturnsNull() throws Exception {
+        Path dir = Files.createTempDirectory("jcc-helpers");
+        Session session = Session.create(dir);
+        assertNull(Cli.metaModelOf(session), "无 meta 时应返回 null");
+    }
+
+    @Test
+    void newLoopBuildsAgentLoop() throws Exception {
+        Path dir = Files.createTempDirectory("jcc-helpers");
+        Session session = Session.create(dir);
+        ToolRegistry tools = Cli.defaultTools();
+        PermissionGate gate = PermissionGate.defaults();
+        ChatProvider provider = new ChatProvider() {
+            @Override
+            public AssistantTurn stream(TurnRequest request, Listener listener) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public ProviderInfo info() {
+                return new ProviderInfo("test", "Test", "m");
+            }
+        };
+        AgentLoop loop = Cli.newLoop(provider, tools, gate, Approver.alwaysDeny(),
+                session, dir, ToolObserver.noop(), "system");
+        assertNotNull(loop);
+    }
+
+    @Test
+    void approverForBypassAllowsEverything() {
+        Approver approver = Cli.approverFor(true, null);
+        var spec = Cli.defaultTools().specs().stream()
+                .filter(s -> s.name().equals("Bash")).findFirst().orElseThrow();
+        assertTrue(approver.confirm(spec, JsonNodeFactory.instance.objectNode()));
+    }
+
+    @Test
+    void approverForHeadlessDeniesEverything() {
+        Approver approver = Cli.approverFor(false, null);
+        var spec = Cli.defaultTools().specs().stream()
+                .filter(s -> s.name().equals("Bash")).findFirst().orElseThrow();
+        assertFalse(approver.confirm(spec, JsonNodeFactory.instance.objectNode()),
+                "headless(reader=null) 应默认拒绝写操作");
+    }
+
+    @Test
+    void connectMcpWithoutConfigReturnsEmpty() throws Exception {
+        // 空目录无 .mcp.json → 不连任何 server,返回空列表(无副作用)
+        Path cwd = Files.createTempDirectory("jcc-mcp-empty");
+        ToolRegistry tools = Cli.defaultTools();
+        var clients = Cli.connectMcp(cwd, tools);
+        assertNotNull(clients);
+        assertTrue(clients.isEmpty(), "无 .mcp.json 时不应连接任何 MCP server");
+    }
+
+    @Test
+    void closeMcpEmptyListIsNoop() {
+        // 空列表关闭:循环体不执行,不抛异常
+        assertDoesNotThrow(() -> Cli.closeMcp(java.util.List.of()));
+    }
+
+    @Test
+    void handleModelInputWithoutArgPrintsCurrent() {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        PrintStream out = new PrintStream(bos, true, StandardCharsets.UTF_8);
+        ChatProvider current = new ChatProvider() {
+            @Override
+            public AssistantTurn stream(TurnRequest request, Listener listener) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public ProviderInfo info() {
+                return new ProviderInfo("anthropic", "Anthropic", "claude-x");
+            }
+        };
+        ChatProvider result = Cli.handleModelInput(current, "/model", out);
+        assertSame(current, result, "无参 /model 应返回原 provider");
+        String text = bos.toString(StandardCharsets.UTF_8);
+        assertTrue(text.contains("Anthropic"), "应打印当前模型展示名:" + text);
+        assertTrue(text.contains("用法"), "应提示用法:" + text);
+    }
+
+    @Test
+    void handleModelInputBlankArgAlsoPrintsCurrent() {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        PrintStream out = new PrintStream(bos, true, StandardCharsets.UTF_8);
+        ChatProvider current = new ChatProvider() {
+            @Override
+            public AssistantTurn stream(TurnRequest request, Listener listener) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public ProviderInfo info() {
+                return new ProviderInfo("anthropic", "Anthropic", "m");
+            }
+        };
+        assertSame(current, Cli.handleModelInput(current, "/model   ", out));
+    }
+
+    @Test
+    void approverInteractiveChooseYieldsPermission() {
+        // 交互 approver:reader 供 y/s/p/n 决策;y → ALLOW
+        var reader = new java.io.BufferedReader(new java.io.StringReader("y\n"));
+        Approver approver = Cli.approverFor(false, reader);
+        var spec = Cli.defaultTools().specs().stream()
+                .filter(s -> s.name().equals("Read")).findFirst().orElseThrow();
+        assertEquals(Approver.PermissionChoice.ALLOW_ONE,
+                approver.choose(spec, JsonNodeFactory.instance.objectNode()));
+    }
+
+    @Test
+    void approverInteractiveChooseDeniesOnN() {
+        var reader = new java.io.BufferedReader(new java.io.StringReader("n\n"));
+        Approver approver = Cli.approverFor(false, reader);
+        var spec = Cli.defaultTools().specs().stream()
+                .filter(s -> s.name().equals("Read")).findFirst().orElseThrow();
+        assertEquals(Approver.PermissionChoice.DENY,
+                approver.choose(spec, JsonNodeFactory.instance.objectNode()));
+    }
+
+    @Test
+    void metaModelOfBrokenJsonReturnsNull() throws Exception {
+        Path dir = Files.createTempDirectory("jcc-helpers");
+        Session session = Session.create(dir);
+        Path tf = session.transcriptFile();
+        Files.createDirectories(tf.getParent());
+        Files.writeString(tf, "not-json-at-all\n",
+                java.nio.charset.StandardCharsets.UTF_8,
+                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.WRITE);
+        Session resumed = Session.resume(tf);
+        assertNull(Cli.metaModelOf(resumed), "坏 JSON 应返回 null");
+    }
+}

@@ -155,6 +155,11 @@ public final class PermissionGate {
         this.bypassAll = bypass;
     }
 
+    /** @return 当前是否开启绕过全部权限(--dangerously-skip-permissions) */
+    public boolean isBypassAll() {
+        return bypassAll;
+    }
+
     /**
      * @return 当前是否处于 plan 模式
      */

@@ -71,6 +71,23 @@ public final class OpenAICompatProvider implements ChatProvider {
     }
 
     /**
+     * 测试接缝(notes/33 D2):包私有构造器,HttpClient 可注入。
+     * 生产路径仍走 {@link #create}/{@link #fromEnv}(默认客户端);
+     * 同包测试可用本地 HttpServer 全链路验证。
+     *
+     * @param apiKey  API key
+     * @param baseUrl 兼容端点根地址;null 或空白时回退 {@link #DEFAULT_BASE_URL}
+     * @param model   模型名;null 或空白时回退 {@link #DEFAULT_MODEL}
+     * @param client  注入的 HttpClient(超时/连接可配)
+     */
+    OpenAICompatProvider(String apiKey, String baseUrl, String model, HttpClient client) {
+        this.apiKey = apiKey;
+        this.baseUrl = (baseUrl == null || baseUrl.isBlank()) ? DEFAULT_BASE_URL : baseUrl;
+        this.model = (model == null || model.isBlank()) ? DEFAULT_MODEL : model;
+        this.http = client;
+    }
+
+    /**
      * 直接用工房参数创建实例。
      *
      * @param apiKey  API key;接本地 Ollama 等无需鉴权的端点时,填任意非空串即可

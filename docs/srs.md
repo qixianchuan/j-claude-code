@@ -345,6 +345,7 @@ cache_control 分块留 P2(Anthropic 专属,OpenAI 兼容不可用)。
 | NFR-6 可维护 | 包分层 loop/llm/tool/session/model/cli;依赖单向;关键机制配ADR | 依赖方向:TUI→Loop→{Provider,Tool} |
 | NFR-7 依赖最小 | jackson-databind+junit-jupiter;**v0.4 豁免追加 jline(全屏 TUI 终端层专用)**;无其它框架 | 编译后jcc.jar~2.3MB(+jline ~1MB v0.4) |
 | NFR-8 语言 | v0.1 UI中文输出(与开发者语言一致) | 可改 |
+| NFR-9 可测性(round 31,notes/33) | llm 覆盖率 ≥60%、cli ≥50%;Provider 包私有构造器接缝(URL/HttpClient 可注入,public 工厂保生产默认);Cli 参数解析为纯函数(parseArgs→CliConfig);interactive/resume 共用 runRepl;守护测试锁定默认行为 | 构造器注入 + 包私有接缝 + 函数抽取(notes/33 D1~D6) |
 
 **性能常量**(来自 spec/PDF,硬编码或env可配):
 | 常量 | 值 | 说明 |

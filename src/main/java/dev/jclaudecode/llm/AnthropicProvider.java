@@ -63,6 +63,8 @@ public final class AnthropicProvider implements ChatProvider {
     private final String apiKey;
     private final String model;
     private final HttpClient http;
+    /** 请求端点(notes/33 D1):生产默认 {@code API_URL},测试注入本地 HttpServer 地址。 */
+    private final URI endpoint;
     /** SSE error 帧提取的类型(notes/32 D4):overloaded_error / rate_limit_error 等 */
     private String sseErrorType;
     /** SSE error 帧提取的消息 */
@@ -72,6 +74,24 @@ public final class AnthropicProvider implements ChatProvider {
         this.apiKey = apiKey;
         this.model = model == null || model.isBlank() ? DEFAULT_MODEL : model;
         this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(30)).build();
+        this.endpoint = URI.create(API_URL);
+    }
+
+    /**
+     * 测试接缝(notes/33 D1):包私有构造器,URL/HttpClient/key/model 全部可注入。
+     * 生产路径仍走 {@link #create}/{@link #fromEnv}(默认 URL 与客户端);
+     * 同包测试可用本地 HttpServer 全链路验证错误/重试行为。
+     *
+     * @param url   请求端点(如 {@code http://127.0.0.1:PORT/messages})
+     * @param client 注入的 HttpClient(超时/连接可配)
+     * @param apiKey API key(可为空,服务器侧校验)
+     * @param model  模型名;null 或空白时回退 {@link #DEFAULT_MODEL}
+     */
+    AnthropicProvider(URI url, HttpClient client, String apiKey, String model) {
+        this.endpoint = url;
+        this.apiKey = apiKey;
+        this.model = model == null || model.isBlank() ? DEFAULT_MODEL : model;
+        this.http = client;
     }
 
     /**
@@ -155,7 +175,7 @@ public final class AnthropicProvider implements ChatProvider {
         }
 
         HttpRequest httpRequest = HttpRequest.newBuilder()
-                .uri(URI.create(API_URL))
+                .uri(endpoint)
                 .timeout(Duration.ofMinutes(10))
                 .header("content-type", "application/json")
                 .header("x-api-key", apiKey)

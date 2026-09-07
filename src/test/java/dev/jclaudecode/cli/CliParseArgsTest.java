@@ -1,0 +1,115 @@
+package dev.jclaudecode.cli;
+
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * parseArgs 纯函数测试(notes/33 D3):cli 覆盖率主力,覆盖全分支。
+ * run() 只做消费,分派路径不可测(依赖 System.in/Provider),本类聚焦纯函数。
+ */
+class CliParseArgsTest {
+
+    @Test
+    void emptyArgsGivesDefaults() {
+        Cli.CliConfig cfg = Cli.parseArgs(new String[0]);
+        assertNotNull(cfg);
+        assertNull(cfg.printPrompt(), "无 -p 时 printPrompt 为 null");
+        assertFalse(cfg.bypass());
+        assertFalse(cfg.planAtStartup());
+        assertNull(cfg.resumeSession());
+        assertNull(cfg.modelOverride());
+        assertNull(cfg.systemPromptFile());
+        assertFalse(cfg.help());
+        assertNull(cfg.error());
+    }
+
+    @Test
+    void nullArgsFails() {
+        Cli.CliConfig cfg = Cli.parseArgs(null);
+        assertNotNull(cfg.error(), "null 参数应返回错误");
+    }
+
+    @Test
+    void printFlagCapturesFollowingTask() {
+        Cli.CliConfig cfg = Cli.parseArgs(new String[]{"-p", "修这个 bug"});
+        assertEquals("修这个 bug", cfg.printPrompt());
+    }
+
+    @Test
+    void printLongFlagAloneThenNextArg() {
+        Cli.CliConfig cfg = Cli.parseArgs(new String[]{"--print", "任务"});
+        assertEquals("任务", cfg.printPrompt());
+    }
+
+    @Test
+    void bypassFlag() {
+        assertTrue(Cli.parseArgs(new String[]{"--dangerously-skip-permissions"}).bypass());
+    }
+
+    @Test
+    void helpShortAndLong() {
+        assertTrue(Cli.parseArgs(new String[]{"-h"}).help());
+        assertTrue(Cli.parseArgs(new String[]{"--help"}).help());
+    }
+
+    @Test
+    void resumeCapturesId() {
+        Cli.CliConfig cfg = Cli.parseArgs(new String[]{"--resume", "abc123"});
+        assertEquals("abc123", cfg.resumeSession());
+    }
+
+    @Test
+    void planFlag() {
+        assertTrue(Cli.parseArgs(new String[]{"--plan"}).planAtStartup());
+    }
+
+    @Test
+    void modelFlagShortAndLong() {
+        assertEquals("claude-sonnet-4-6", Cli.parseArgs(new String[]{"-m", "claude-sonnet-4-6"}).modelOverride());
+        assertEquals("gpt-4o-mini", Cli.parseArgs(new String[]{"--model", "gpt-4o-mini"}).modelOverride());
+    }
+
+    @Test
+    void modelMissingValueFails() {
+        Cli.CliConfig cfg = Cli.parseArgs(new String[]{"--model"});
+        assertNotNull(cfg.error());
+        assertTrue(cfg.error().contains("--model"));
+    }
+
+    @Test
+    void systemPromptCapturesFile() {
+        assertEquals("p.txt", Cli.parseArgs(new String[]{"--system-prompt", "p.txt"}).systemPromptFile());
+    }
+
+    @Test
+    void systemPromptMissingValueFails() {
+        Cli.CliConfig cfg = Cli.parseArgs(new String[]{"--system-prompt"});
+        assertNotNull(cfg.error());
+    }
+
+    @Test
+    void unknownArgFails() {
+        Cli.CliConfig cfg = Cli.parseArgs(new String[]{"--nope"});
+        assertNotNull(cfg.error());
+        assertTrue(cfg.error().contains("未知参数"));
+    }
+
+    @Test
+    void combinedFlags() {
+        Cli.CliConfig cfg = Cli.parseArgs(new String[]{
+                "--dangerously-skip-permissions", "-p", "任务", "--model", "m1", "--plan"});
+        assertTrue(cfg.bypass());
+        assertEquals("任务", cfg.printPrompt());
+        assertEquals("m1", cfg.modelOverride());
+        assertTrue(cfg.planAtStartup());
+    }
+
+    @Test
+    void resumeThenPrintOrder() {
+        // 顺序敏感:先 --resume 吃下一个参数,再 -p 吃下一个
+        Cli.CliConfig cfg = Cli.parseArgs(new String[]{"--resume", "id1", "-p", "任务"});
+        assertEquals("id1", cfg.resumeSession());
+        assertEquals("任务", cfg.printPrompt());
+    }
+}

@@ -78,6 +78,81 @@ public final class Cli {
     }
 
     /**
+     * 解析结果(notes/33 D3):纯数据承载全部旗标,由 {@link #parseArgs} 纯函数产出。
+     * {@code help} 与 {@code error} 是"分派信号":help=true → 打印帮助返回 0;
+     * error 非空 → 打印错误返回 2。两者都非真时按模式分派。
+     */
+    record CliConfig(String printPrompt, boolean bypass, boolean planAtStartup,
+                     String resumeSession, String modelOverride, String systemPromptFile,
+                     boolean help, String error) {
+
+        static CliConfig ok(String printPrompt, boolean bypass, boolean planAtStartup,
+                            String resumeSession, String modelOverride, String systemPromptFile) {
+            return new CliConfig(printPrompt, bypass, planAtStartup, resumeSession,
+                    modelOverride, systemPromptFile, false, null);
+        }
+
+        static CliConfig requestHelp() {
+            return new CliConfig(null, false, false, null, null, null, true, null);
+        }
+
+        static CliConfig fail(String message) {
+            return new CliConfig(null, false, false, null, null, null, false, message);
+        }
+    }
+
+    /**
+     * 纯函数参数解析(notes/33 D3):无 IO、无 System.err,全部结果放进 {@link CliConfig}。
+     * 便于单测全分支;IO 留在 {@link #run} 消费。
+     *
+     * @param args 命令行参数;为 null 时返回 {@link CliConfig#fail}
+     * @return 解析结果;error 非空表示参数错误,help 表示请求帮助
+     */
+    static CliConfig parseArgs(String[] args) {
+        if (args == null) {
+            return CliConfig.fail("参数为 null");
+        }
+        String printPrompt = null;
+        boolean bypass = false;
+        boolean planAtStartup = false;
+        String resumeSession = null;
+        String modelOverride = null;
+        String systemPromptFile = null;
+        for (int i = 0; i < args.length; i++) {
+            String arg = args[i];
+            switch (arg) {
+                case "-p", "--print" -> printPrompt = "";
+                case "--dangerously-skip-permissions" -> bypass = true;
+                case "-h", "--help" -> { return CliConfig.requestHelp(); }
+                case "--resume" -> resumeSession = "";
+                case "--plan" -> planAtStartup = true;
+                case "--system-prompt" -> {
+                    if (i + 1 >= args.length) {
+                        return CliConfig.fail("--system-prompt 需要一个文件路径(内容将覆盖内置默认系统提示词)");
+                    }
+                    systemPromptFile = args[++i];
+                }
+                case "--model", "-m" -> {
+                    if (i + 1 >= args.length) {
+                        return CliConfig.fail("--model 需要一个模型名(如 claude-sonnet-4-6 / gpt-4o-mini)");
+                    }
+                    modelOverride = args[++i];
+                }
+                default -> {
+                    if (printPrompt != null && printPrompt.isEmpty()) {
+                        printPrompt = arg;
+                    } else if (resumeSession != null && resumeSession.isEmpty()) {
+                        resumeSession = arg;
+                    } else {
+                        return CliConfig.fail("未知参数: " + arg + "(见 --help)");
+                    }
+                }
+            }
+        }
+        return CliConfig.ok(printPrompt, bypass, planAtStartup, resumeSession, modelOverride, systemPromptFile);
+    }
+
+    /**
      * CLI 主入口:解析参数 → 组装依赖 → 分派到 resume / headless / interactive。
      *
      * <p><b>参数表</b>:
@@ -116,55 +191,25 @@ public final class Cli {
      * <p>本方法<u>不</u>调用 {@code System.exit},退出码由调用方决定如何使用,
      * 这样单测可以直接断言返回值。
      *
-     * @param args 命令行参数;为 {@code null} 时会在 {@code args.length} 处抛
-     *             {@link NullPointerException}(约定 JVM 传入非 null,故不做判空)
+     * @param args 命令行参数;为 {@code null} 时按参数错误处理(返回 2)
      * @return 进程退出码,见上表
      */
     public static int run(String[] args) {
-        String printPrompt = null;
-        boolean bypass = false;
-        boolean planAtStartup = false;
-        String resumeSession = null;
-        String modelOverride = null;
-        String systemPromptFile = null;
-        for (int i = 0; i < args.length; i++) {
-            String arg = args[i];
-            switch (arg) {
-                case "-p", "--print" -> printPrompt = "";
-                case "--dangerously-skip-permissions" -> bypass = true;
-                case "-h", "--help" -> {
-                    help(System.out);
-                    return 0;
-                }
-                case "--resume" -> resumeSession = "";
-                case "--plan" -> planAtStartup = true;
-                case "--system-prompt" -> {
-                    if (i + 1 >= args.length) {
-                        System.err.println("--system-prompt 需要一个文件路径(内容将覆盖内置默认系统提示词)");
-                        return 2;
-                    }
-                    systemPromptFile = args[++i];
-                }
-                case "--model", "-m" -> {
-                    if (i + 1 >= args.length) {
-                        System.err.println("--model 需要一个模型名(如 claude-sonnet-4-6 / gpt-4o-mini)");
-                        return 2;
-                    }
-                    modelOverride = args[++i];
-                }
-                default -> {
-                    if (printPrompt != null && printPrompt.isEmpty()) {
-                        printPrompt = arg;
-                    } else if (resumeSession != null && resumeSession.isEmpty()) {
-                        resumeSession = arg;
-                    } else {
-                        System.err.println("未知参数: " + arg + "(见 --help)");
-                        return 2;
-                    }
-                }
-            }
+        CliConfig cfg = parseArgs(args);
+        if (cfg.error() != null) {
+            System.err.println(cfg.error());
+            return 2;
         }
-
+        if (cfg.help()) {
+            help(System.out);
+            return 0;
+        }
+        String printPrompt = cfg.printPrompt();
+        boolean bypass = cfg.bypass();
+        boolean planAtStartup = cfg.planAtStartup();
+        String resumeSession = cfg.resumeSession();
+        String modelOverride = cfg.modelOverride();
+        String systemPromptFile = cfg.systemPromptFile();
         Path cwd = Path.of("").toAbsolutePath().normalize();
         ToolRegistry tools = defaultTools();
         PermissionGate gate = PermissionGate.defaults();
@@ -204,7 +249,7 @@ public final class Cli {
     }
 
     /** 注册全套默认工具(FR-10~17 + FR-18 ToolSearch)。 */
-    private static ToolRegistry defaultTools() {
+    static ToolRegistry defaultTools() {
         ToolRegistry tools = new ToolRegistry();
         tools.register(new BashTool());
         tools.register(new ReadTool());
@@ -218,7 +263,7 @@ public final class Cli {
     }
 
     /** 统一构建 AgentLoop(初始与 /model 重建共用,notes/14 D2);systemPrompt 为分层组装结果。 */
-    private static AgentLoop newLoop(ChatProvider provider, ToolRegistry tools, PermissionGate gate,
+    static AgentLoop newLoop(ChatProvider provider, ToolRegistry tools, PermissionGate gate,
             Approver approver, Session session, Path cwd, ToolObserver observer, String systemPrompt) {
         return new AgentLoop(provider, tools, gate, approver, session, cwd, systemPrompt,
                 AgentLoop.DEFAULT_MAX_TOKENS, AgentLoop.DEFAULT_MAX_TURNS, observer);
@@ -229,7 +274,7 @@ public final class Cli {
      * settings system_append 追加,尾部动态上下文{cwd, platform, date}。
      * override 文件缺失 → 警告退回默认;均无 → 纯默认。
      */
-    private static String assembledSystemPrompt(Path cwd, String overrideFile) {
+    static String assembledSystemPrompt(Path cwd, String overrideFile) {
         String override = null;
         if (overrideFile != null) {
             Path file = Path.of(overrideFile);
@@ -252,7 +297,7 @@ public final class Cli {
     private static final ObjectMapper META = new ObjectMapper();
 
     /** session_meta 首行(JSON):provider/model/createdAt(notes/14 D3)。 */
-    private static String metaFor(ChatProvider provider, Session session) {
+    static String metaFor(ChatProvider provider, Session session) {
         ObjectNode node = META.createObjectNode();
         node.put("type", "session_meta");
         node.put("sessionId", session.sessionId());
@@ -263,7 +308,7 @@ public final class Cli {
     }
 
     /** 从会话 meta 读出模型(缺省 null)。 */
-    private static String metaModelOf(Session session) {
+    static String metaModelOf(Session session) {
         String meta = session.meta();
         if (meta == null || meta.isBlank()) {
             return null;
@@ -283,7 +328,7 @@ public final class Cli {
      * - headless(reader == null)→ 安全默认拒绝(写操作会以 is_error 回给模型);
      * - 交互 → 逐条询问(reader 与主输入共用,防止缓冲区抢读)。
      */
-    private static Approver approverFor(boolean bypass, BufferedReader reader) {
+    static Approver approverFor(boolean bypass, BufferedReader reader) {
         if (bypass) {
             System.err.println("⚠ 警告:--dangerously-skip-permissions,写文件与命令不再逐一确认!");
             return Approver.alwaysAllow();
@@ -327,7 +372,7 @@ public final class Cli {
      * /model 输入处理(notes/14 D2):无参打印当前模型并返回原 provider;
      * 有参时构建新 provider(可能抛 RuntimeException:密钥缺失等)。
      */
-    private static ChatProvider handleModelInput(ChatProvider current, String input, PrintStream out) {
+    static ChatProvider handleModelInput(ChatProvider current, String input, PrintStream out) {
         String modelName = input.equals("/model") ? null : input.substring("/model ".length()).strip();
         if (modelName == null || modelName.isEmpty()) {
             out.println("当前模型: " + current.info().displayName());
@@ -341,7 +386,7 @@ public final class Cli {
      * 单 server 失败 → 警告跳过,不崩(FR-53);headless(-p)不连。
      * 返回连接列表,调用方负责退出时 close。
      */
-    private static List<McpClient> connectMcp(Path cwd, ToolRegistry tools) {
+    static List<McpClient> connectMcp(Path cwd, ToolRegistry tools) {
         List<McpClient> clients = new ArrayList<>();
         for (McpConfig.Server server : McpConfig.loadServers(cwd)) {
             try {
@@ -367,7 +412,7 @@ public final class Cli {
         return clients;
     }
 
-    private static void closeMcp(List<McpClient> clients) {
+    static void closeMcp(List<McpClient> clients) {
         for (McpClient client : clients) {
             try {
                 client.close();
@@ -376,7 +421,7 @@ public final class Cli {
             }
         }
     }
-    private static int headless(AgentLoop loop, String prompt) {
+    static int headless(AgentLoop loop, String prompt) {
         try {
             // headless 模式允许更长超时;真机验证发现编辑场景可能需要多轮工具调用
             AgentLoop.TurnResult result = loop.runOnce(prompt, text -> {
@@ -393,6 +438,109 @@ public final class Cli {
             System.err.println("错误: " + e.getMessage());
             return 1;
         }
+    }
+
+    /**
+     * 共享 REPL 循环(notes/33 D4):interactive 与 resume 共用同一循环体,
+     * 差异只有"是否支持 /plan 切换与轮末审批"({@code planFeatures})。
+     * 连接 MCP 由本方法负责,finally 统一关闭;异常上抛,由调用方按模式处理。
+     *
+     * @param provider      初始 provider;/model 切换时内部重建并沿用
+     * @param planFeatures  交互路径 true:支持 /plan 切换 + plan 轮末审批;resume 路径 false
+     * @return 正常退出返回 0;退出由异常或 break 触发
+     * @throws InterruptedException 用户中断(交互路径:回到输入态;resume 路径:130)
+     * @throws IOException          交互循环中的模型/网络/会话错误
+     */
+    static int runRepl(
+            ChatProvider provider, ToolRegistry tools, PermissionGate gate, Approver approver,
+            Session session, Path cwd, ToolObserver observer, String systemPrompt,
+            BufferedReader reader, PrintStream out, boolean ansi, boolean planFeatures)
+            throws IOException, InterruptedException {
+        AgentLoop loop = newLoop(provider, tools, gate, approver, session, cwd, observer, systemPrompt);
+        List<McpClient> mcpClients = connectMcp(cwd, tools);
+        try {
+            while (true) {
+                out.println();
+                out.print("你> ");
+                out.flush();
+                String line = reader.readLine();
+                if (line == null) {
+                    out.println();
+                    break;
+                }
+                String input = line.strip();
+                if (input.isEmpty()) {
+                    continue;
+                }
+                if (input.equals("exit") || input.equals("/exit") || input.equals("quit")) {
+                    break;
+                }
+                if (input.equals("/model") || input.startsWith("/model ")) {
+                    ChatProvider switched;
+                    try {
+                        switched = handleModelInput(provider, input, out);
+                    } catch (RuntimeException e) {
+                        out.println("[切换失败] " + e.getMessage());
+                        continue;
+                    }
+                    if (switched != provider) {
+                        provider = switched;
+                        try {
+                            session.writeMeta(metaFor(provider, session));
+                            loop = newLoop(provider, tools, gate, approver, session, cwd, observer, systemPrompt);
+                            out.println("[已切换模型] " + provider.info().displayName());
+                        } catch (IOException e) {
+                            out.println("[切换失败] " + e.getMessage());
+                        }
+                    }
+                    continue;
+                }
+                if (input.equals("/compact")) {
+                    // 手动全量压缩(FR-31,v0.2)
+                    String summary = loop.fullCompactNow();
+                    if (summary == null) {
+                        out.println("[无需压缩或压缩失败,继续对话]");
+                    }
+                    continue;
+                }
+                if (planFeatures && input.equals("/plan")) {
+                    // plan 模式切换(ADR-003 round 25 / notes/25):规划(只读)↔ 执行
+                    boolean now = !gate.isPlanMode();
+                    if (now && gate.isBypassAll()) {
+                        out.println("[--dangerously-skip-permissions 下不可用 plan 模式]");
+                    } else {
+                        gate.setPlanMode(now);
+                        out.println(now ? "[plan 模式开:只读探索,不会修改文件]"
+                                : "[plan 模式关:可正常执行写操作]");
+                    }
+                    continue;
+                }
+                out.println(Tui.userHeader(ansi));
+                out.println(input);
+                out.println(Tui.assistantHeader(ansi));
+                AgentLoop.TurnResult result = loop.runOnce(input, text -> out.print(Tui.stripAnsi(text)));
+                out.println();
+                out.println(Tui.sep(ansi));
+                out.println(Tui.footer(ansi, provider.info().model(), result.tokenStatus(), shortSession(session)));
+                // plan 模式轮末审批(ADR-003 round 25 / notes/25 D4):计划呈现在文本里,
+                // end_turn 后问批准;批准 → 退出 plan 继续执行,否则留在 plan
+                if (planFeatures && gate.isPlanMode() && "end_turn".equals(result.stopReason())) {
+                    out.println();
+                    out.print("[plan] 批准该计划并开始执行? (y=批准 / n=继续规划 / 其它=继续聊) ");
+                    out.flush();
+                    String reply = reader.readLine();
+                    if (reply != null && (reply.strip().equalsIgnoreCase("y") || reply.strip().equalsIgnoreCase("yes"))) {
+                        gate.setPlanMode(false);
+                        out.println("[plan 模式关:计划已批准,可执行写操作。请描述要执行的部分或确认开始]");
+                    } else {
+                        out.println("[仍在 plan 模式:只读探索,可继续调整计划]");
+                    }
+                }
+            }
+        } finally {
+            closeMcp(mcpClients);
+        }
+        return 0;
     }
 
     private static int interactive(
@@ -443,95 +591,14 @@ public final class Cli {
             }
         };
 
-        AgentLoop loop = newLoop(provider, tools, gate, approver, session, cwd, observer, systemPrompt);
-        List<McpClient> mcpClients = connectMcp(cwd, tools);
-
         try {
-            while (true) {
-                out.println();
-                out.print("你> ");
-                out.flush();
-                String line = reader.readLine();
-                if (line == null) {
-                    out.println();
-                    break;
-                }
-                String input = line.strip();
-                if (input.isEmpty()) {
-                    continue;
-                }
-                if (input.equals("exit") || input.equals("/exit") || input.equals("quit")) {
-                    break;
-                }
-                if (input.equals("/model") || input.startsWith("/model ")) {
-                    ChatProvider switched;
-                    try {
-                        switched = handleModelInput(provider, input, out);
-                    } catch (RuntimeException e) {
-                        out.println("[切换失败] " + e.getMessage());
-                        continue;
-                    }
-                    if (switched != provider) {
-                        try {
-                            provider = switched;
-                            session.writeMeta(metaFor(provider, session));
-                            loop = newLoop(provider, tools, gate, approver, session, cwd, observer, systemPrompt);
-                            out.println("[已切换模型] " + provider.info().displayName());
-                        } catch (IOException e) {
-                            out.println("[切换失败] " + e.getMessage());
-                        }
-                    }
-                    continue;
-                }
-                if (input.equals("/compact")) {
-                    // 手动全量压缩(FR-31,v0.2)
-                    String summary = loop.fullCompactNow();
-                    if (summary == null) {
-                        out.println("[无需压缩或压缩失败,继续对话]");
-                    }
-                    continue;
-                }
-                if (input.equals("/plan")) {
-                    // plan 模式切换(ADR-003 round 25 / notes/25):规划(只读)↔ 执行
-                    boolean now = !gate.isPlanMode();
-                    if (now && bypass) {
-                        out.println("[--dangerously-skip-permissions 下不可用 plan 模式]");
-                    } else {
-                        gate.setPlanMode(now);
-                        out.println(now ? "[plan 模式开:只读探索,不会修改文件]"
-                                : "[plan 模式关:可正常执行写操作]");
-                    }
-                    continue;
-                }
-                out.println(Tui.userHeader(ansi));
-                out.println(input);
-                out.println(Tui.assistantHeader(ansi));
-                AgentLoop.TurnResult result = loop.runOnce(input, text -> out.print(Tui.stripAnsi(text)));
-                out.println();
-                out.println(Tui.sep(ansi));
-                out.println(Tui.footer(ansi, provider.info().model(), result.tokenStatus(), shortSession(session)));
-                // plan 模式轮末审批(ADR-003 round 25 / notes/25 D4):计划呈现在文本里,
-                // end_turn 后问批准;批准 → 退出 plan 继续执行,否则留在 plan
-                if (gate.isPlanMode() && "end_turn".equals(result.stopReason())) {
-                    out.println();
-                    out.print("[plan] 批准该计划并开始执行? (y=批准 / n=继续规划 / 其它=继续聊) ");
-                    out.flush();
-                    String reply = reader.readLine();
-                    if (reply != null && (reply.strip().equalsIgnoreCase("y") || reply.strip().equalsIgnoreCase("yes"))) {
-                        gate.setPlanMode(false);
-                        out.println("[plan 模式关:计划已批准,可执行写操作。请描述要执行的部分或确认开始]");
-                    } else {
-                        out.println("[仍在 plan 模式:只读探索,可继续调整计划]");
-                    }
-                }
-            }
+            return runRepl(provider, tools, gate, approver, session, cwd, observer, systemPrompt,
+                    reader, out, ansi, true);
         } catch (InterruptedException e) {
             out.println("\n[已中断,回到输入态]");
         } catch (IOException e) {
             out.println("\n[出错] " + e.getMessage());
             return 1;
-        } finally {
-            closeMcp(mcpClients);
         }
         return 0;
     }
@@ -585,62 +652,18 @@ public final class Cli {
             };
             BufferedReader reader = new BufferedReader(new InputStreamReader(System.in, java.nio.charset.StandardCharsets.UTF_8));
             Approver approver = approverFor(bypass, reader);
-            AgentLoop loop = newLoop(provider, tools, gate, approver, session, cwd, observer, systemPrompt);
-            List<McpClient> mcpClients = connectMcp(cwd, tools);
-
             PrintStream out = System.out;
             try {
-            while (true) {
-                out.println();
-                out.print("你> ");
-                out.flush();
-                String line = reader.readLine();
-                if (line == null) break;
-                String input = line.strip();
-                if (input.isEmpty()) continue;
-                if (input.equals("exit") || input.equals("/exit") || input.equals("quit")) break;
-                if (input.equals("/model") || input.startsWith("/model ")) {
-                    ChatProvider switched;
-                    try {
-                        switched = handleModelInput(provider, input, out);
-                    } catch (RuntimeException e) {
-                        out.println("[切换失败] " + e.getMessage());
-                        continue;
-                    }
-                    if (switched != provider) {
-                        provider = switched;
-                        try {
-                            session.writeMeta(metaFor(provider, session));
-                            loop = newLoop(provider, tools, gate, approver, session, cwd, observer, systemPrompt);
-                            out.println("[已切换模型] " + provider.info().displayName());
-                        } catch (IOException e) {
-                            out.println("[切换失败] " + e.getMessage());
-                        }
-                    }
-                    continue;
-                }
-                if (input.equals("/compact")) {
-                    String summary = loop.fullCompactNow();
-                    if (summary == null) {
-                        out.println("[无需压缩或压缩失败,继续对话]");
-                    }
-                    continue;
-                }
-                out.println(Tui.userHeader(ansi));
-                out.println(input);
-                out.println(Tui.assistantHeader(ansi));
-                AgentLoop.TurnResult result = loop.runOnce(input, text -> out.print(Tui.stripAnsi(text)));
-                out.println();
-                out.println(Tui.sep(ansi));
-                out.println(Tui.footer(ansi, provider.info().model(), result.tokenStatus(), shortSession(session)));
+                // resume 路径无 plan 切换/审批(planFeatures=false,notes/33 D4)
+                return runRepl(provider, tools, gate, approver, session, cwd, observer, systemPrompt,
+                        reader, out, ansi, false);
+            } catch (InterruptedException e) {
+                System.out.println("\n[已中断]");
+                return 130;
+            } catch (IOException e) {
+                System.err.println("恢复失败: " + e.getMessage());
+                return 1;
             }
-            } finally {
-                closeMcp(mcpClients);
-            }
-            return 0;
-        } catch (InterruptedException e) {
-            System.out.println("\n[已中断]");
-            return 130;
         } catch (Exception e) {
             System.err.println("恢复失败: " + e.getMessage());
             return 1;
@@ -648,12 +671,12 @@ public final class Cli {
     }
 
     /** 会话短标签(前 8 位,状态行用)。 */
-    private static String shortSession(Session session) {
+    static String shortSession(Session session) {
         String id = session.sessionId();
         return id.length() <= 8 ? id : id.substring(0, 8);
     }
 
-    private static String summarize(JsonNode input) {
+    static String summarize(JsonNode input) {
         if (input == null) {
             return "";
         }
@@ -661,7 +684,7 @@ public final class Cli {
         return flat.length() <= 120 ? flat : flat.substring(0, 120) + "…";
     }
 
-    private static void help(PrintStream out) {
+    static void help(PrintStream out) {
         out.println("jClaudeCode " + version() + " —— 终端 AI 编程助手(Java)");
         out.println();
         out.println("用法:");
@@ -679,11 +702,11 @@ public final class Cli {
         out.println("  ANTHROPIC_API_KEY  必填;JCC_PROVIDER=anthropic(默认)");
     }
 
-    private static String escape(String s) {
+    static String escape(String s) {
         return s == null ? "" : s.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 
-    private static String jsonString(String s) {
+    static String jsonString(String s) {
         return "\"" + escape(s == null ? "" : s) + "\"";
     }
 
@@ -691,7 +714,7 @@ public final class Cli {
      * 运行时版本:优先读 jar Manifest 的 Implementation-Version(shade 写入,pom 单一来源);
      * 非打包环境(IDE/测试)回退到 pom 属性一致的常量。
      */
-    private static String version() {
+    static String version() {
         String v = Cli.class.getPackage().getImplementationVersion();
         return (v == null || v.isBlank()) ? "0.4.0-dev" : v;
     }
