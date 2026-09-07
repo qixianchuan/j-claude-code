@@ -802,6 +802,7 @@ public final class Cli {
         out.println("  JCC_ANSI               ANSI 颜色:1=启用(默认) / 0=纯文本(适配管道/日志)");
         out.println("  JCC_BASH_DEFAULT_TIMEOUT_MS   Bash 默认超时(默认 120000,上限 600000)");
         out.println("  JCC_BASH_MAX_TIMEOUT_MS       Bash 超时上限(默认 600000)");
+        out.println("  JCC_MAX_DIRECT_TOOLS  工具直发上限(默认50),超出时仅发核心工具+ToolSearch按需发现");
         out.println("  JCC_MCP_GET_STREAM     MCP GET 下行流:1=开启(默认) / 0=关闭(纯 POST 模式)");
         out.println();
         out.println("MCP 配置:当前目录 .mcp.json 格式{\"mcpServers\":{\"名字\":{\"command/args 或 url/headers\"}}},文件缺失→无 MCP");
