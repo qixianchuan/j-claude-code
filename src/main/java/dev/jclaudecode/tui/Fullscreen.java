@@ -396,6 +396,21 @@ public final class Fullscreen implements AutoCloseable {
             dirty.set(true);
             return true;
         }
+        if (text.equals("/theme") || text.startsWith("/theme ")) {
+            String arg = text.equals("/theme") ? null : text.substring("/theme ".length()).strip();
+            Palette next = themeFor(arg);
+            if (next != null) {
+                palette = next;
+                state.notice = "已切换为 " + (next.toolColor().isEmpty() ? "plain" : "default") + " 主题";
+            } else if (arg == null || arg.isEmpty()) {
+                state.notice = "当前主题: " + (palette.toolColor().isEmpty() ? "plain" : "default")
+                        + "(/theme plain|default 切换)";
+            } else {
+                state.notice = "未知主题: " + arg + "(支持: plain | default)";
+            }
+            dirty.set(true);
+            return true;
+        }
         if (text.equals("/model") || text.startsWith("/model ")) {
             String name = text.equals("/model") ? null : text.substring("/model ".length()).strip();
             if (name == null || name.isEmpty()) {
@@ -414,6 +429,26 @@ public final class Fullscreen implements AutoCloseable {
             return true;
         }
         return false;
+    }
+
+    /**
+     * /theme 参数解析(notes/46 D1/D2,包私有便于测试):
+     * plain/default(忽略大小写)→ 对应主题;null/空白/未知 → null(不切换)。
+     *
+     * @param arg /theme 后的参数;null 表示无参
+     * @return 新主题;无参或未知值返回 null
+     */
+    static Palette themeFor(String arg) {
+        if (arg == null || arg.isBlank()) {
+            return null;
+        }
+        if ("plain".equalsIgnoreCase(arg)) {
+            return Palette.plain();
+        }
+        if ("default".equalsIgnoreCase(arg)) {
+            return Palette.defaults();
+        }
+        return null;
     }
 
     /**
