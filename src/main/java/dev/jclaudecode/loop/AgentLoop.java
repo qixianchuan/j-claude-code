@@ -268,6 +268,8 @@ public final class AgentLoop {
                         throw e; // 不可重试,直接抛出
                     }
                     lastException = e;
+                    // 借用 ToolObserver 输出重试状态:input 构造假 ObjectNode 携带错误信息,
+                    // 非真实工具调用,仅用于 UI 展示(区块模式工具行/TUI 工具面板)。
                     observer.onToolStart("重试", JsonNodeFactory.instance.objectNode().put("error", e.getMessage()));
                     WithRetry.sleep(delay);
                 }

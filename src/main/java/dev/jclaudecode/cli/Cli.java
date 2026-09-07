@@ -504,7 +504,9 @@ public final class Cli {
                     continue;
                 }
                 if (planFeatures && input.equals("/plan")) {
-                    // plan 模式切换(ADR-003 round 25 / notes/25):规划(只读)↔ 执行
+                    // plan 模式切换(ADR-003 round 25 / notes/25):规划(只读)↔ 执行;
+                    // bypass 时拒绝开启 plan(ADR-003 D6:plan 与 bypass 互斥,因为 bypass 下
+                    // 写操作不询问,与 plan 的"阻止写操作"语义冲突——开了也白开,所以直接拒绝)。
                     boolean now = !gate.isPlanMode();
                     if (now && gate.isBypassAll()) {
                         out.println("[--dangerously-skip-permissions 下不可用 plan 模式]");
