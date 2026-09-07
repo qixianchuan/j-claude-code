@@ -67,8 +67,10 @@ public final class ToolSearchTool implements Tool {
     @Override
     public ToolResult invoke(ToolContext ctx, JsonNode input) {
         String query = input.path("query").asText("").strip();
+        int totalTools = registry.all().size(); // notes/51 D1/D2:工具总数
         if (query.isEmpty()) {
-            return ToolResult.of("query 不能为空。可用工具:\n" + describeAll());
+            return ToolResult.of("query 不能为空。可用工具:\n" + describeAll()
+                    + "\n共 " + totalTools + " 个工具可用");
         }
         String q = query.toLowerCase(Locale.ROOT);
 
@@ -94,12 +96,15 @@ public final class ToolSearchTool implements Tool {
         }
 
         if (exact.isEmpty() && nameHit.isEmpty() && descHit.isEmpty()) {
-            return ToolResult.of("未找到匹配 \"" + query + "\" 的工具。全部可用工具:\n" + describeAll());
+            return ToolResult.of("未找到匹配 \"" + query + "\" 的工具。全部可用工具:\n" + describeAll()
+                    + "\n共 " + totalTools + " 个工具可用");
         }
+        int matched = exact.size() + nameHit.size() + descHit.size();
         StringBuilder sb = new StringBuilder("匹配 \"").append(query).append("\" 的工具:\n");
         for (String hit : exact)  sb.append(hit).append('\n');
         for (String hit : nameHit) sb.append(hit).append('\n');
         for (String hit : descHit) sb.append(hit).append('\n');
+        sb.append("匹配 ").append(matched).append("/").append(totalTools).append(" 个工具");
         return ToolResult.of(sb.toString());
     }
 

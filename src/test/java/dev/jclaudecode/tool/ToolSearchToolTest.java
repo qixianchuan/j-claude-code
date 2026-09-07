@@ -65,6 +65,7 @@ class ToolSearchToolTest {
         assertTrue(result.contains("未找到匹配"), "无命中应明说");
         assertTrue(result.contains("Read") && result.contains("db_query") && result.contains("ToolSearch"),
                 "无命中应给全量工具清单");
+        assertTrue(result.contains("共") && result.contains("个工具可用"), "应显示工具总数(notes/51): " + result);
     }
 
     @Test
@@ -72,6 +73,7 @@ class ToolSearchToolTest {
         String result = search(registry(), "   ").content();
         assertTrue(result.contains("query 不能为空"), "空 query 应提示用法");
         assertTrue(result.contains("可用工具"), "空 query 应给全量清单");
+        assertTrue(result.contains("共") && result.contains("个工具可用"), "空查询应显示工具总数(notes/51): " + result);
         assertFalse(result.contains("未找到匹配"), "不应走无命中分支");
     }
 
