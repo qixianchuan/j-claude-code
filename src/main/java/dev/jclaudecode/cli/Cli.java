@@ -291,8 +291,52 @@ public final class Cli {
             }
         }
         String append = dev.jclaudecode.tool.SettingsManager.loadSystemAppend(cwd).systemAppend();
-        return SystemPrompts.build(override, append, cwd.toString(),
+        String prompt = SystemPrompts.build(override, append, cwd.toString(),
                 System.getProperty("os.name", ""));
+        // 动态上下文追加 git 信息(notes/47 D1/D2):分支名 + 是否有未提交修改
+        String gitInfo = gitContext(cwd);
+        if (!gitInfo.isEmpty()) {
+            prompt += gitInfo;
+        }
+        return prompt;
+    }
+
+    /**
+     * 获取 git 上下文(notes/47 D1,包私有便于测试):
+     * 分支名 + dirty 状态;git 不可用或非 git 仓库 → 空串(不报错)。
+     * 启动时调用一次,不每轮调 git(D3)。
+     *
+     * @param cwd 工作目录
+     * @return 形如 {@code "\nGit: branch=main dirty=true"} 或空串
+     */
+    static String gitContext(Path cwd) {
+        try {
+            String branch = runGit(cwd, "rev-parse", "--abbrev-ref", "HEAD");
+            if (branch == null) return "";
+            branch = branch.strip();
+            if (branch.isEmpty()) return "";
+            String status = runGit(cwd, "status", "--porcelain");
+            boolean dirty = status != null && !status.strip().isEmpty();
+            return "\nGit: branch=" + branch + " dirty=" + dirty;
+        } catch (Exception e) {
+            // git 不可用或非仓库 → 静默返回空串
+            return "";
+        }
+    }
+
+    private static String runGit(Path cwd, String... args) throws Exception {
+        // 用 git -C <dir> 语法,不依赖 ProcessBuilder.directory (更可靠,notes/47)
+        String[] cmd = new String[args.length + 2];
+        cmd[0] = "git";
+        cmd[1] = "-C";
+        cmd[2] = cwd.toString();
+        System.arraycopy(args, 0, cmd, 3, args.length);
+        ProcessBuilder pb = new ProcessBuilder(cmd);
+        pb.redirectErrorStream(true);
+        Process p = pb.start();
+        String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        int exit = p.waitFor();
+        return exit == 0 ? out : null;
     }
 
     private static final ObjectMapper META = new ObjectMapper();
