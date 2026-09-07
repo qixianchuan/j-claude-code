@@ -19,6 +19,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** AgentLoop 测试:消息规范化、文本拼接、自动压缩触发(FR-07b)。 */
@@ -96,6 +97,47 @@ class AgentLoopTest {
         assertNotNull(provider.lastMainRequest);
         assertNotNull(provider.lastMainRequest.system(), "摘要应前置到 system");
         assertTrue(provider.lastMainRequest.system().contains("早期上下文摘要"));
+    }
+
+    // ---- /compact 统计(notes/44)----
+
+    /** 手动压缩成功后返回 before/after token 统计,before > after(notes/44 D1~D3)。 */
+    @Test
+    void fullCompactNowReturnsTokenStats(@TempDir Path dir) throws Exception {
+        TestProvider provider = new TestProvider(false);
+        LoopFixture fx = fixture(provider, 50, dir);
+
+        AgentLoop.CompactStats stats = fx.loop().fullCompactNow();
+
+        assertNotNull(stats, "压缩应成功(有可压缩历史 + 总结调用成功)");
+        assertTrue(stats.beforeTokens() > 0, "压缩前 token 应 > 0");
+        assertTrue(stats.beforeTokens() > stats.afterTokens(), "压缩后 token 应变少: before="
+                + stats.beforeTokens() + " after=" + stats.afterTokens());
+        assertTrue(stats.savedPct() > 0, "节省百分比应 > 0: " + stats.savedPct());
+        assertNotNull(stats.summary(), "统计应携带摘要文本");
+        assertTrue(stats.summary().contains("Objective"), "摘要内容应来自总结模型");
+    }
+
+    /** 无需压缩(历史太短)→ null,不崩(notes/44 D5)。 */
+    @Test
+    void fullCompactNowReturnsNullWhenNothingToCompact(@TempDir Path dir) throws Exception {
+        TestProvider provider = new TestProvider(false);
+        Session session = Session.open(dir.resolve("s.jsonl"));
+        session.add(Message.userText("就一条消息,远低于压缩阈值"));
+        AgentLoop loop = new AgentLoop(
+                provider, new ToolRegistry(), PermissionGate.defaults(), Approver.alwaysDeny(),
+                session, dir, null,
+                AgentLoop.DEFAULT_MAX_TOKENS, AgentLoop.DEFAULT_MAX_TURNS, ToolObserver.noop(),
+                200_000, 20_000, 8_000, 4096);
+
+        assertNull(loop.fullCompactNow(), "无可压缩内容时应返回 null");
+    }
+
+    /** savedPct 防除零:before=0 → 0%(notes/44 CompactStats)。 */
+    @Test
+    void compactStatsSavedPctHandlesZeroBefore() {
+        AgentLoop.CompactStats stats = new AgentLoop.CompactStats(0, 0, "s");
+        assertEquals(0, stats.savedPct(), "before=0 时 savedPct 应为 0(防除零)");
     }
 
     @Test

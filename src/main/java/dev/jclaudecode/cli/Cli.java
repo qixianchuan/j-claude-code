@@ -497,10 +497,13 @@ public final class Cli {
                     continue;
                 }
                 if (input.equals("/compact")) {
-                    // 手动全量压缩(FR-31,v0.2)
-                    String summary = loop.fullCompactNow();
-                    if (summary == null) {
+                    // 手动全量压缩(FR-31,v0.2);成功后输出前后 token 统计(notes/44 D3)
+                    var stats = loop.fullCompactNow();
+                    if (stats == null) {
                         out.println("[无需压缩或压缩失败,继续对话]");
+                    } else {
+                        out.println("[已压缩] " + stats.beforeTokens() + " → " + stats.afterTokens()
+                                + " token(省 " + stats.savedPct() + "%)");
                     }
                     continue;
                 }

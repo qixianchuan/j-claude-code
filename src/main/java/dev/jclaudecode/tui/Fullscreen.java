@@ -382,8 +382,9 @@ public final class Fullscreen implements AutoCloseable {
         }
         if (text.equals("/compact") || text.startsWith("/compact ")) {
             try {
-                String summary = loop.fullCompactNow();
-                state.notice = summary == null ? "(无需压缩或压缩失败)" : "(已压缩: " + Tui.stripAnsi(summary) + ")";
+                var stats = loop.fullCompactNow();
+                state.notice = stats == null ? "(无需压缩或压缩失败)"
+                        : "(已压缩: " + stats.beforeTokens() + "→" + stats.afterTokens() + " token)";
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 state.notice = "(压缩已中断)";

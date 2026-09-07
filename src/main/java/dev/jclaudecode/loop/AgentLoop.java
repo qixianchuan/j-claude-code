@@ -506,17 +506,33 @@ public final class AgentLoop {
      * 历史短到没有可压缩内容、总结模型调用失败、摘要为空、或压缩结果落盘失败。
      * 也就是说调用方无需为"压不动"写兜底逻辑。
      *
-     * @return 压缩成功时返回摘要文本;无需压缩或任一步失败时返回 null
+     * @return 压缩成功时返回统计(before/after token + 摘要);无需压缩或任一步失败时返回 null
      * @throws InterruptedException 总结模型调用期间线程被中断(尊重用户中断,不上吞)
      */
-    public String fullCompactNow() throws InterruptedException {
+    public CompactStats fullCompactNow() throws InterruptedException {
+        // 压缩前估算(notes/44 D1):全量消息
+        int beforeTokens = TokenEstimator.estimate(session.messages());
         var result = AutoCompactor.compact(session, provider, compactKeepTokens, compactSummaryMaxTokens);
         if (result.isEmpty()) {
             return null;
         }
         var r = result.get();
+        // 压缩后估算:compact 已把 session.messages() 换成保留子集
+        int afterTokens = TokenEstimator.estimate(session.messages());
         observer.onCompaction(preview(r.summary()), r.preservedMessages());
-        return r.summary();
+        return new CompactStats(beforeTokens, afterTokens, r.summary());
+    }
+
+    /** 压缩前后 token 统计(notes/44 D2/D3):before 全量,after 保留,summary 摘要文本。 */
+    public record CompactStats(int beforeTokens, int afterTokens, String summary) {
+
+        /** 节省百分比(0~100;before=0 时返回 0 防除零)。 */
+        public int savedPct() {
+            if (beforeTokens <= 0) {
+                return 0;
+            }
+            return Math.round((1f - (float) afterTokens / beforeTokens) * 100);
+        }
     }
 
     /**
