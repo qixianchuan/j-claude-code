@@ -42,6 +42,7 @@
 | 06 | P0 | 默认系统提示词内置;`--system`覆盖;每次请求注入动态上下文{cwd,platform,date} | 见§3.6 | notes/05 §2.9, notes/05b §7 |
 | 07 | P1 | token估算:序列化消息→**按码点分类折算**(ASCII 4字符≈1 token;CJK ~1.2字符≈1 token;notes/34 D1);阈值60%/80%/100%分级提示;**v0.2 叠加自动压缩触发** | **已实现**(TokenEstimator + 交互模式显示 + AgentLoop 每轮触发;round 32 修 CJK 低估) | notes/05 §2.2, notes/12 §1.6, notes/34 |
 | 08 | P0 | 模型/网络/解析错误→可读错误文本→回到输入态;prompt过长→触发压缩/重试路径 | **自动重试**(notes/32):429/529/500-504 指数退避+Retry-After;401/403/422 不重试;SSE error 帧→重试判定(notes/32 D1~D6);max_turns 退出补孤立 tool_result(is_error) | notes/05 §2.4, notes/32 |
+| 09 | P2 | `/init` 初始化脚手架:创建 `.jcc/settings.json` + `.mcp.json` 默认模板;文件已存在→提示跳过(不覆盖);目录不存在时自动创建 | **待实现**(round 35,notes/36) | notes/36 |
 
 **消息规范化**(FR-01 内部步骤,发送 API 前):
 1. 过滤空消息
@@ -399,6 +400,8 @@ cache_control 分块留 P2(Anthropic 专属,OpenAI 兼容不可用)。
 - **v0.3+**:`--model`、MCP client、区块式TUI、GraalVM打包
 
 ## 8. 开放问题
+
+- **/init 命令(round 35,notes/36)**:交互 `/init` 斜杠命令,创建 `.jcc/settings.json` + `.mcp.json` 默认模板;文件已存在时提示跳过(不覆盖);FR-01 补 `/init`。
 
 1. 系统提示词默认文案(v0.1中文版已写;英文版是否需要?可选)
 2. 本机api.anthropic.com / 各家端点连通性(需实测;不确定可配HTTP_PROXY)

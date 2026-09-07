@@ -35,6 +35,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -503,6 +504,11 @@ public final class Cli {
                     }
                     continue;
                 }
+                if (input.equals("/init")) {
+                    // 初始化脚手架(FR-09 / round 35 / notes/36):创建 .jcc/settings.json + .mcp.json 模板
+                    handleInitCommand(cwd, out);
+                    continue;
+                }
                 if (planFeatures && input.equals("/plan")) {
                     // plan 模式切换(ADR-003 round 25 / notes/25):规划(只读)↔ 执行;
                     // bypass 时拒绝开启 plan(ADR-003 D6:plan 与 bypass 互斥,因为 bypass 下
@@ -543,6 +549,44 @@ public final class Cli {
             closeMcp(mcpClients);
         }
         return 0;
+    }
+
+    /**
+     * /init 初始化脚手架(FR-09 / round 35 / notes/36):
+     * 创建项目级 .jcc/settings.json + .mcp.json 默认模板;
+     * 文件已存在→提示跳过(不覆盖);目录不存在时自动创建。
+     */
+    static void handleInitCommand(Path cwd, PrintStream out) {
+        Path jccDir = cwd.resolve(".jcc");
+        Path settingsPath = jccDir.resolve("settings.json");
+        Path mcpPath = cwd.resolve(".mcp.json");
+
+        // .jcc/settings.json
+        try {
+            Files.createDirectories(jccDir);
+            if (Files.exists(settingsPath)) {
+                out.println("[/init] " + settingsPath + " 已存在,跳过");
+            } else {
+                String settingsTemplate = "{\n  \"deny\": [],\n  \"allow\": [],\n  \"systemAppend\": null\n}\n";
+                Files.writeString(settingsPath, settingsTemplate, StandardCharsets.UTF_8);
+                out.println("[/init] 已创建 " + settingsPath);
+            }
+        } catch (IOException e) {
+            out.println("[/init] 创建 settings.json 失败: " + e.getMessage());
+        }
+
+        // .mcp.json
+        try {
+            if (Files.exists(mcpPath)) {
+                out.println("[/init] " + mcpPath + " 已存在,跳过");
+            } else {
+                String mcpTemplate = "{\n  \"mcpServers\": {}\n}\n";
+                Files.writeString(mcpPath, mcpTemplate, StandardCharsets.UTF_8);
+                out.println("[/init] 已创建 " + mcpPath);
+            }
+        } catch (IOException e) {
+            out.println("[/init] 创建 .mcp.json 失败: " + e.getMessage());
+        }
     }
 
     private static int interactive(

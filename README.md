@@ -3,7 +3,7 @@
 用 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态:v0.4(三十二轮;MCP 全传输 stdio/HTTP+SSE/Streamable HTTP 全通;resources/prompts 消费完成;plan mode 与并行工具执行落地;错误自动重试与测试接缝到位;CJK token 估算修复;GraalVM 原生构建打通)。**
+> **项目状态:v0.4(三十五轮;MCP 全传输 + GET 下行长连 + CJK 估算修复 + 错误自动重试 + 测试接缝 + /init 脚手架;GraalVM 原生构建打通)。**
 > 这是一个**文档先行、学习驱动**的项目:需求见 SRS,设计决策见 ADR,输入来源见学习笔记,
 > 全部按"先学透再动手"的节奏推进 —— 详见 [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md)。
 
@@ -129,11 +129,14 @@ src/main/java/dev/jclaudecode/
 | 14 | GraalVM native profile | 30 | 错误处理落地:重试链接线 + SSE error 帧 + 孤立 tool_use 修复(notes/32) |
 | | | 31 | 可测性:llm 68%/cli 52% 覆盖率达标(notes/33) |
 | | | 32 | CJK token 估算:码点分类 + OVER_LIMIT 可达(notes/34) |
+| | | 33 | 文档对齐收尾(PLAN.md 确认/编号规范/README 工程记录同步) |
+| | | 34 | MCP GET 下行长连(NEW 模式握手后开 GET 流接收 server 推送;405 降级;JCC_MCP_GET_STREAM 开关) |
+| | | 35 | /init 脚手架命令:创建 .jcc/settings.json + .mcp.json 默认模板 |
 
 ## 路线图
 
-- **v0.4(当前)**:✅ 全屏 TUI ✅ GraalVM 原生构建 ✅ MCP HTTP 传输 ✅ MCP resources/prompts ✅ 旧 HTTP+SSE 兼容 ✅ plan mode ✅ 并行工具执行 ✅ 错误自动重试 ✅ 测试接缝(llm 68%/cli 52%) ✅ CJK 估算(中文压缩按时触发)
-- **后续**:TUI 打磨 / GET 下行长连 / MCP OAuth / 工具延迟加载(>100 工具时)/ 打包签名
+- **v0.4(当前)**:✅ 全屏 TUI ✅ GraalVM 原生构建 ✅ MCP HTTP 传输 ✅ MCP resources/prompts ✅ 旧 HTTP+SSE 兼容 ✅ plan mode ✅ 并行工具执行 ✅ 错误自动重试 ✅ 测试接缝(llm 68%/cli 52%) ✅ CJK 估算(中文压缩按时触发) ✅ GET 下行长连 ✅ /init 脚手架
+- **后续**:TUI 打磨 / MCP OAuth / 工具延迟加载(>100 工具时)/ 打包签名 / MCP 推送消费(server 主动 requests 处理)
 
 ## 许可
 
