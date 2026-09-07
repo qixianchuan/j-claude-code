@@ -738,14 +738,26 @@ public final class Cli {
         out.println("  jcc -p \"<任务描述>\"      headless 单次执行(输出 JSON,供 CI 使用;写操作默认拒绝)");
         out.println("  jcc --dangerously-skip-permissions   跳过权限确认(危险!)");
         out.println("  jcc --resume <id|path>  恢复已有会话(交互模式继续对话,沿用原会话模型)");
-        out.println("  jcc --model <name>   指定模型(如 claude-sonnet-4-6 / gpt-4o-mini)");
+        out.println("  jcc --model <name>     指定模型(如 claude-sonnet-4-6 / gpt-4o-mini)");
+        out.println("  jcc --plan             启动即进入 plan 模式(只读探索,不修改文件)");
+        out.println("  jcc --system-prompt <file>  用文件内容覆盖内置默认系统提示词");
         out.println();
         out.println("交互内斜杠命令:");
-        out.println("  /exit 退出  /compact 手动压缩上下文  /model [模型名] 查看/切换模型");
+        out.println("  /exit 退出    /compact 手动压缩上下文    /model [模型名] 查看/切换模型");
+        out.println("  /plan 进入/退出 plan 模式    /init 创建项目 .jcc/settings.json + .mcp.json 模板");
+        out.println();
         out.println("界面:真机 tty 下默认全屏 TUI(↑↓滚动/PgUp PgDn 翻页/Ctrl+L 重绘/ESC 退出);JCC_TUI=0 或非 tty 回退区块模式");
         out.println();
         out.println("环境变量:");
-        out.println("  ANTHROPIC_API_KEY  必填;JCC_PROVIDER=anthropic(默认)");
+        out.println("  ANTHROPIC_API_KEY      必填(API 密钥)");
+        out.println("  JCC_PROVIDER           供应商选择:anthropic(默认) / openai");
+        out.println("  JCC_TUI                界面模式:1=全屏 TUI(默认) / 0=区块 CLI");
+        out.println("  JCC_ANSI               ANSI 颜色:1=启用(默认) / 0=纯文本(适配管道/日志)");
+        out.println("  JCC_BASH_DEFAULT_TIMEOUT_MS   Bash 默认超时(默认 120000,上限 600000)");
+        out.println("  JCC_BASH_MAX_TIMEOUT_MS       Bash 超时上限(默认 600000)");
+        out.println("  JCC_MCP_GET_STREAM     MCP GET 下行流:1=开启(默认) / 0=关闭(纯 POST 模式)");
+        out.println();
+        out.println("MCP 配置:当前目录 .mcp.json 格式{\"mcpServers\":{\"名字\":{\"command/args 或 url/headers\"}}},文件缺失→无 MCP");
     }
 
     static String escape(String s) {
