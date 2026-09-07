@@ -3,25 +3,27 @@
 用 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态:v0.4(二十三轮;MCP 全传输 stdio/HTTP+SSE/Streamable HTTP 全通;resources/prompts 消费完成;GraalVM 原生构建打通)。**
+> **项目状态:v0.4(二十七轮;MCP 全传输 stdio/HTTP+SSE/Streamable HTTP 全通;resources/prompts 消费完成;plan mode 与并行工具执行落地;GraalVM 原生构建打通)。**
 > 这是一个**文档先行、学习驱动**的项目:需求见 SRS,设计决策见 ADR,输入来源见学习笔记,
 > 全部按"先学透再动手"的节奏推进 —— 详见 [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md)。
 
 ## 特性(v0.1+)
 
-- **Agent loop**:流式对话循环,模型自主调用工具直到任务完成;支持 `max_turns` 防失控、Ctrl+C 中断
-- **8 个工具**:`Bash`(执行命令) · `Read`(读文件/列目录) · `Edit`(精确替换,带 read-before-write 与 mtime 校验) · `Write`(新建/覆盖) · `Glob`(按模式找文件) · `Grep`(正则搜内容) · `RepoMap`(仓库结构图) · `ToolSearch`(按需检索工具,避免全量 schema 占上下文)
+- **Agent loop**:流式对话循环,模型自主调用工具直到任务完成;支持 `max_turns` 防失控、Ctrl+C 中断;**并行工具执行**:单轮多个只读工具虚拟线程并发,写工具串行,结果按原顺序回填
+- **8 个内置工具**:`Bash`(执行命令;`timeout` 参数,默认 120s 上限 600s,`JCC_BASH_DEFAULT/MAX_TIMEOUT_MS` 可覆盖) · `Read`(读文件/列目录) · `Edit`(精确替换,read-before-write + mtime 校验;单轮多 Edit 即多文件批量修改) · `Write`(新建/覆盖) · `Glob`(按模式找文件) · `Grep`(正则搜内容) · `RepoMap`(仓库结构图) · `ToolSearch`(按名称/描述检索全部工具,工具多时避免选错)
 - **权限门**:只读自动放行,写/命令默认确认;支持 `--dangerously-skip-permissions`;权限拒绝时模型能自主调整策略
+- **plan mode**:`/plan` 或 `--plan` 进入只读规划模式(写工具一律拒绝,只读探索 + 文本计划),轮末询问批准后退出并执行
 - **权限规则文件**:分层设置(`~/.jcc/settings.json` 全局 → `<cwd>/.jcc/settings.json` 项目,列表合并、deny 优先);交互四档决策 **y=允许一次 / s=本次会话 / p=永久允许(仅 Bash,写入项目设置) / n=拒绝**
 - **工具内 ask**:工具可动态请求权限(如 Read 越界读取),回调走权限门+决策;headless 默认拒绝
 - **会话持久化**:每条消息先落盘 JSONL(`~/.jcc/projects/<项目>/<会话>.jsonl`),崩溃可恢复
 - **自动压缩**:上下文超窗自动触发 —— 微压缩(清旧工具结果)兜不住时走全量 LLM 总结,**交接文档式摘要**继续对话;`/compact` 手动触发
 - **双 Provider**:`ChatProvider` 抽象 + Anthropic 和 OpenAI 兼容适配器(经 sensenova 验证可跑通)
 - **模型切换**:`--model <name>` 启动指定;会话内 `/model <name>` 立即切换;resume 沿用原模型
-- **MCP 全传输客户端**:读 `.mcp.json` 配置;自研 stdio + Streamable HTTP(新) + HTTP+SSE(旧 2024-11-05,探测自动降级);resources/prompts 消费包装为工具;权限门确认(官方安全强制);零第三方依赖
+- **分层系统提示词**:`--system-prompt <file>` 覆盖内置默认;settings `system_append` 追加;每轮注入 {cwd, platform, date}
+- **MCP 全传输客户端**:读 `.mcp.json` 配置;自研 stdio + Streamable HTTP(新,POST SSE 流内插发通知容忍)+ HTTP+SSE(旧 2024-11-05,探测自动降级);resources/prompts 消费包装为工具;权限门确认(官方安全强制);零第三方依赖
 - **区块式 UI v0.1**:每条消息一个彩色标题区块,工具行缩进,状态行;`JCC_ANSI=0` 降级纯文本
 - **全屏 TUI(v0.4)**:JLine3 + 自研行缓冲差分渲染;alt-screen 全屏;权限弹窗 + 主题 + 斜杠命令;`JCC_TUI=0` 降级区块 CLI
-- **GraalVM 原生打包**:`mvn -Pnative` → `jcc.exe` 单文件二进制(冷启动 ~42ms);反射配置最小化
+- **GraalVM 原生打包**:`mvn -Pnative` → `jcc.exe` 单文件二进制(冷启动 ~42ms);反射配置最小化(守护测试防静默引入未配置反射)
 - **headless 预留**:`-p` 单次执行,输出 JSON,可供 CI 使用;**需搭配 `--dangerously-skip-permissions`**
 - **TruncateService**:公共输出截断服务,超限落盘给路径
 
@@ -107,27 +109,29 @@ src/main/java/dev/jclaudecode/
 
 ## 迭代过程
 
-本项目用**学习→开发→实现→再学习**的循环推进,已完成 23 轮:
+本项目用**学习→开发→实现→再学习**的循环推进,已完成 27 轮:
 
 | 轮次 | 主题 | 轮次 | 主题 |
 |---|---|---|---|
-| 1 | 概念地基 + SRS + ADR 001~004 | 13 | 区块式 UI 零依赖渲染 |
-| 2 | 源码深度解析 + SRS 升级 | 14 | GraalVM native profile |
-| 3 | 真机验证(sensenova) | 15 | 全屏 TUI 选型规划 |
-| 4 | Edit 超时根因排查 | 16~18 | SP2a/b/c 全屏 TUI 实现 |
-| 5 | 全工具真机验证 | 19 | GraalVM 原生构建链路打通 |
-| 6 | Java 生态学习 | 20 | MCP Streamable HTTP 传输 |
-| 7 | --resume + token 估算 | 21 | MCP resources/prompts 消费 |
-| 8 | TokenEstimator + MicroCompactor | 22 | 旧 HTTP+SSE 兼容设计 |
-| 9 | 完整摘要压缩(AutoCompactor) | 23 | 旧 HTTP+SSE 探测降级实现 |
-| 10 | 权限规则文件 + 工具内 ask | | |
-| 11 | --model + /model + session_meta | | |
+| 1 | 概念地基 + SRS + ADR 001~004 | 15 | 全屏 TUI 选型规划 |
+| 2 | 源码深度解析 + SRS 升级 | 16~18 | SP2a/b/c 全屏 TUI 实现 |
+| 3 | 真机验证(sensenova) | 19 | GraalVM 原生构建链路打通 |
+| 4 | Edit 超时根因排查 | 20 | MCP Streamable HTTP 传输 |
+| 5 | 全工具真机验证 | 21 | MCP resources/prompts 消费 |
+| 6 | Java 生态学习 | 22 | 旧 HTTP+SSE 兼容设计 |
+| 7 | --resume + token 估算 | 23 | 旧 HTTP+SSE 探测降级实现 |
+| 8 | TokenEstimator + MicroCompactor | 24 | POST SSE 多帧修复 + MCP 真机报告 |
+| 9 | 完整摘要压缩(AutoCompactor) | 25 | plan mode(规划→确认→执行) |
+| 10 | 权限规则文件 + 工具内 ask | 26 | 系统提示词分层 + tui 策略 + native 守护 |
+| 11 | --model + /model + session_meta | 27 | A 级:批量编辑守护/Bash 超时上限/ToolSearch/并行执行 |
 | 12 | MCP client(stdio) | | |
+| 13 | 区块式 UI 零依赖渲染 | | |
+| 14 | GraalVM native profile | | |
 
 ## 路线图
 
-- **v0.4(当前)**:✅ 全屏 TUI ✅ GraalVM 原生构建 ✅ MCP HTTP 传输 ✅ MCP resources/prompts ✅ 旧 HTTP+SSE 兼容
-- **后续**:TUI 压打磨 / MCP MCP-Protocol-Version 协商 / 更多传输 / 打包签名
+- **v0.4(当前)**:✅ 全屏 TUI ✅ GraalVM 原生构建 ✅ MCP HTTP 传输 ✅ MCP resources/prompts ✅ 旧 HTTP+SSE 兼容 ✅ plan mode ✅ 并行工具执行
+- **后续**:TUI 打磨 / GET 下行长连 / MCP OAuth / 工具延迟加载(>100 工具时)/ 打包签名
 
 ## 许可
 
