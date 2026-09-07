@@ -1,5 +1,7 @@
 package dev.jclaudecode.tool;
 
+import java.nio.file.Path;
+
 /**
  * 公共输出截断服务(FR-16 / notes/06 opencode 学习):
  * 替代各工具自行截断,统一处理超限 → 截断 + 标注 + 未来可落盘给路径。
@@ -41,6 +43,25 @@ public final class TruncateService {
     public static final long DEFAULT_MAX_CHARS = 30_000;
 
     private TruncateService() {
+    }
+
+    /**
+     * 将绝对路径转为相对于 cwd 的可读路径(notes/39 D2):
+     * 若 fullPath 在 cwd 下→返回相对路径;否则保留绝对路径。
+     *
+     * @param fullPath 完整绝对路径
+     * @param cwd      当前工作目录
+     * @return 相对路径字符串;cwd 为 null 时返回绝对路径
+     */
+    public static String relativePath(Path fullPath, Path cwd) {
+        if (fullPath == null) return "";
+        if (cwd == null) return fullPath.toString();
+        try {
+            return cwd.relativize(fullPath).toString();
+        } catch (IllegalArgumentException e) {
+            // 跨盘符(Win C:→D:)无法 relativize,保留绝对路径
+            return fullPath.toString();
+        }
     }
 
     /**
