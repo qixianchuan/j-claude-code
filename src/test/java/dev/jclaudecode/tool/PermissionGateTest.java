@@ -131,6 +131,36 @@ class PermissionGateTest {
         assertFalse(PermissionGate.matchRule("Bash(npm run *)", "Bash", "npm install"));
     }
 
+    /** 正则规则(notes/43 D1):/regex/ 形式,对主值做 Pattern.find 匹配。 */
+    @Test
+    void matchRuleRegex() {
+        // 命中:git push 到任意远程/分支
+        assertTrue(PermissionGate.matchRule("Bash(/^git push .*/)", "Bash", "git push origin main"));
+        // 不命中:非 push 命令
+        assertFalse(PermissionGate.matchRule("Bash(/^git push .*/)", "Bash", "git commit -am x"));
+        // 中间匹配:rm 任意路径
+        assertTrue(PermissionGate.matchRule("Bash(/rm -rf .*/)", "Bash", "sudo rm -rf /tmp/x"));
+        // 工具名不匹配 → 即使主值匹配也不命中
+        assertFalse(PermissionGate.matchRule("Bash(/rm .*/)", "Read", "/tmp/x"));
+    }
+
+    /** 非法正则(notes/43 D2):不崩,判不匹配。 */
+    @Test
+    void matchRuleInvalidRegexDoesNotCrash() {
+        assertFalse(PermissionGate.matchRule("Bash(/[unclosed/)", "Bash", "anything"));
+        assertFalse(PermissionGate.matchRule("Bash(//)", "Bash", "a"));
+    }
+
+    /** 正则只在 /.../ 形式启用;普通规则原语义不受影响(notes/43 D4)。 */
+    @Test
+    void matchRuleNonRegexFormsUntouched() {
+        // 前缀规则含 / 但非正则形式(不以 / 开头)仍走前缀语义
+        assertTrue(PermissionGate.matchRule("Bash(/tmp/*)", "Bash", "/tmp/x"));
+        // 相等规则含 / 但非正则形式 → 走相等语义
+        assertTrue(PermissionGate.matchRule("Bash(/tmp/x)", "Bash", "/tmp/x"));
+        assertFalse(PermissionGate.matchRule("Bash(/tmp/x)", "Bash", "/tmp/y"));
+    }
+
     /**
      * "首词合法、尾部改写"的命令不得免确认(审查 round 28 修复):
      * 连接符 / 重定向 / 换行 / 破坏性参数都说明有写意图。

@@ -297,6 +297,17 @@ public final class PermissionGate {
             return false;
         }
         String spec = rule.substring(paren + 1, close);
+        // 正则规则(notes/43 D1):spec 以 / 开头且以 / 结尾且长度>2(至少一个字符夹在 // 中间)
+        // → 对主值做正则匹配。空正则(//)不启用(否则空 pattern 匹配一切,notes/43 测试暴露)。
+        // 非法正则编译失败 → 不匹配(同缺右括号防护,不崩,notes/43 D2)。
+        if (spec.startsWith("/") && spec.endsWith("/") && spec.length() > 2) {
+            String regex = spec.substring(1, spec.length() - 1);
+            try {
+                return java.util.regex.Pattern.compile(regex).matcher(primaryValue).find();
+            } catch (java.util.regex.PatternSyntaxException e) {
+                return false;
+            }
+        }
         if (spec.endsWith("*")) {
             String prefix = spec.substring(0, spec.length() - 1);
             return primaryValue.startsWith(prefix);
