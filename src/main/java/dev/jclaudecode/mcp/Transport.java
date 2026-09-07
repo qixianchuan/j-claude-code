@@ -71,4 +71,14 @@ public interface Transport {
      * @throws IOException 关闭过程中出错;实现应尽量吞掉可忽略的错误以保证幂等
      */
     void close() throws IOException;
+
+    /**
+     * 从推送队列取一条 server 主动推送(notes/42 D1):notifications/requests。
+     * 默认实现返回 null(StdioTransport 无下行流);HttpTransport 重写为真实队列消费。
+     *
+     * @return JSON-RPC 文本;队列空或传输不支持推送时返回 null
+     */
+    default String pollPush() {
+        return null;
+    }
 }

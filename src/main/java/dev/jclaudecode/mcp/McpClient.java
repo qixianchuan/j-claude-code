@@ -1,6 +1,7 @@
 package dev.jclaudecode.mcp;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
@@ -38,8 +39,8 @@ import java.util.List;
  */
 public final class McpClient implements AutoCloseable {
 
-    /** 客户端声明的协议版本(2025-03-26);服务端可协商为其它版本,见 {@code handshake}。 */
     public static final String PROTOCOL_VERSION = "2025-03-26";
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     /** 服务端暴露的一个工具(名称/描述/参数 JSON Schema)。 */
     public record ToolSpec(String name, String description, JsonNode inputSchema) {
@@ -58,6 +59,7 @@ public final class McpClient implements AutoCloseable {
     }
 
     private final JsonRpcClient rpc;
+    private final Transport transport; // round 41/notes/42:轮询推送队列(notes/42 D1)
     private final String serverName;
     private final List<ToolSpec> tools;
     private final List<ResourceSpec> resources;
@@ -66,10 +68,11 @@ public final class McpClient implements AutoCloseable {
     private final boolean hasResources;
     private final boolean hasPrompts;
 
-    private McpClient(JsonRpcClient rpc, String serverName, List<ToolSpec> tools,
+    private McpClient(JsonRpcClient rpc, Transport transport, String serverName, List<ToolSpec> tools,
                       List<ResourceSpec> resources, List<ResourceTemplateSpec> resourceTemplates,
                       List<PromptSpec> prompts, boolean hasResources, boolean hasPrompts) {
         this.rpc = rpc;
+        this.transport = transport;
         this.serverName = serverName;
         this.tools = tools;
         this.resources = resources;
@@ -95,7 +98,7 @@ public final class McpClient implements AutoCloseable {
     public static McpClient connect(Transport transport, String serverName) throws IOException {
         JsonRpcClient rpc = new JsonRpcClient(transport);
         try {
-            return handshake(rpc, serverName);
+            return handshake(rpc, transport, serverName);
         } catch (IOException | RuntimeException e) {
             // 握手失败必须关闭传输:stdio 场景会残留一个永不退出的子进程,
             // HTTP 场景会残留服务端会话(审查 round 28 修复)。
@@ -120,7 +123,7 @@ public final class McpClient implements AutoCloseable {
      * @return 装配好的客户端
      * @throws IOException 任一步失败;{@code resources/templates/list} 除外(非必须,忽略)
      */
-    private static McpClient handshake(JsonRpcClient rpc, String serverName) throws IOException {
+    private static McpClient handshake(JsonRpcClient rpc, Transport transport, String serverName) throws IOException {
         ObjectNode params = JsonNodeFactory.instance.objectNode();
         params.put("protocolVersion", PROTOCOL_VERSION);
         ObjectNode capabilities = params.putObject("capabilities");
@@ -181,7 +184,7 @@ public final class McpClient implements AutoCloseable {
             }
         }
 
-        return new McpClient(rpc, serverName, tools, resources, templates, prompts, hasResources, hasPrompts);
+        return new McpClient(rpc, transport, serverName, tools, resources, templates, prompts, hasResources, hasPrompts);
     }
 
     /**
@@ -240,6 +243,31 @@ public final class McpClient implements AutoCloseable {
     }
 
     /**
+     * 轮询推送队列(notes/42 D1):从 transport.pollPush() 消费 server 主动推送,
+     * notification→日志;request→警告(未来支持响应)。非阻塞,队列空即返回。
+     */
+    private void drainPush() {
+        if (transport == null) return;
+        String data;
+        while ((data = transport.pollPush()) != null) {
+            try {
+                JsonNode node = MAPPER.readTree(data);
+                if (node.has("id")) {
+                    // server 主动 requests(id 存在,需要响应但本轮不支持)
+                    String method = node.path("method").asText("unknown");
+                    System.err.println("[推送] server 请求未响应: " + method + "(未来支持,notes/42 D2)");
+                } else {
+                    // server 主动 notification(无 id)
+                    String method = node.path("method").asText("unknown");
+                    System.err.println("[推送] " + method + ": " + node.path("params"));
+                }
+            } catch (IOException ignored) {
+                System.err.println("[推送] 无法解析: " + data);
+            }
+        }
+    }
+
+    /**
      * 调用服务端工具。
      *
      * <p>注意 MCP 的 {@code isError} 是<b>响应体里的业务失败标记</b>,不是协议错误:
@@ -253,6 +281,7 @@ public final class McpClient implements AutoCloseable {
      * @throws McpProtocolException 工具返回 {@code isError=true}
      */
     public String callTool(String name, JsonNode arguments) throws IOException {
+        drainPush(); // round 41 / notes/42 D1:消费 server 主动推送
         ObjectNode params = JsonNodeFactory.instance.objectNode();
         params.put("name", name);
         if (arguments != null && arguments.isObject()) {
@@ -276,6 +305,7 @@ public final class McpClient implements AutoCloseable {
      * @throws IOException 传输或协议层错误(如资源不存在)
      */
     public String readResource(String uri) throws IOException {
+        drainPush(); // round 41 / notes/42 D1
         ObjectNode params = JsonNodeFactory.instance.objectNode();
         params.put("uri", uri);
         JsonNode result = rpc.call("resources/read", params);
@@ -313,6 +343,7 @@ public final class McpClient implements AutoCloseable {
      * @throws IOException 传输或协议层错误(如模板名不存在、缺必填参数)
      */
     public String getPrompt(String name, JsonNode arguments) throws IOException {
+        drainPush(); // round 41 / notes/42 D1
         ObjectNode params = JsonNodeFactory.instance.objectNode();
         params.put("name", name);
         if (arguments != null && arguments.isObject()) {
