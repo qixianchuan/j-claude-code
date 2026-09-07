@@ -3,7 +3,7 @@
 用 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态:v0.4(二十九轮;MCP 全传输 stdio/HTTP+SSE/Streamable HTTP 全通;resources/prompts 消费完成;plan mode 与并行工具执行落地;错误自动重试与测试接缝到位;GraalVM 原生构建打通)。**
+> **项目状态:v0.4(三十二轮;MCP 全传输 stdio/HTTP+SSE/Streamable HTTP 全通;resources/prompts 消费完成;plan mode 与并行工具执行落地;错误自动重试与测试接缝到位;CJK token 估算修复;GraalVM 原生构建打通)。**
 > 这是一个**文档先行、学习驱动**的项目:需求见 SRS,设计决策见 ADR,输入来源见学习笔记,
 > 全部按"先学透再动手"的节奏推进 —— 详见 [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md)。
 
@@ -126,11 +126,13 @@ src/main/java/dev/jclaudecode/
 | 11 | --model + /model + session_meta | 27 | A 级:批量编辑守护/Bash 超时上限/ToolSearch/并行执行 |
 | 12 | MCP client(stdio) | 28 | 错误处理与重试:HttpStatusException/WithRetry 接线/SSE error 帧/max_turns 孤立 tool_use |
 | 13 | 区块式 UI 零依赖渲染 | 29 | 测试接缝:Provider 包私有构造器/CliConfig+parseArgs 纯函数/runRepl 抽取 |
-| 14 | GraalVM native profile | | |
+| 14 | GraalVM native profile | 30 | 错误处理落地:重试链接线 + SSE error 帧 + 孤立 tool_use 修复(notes/32) |
+| | | 31 | 可测性:llm 68%/cli 52% 覆盖率达标(notes/33) |
+| | | 32 | CJK token 估算:码点分类 + OVER_LIMIT 可达(notes/34) |
 
 ## 路线图
 
-- **v0.4(当前)**:✅ 全屏 TUI ✅ GraalVM 原生构建 ✅ MCP HTTP 传输 ✅ MCP resources/prompts ✅ 旧 HTTP+SSE 兼容 ✅ plan mode ✅ 并行工具执行 ✅ 错误自动重试 ✅ 测试接缝(llm 68%/cli 52%)
+- **v0.4(当前)**:✅ 全屏 TUI ✅ GraalVM 原生构建 ✅ MCP HTTP 传输 ✅ MCP resources/prompts ✅ 旧 HTTP+SSE 兼容 ✅ plan mode ✅ 并行工具执行 ✅ 错误自动重试 ✅ 测试接缝(llm 68%/cli 52%) ✅ CJK 估算(中文压缩按时触发)
 - **后续**:TUI 打磨 / GET 下行长连 / MCP OAuth / 工具延迟加载(>100 工具时)/ 打包签名
 
 ## 许可
