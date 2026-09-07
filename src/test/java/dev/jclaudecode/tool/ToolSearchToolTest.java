@@ -7,6 +7,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -72,6 +73,47 @@ class ToolSearchToolTest {
         assertTrue(result.contains("query 不能为空"), "空 query 应提示用法");
         assertTrue(result.contains("可用工具"), "空 query 应给全量清单");
         assertFalse(result.contains("未找到匹配"), "不应走无命中分支");
+    }
+
+    @Test
+    void exactNameMatchRanksFirst() throws Exception {
+        // 精确匹配 db_query 应排在名称包含和描述包含之前
+        String result = search(registry(), "db_query").content();
+        int exactPos = result.indexOf("db_query");
+        assertTrue(exactPos >= 0, "精确匹配应命中 db_query");
+        // 精确匹配是第一个工具名(排在最前)
+        String firstLine = result.split("\n")[1];
+        assertTrue(firstLine.contains("db_query"), "精确匹配应排第一行,实际: " + firstLine);
+    }
+
+    @Test
+    void nameContainsRanksAboveDescriptionOnly() throws Exception {
+        // "read" 同时命中内置 Read(名称包含)和 db_query 描述("read" in "execute SQL queries against the connected database" no)
+        // 实际上 db_query 描述不含 "read",但 Bash 工具描述可能含;用 "Bash" 验证
+        ToolRegistry reg = new ToolRegistry();
+        reg.register(new ReadTool());
+        reg.register(new BashTool());
+        reg.register(new ToolSearchTool(reg));
+        reg.register(new FakeTool("logger_tool", "read and parse application logs"));
+        String result = search(reg, "read").content();
+        // Read 应排在 logger_tool 之前(Read 是名称包含,logger_tool 是描述包含)
+        int readPos = result.indexOf("- Read");
+        int loggerPos = result.indexOf("- logger_tool");
+        assertTrue(readPos >= 0 && loggerPos >= 0, "两者都应命中");
+        assertTrue(readPos < loggerPos, "名称包含应排在描述包含之前: Read@%d vs logger@%d".formatted(readPos, loggerPos));
+    }
+
+    @Test
+    void caseFoldingWorks() throws Exception {
+        // 大小写不敏感: "SQL" 应命中 db_query 的描述 "execute SQL queries"
+        String lower = search(registry(), "sql").content();
+        String upper = search(registry(), "SQL").content();
+        assertTrue(lower.contains("db_query"), "小写 sql 均应命中 db_query");
+        assertTrue(upper.contains("db_query"), "大写 SQL 均应命中 db_query");
+        // 头部不同("匹配 sql" vs "匹配 SQL"),但工具列表应一致
+        String lowerBody = lower.substring(lower.indexOf('\n'));
+        String upperBody = upper.substring(upper.indexOf('\n'));
+        assertEquals(lowerBody, upperBody, "大小写折叠后工具列表应一致");
     }
 
     /** 极简假工具(MCP server 形态:描述里带数据库能力)。 */

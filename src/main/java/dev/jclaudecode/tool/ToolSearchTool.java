@@ -71,21 +71,35 @@ public final class ToolSearchTool implements Tool {
             return ToolResult.of("query 不能为空。可用工具:\n" + describeAll());
         }
         String q = query.toLowerCase(Locale.ROOT);
-        List<String> hits = new ArrayList<>();
+
+        // 按匹配度分级收集(notes/38 D1):name 精确匹配→名称包含→描述包含
+        List<String> exact = new ArrayList<>();
+        List<String> nameHit = new ArrayList<>();
+        List<String> descHit = new ArrayList<>();
         for (Tool tool : registry.all()) {
             ToolSpec spec = tool.spec();
+            String nameLower = spec.name().toLowerCase(Locale.ROOT);
             String haystack = (spec.name() + " " + spec.description()).toLowerCase(Locale.ROOT);
-            if (haystack.contains(q)) {
-                hits.add("- " + spec.name() + " — " + firstLine(spec.description()) + sourceOf(spec.name()));
+            if (!haystack.contains(q)) {
+                continue;
+            }
+            String formatted = "- " + spec.name() + " — " + firstLine(spec.description()) + sourceOf(spec.name());
+            if (nameLower.equals(q)) {
+                exact.add(formatted);      // 精确匹配(最高优先)
+            } else if (nameLower.contains(q)) {
+                nameHit.add(formatted);    // 名称包含
+            } else {
+                descHit.add(formatted);    // 仅描述包含(最低优先)
             }
         }
-        if (hits.isEmpty()) {
+
+        if (exact.isEmpty() && nameHit.isEmpty() && descHit.isEmpty()) {
             return ToolResult.of("未找到匹配 \"" + query + "\" 的工具。全部可用工具:\n" + describeAll());
         }
         StringBuilder sb = new StringBuilder("匹配 \"").append(query).append("\" 的工具:\n");
-        for (String hit : hits) {
-            sb.append(hit).append('\n');
-        }
+        for (String hit : exact)  sb.append(hit).append('\n');
+        for (String hit : nameHit) sb.append(hit).append('\n');
+        for (String hit : descHit) sb.append(hit).append('\n');
         return ToolResult.of(sb.toString());
     }
 
