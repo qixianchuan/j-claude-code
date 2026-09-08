@@ -341,7 +341,7 @@ public final class Cli {
 
     private static final ObjectMapper META = new ObjectMapper();
 
-    /** session_meta 首行(JSON):provider/model/createdAt(notes/14 D3)。 */
+    /** session_meta 首行(JSON):provider/model/createdAt/cwd(notes/14 D3 + notes/94 D1)。 */
     static String metaFor(ChatProvider provider, Session session) {
         ObjectNode node = META.createObjectNode();
         node.put("type", "session_meta");
@@ -349,6 +349,7 @@ public final class Cli {
         node.put("provider", provider.info().id());
         node.put("model", provider.info().model());
         node.put("createdAt", Instant.now().toString());
+        node.put("cwd", Path.of("").toAbsolutePath().normalize().toString());
         return node.toString();
     }
 
@@ -362,6 +363,21 @@ public final class Cli {
             JsonNode node = META.readTree(meta);
             String model = node.path("model").asText("");
             return model.isBlank() ? null : model;
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    /** 从会话 meta 读出创建目录(notes/94 D3:旧会话无该字段时返回 null)。 */
+    static String metaCwdOf(Session session) {
+        String meta = session.meta();
+        if (meta == null || meta.isBlank()) {
+            return null;
+        }
+        try {
+            JsonNode node = META.readTree(meta);
+            String cwd = node.path("cwd").asText("");
+            return cwd.isBlank() ? null : cwd;
         } catch (IOException e) {
             return null;
         }
@@ -749,6 +765,11 @@ public final class Cli {
             // 旧会话提示(notes/62 D1/D2):文件超 30 天提示建议(ageDays 已在上方计算)
             if (ageDays > 30) {
                 System.err.println("[提示] 该会话较旧(超过 " + ageDays + " 天),建议 /compact 或新建会话");
+            }
+            // 目录一致性提示(notes/94 D2):meta 记录的创建目录与当前目录不同时警告
+            String metaCwd = metaCwdOf(session);
+            if (metaCwd != null && !metaCwd.equals(Path.of("").toAbsolutePath().normalize().toString())) {
+                System.err.println("[提示] 该会话创建于 " + metaCwd + ",当前目录不同,注意工具路径均基于当前目录");
             }
 
             // 默认模型:--model 旗标优先,否则沿用会话 meta 记录的模型(notes/14 D3)
