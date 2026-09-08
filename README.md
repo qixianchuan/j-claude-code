@@ -192,6 +192,20 @@ src/main/java/dev/jclaudecode/
 | | | 93 | BashTool ASCII '...' 截断标记 |
 | | | 94 | /init .mcp.json 服务器说明 |
 | | | 95 | /help MCP resources/prompts 能力说明 |
+| | | 96 | ToolSearch 描述大小写测试补充 |
+| | | 97 | JCC_SESSION_OLD_DAYS 接入 resume 阈值 |
+| | | 98 | BashTool timeout 测试覆盖审计 |
+| | | 99 | /init allow 示例补全 |
+| | | 100 | ToolSearch 空查询帮助测试 |
+| | | 101 | /model 无参 token 百分比 |
+| | | 102 | Session meta cwd 测试 |
+| | | 103 | /help 退出码表测试 |
+| | | 104 | BashTool '...' 截断测试 |
+| | | 105 | ToolSearch 稳定排序测试 |
+| | | 106 | /compact 阈值文案 |
+| | | 107 | 会话龄测试 + sessionAgeDays 接缝 |
+| | | 108 | 空输入提示测试 |
+| | | 109 | /model token 百分比测试 |
 
 ## 路线图
 
