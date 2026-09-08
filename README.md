@@ -184,6 +184,9 @@ src/main/java/dev/jclaudecode/
 | | | 85 | Session resume 显示天数 |
 | | | 86 | /model 可用模型列表 |
 | | | 87 | BashTool 退出码描述审计(已覆盖) |
+| | | 88 | 会话 meta 记录 cwd + resume 路径校验 |
+| | | 89 | ToolSearch 同级别稳定排序 |
+| | | 90 | JCC_SESSION_MAX_LINES 可配置阈值 |
 
 ## 路线图
 
