@@ -668,7 +668,8 @@ public final class Cli {
                         + "  \"systemAppend\": null,\n"
                         + "  \"_example\": {\n"
                         + "    \"deny\": [\"Bash(rm -rf *)\"],\n"
-                        + "    \"allow\": [\"Bash(git commit*)\", \"Bash(npm test*)\"]\n"
+                        + "    \"allow\": [\"Bash(git commit*)\", \"Bash(npm test*)\"],\n"
+                        + "    \"systemAppend\": \"你可以用中文回复,除非用户指定英文。\"\n"
                         + "  }\n"
                         + "}\n";
                 Files.writeString(settingsPath, settingsTemplate, StandardCharsets.UTF_8);
