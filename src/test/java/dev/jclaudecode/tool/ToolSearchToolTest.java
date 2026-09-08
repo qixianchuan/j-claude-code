@@ -156,6 +156,16 @@ class ToolSearchToolTest {
         assertTrue(aPos < zPos, "同级应按名字母序:a_alpha_tool 应在 z_alpha_tool 前(aPos=%d zPos=%d)".formatted(aPos, zPos));
     }
 
+    /** 无匹配分支(notes/143 D1):不存在的关键词 → "未找到匹配" + 全量清单。 */
+    @Test
+    void noMatchShowsNotFoundWithInventory() throws Exception {
+        String result = search(registry(), "zzzz_nonexistent").content();
+        assertTrue(result.contains("未找到匹配"), "无匹配应含未找到提示: " + result);
+        assertTrue(result.contains("zzzz_nonexistent"), "提示应含查询关键词: " + result);
+        assertTrue(result.contains("共 ") && result.contains("个工具可用"),
+                "无匹配应回退全量清单含总数(notes/143 D1): " + result);
+    }
+
     /** 极简假工具(MCP server 形态:描述里带数据库能力)。 */
     private record FakeTool(String name, String description) implements Tool {
         @Override
