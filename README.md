@@ -151,6 +151,11 @@ src/main/java/dev/jclaudecode/
 | | | 52 | /compact 摘要首行输出(firstLine 辅助) |
 | | | 53 | AgentLoop 工具执行耗时统计(lastToolDurationMs) |
 | | | 54 | Session 消息数统计在状态行(msg: N compact: M) |
+| | | 55 | 文档同步 R49-R54(README/工程记录迭代表) |
+| | | 56 | /help 最终补全(/theme 补入) |
+| | | 57 | BashTool timeout 范围验证(超限截断提示) |
+| | | 58 | Session resume 恢复统计(消息数+压缩次数) |
+| | | 59 | TokenEstimator 百分比精度(%.1f%%) |
 
 ## 路线图
 
