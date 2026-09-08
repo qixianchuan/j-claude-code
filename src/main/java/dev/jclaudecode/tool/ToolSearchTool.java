@@ -99,6 +99,10 @@ public final class ToolSearchTool implements Tool {
             return ToolResult.of("未找到匹配 \"" + query + "\" 的工具。全部可用工具:\n" + describeAll()
                     + "\n共 " + totalTools + " 个工具可用");
         }
+        // 同级别内按工具名字母序(notes/89 D1):保证输出稳定可预测
+        exact.sort(String::compareTo);
+        nameHit.sort(String::compareTo);
+        descHit.sort(String::compareTo);
         int matched = exact.size() + nameHit.size() + descHit.size();
         StringBuilder sb = new StringBuilder("匹配 \"").append(query).append("\" 的工具:\n");
         for (String hit : exact)  sb.append(hit).append('\n');
