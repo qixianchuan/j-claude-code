@@ -167,6 +167,11 @@ src/main/java/dev/jclaudecode/
 | | | 68 | Markdown 高亮语言标签学习笔记 |
 | | | 69 | 空会话友好提示 |
 | | | 70 | Session 自动分段提示(>500条记录) |
+| | | 71 | /init 模板增强(示例 deny/allow 规则) |
+| | | 72 | BashTool 命令摘要(长命令截断 50 字符) |
+| | | 73 | /model 显示 token 百分比 |
+| | | 74 | 空工具调用提示(列出可用工具) |
+| | | 75 | Session 路径可读(相对路径显示) |
 
 ## 路线图
 
