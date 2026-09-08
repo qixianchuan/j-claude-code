@@ -45,4 +45,33 @@ class ResumeStatsTest {
         assertEquals(1, s.messages().size());
         assertEquals(1, s.compactions().size(), "应有 1 条压缩记录");
     }
+
+    /** 会话龄计算(notes/107 D1):新文件应为 0 天。 */
+    @Test
+    void sessionAgeDaysFreshFileIsZero() throws IOException {
+        Path f = tmpDir.resolve("s.jsonl");
+        Files.writeString(f, """
+                {"type":"session_meta","provider":"test","model":"test-model"}
+                """, StandardCharsets.UTF_8);
+        assertEquals(0L, Cli.sessionAgeDays(f), "刚创建的文件会话龄应为 0 天");
+    }
+
+    /** 会话龄计算:旧 mtime 文件应 >0 天(notes/107 D1)。 */
+    @Test
+    void sessionAgeDaysOldFileIsPositive() throws IOException {
+        Path f = tmpDir.resolve("s.jsonl");
+        Files.writeString(f, """
+                {"type":"session_meta","provider":"test","model":"test-model"}
+                """, StandardCharsets.UTF_8);
+        // 把 mtime 回拨 40 天
+        Files.setLastModifiedTime(f, java.nio.file.attribute.FileTime.fromMillis(
+                System.currentTimeMillis() - 40L * 86_400_000L));
+        assertTrue(Cli.sessionAgeDays(f) >= 39, "40 天前修改的文件会话龄应约 40 天");
+    }
+
+    /** 会话龄计算:文件不存在时返回 0 不抛异常(notes/107 D2)。 */
+    @Test
+    void sessionAgeDaysMissingFileReturnsZero() {
+        assertEquals(0L, Cli.sessionAgeDays(tmpDir.resolve("nope.jsonl")), "不存在文件应返回 0");
+    }
 }

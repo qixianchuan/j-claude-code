@@ -383,6 +383,15 @@ public final class Cli {
         }
     }
 
+    /** 会话龄(天)(notes/107 D1):按文件最后修改时间计算;文件不可读时返回 0。 */
+    static long sessionAgeDays(Path transcriptFile) {
+        try {
+            return (System.currentTimeMillis() - Files.getLastModifiedTime(transcriptFile).toMillis()) / 86_400_000L;
+        } catch (IOException e) {
+            return 0L;
+        }
+    }
+
     /**
      * 权限确认:
      * - bypass → 全放行;
@@ -762,7 +771,7 @@ public final class Cli {
             int msgs = session.messages().size();
             int compacts = session.compactions().size();
             // 合并输出(notes/83 D1 + notes/90 D1):一行显示完整会话概况含天数
-            long ageDays = (System.currentTimeMillis() - Files.getLastModifiedTime(transcriptFile).toMillis()) / 86_400_000L;
+            long ageDays = sessionAgeDays(transcriptFile);
             System.err.println("[恢复] " + displayPath + ": " + msgs + " 条消息"
                     + (compacts > 0 ? "(" + compacts + " 次压缩)" : "")
                     + " 会话龄: " + ageDays + " 天");
