@@ -407,7 +407,11 @@ public final class AgentLoop {
         if (tool == null) {
             observer.onToolStart(toolUse.name(), toolUse.input());
             observer.onToolEnd(toolUse.name(), toolUse.id(), false, "未注册的工具");
-            return ContentBlock.ToolResult.error(toolUse.id(), "未知工具: " + toolUse.name() + "(未注册)");
+            // 空工具提示(notes/74 D1):列出可用工具帮用户纠正
+            String available = tools.specs().stream()
+                    .map(ToolSpec::name).reduce((a, b) -> a + ", " + b).orElse("");
+            return ContentBlock.ToolResult.error(toolUse.id(),
+                    "未知工具: " + toolUse.name() + "(未注册)。可用工具: " + available);
         }
         String primary = primaryValue(toolUse.name(), toolUse.input());
         PermissionGate.Verdict verdict = gate.check(toolUse.name(), primary, tool.spec().readOnly(), true);
