@@ -74,4 +74,37 @@ class ResumeStatsTest {
     void sessionAgeDaysMissingFileReturnsZero() {
         assertEquals(0L, Cli.sessionAgeDays(tmpDir.resolve("nope.jsonl")), "不存在文件应返回 0");
     }
+
+    /** cwd 不一致警告(notes/139 D3):meta cwd 与传入 cwd 不同 → 返回警告文本。 */
+    @Test
+    void cwdMismatchWarningShowsWhenDifferent() throws IOException {
+        Path f = tmpDir.resolve("s.jsonl");
+        Files.writeString(f, """
+                {"type":"session_meta","provider":"test","model":"test-model","cwd":"/tmp/elsewhere"}
+                """, StandardCharsets.UTF_8);
+        Session s = Session.resume(f);
+        String warn = Cli.cwdMismatchWarning(s, tmpDir);
+        assertNotNull(warn, "目录不同应返回警告文本");
+        assertTrue(warn.contains("该会话创建于 /tmp/elsewhere"), "警告应含 meta 记录目录: " + warn);
+        assertTrue(warn.contains("当前目录不同"), "警告应说明目录不同: " + warn);
+    }
+
+    /** cwd 一致或无 cwd 字段(notes/139 D3):返回 null 不警告。 */
+    @Test
+    void cwdMismatchWarningNullWhenSameOrMissing() throws IOException {
+        // 无 cwd 字段 → null
+        Path f = tmpDir.resolve("s.jsonl");
+        Files.writeString(f, """
+                {"type":"session_meta","provider":"test","model":"test-model"}
+                """, StandardCharsets.UTF_8);
+        Session s = Session.resume(f);
+        assertNull(Cli.cwdMismatchWarning(s, tmpDir), "无 cwd 字段不应警告");
+        // cwd 与当前目录一致 → null
+        Path f2 = tmpDir.resolve("s2.jsonl");
+        Files.writeString(f2, """
+                {"type":"session_meta","provider":"test","model":"test-model","cwd":"%s"}
+                """.formatted(tmpDir.toAbsolutePath().normalize().toString()), StandardCharsets.UTF_8);
+        Session s2 = Session.resume(f2);
+        assertNull(Cli.cwdMismatchWarning(s2, tmpDir), "cwd 一致不应警告");
+    }
 }

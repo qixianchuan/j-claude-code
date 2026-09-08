@@ -383,6 +383,15 @@ public final class Cli {
         }
     }
 
+    /** 目录一致性警告文本(notes/139 D1,包私有便于测试):meta 记录 cwd 与传入 cwd 不同→警告;匹配或无 cwd→null。 */
+    static String cwdMismatchWarning(Session session, Path cwd) {
+        String metaCwd = metaCwdOf(session);
+        if (metaCwd == null || metaCwd.equals(cwd.toAbsolutePath().normalize().toString())) {
+            return null;
+        }
+        return "[提示] 该会话创建于 " + metaCwd + ",当前目录不同,注意工具路径均基于当前目录";
+    }
+
     /** 会话龄(天)(notes/107 D1):按文件最后修改时间计算;文件不可读时返回 0。 */
     static long sessionAgeDays(Path transcriptFile) {
         try {
@@ -781,10 +790,10 @@ public final class Cli {
             if (oldDays > 0 && ageDays > oldDays) {
                 System.err.println("[提示] 该会话较旧(超过 " + ageDays + " 天),建议 /compact 或新建会话");
             }
-            // 目录一致性提示(notes/94 D2):meta 记录的创建目录与当前目录不同时警告
-            String metaCwd = metaCwdOf(session);
-            if (metaCwd != null && !metaCwd.equals(Path.of("").toAbsolutePath().normalize().toString())) {
-                System.err.println("[提示] 该会话创建于 " + metaCwd + ",当前目录不同,注意工具路径均基于当前目录");
+            // 目录一致性提示(notes/94 D2 + notes/139 D1):meta 记录的创建目录与当前目录不同时警告
+            String cwdWarning = cwdMismatchWarning(session, Path.of(""));
+            if (cwdWarning != null) {
+                System.err.println(cwdWarning);
             }
 
             // 默认模型:--model 旗标优先,否则沿用会话 meta 记录的模型(notes/14 D3)
