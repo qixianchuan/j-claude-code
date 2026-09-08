@@ -84,8 +84,6 @@ class BashToolTest {
     void exactlyFiftyCharsNotTruncated() throws Exception {
         BashTool tool = new BashTool();
         ToolContext ctx = new ToolContext(dir, new FileStateCache());
-        String cmd = "echo " + "x".repeat(46); // 5 + 46 = 51? 精确构造 50 字符
-        String fifty = cmd.length() > 50 ? cmd.substring(0, 50) : cmd;
         // 用 length==50 的合法命令:"echo " + 45 个 x = 50
         String boundary = "echo " + "x".repeat(45);
         assertEquals(50, boundary.length(), "前置:命令应为恰好 50 字符");
