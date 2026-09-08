@@ -177,6 +177,13 @@ src/main/java/dev/jclaudecode/
 | | | 78 | BashTool 输出显示耗时 |
 | | | 79 | Session resume 合并输出 |
 | | | 80 | /compact 压缩前后摘要对比 |
+| | | 81 | /help JCC_SESSION_OLD_DAYS 补全 |
+| | | 82 | BashTool 超时 token 预算说明 |
+| | | 83 | /compact 摘要截断120字符 |
+| | | 84 | ToolSearch 空查询帮助说明 |
+| | | 85 | Session resume 显示天数 |
+| | | 86 | /model 可用模型列表 |
+| | | 87 | BashTool 退出码描述审计(已覆盖) |
 
 ## 路线图
 
