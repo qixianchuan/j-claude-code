@@ -172,6 +172,11 @@ src/main/java/dev/jclaudecode/
 | | | 73 | /model 显示 token 百分比 |
 | | | 74 | 空工具调用提示(列出可用工具) |
 | | | 75 | Session 路径可读(相对路径显示) |
+| | | 76 | /help MCP 配置示例补充 |
+| | | 77 | ToolSearch 排序测试覆盖 |
+| | | 78 | BashTool 输出显示耗时 |
+| | | 79 | Session resume 合并输出 |
+| | | 80 | /compact 压缩前后摘要对比 |
 
 ## 路线图
 

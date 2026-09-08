@@ -559,6 +559,12 @@ public final class Cli {
                     } else {
                         out.println("[已压缩] " + stats.beforeTokens() + " → " + stats.afterTokens()
                                 + " token(省 " + stats.savedPct() + "%)");
+                        if (stats.beforeSummary() != null && !stats.beforeSummary().isBlank()) {
+                            out.println("  前: " + stats.beforeSummary());
+                        }
+                        if (stats.summary() != null && !stats.summary().isBlank()) {
+                            out.println("  后: " + stats.summary());
+                        }
                     }
                     continue;
                 }

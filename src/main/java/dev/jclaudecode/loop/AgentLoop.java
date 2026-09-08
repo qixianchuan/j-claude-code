@@ -541,8 +541,9 @@ public final class AgentLoop {
      * @throws InterruptedException 总结模型调用期间线程被中断(尊重用户中断,不上吞)
      */
     public CompactStats fullCompactNow() throws InterruptedException {
-        // 压缩前估算(notes/44 D1):全量消息
+        // 压缩前估算(notes/44 D1):全量消息;记录压缩前摘要首行(notes/80 D2)
         int beforeTokens = TokenEstimator.estimate(session.messages());
+        String beforeSummary = preview(session.systemSummary());
         var result = AutoCompactor.compact(session, provider, compactKeepTokens, compactSummaryMaxTokens);
         if (result.isEmpty()) {
             return null;
@@ -551,11 +552,11 @@ public final class AgentLoop {
         // 压缩后估算:compact 已把 session.messages() 换成保留子集
         int afterTokens = TokenEstimator.estimate(session.messages());
         observer.onCompaction(preview(r.summary()), r.preservedMessages());
-        return new CompactStats(beforeTokens, afterTokens, r.summary());
+        return new CompactStats(beforeTokens, afterTokens, r.summary(), beforeSummary);
     }
 
     /** 压缩前后 token 统计(notes/44 D2/D3):before 全量,after 保留,summary 摘要文本。 */
-    public record CompactStats(int beforeTokens, int afterTokens, String summary) {
+    public record CompactStats(int beforeTokens, int afterTokens, String summary, String beforeSummary) {
 
         /** 节省百分比(0~100;before=0 时返回 0 防除零)。 */
         public int savedPct() {

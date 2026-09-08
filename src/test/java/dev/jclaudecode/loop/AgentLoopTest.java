@@ -143,7 +143,7 @@ class AgentLoopTest {
     /** savedPct 防除零:before=0 → 0%(notes/44 CompactStats)。 */
     @Test
     void compactStatsSavedPctHandlesZeroBefore() {
-        AgentLoop.CompactStats stats = new AgentLoop.CompactStats(0, 0, "s");
+        AgentLoop.CompactStats stats = new AgentLoop.CompactStats(0, 0, "s", null);
         assertEquals(0, stats.savedPct(), "before=0 时 savedPct 应为 0(防除零)");
     }
 
