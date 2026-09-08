@@ -119,11 +119,13 @@ public final class BashTool implements Tool {
         if (command.isBlank()) {
             throw new ToolException("command 不能为空。");
         }
-        // 生效超时 = min(requested(>0) ?: 默认, 上限);超上限被截断(notes/29 D1)
+        // 生效超时 = min(requested(>0) ?: 默认, 上限);超上限被截断并提示(notes/57 D1/D2)
         long requested = input.path("timeout").isIntegralNumber() && input.path("timeout").asLong() > 0
                 ? input.path("timeout").asLong()
                 : defaultTimeoutMs();
         long timeoutMs = Math.min(requested, maxTimeoutMs());
+        // 超限截断提示(notes/57 D1/D2):requested > 上限时记录原值供提示用
+        long originalRequested = requested;
 
         ProcessBuilder pb = ShellRunner.newProcess(command, ctx.cwd());
         pb.redirectErrorStream(false);
@@ -188,6 +190,11 @@ public final class BashTool implements Tool {
             content.append(" ").append(desc);
         }
         content.append(']');
+        // 超限截断提示(notes/57 D1/D2):requested > 上限时告知模型
+        if (originalRequested > maxTimeoutMs()) {
+            content.append("\n[提示] timeout 已从 ").append(originalRequested)
+                    .append("ms 截断到 ").append(timeoutMs).append("ms(上限)");
+        }
         if (timedOut) {
             // 含生效上限提示(notes/29 D5),便于模型下次调参
             content.append("\n[命令超过 ").append(timeoutMs).append("ms 未完成,已被终止;"
