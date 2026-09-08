@@ -506,6 +506,11 @@ public final class Cli {
         List<McpClient> mcpClients = connectMcp(cwd, tools);
         try {
             while (true) {
+                // Session 自动分段提示(notes/70 D2):行数超阈值时建议压缩
+                long lineCount = session.messages().size() + session.compactions().size();
+                if (lineCount > 500) {
+                    out.println("[会话已达 " + lineCount + " 条记录,建议 /compact 压缩上下文]");
+                }
                 out.println();
                 out.print("你> ");
                 out.flush();
