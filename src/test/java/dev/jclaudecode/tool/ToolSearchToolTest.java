@@ -118,6 +118,25 @@ class ToolSearchToolTest {
         assertEquals(lowerBody, upperBody, "大小写折叠后工具列表应一致");
     }
 
+    /** 排序验证:精确名排在名称包含前;名称包含排在描述包含前(notes/77 D1)。 */
+    @Test
+    void searchRankingPrioritizesExactName() throws Exception {
+        ToolRegistry reg = new ToolRegistry();
+        // 描述包含 "git"
+        reg.register(new FakeTool("logger_tool", "read and parse git commit logs"));
+        // 名称包含 "git" 但非精确
+        reg.register(new FakeTool("github_pr", "manage pull requests"));
+        // 精确匹配 "Git"（大小写不敏感）
+        reg.register(new FakeTool("Git", "version control"));
+        reg.register(new ToolSearchTool(reg)); // 必须注册,否则 get 返回 null
+        String result = search(reg, "Git").content();
+        assertTrue(result.contains("- Git —"), "精确匹配 Git 应排在最前");
+        assertTrue(result.indexOf("- github_pr") > result.indexOf("- Git"),
+                "github_pr 应排在精确匹配后");
+        assertTrue(result.indexOf("logger_tool") > result.indexOf("github_pr"),
+                "logger_tool 应排在名称包含后");
+    }
+
     /** 极简假工具(MCP server 形态:描述里带数据库能力)。 */
     private record FakeTool(String name, String description) implements Tool {
         @Override
