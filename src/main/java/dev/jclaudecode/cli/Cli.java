@@ -728,7 +728,9 @@ public final class Cli {
                         .findFirst()
                         .orElseThrow(() -> new IOException("未找到匹配的会话: " + sessionIdArg));
             }
-            System.err.println("恢复会话: " + transcriptFile);
+            // 路径可读(notes/75 D1):用 cwd.relativize 转相对路径
+            String displayPath = cwd.relativize(transcriptFile).toString();
+            System.err.println("恢复会话: " + displayPath);
             Session session = Session.resume(transcriptFile);
             int msgs = session.messages().size();
             int compacts = session.compactions().size();
