@@ -35,7 +35,7 @@ class InitCommandTest {
     }
 
     @Test
-    void createsSettingsAndMcpFiles() {
+    void createsSettingsAndMcpFiles() throws Exception {
         Cli.handleInitCommand(cwd, ps);
         Path settingsPath = cwd.resolve(".jcc/settings.json");
         Path mcpPath = cwd.resolve(".mcp.json");
@@ -45,6 +45,11 @@ class InitCommandTest {
         assertDoesNotThrow(() -> new com.fasterxml.jackson.databind.ObjectMapper().readTree(Files.readString(settingsPath)));
         assertDoesNotThrow(() -> new com.fasterxml.jackson.databind.ObjectMapper().readTree(Files.readString(mcpPath)));
         assertTrue(output().contains("已创建"), "应输出创建确认");
+        // 模板内容断言(notes/137 D1):deny 正则示例(R158) + systemAppend 示例(R148)
+        String settingsText = Files.readString(settingsPath);
+        assertTrue(settingsText.contains("git push"), "模板应含 deny 正则示例: " + settingsText);
+        assertTrue(settingsText.contains("systemAppend"), "模板应含 systemAppend 示例: " + settingsText);
+        assertTrue(settingsText.contains("你可以用中文回复"), "systemAppend 示例应有中文示例值: " + settingsText);
     }
 
     @Test
