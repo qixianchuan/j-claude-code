@@ -217,6 +217,8 @@ public final class BashTool implements Tool {
             // 含生效上限提示(notes/29 D5),便于模型下次调参
             content.append("\n[命令超过 ").append(timeoutMs).append("ms 未完成,已被终止;"
                     + "上限为 ").append(maxTimeoutMs()).append("ms,可传更大 timeout 重试]");
+            // 超时与 token 无关说明(notes/82 D1)
+            content.append("\n[注意:命令超时与 token 预算无关,仅与执行时间相关]");
             if (process.isAlive()) {
                 content.append("\n[警告] 进程未能终止,可能仍在后台运行");
             }
