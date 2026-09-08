@@ -3,7 +3,7 @@
 用 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态:v0.4(三十五轮;MCP 全传输 + GET 下行长连 + CJK 估算修复 + 错误自动重试 + 测试接缝 + /init 脚手架;GraalVM 原生构建打通)。**
+> **项目状态:v0.4(五十五轮;MCP 全传输 + GET 下行长连 + CJK 估算修复 + 错误自动重试 + 测试接缝 + /init + 工具延迟加载 + Session 容错 + 状态行消息数/工具耗时;GraalVM 原生构建打通)。**
 > 这是一个**文档先行、学习驱动**的项目:需求见 SRS,设计决策见 ADR,输入来源见学习笔记,
 > 全部按"先学透再动手"的节奏推进 —— 详见 [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md)。
 
@@ -132,6 +132,25 @@ src/main/java/dev/jclaudecode/
 | | | 33 | 文档对齐收尾(PLAN.md 确认/编号规范/README 工程记录同步) |
 | | | 34 | MCP GET 下行长连(NEW 模式握手后开 GET 流接收 server 推送;405 降级;JCC_MCP_GET_STREAM 开关) |
 | | | 35 | /init 脚手架命令:创建 .jcc/settings.json + .mcp.json 默认模板 |
+| | | 36 | /help 文档刷新(补全遗漏命令/环境变量) |
+| | | 37 | ToolSearch 匹配度排序(精确→名称→描述三级) |
+| | | 38 | TruncateService 路径可读(relativePath 辅助) |
+| | | 39 | 环境变量验证(Provider 与 API key 预检) |
+| | | 40 | .env.example 文件(14个 env var 完整清单) |
+| | | 41 | MCP 推送消费(drainPush:notification→日志/request→警告) |
+| | | 42 | PermissionGate 正则规则(/regex/ 形式) |
+| | | 43 | /compact 压缩统计(CompactStats: before/after/savedPct) |
+| | | 44 | Markdown 代码块高亮(MarkdownHighlighter) |
+| | | 45 | /theme 命令(会话内切换 plain/default) |
+| | | 46 | System prompt git 上下文(branch+dirty) |
+| | | 47 | BashTool 退出码描述(0/1/2/126/127/130/137/255) |
+| | | 48 | 工具延迟加载 v1(resolveTools: 阈值50+核心7) |
+| | | 49 | /help+env.example 同步(JCC_MAX_DIRECT_TOOLS) |
+| | | 50 | ToolSearch 工具数统计(空查询/无匹配/有匹配) |
+| | | 51 | Session 损坏行容错(catch Exception+行号警告) |
+| | | 52 | /compact 摘要首行输出(firstLine 辅助) |
+| | | 53 | AgentLoop 工具执行耗时统计(lastToolDurationMs) |
+| | | 54 | Session 消息数统计在状态行(msg: N compact: M) |
 
 ## 路线图
 
