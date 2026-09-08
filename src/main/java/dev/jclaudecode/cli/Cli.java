@@ -516,6 +516,7 @@ public final class Cli {
                 }
                 String input = line.strip();
                 if (input.isEmpty()) {
+                    out.println("[请输入任务描述,如 \"看看这个仓库结构\"]");
                     continue;
                 }
                 if (input.equals("exit") || input.equals("/exit") || input.equals("quit")) {
