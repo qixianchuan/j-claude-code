@@ -423,6 +423,8 @@ public final class Cli {
             out.println("当前模型: " + current.info().displayName());
             out.println("用法: /model <模型名> 切换模型(会话与历史保留)");
             out.println("提示: /compact 压缩上下文 | /theme 切换主题 | /init 初始化项目");
+            // 可用模型列表(notes/86 D1):帮用户快速选择
+            out.println("可用模型: claude-sonnet-4-6 / gpt-4o-mini");
             return current;
         }
         // 有参时切换模型(notes/73)
