@@ -191,6 +191,7 @@ src/main/java/dev/jclaudecode/
 | | | 92 | /help ToolSearch 命令条目 |
 | | | 93 | BashTool ASCII '...' 截断标记 |
 | | | 94 | /init .mcp.json 服务器说明 |
+| | | 95 | /help MCP resources/prompts 能力说明 |
 
 ## 路线图
 
