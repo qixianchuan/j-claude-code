@@ -69,7 +69,7 @@ public final class ToolSearchTool implements Tool {
         String query = input.path("query").asText("").strip();
         int totalTools = registry.all().size(); // notes/51 D1/D2:工具总数
         if (query.isEmpty()) {
-            return ToolResult.of("query 不能为空。可用工具:\n" + describeAll()
+            return ToolResult.of("query 不能为空。用法:输入关键词搜索工具能力(如 'search'、'database')\n可用工具:\n" + describeAll()
                     + "\n共 " + totalTools + " 个工具可用");
         }
         String q = query.toLowerCase(Locale.ROOT);
