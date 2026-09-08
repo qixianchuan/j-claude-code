@@ -200,6 +200,16 @@ public final class Layout {
             rows.add(truncate("", width));
         }
 
+        // 状态行:模型名 + token状态 + 工具耗时 + 消息/压缩计数(notes/54 D3 / notes/55 D2)
+        String model = model(state.model);
+        String tokenInfo = state.tokenStatus == null || state.tokenStatus.isBlank() ? "" : " " + state.tokenStatus;
+        String toolTime = state.toolDurationMs > 0 ? " [tool:" + state.toolDurationMs + "ms]" : "";
+        String counts = " [msg:" + state.messageCount + " compact:" + state.compactionCount + "]";
+        String statusBar = model + tokenInfo + toolTime + counts;
+        if (rows.size() >= 3) {
+            rows.set(rows.size() - 3, truncate(statusBar, width));
+        }
+
         // 权限/斜杠提示行(SP2b/SP2c):覆盖输入行上一行(倒数第二行),保持总行数=height;权限优先
         String hint = state.permissionText;
         if (hint.isEmpty() && !state.busy && state.input.startsWith("/") && !state.input.equals("/")) {

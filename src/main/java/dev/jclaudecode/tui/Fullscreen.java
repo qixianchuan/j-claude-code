@@ -494,6 +494,9 @@ public final class Fullscreen implements AutoCloseable {
                 result = currentLoop.runOnce(text, delta -> appendAssistant(delta));
                 synchronized (state) {
                     state.tokenStatus = result.tokenStatus();
+                    // 会话统计(notes/55 D1):每轮结束后从 Session 同步消息数与压缩次数
+                    state.messageCount = session.messages().size();
+                    state.compactionCount = session.compactions().size();
                 }
             } catch (InterruptedException e) {
                 appendAssistant("(已中断)");
