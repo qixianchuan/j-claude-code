@@ -74,6 +74,9 @@ public final class AgentLoop {
 
     private final ChatProvider provider;
     private final ToolRegistry tools;
+    /** 最近工具耗时(notes/54):毫秒,供状态行读取 */
+    volatile long lastToolDurationMs;
+    public long lastToolDurationMs() { return lastToolDurationMs; }
     private final PermissionGate gate;
     private final Approver approver;
     private final Session session;
@@ -459,7 +462,11 @@ public final class AgentLoop {
                         }
                         return approver.choose(tool.spec(), toolInput) != Approver.PermissionChoice.DENY;
                     });
+            // 耗时统计(notes/54 D1):invoke 前后 nanoTime 差值
+            lastToolDurationMs = 0;
+            long t0 = System.nanoTime();
             ToolResult result = tool.invoke(toolContext, toolUse.input());
+            lastToolDurationMs = (System.nanoTime() - t0) / 1_000_000;
             observer.onToolEnd(toolUse.name(), toolUse.id(), true, preview(result.content()));
             return ContentBlock.ToolResult.ok(toolUse.id(), result.content());
         } catch (InterruptedException e) {
