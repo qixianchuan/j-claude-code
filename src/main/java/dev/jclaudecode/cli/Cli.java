@@ -711,7 +711,10 @@ public final class Cli {
             }
             System.err.println("恢复会话: " + transcriptFile);
             Session session = Session.resume(transcriptFile);
-            System.err.println("已恢复 " + session.messages().size() + " 条历史消息");
+            int msgs = session.messages().size();
+            int compacts = session.compactions().size();
+            System.err.println("已恢复 " + msgs + " 条历史消息"
+                    + (compacts > 0 ? "(已压缩 " + compacts + " 次)" : ""));
 
             // 默认模型:--model 旗标优先,否则沿用会话 meta 记录的模型(notes/14 D3)
             String model = modelOverride;
