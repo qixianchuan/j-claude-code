@@ -8,6 +8,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.Path;
 import java.time.Duration;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -51,5 +52,30 @@ class BashToolTest {
         assertTrue(result.content().contains("[exit "), "输出应带退出码");
         assertFalse(result.content().contains("[exit 0]"), "失败命令不应报 0");
         assertTrue(result.content().contains("[exit 3]"), "应如实回传非零退出码");
+    }
+
+    /** 长命令显示截断(notes/72+100,R100):超 50 字符截断并补 ASCII '...',不含 U+2026。 */
+    @Test
+    void longCommandDisplayTruncatedWithAsciiDots() throws Exception {
+        BashTool tool = new BashTool();
+        ToolContext ctx = new ToolContext(dir, new FileStateCache());
+        String longCmd = "echo " + "a".repeat(80) + " && echo done";
+        ToolResult result = tool.invoke(ctx, command(longCmd));
+        assertTrue(result.content().startsWith("$ "), "输出应以 $ 开头");
+        String firstLine = result.content().split("\n", 2)[0];
+        assertTrue(firstLine.contains("..."), "长命令应含 ASCII 截断标记: " + firstLine);
+        assertFalse(firstLine.contains("…"), "不应含 Unicode 省略号: " + firstLine);
+        assertTrue(firstLine.length() <= 55, "首行应被截断到约 50+3 字符: " + firstLine.length());
+    }
+
+    /** 短命令不截断(notes/104 D2):完整回显命令。 */
+    @Test
+    void shortCommandDisplayNotTruncated() throws Exception {
+        BashTool tool = new BashTool();
+        ToolContext ctx = new ToolContext(dir, new FileStateCache());
+        ToolResult result = tool.invoke(ctx, command("echo ok"));
+        String firstLine = result.content().split("\n", 2)[0];
+        assertEquals("$ echo ok", firstLine, "短命令应完整回显");
+        assertFalse(firstLine.contains("..."), "短命令不应截断");
     }
 }
