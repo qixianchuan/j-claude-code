@@ -739,11 +739,12 @@ public final class Cli {
             Session session = Session.resume(transcriptFile);
             int msgs = session.messages().size();
             int compacts = session.compactions().size();
-            // 合并输出(notes/83 D1):一行显示完整会话概况
-            System.err.println("[恢复] " + displayPath + ": " + msgs + " 条消息"
-                    + (compacts > 0 ? "(" + compacts + " 次压缩)" : ""));
-            // 旧会话提示(notes/62 D1/D2):文件超 30 天提示建议
+            // 合并输出(notes/83 D1 + notes/90 D1):一行显示完整会话概况含天数
             long ageDays = (System.currentTimeMillis() - Files.getLastModifiedTime(transcriptFile).toMillis()) / 86_400_000L;
+            System.err.println("[恢复] " + displayPath + ": " + msgs + " 条消息"
+                    + (compacts > 0 ? "(" + compacts + " 次压缩)" : "")
+                    + " 会话龄: " + ageDays + " 天");
+            // 旧会话提示(notes/62 D1/D2):文件超 30 天提示建议(ageDays 已在上方计算)
             if (ageDays > 30) {
                 System.err.println("[提示] 该会话较旧(超过 " + ageDays + " 天),建议 /compact 或新建会话");
             }
