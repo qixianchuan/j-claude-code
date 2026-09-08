@@ -72,6 +72,7 @@ class ToolSearchToolTest {
     void emptyQueryReturnsInventory() throws Exception {
         String result = search(registry(), "   ").content();
         assertTrue(result.contains("query 不能为空"), "空 query 应提示用法");
+        assertTrue(result.contains("输入关键词搜索工具能力"), "空 query 应含用法提示(notes/89 R89): " + result);
         assertTrue(result.contains("可用工具"), "空 query 应给全量清单");
         assertTrue(result.contains("共") && result.contains("个工具可用"), "空查询应显示工具总数(notes/51): " + result);
         assertFalse(result.contains("未找到匹配"), "不应走无命中分支");
