@@ -321,6 +321,13 @@ public final class AgentLoop {
             toolTurns++;
 
             // 执行本轮的多个工具调用(FR-17/notes/31:只读工具并行,写工具串行;结果按原顺序收集)
+        // 并行状态提示(notes/65 D1):并行工具数>1时告知用户
+        long parallelCount = turn.toolUses().stream()
+                .filter(u -> { Tool t = tools.get(u.name()); return t != null && t.spec().readOnly(); })
+                .count();
+        if (parallelCount > 1) {
+            observer.onToolStart("[并行执行 " + parallelCount + " 个只读工具]", null);
+        }
             // 工具结果必须以 user 角色紧跟在含 tool_use 的 assistant 消息之后:
             // Anthropic 要求 tool_use 与其配对的 tool_result 相邻,顺序/配对被打断会以 400 拒绝,
             // 这也是 AutoCompactor 选边界时要回退的原因。整批结果按 toolUses 原顺序回填(notes/31 D2)。
