@@ -141,6 +141,21 @@ class ToolSearchToolTest {
                 "logger_tool 应排在名称包含后");
     }
 
+    /** 同级别字母序(notes/89 R95 + notes/105 D1):同级命中按名字母序排列。 */
+    @Test
+    void sameTierResultsSortedAlphabetically() throws Exception {
+        ToolRegistry reg = new ToolRegistry();
+        // 两个工具都是"名称包含"命中(关键词 alpha);名字母序应 z_alpha 在 a_alpha 后
+        reg.register(new FakeTool("z_alpha_tool", "zzz tool"));
+        reg.register(new FakeTool("a_alpha_tool", "aaa tool"));
+        reg.register(new ToolSearchTool(reg));
+        String result = search(reg, "alpha").content();
+        int aPos = result.indexOf("- a_alpha_tool");
+        int zPos = result.indexOf("- z_alpha_tool");
+        assertTrue(aPos >= 0 && zPos >= 0, "两个同级命中都应出现: " + result);
+        assertTrue(aPos < zPos, "同级应按名字母序:a_alpha_tool 应在 z_alpha_tool 前(aPos=%d zPos=%d)".formatted(aPos, zPos));
+    }
+
     /** 极简假工具(MCP server 形态:描述里带数据库能力)。 */
     private record FakeTool(String name, String description) implements Tool {
         @Override
