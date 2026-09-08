@@ -206,6 +206,19 @@ src/main/java/dev/jclaudecode/
 | | | 107 | 会话龄测试 + sessionAgeDays 接缝 |
 | | | 108 | 空输入提示测试 |
 | | | 109 | /model token 百分比测试 |
+| | | 110 | /help ToolSearch 搜索示例 |
+| | | 111 | /help BashTool 超时 token 预算说明 |
+| | | 112 | BashTool timeout token 说明测试 |
+| | | 113 | /model 可用模型断言 |
+| | | 114 | /compact beforeSummary 测试 |
+| | | 115 | /help 退出码审计 |
+| | | 116 | BashTool 截断长度审计 |
+| | | 117 | ToolSearch 空查询总数审计 |
+| | | 118 | /model 无参完整断言 |
+| | | 119 | Session meta cwd 精确断言 |
+| | | 120 | /help MCP 格式/能力测试 |
+| | | 121 | /init deny 正则示例 |
+| | | 122 | /compact 阈值文案审计 |
 
 ## 路线图
 
