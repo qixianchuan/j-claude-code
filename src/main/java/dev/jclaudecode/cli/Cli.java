@@ -842,6 +842,7 @@ public final class Cli {
         out.println("  JCC_BASH_MAX_TIMEOUT_MS       Bash 超时上限(默认 600000)");
         out.println("  JCC_MAX_DIRECT_TOOLS  工具直发上限(默认50),超出时仅发核心工具+ToolSearch按需发现");
         out.println("  JCC_MCP_GET_STREAM     MCP GET 下行流:1=开启(默认) / 0=关闭(纯 POST 模式)");
+        out.println("  JCC_SESSION_OLD_DAYS   旧会话天数阈值(默认30),resume 时超龄提示");
         out.println();
         out.println("MCP 配置:当前目录 .mcp.json,文件缺失→无 MCP");
         out.println("  格式: {\"mcpServers\":{\"github\":{\"command\":\"npx\",\"args\":[\"@modelcontextprotocol/server-github\"]}}}");
