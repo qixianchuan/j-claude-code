@@ -185,6 +185,8 @@ class CliReplTest {
         String text = bos.toString(StandardCharsets.UTF_8);
         assertTrue(text.contains("当前模型: Test"), "应打印当前模型展示名:" + text);
         assertTrue(text.contains("tokens"), "/model 无参应输出 token 用量(notes/109 D1):" + text);
+        assertTrue(text.matches("(?s).*\\d+\\.\\d% of \\d+.*"),
+                "/model 无参应含百分比格式 %.1f%% of N(notes/141 D1): " + text);
         assertTrue(text.contains("可用模型"), "/model 无参应显示可用模型列表(notes/126 D1):" + text);
         assertTrue(text.contains("用法:"), "/model 无参应显示用法提示(notes/131 D1):" + text);
     }
