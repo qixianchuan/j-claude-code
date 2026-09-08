@@ -656,7 +656,7 @@ public final class Cli {
                         + "  \"systemAppend\": null,\n"
                         + "  \"_example\": {\n"
                         + "    \"deny\": [\"Bash(rm -rf *)\"],\n"
-                        + "    \"allow\": [\"Bash(git commit*)\"]\n"
+                        + "    \"allow\": [\"Bash(git commit*)\", \"Bash(npm test*)\"]\n"
                         + "  }\n"
                         + "}\n";
                 Files.writeString(settingsPath, settingsTemplate, StandardCharsets.UTF_8);
