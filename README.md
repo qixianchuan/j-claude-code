@@ -78,6 +78,12 @@ java -jar target/jcc.jar -p "列出 src/main 下的 Java 文件"
 # 恢复已有会话
 java -jar target/jcc.jar --resume <会话ID或路径>
 
+# 只读规划模式(不修改文件)
+java -jar target/jcc.jar --plan "分析项目架构"
+
+# 自定义系统提示词(覆盖内置默认)
+java -jar target/jcc.jar --system-prompt ./my-prompt.txt
+
 # 直接执行命令(需跳过权限确认)
 java -jar target/jcc.jar -p "跑一下 mvn test" --dangerously-skip-permissions
 ```

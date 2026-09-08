@@ -890,7 +890,11 @@ public final class Cli {
         out.println();
         out.println("环境变量:");
         out.println("  ANTHROPIC_API_KEY      必填(API 密钥)");
+        out.println("  OPENAI_API_KEY / OPENAI_BASE_URL / OPENAI_MODEL   OpenAI 兼容端点配置(provider=openai 时)");
         out.println("  JCC_PROVIDER           供应商选择:anthropic(默认) / openai");
+        out.println("  JCC_MODEL              默认模型名(默认 claude-sonnet-4-6)");
+        out.println("  JCC_CONTEXT_LIMIT      上下文上限 token(默认 200000)");
+        out.println("  JCC_AUTO_COMPACT_BUFFER 压缩安全垫 token(默认 20000)");
         out.println("  JCC_TUI                界面模式:1=全屏 TUI(默认) / 0=区块 CLI");
         out.println("  JCC_ANSI               ANSI 颜色:1=启用(默认) / 0=纯文本(适配管道/日志)");
         out.println("  JCC_BASH_DEFAULT_TIMEOUT_MS   Bash 默认超时(默认 120000,上限 600000)");
