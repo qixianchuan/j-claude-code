@@ -840,6 +840,9 @@ public final class Cli {
     static void help(PrintStream out) {
         out.println("jClaudeCode " + version() + " —— 终端 AI 编程助手(Java)");
         out.println();
+        out.println("v0.5 亮点:ToolSearch 稳定排序 · 会话 meta cwd 校验 · /compact 前后摘要对比");
+        out.println("           · BashTool 耗时显示 · Session 路径可读 · 空工具调用可用列表提示");
+        out.println();
         out.println("用法:");
         out.println("  jcc                    交互模式(写文件/命令会先询问)");
         out.println("  jcc -p \"<任务描述>\"      headless 单次执行(输出 JSON,供 CI 使用;写操作默认拒绝)");
@@ -891,6 +894,6 @@ public final class Cli {
      */
     static String version() {
         String v = Cli.class.getPackage().getImplementationVersion();
-        return (v == null || v.isBlank()) ? "0.4.0-dev" : v;
+        return (v == null || v.isBlank()) ? "0.5.0-dev" : v;
     }
 }
