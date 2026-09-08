@@ -72,4 +72,50 @@ class MarkdownHighlighterTest {
         assertTrue(out.contains(P.toolColor() + "a" + Tui.RESET), "第一个行内 code: " + out);
         assertTrue(out.contains(P.toolColor() + "b" + Tui.RESET), "第二个行内 code: " + out);
     }
+
+    // ---- 未闭合围栏与围栏行尾随内容 ----
+
+    @Test
+    void unclosedFenceFallsBackToPlainRendering() {
+        // 模型输出截断在代码块中间:其后内容不得被整体染成代码色
+        String text = "前文如下:\n```java\nint x = 1;\nint y = 2;";
+        String out = MarkdownHighlighter.highlight(text, P);
+        assertFalse(out.contains("```"), "围栏标记仍应吞掉: " + out);
+        assertFalse(out.contains("java"), "语言标签仍应吞掉: " + out);
+        assertFalse(out.contains(Tui.DIM + "int x = 1;"), "未闭合围栏后的内容不应按代码色渲染: " + out);
+        assertTrue(out.contains("int x = 1;") && out.contains("int y = 2;"),
+                "截断块的内容应按普通文本保留: " + out);
+        assertTrue(out.contains("前文如下:"), "围栏前文本原样: " + out);
+    }
+
+    @Test
+    void closedFenceStillDimmedAfterUnclosedFix() {
+        // 防回归:未闭合回退不能影响正常闭合的围栏
+        String out = MarkdownHighlighter.highlight("```java\nint x = 1;\n```\n正文", P);
+        assertTrue(out.contains(Tui.DIM + "int x = 1;" + Tui.RESET), "闭合围栏仍按代码色渲染: " + out);
+        assertTrue(out.contains("正文"), "围栏外文本原样: " + out);
+    }
+
+    @Test
+    void fenceLineWithTrailingContentKeepsContent() {
+        // ```js const x=1 :只吞标记与语言标签,尾随内容按普通文本渲染
+        String text = "```js const x=1\nlet y = 2;\n```";
+        String out = MarkdownHighlighter.highlight(text, P);
+        assertFalse(out.contains("```"), "围栏标记吞掉: " + out);
+        assertFalse(out.contains("js"), "语言标签吞掉: " + out);
+        assertTrue(out.contains("const x=1"), "围栏行尾随内容应保留: " + out);
+        assertFalse(out.contains(Tui.DIM + "const x=1"), "尾随内容不按代码色渲染: " + out);
+        assertTrue(out.contains(Tui.DIM + "let y = 2;" + Tui.RESET), "后续代码行仍 dim: " + out);
+    }
+
+    @Test
+    void unclosedFenceWithTrailingContentOnOpenLine() {
+        // 未闭合 + 打开行带尾随内容:两者都要正常降级
+        String text = "```js const x=1\nlet y = 2;";
+        String out = MarkdownHighlighter.highlight(text, P);
+        assertFalse(out.contains("```") && out.contains("js"), "标记与标签吞掉: " + out);
+        assertTrue(out.contains("const x=1") && out.contains("let y = 2;"),
+                "内容按普通文本保留: " + out);
+        assertFalse(out.contains(Tui.DIM), "未闭合时不插任何代码色: " + out);
+    }
 }

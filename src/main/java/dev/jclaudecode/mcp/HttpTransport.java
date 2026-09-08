@@ -18,7 +18,6 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
@@ -92,7 +91,12 @@ public final class HttpTransport implements Transport {
     /** legacy SSE 流单次读取超时(code review P2:旧 server 不回话时防永久阻塞)。 */
     private static final long LEGACY_READ_TIMEOUT_MS = 120_000;
     /**
-     * legacy 流读取用的守护线程池(每次 {@code readLegacyLine} 提交一个任务)。
+     * 推送队列容量(有界)。server 高频 push 而上层来不及消费时,生产者阻塞在
+     * {@code put()} 上形成天然背压——无界队列在这种场景下只会把内存撑爆。
+     */
+    private static final int PUSH_QUEUE_CAPACITY = 256;
+    /**
+     * legacy 流读取用的线程执行器(每次 {@code readLegacyLine} 提交一个任务)。
      *
      * <p>存在理由:{@code BufferedReader#readLine} 没有超时参数,而旧协议下
      * {@code receiveLine} 必须阻塞在 GET SSE 流上等消息。若旧 server 收下了 POST
@@ -100,16 +104,11 @@ public final class HttpTransport implements Transport {
      * 主线程才能用 {@code Future#get(timeout)} 实现"可中断的超时读",
      * 超时后 {@code cancel(true)} + 关闭底层流把阻塞的 readLine 放出来。
      *
-     * <p>线程设为守护线程:它生命周期不可控,不能让它阻止 JVM 退出。
+     * <p>用虚拟线程按任务创建(阿里手册禁用 {@code newCachedThreadPool} 这类无界线程池):
+     * 虚拟线程廉价,不存在池化线程被阻塞 readLine 占满的问题。
      */
-    private static final ExecutorService LEGACY_POOL = Executors.newCachedThreadPool(new ThreadFactory() {
-        @Override
-        public Thread newThread(Runnable r) {
-            Thread t = new Thread(r, "jcc-mcp-legacy-read");
-            t.setDaemon(true);
-            return t;
-        }
-    });
+    private static final ExecutorService LEGACY_POOL = Executors.newThreadPerTaskExecutor(
+            Thread.ofVirtual().name("jcc-mcp-legacy-read-", 0).factory());
 
     private final HttpClient http;
     private final URI startUrl;
@@ -127,10 +126,31 @@ public final class HttpTransport implements Transport {
 
     // GET 下行流(round 34 / notes/35 D1~D6):NEW 模式握手后另开 GET SSE 流,
     // 收 server 主动 requests/notifications 入推送队列;405 静默降级;JCC_MCP_GET_STREAM=0 可关。
-    private BufferedReader getIn = null;      // NEW:GET 下行流;null = 未开(开关关/405 降级)
+    private BufferedReader getIn = null;      // NEW:GET 下行流;null = 未开(开关关/降级)
+    /**
+     * GET 下行流的底层响应流:close() 只关它而不关 {@code getIn}——
+     * {@code BufferedReader} 的 read 全程持有其内部锁,若守护线程正阻塞在 readLine 等数据,
+     * 从别的线程调 {@code BufferedReader#close} 会永久等锁死锁;而关闭底层流会把 EOF
+     * 注入 HttpClient 的响应队列,放行阻塞中的 read,再由守护线程自己的 finally 关 BufferedReader。
+     */
+    private InputStream getRawIn = null;
     private SseFrameParser getParser = new SseFrameParser();
-    private final java.util.ArrayDeque<String> pushQueue = new java.util.ArrayDeque<>();
+    /**
+     * 推送队列:并发安全由 {@link java.util.concurrent.ArrayBlockingQueue} 这一个容器统一承担,
+     * 生产者(守护线程)与消费者({@code pollPush})不再各自持锁——此前"一处锁队列对象、
+     * 一处锁 transport 实例"的双锁正是丢消息的根因。
+     */
+    private final java.util.concurrent.ArrayBlockingQueue<String> pushQueue =
+            new java.util.concurrent.ArrayBlockingQueue<>(PUSH_QUEUE_CAPACITY);
     private final boolean getStreamEnabled;   // env JCC_MCP_GET_STREAM(默认开;0 关)
+    /**
+     * GET 下行流降级终态标志(server 明确不支持 GET 下行流,反复探测只是浪费连接)。
+     * 405/非 200 或网络异常后置位,此后 {@code maybeOpenGetStream} 永不再发 GET——
+     * 连接由 HttpClient 池管理,置位只是不再重试。
+     */
+    private volatile boolean getStreamUnavailable;
+    /** 关闭标志:{@code close()} 置位,守护线程看到后退出循环(即使流尚未 EOF)。 */
+    private volatile boolean closed;
     private Thread getThread = null;          // 守护线程:读 GET 流帧入队(close 时随流关闭退出)
 
     /**
@@ -273,7 +293,9 @@ public final class HttpTransport implements Transport {
      * - 2xx → 存 BufferedReader,起守护线程读 SSE 帧入推送队列(线程随流关闭退出,不泄漏)。
      */
     private void maybeOpenGetStream() {
-        if (!getStreamEnabled || getIn != null || mode != Mode.NEW) {
+        // getStreamUnavailable:降级是终态——server 已明确拒绝 GET 下行流(405/404/网络异常),
+        // 每轮重试只会重复发 GET 并泄漏连接,故一旦置位永不再试。
+        if (!getStreamEnabled || getStreamUnavailable || getIn != null || mode != Mode.NEW) {
             return;
         }
         HttpRequest.Builder builder = HttpRequest.newBuilder(startUrl)
@@ -293,34 +315,56 @@ public final class HttpTransport implements Transport {
             HttpResponse<InputStream> resp = http.send(builder.build(),
                     HttpResponse.BodyHandlers.ofInputStream());
             if (resp.statusCode() != 200) {
-                return; // 405/404 等:静默降级纯 POST(notes/35 D4)
+                // 405/404 等:静默降级纯 POST(notes/35 D4)。置终态标志,避免下次重发 GET。
+                getStreamUnavailable = true;
+                return;
             }
             BufferedReader in = new BufferedReader(
                     new InputStreamReader(resp.body(), StandardCharsets.UTF_8));
+            getRawIn = resp.body();
             getIn = in; // 先赋值:守护线程与 close 可能并发,持锁读
             Thread t = new Thread(() -> drainGetStream(in), "jcc-mcp-get-stream");
             t.setDaemon(true); // 守护线程:不阻止 JVM 退出(notes/35 D6 线程纪律)
             getThread = t;
             t.start();
         } catch (Exception e) {
-            getIn = null; // 网络异常同样降级,不抛出(下行流是增强,不能破坏 POST 往返)
+            // 网络异常同样降级,不抛出(下行流是增强,不能破坏 POST 往返);同样记为终态。
+            getStreamUnavailable = true;
+            // 若异常发生在流已建立之后(如起线程失败),补关底层流防泄漏
+            if (getRawIn != null) {
+                try {
+                    getRawIn.close();
+                } catch (IOException ignored) {
+                }
+                getRawIn = null;
+            }
+            if (getIn != null) {
+                getIn = null; // BufferedReader 由 drainGetStream 的 finally 关
+            }
         }
     }
 
-    /** 守护线程主体:读 GET 流 SSE 帧,data 非空的 events 入推送队列;流关闭/EOF 即退出。 */
+    /**
+     * 守护线程主体(生产者):读 GET 流 SSE 帧,data 非空的 events 入推送队列;流关闭/EOF 即退出。
+     *
+     * <p>并发约定:入队只用 {@code ArrayBlockingQueue#put} 的容器内锁,不再碰 transport 实例锁;
+     * 队列满时 {@code put} 阻塞,对 server 形成天然背压(读不到就不再读),不会无限积压。
+     * {@code close()} 置 {@code closed} 并中断本线程:阻塞在 {@code put} 上的中断会以
+     * {@link InterruptedException} 退出,阻塞在 {@code readLine} 上的则由关闭底层流放出。
+     */
     private void drainGetStream(BufferedReader in) {
         try {
             String line;
-            while ((line = in.readLine()) != null) {
+            while (!closed && (line = in.readLine()) != null) {
                 SseFrameParser.SseEvent ev = getParser.feedLine(line);
                 if (ev != null && ev.data() != null && !ev.data().isBlank()) {
-                    synchronized (pushQueue) {
-                        pushQueue.addLast(ev.data());
-                    }
+                    pushQueue.put(ev.data()); // 有界队列,满则阻塞等待消费
                 }
             }
         } catch (IOException ignored) {
             // 流被 close() 关闭或网络中断:退出线程(notes/35 D6,不重试)
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt(); // close() 中断:恢复中断位并退出
         } finally {
             try {
                 in.close();
@@ -334,10 +378,14 @@ public final class HttpTransport implements Transport {
      * 供上层(McpClient)在轮询间隙消费 server 主动 requests/notifications;
      * 阻塞式等待记录为开放项,本轮不做。
      *
+     * <p>线程安全说明:不加实例锁——生产者(守护线程)与本方法统一依赖
+     * {@link java.util.concurrent.ArrayBlockingQueue} 自身的并发控制,
+     * FIFO 保证消费顺序与生产顺序一致,此前"双锁"导致的可见性丢消息已随第二把锁一并删除。
+     *
      * @return 一条推送的 JSON-RPC 文本(requests/notifications);队列空时 {@code null}
      */
-    public synchronized String pollPush() {
-        return pushQueue.pollFirst();
+    public String pollPush() {
+        return pushQueue.poll();
     }
 
     /**
@@ -661,14 +709,23 @@ public final class HttpTransport implements Transport {
      */
     @Override
     public void close() {
-        closeLegacyStream();
-        // GET 下行流(round 34 / notes/35 D6):关闭流 → 守护线程 readLine 抛 IOException 退出
-        if (getIn != null) {
+        closed = true; // 守护线程下次循环判断即退出
+        // GET 下行流(round 34 / notes/35 D6):只关底层流,把 EOF 注入响应队列放行阻塞中的
+        // readLine(守护线程随后在 finally 里关 BufferedReader);不在这里调 getIn.close()——
+        // readLine 持有 BufferedReader 内部锁,跨线程 close 会永久等锁死锁。
+        // 再 interrupt 一把,让阻塞在队列 put() 上的线程也能立即醒来退出。
+        InputStream raw = getRawIn;
+        getRawIn = null;
+        if (raw != null) {
             try {
-                getIn.close();
+                raw.close();
             } catch (IOException ignored) {
             }
-            getIn = null;
+        }
+        getIn = null;
+        if (getThread != null) {
+            getThread.interrupt();
+            getThread = null;
         }
         // NEW 模式且已握手带会话:发 DELETE 终止会话(ADR-009 决策 3,SHOULD;失败忽略)
         if (mode == Mode.NEW && sessionId != null) {

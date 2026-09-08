@@ -211,4 +211,74 @@ class PermissionGateTest {
         assertFalse(PermissionGate.matchRule("Bash(rm *", "Bash", "rm -rf x"));
         assertFalse(PermissionGate.matchRule("Read(", "Read", "a"));
     }
+
+    // ===== allow 规则路径的复合命令防护(探针回归:round 28 注入洞不得从 allow 重新打开) =====
+
+    /** 探针:正则 allow 规则命中首段,但整串是复合命令 → 必须 ASK,不得借正则放行尾段。 */
+    @Test
+    void allowRegexRuleDoesNotApproveCompoundCommand() {
+        PermissionGate gate = new PermissionGate(List.of("Bash(/git status/)"), List.of());
+        assertEquals(PermissionGate.Verdict.ASK,
+                gate.check("Bash", "git status && rm -rf /", false, true));
+    }
+
+    /** 探针:前缀 allow 规则同理;单段命中规则的命令不受影响(修复不误伤)。 */
+    @Test
+    void allowPrefixRuleDoesNotApproveCompoundCommand() {
+        PermissionGate gate = PermissionGate.defaults();
+        gate.addAllowRule("Bash(git status*)");
+        assertEquals(PermissionGate.Verdict.ASK,
+                gate.check("Bash", "git status && rm -rf /", false, true));
+        assertEquals(PermissionGate.Verdict.ALLOWED,
+                gate.check("Bash", "git status --short", false, true), "单段命中仍放行");
+    }
+
+    /** 探针:管道同样是连接符;会话记忆(sessionAllows)路径与 settings allow 同口径。 */
+    @Test
+    void sessionAllowDoesNotApproveCompoundCommand() {
+        PermissionGate gate = PermissionGate.defaults();
+        gate.allowForSession("Bash(git status*)");
+        assertEquals(PermissionGate.Verdict.ASK,
+                gate.check("Bash", "git status | rm -rf /", false, true));
+    }
+
+    /** 用户配 Bash(git *):两段都命中前缀 → 复合命令整体放行(合法组合不误伤)。 */
+    @Test
+    void allowPrefixRuleApprovesCompoundWhenAllSegmentsMatch() {
+        PermissionGate gate = PermissionGate.defaults();
+        gate.addAllowRule("Bash(git *)");
+        assertEquals(PermissionGate.Verdict.ALLOWED,
+                gate.check("Bash", "git add -A && git commit -m x", false, true));
+    }
+
+    /** 含命令替换的命令:即使 allow 规则命中也 ASK($(...) / 反引号都是间接执行任意命令)。 */
+    @Test
+    void commandSubstitutionIsNeverAutoAllowedByAllowRule() {
+        PermissionGate gate = PermissionGate.defaults();
+        gate.addAllowRule("Bash(echo *)");
+        assertEquals(PermissionGate.Verdict.ASK,
+                gate.check("Bash", "echo $(rm -rf /)", false, true));
+        assertEquals(PermissionGate.Verdict.ASK,
+                gate.check("Bash", "echo `rm -rf /`", false, true));
+    }
+
+    /** 拆段后的单段含重定向也不放行:输出改道写盘,规则匹配看不到改道目标。 */
+    @Test
+    void redirectInCompoundSegmentAsks() {
+        PermissionGate gate = PermissionGate.defaults();
+        gate.addAllowRule("Bash(git *)");
+        assertEquals(PermissionGate.Verdict.ASK,
+                gate.check("Bash", "git add -A && git status > /tmp/out", false, true));
+    }
+
+    /** 非 Bash 工具的主值是文件路径("a;b.txt"是合法文件名),不做复合命令防护,allow 语义不变。 */
+    @Test
+    void nonBashToolAllowRuleUnchanged() {
+        PermissionGate gate = PermissionGate.defaults();
+        gate.addAllowRule("Read(src/*)");
+        assertEquals(PermissionGate.Verdict.ALLOWED,
+                gate.check("Read", "src/main/java/App.java", false, true));
+        assertEquals(PermissionGate.Verdict.ASK,
+                gate.check("Read", "docs/notes.md", false, true));
+    }
 }

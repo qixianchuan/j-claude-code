@@ -5,7 +5,7 @@ import java.util.List;
 
 /**
  * 全屏布局纯函数(ADR-008 §2):UiState → 屏幕行缓冲;与上一帧逐行 diff 输出变化行。
- * 布局:首行状态栏;末行输入行;中间消息区(可滚动,scroll 单位:行,待用整块滚动优化)。
+ * 布局:首行 header;末行输入行;倒数第二行状态栏(保留槽位);中间消息区(可滚动,scroll 单位:行)。
  * 单测友好:不触碰终端。
  *
  * <p><b>不变量(下游 {@code Fullscreen} 强依赖)</b>:
@@ -29,6 +29,40 @@ public final class Layout {
 
     /** 工具面板最多占用的行数(超出部分不渲染,避免挤爆消息区)。 */
     private static final int MAX_PANEL_ROWS = 6;
+
+    /** 高亮缓存条目上限:不封顶的话,长会话里缓存随块数无界增长。 */
+    private static final int HIGHLIGHT_CACHE_MAX_ENTRIES = 200;
+
+    /**
+     * 助手块高亮缓存:键 = 块内容(join 后),值 = 高亮结果;LRU,超上限淘汰最旧。
+     * 以内容为键而不是块引用,是因为 {@link UiState.Block} 的 {@code lines} 是可变 List
+     * (流式追加),record 身份不变而内容在变,按引用缓存会让流式块拿到过期结果。
+     * 流式块内容每次追加都变 → join 结果变 → 自然未命中,无需特判。
+     *
+     * <p><b>线程约定</b>:{@code compose} 只在主线程渲染临界区
+     * ({@code Fullscreen} 的 {@code synchronized (state)})内被调,普通 LinkedHashMap 即可;
+     * 若将来有多线程调用方,需换成并发结构。
+     *
+     * <p>用全限定名而非 import:本文件顶部 import 区曾被并发进程回写覆盖,
+     * 全限定名可避免再次出现"编译找不到 Map/LinkedHashMap"。
+     */
+    private static final java.util.Map<String, String> HIGHLIGHT_CACHE =
+            new java.util.LinkedHashMap<>(128, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(java.util.Map.Entry<String, String> eldest) {
+                    return size() > HIGHLIGHT_CACHE_MAX_ENTRIES;
+                }
+            };
+
+    /** 仅供单测观察缓存条目数;生产代码勿用。 */
+    static int highlightCacheSize() {
+        return HIGHLIGHT_CACHE.size();
+    }
+
+    /** 仅供单测读取缓存上限;生产代码勿用。 */
+    static int highlightCacheCapacity() {
+        return HIGHLIGHT_CACHE_MAX_ENTRIES;
+    }
 
     /**
      * 一帧渲染结果。
@@ -112,7 +146,8 @@ public final class Layout {
      * 带主题渲染(SP2c):区块色/工具面板/弱化文本按 palette 取色。
      *
      * <p><b>不变量</b>:返回帧的行数<u>恒等于</u> {@code height},且末行固定为输入行。
-     * 中间区域按"状态栏 1 行 + 工具面板 N 行 + 消息区剩余行 + 输入行 1 行"分配,
+     * 中间区域按"header 1 行 + 工具面板 N 行 + 消息区剩余行 + 状态栏 1 行(保留槽位)+ 输入行 1 行"分配,
+     * 状态栏是保留行、不参与消息区滚动,绝不覆盖消息内容;
      * 面板或高度挤压导致的超产/不足会在返回前统一对齐,详见类注释。
      *
      * <p><b>ANSI 处理</b>:颜色通过 {@link #emit(boolean, String, String)} 包一层
@@ -158,8 +193,10 @@ public final class Layout {
             }
         }
 
-        // 消息区(中间 height-2-panelRows 行);height 过小时钳到 0,不能为负
-        int messageRows = Math.max(0, height - 2 - panelRows);
+        // 消息区(height-3-panelRows 行):除 header/输入行外,还必须为状态栏保留 1 行固定槽位。
+        // 若按 height-2-panelRows 分配,消息区恰好填满 1..height-2 后状态栏只能强改其中一行,
+        // 滚到底时最新正文会被顶掉(探针实测:L19 永久不可见;height=4 时甚至顶掉 header)。
+        int messageRows = Math.max(0, height - 3 - panelRows);
         List<String> messageLines = new ArrayList<>();
         for (UiState.Block block : state.blocks) {
             String color = "你".equals(block.title()) ? palette.userColor() : palette.assistantColor();
@@ -168,7 +205,13 @@ public final class Layout {
                 // 助手块整块高亮(notes/45 D5):围栏可能跨行,先 join 再高亮再按行拆分;
                 // 高亮自带 SGR,不再包外层区块色,避免内层 RESET 截断外层颜色
                 String joined = String.join("\n", block.lines());
-                String highlighted = MarkdownHighlighter.highlight(joined, palette);
+                // 缓存以内容为键:旧块每帧内容不变直接命中,TUI 每次按键重渲染时不再重算高亮;
+                // 流式进行中的块内容在变,join 结果变,缓存自然未命中
+                String highlighted = HIGHLIGHT_CACHE.get(joined);
+                if (highlighted == null) {
+                    highlighted = MarkdownHighlighter.highlight(joined, palette);
+                    HIGHLIGHT_CACHE.put(joined, highlighted);
+                }
                 for (String line : highlighted.split("\n", -1)) {
                     messageLines.add(line.isEmpty() ? " " : line);
                 }
@@ -190,6 +233,14 @@ public final class Layout {
             rows.add(index < total ? truncate(messageLines.get(index), width) : truncate("", width));
         }
 
+        // 状态栏(固定槽位,紧跟消息区之后):模型名 + token状态 + 工具耗时 + 消息/压缩计数
+        // (notes/54 D3 / notes/55 D2)。作为保留行参与分配,绝不覆盖消息内容。
+        String model = model(state.model);
+        String tokenInfo = state.tokenStatus == null || state.tokenStatus.isBlank() ? "" : " " + state.tokenStatus;
+        String toolTime = state.toolDurationMs > 0 ? " [tool:" + state.toolDurationMs + "ms]" : "";
+        String counts = " [msg:" + state.messageCount + " compact:" + state.compactionCount + "]";
+        rows.add(truncate(model + tokenInfo + toolTime + counts, width));
+
         // 不变量:末行固定为输入行,故此处必须恰好 height-1 行。
         // 面板展开或 height 极小时上面可能超产或不足,统一对齐。
         int beforeInput = Math.max(0, height - 1);
@@ -200,23 +251,14 @@ public final class Layout {
             rows.add(truncate("", width));
         }
 
-        // 状态行:模型名 + token状态 + 工具耗时 + 消息/压缩计数(notes/54 D3 / notes/55 D2)
-        String model = model(state.model);
-        String tokenInfo = state.tokenStatus == null || state.tokenStatus.isBlank() ? "" : " " + state.tokenStatus;
-        String toolTime = state.toolDurationMs > 0 ? " [tool:" + state.toolDurationMs + "ms]" : "";
-        String counts = " [msg:" + state.messageCount + " compact:" + state.compactionCount + "]";
-        String statusBar = model + tokenInfo + toolTime + counts;
-        if (rows.size() >= 3) {
-            rows.set(rows.size() - 3, truncate(statusBar, width));
-        }
-
-        // 权限/斜杠提示行(SP2b/SP2c):覆盖输入行上一行(倒数第二行),保持总行数=height;权限优先
+        // 权限/斜杠提示行(SP2b/SP2c):占用状态栏槽位(输入行上一行),保持总行数=height;权限优先。
+        // 不能再往下多占一行:消息区与状态栏都是保留行,再覆盖就会吞消息。
         String hint = state.permissionText;
         if (hint.isEmpty() && !state.busy && state.input.startsWith("/") && !state.input.equals("/")) {
             hint = "斜杠命令: /exit 退出   /compact 压缩   /model [名] 切模型   /theme [default|plain]";
         }
-        if (!hint.isEmpty() && rows.size() >= 2) {
-            rows.set(rows.size() - 2, truncate(emit(ansi, palette.toolColor(), hint), width));
+        if (!hint.isEmpty() && rows.size() >= 1) {
+            rows.set(rows.size() - 1, truncate(emit(ansi, palette.toolColor(), hint), width));
         }
 
         // 输入行(末行)

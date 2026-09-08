@@ -65,10 +65,6 @@ public final class AnthropicProvider implements ChatProvider {
     private final HttpClient http;
     /** 请求端点(notes/33 D1):生产默认 {@code API_URL},测试注入本地 HttpServer 地址。 */
     private final URI endpoint;
-    /** SSE error 帧提取的类型(notes/32 D4):overloaded_error / rate_limit_error 等 */
-    private String sseErrorType;
-    /** SSE error 帧提取的消息 */
-    private String sseErrorMessage;
 
     private AnthropicProvider(String apiKey, String model) {
         this.apiKey = apiKey;
@@ -238,6 +234,12 @@ public final class AnthropicProvider implements ChatProvider {
     private AssistantTurn consumeSse(BufferedReader reader, ChatProvider.Listener listener) throws IOException {
         Map<Integer, BlockBuilder> builders = new LinkedHashMap<>();
         String stopReason = null;
+        // SSE error 帧信息必须是局部变量(实测缺陷):若做成实例字段,会跨 stream() 调用残留 ——
+        // 上一轮流出现过 error 帧(即使 blocks 非空未抛异常)后,下一轮正常但内容为空的流
+        // 会被残留值误判,抛出伪造的 "Anthropic SSE error" IOException 直接报给用户;
+        // 并发调用时还会互相污染。局部变量随流传递,天然隔离。
+        String sseErrorType = null;
+        String sseErrorMessage = null;
 
         String line;
         while ((line = reader.readLine()) != null) {

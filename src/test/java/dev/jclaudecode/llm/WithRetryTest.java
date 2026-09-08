@@ -3,6 +3,9 @@ package dev.jclaudecode.llm;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -10,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * WithRetry 结构化重试测试(notes/32 / round 30):
  * - 429/529 可重试;401/403/422 不可重试;500-504 重试(最多2次);408 重试
- * - Retry-After 头解析(秒/毫秒两种格式)
+ * - Retry-After 头解析(RFC 7231:秒数/HTTP 日期,结果夹断到 MAX_DELAY_MS)
  * - 网络错误(超时/连接重置)可重试
  * - 超过 MAX_ATTEMPTS 放弃
  */
@@ -74,10 +77,39 @@ class WithRetryTest {
         long d1 = WithRetry.shouldRetry(e1, 0);
         assertEquals(3000, d1, "retry-after=3(秒) → 3000ms");
 
-        // 毫秒格式(值>86400 视为毫秒)
+        // RFC 7231:数值一律按秒。90000 秒 = 90_000_000ms,超上限应被夹断到 MAX_DELAY_MS。
+        // (旧实现把 >86400 的值误判为"毫秒格式"原样返回 90000,是已实测确认的错误行为,此处断言已修正)
         IOException e2 = new HttpStatusException(429, java.util.Map.of("retry-after", "90000"), "slow down");
         long d2 = WithRetry.shouldRetry(e2, 0);
-        assertEquals(90000, d2, "retry-after=90000(毫秒,>86400) → 90000ms");
+        assertEquals(WithRetry.MAX_DELAY_MS, d2, "retry-after=90000(秒) → 90_000_000ms 夹断到上限");
+    }
+
+    @Test
+    void retryAfterProbeCase30000IsSecondsAndClamped() {
+        // 探针复现案例:某些网关发的是毫秒语义的 "30000"(实为 30s)。旧启发式把它当秒
+        // 解析成 30,000,000ms(8.3 小时)且不夹断;按 RFC 7231 一律按秒解析后仍超上限,
+        // 必须夹断到 MAX_DELAY_MS,不允许超长休眠。
+        assertEquals(WithRetry.MAX_DELAY_MS, WithRetry.parseRetryAfter("30000"),
+                "数值一律按秒 ×1000,再夹断到 MAX_DELAY_MS");
+    }
+
+    @Test
+    void parseRetryAfterHttpDate() {
+        DateTimeFormatter fmt = DateTimeFormatter.RFC_1123_DATE_TIME;
+        // 未来 120 秒 → 差值 120_000ms > 上限,夹断
+        String future = fmt.format(ZonedDateTime.now(ZoneOffset.UTC).plusSeconds(120));
+        assertEquals(WithRetry.MAX_DELAY_MS, WithRetry.parseRetryAfter(future), "未来日期差值应夹断到上限");
+        // 未来 2 秒 → 差值落在 (0, 2000] 内(格式化与解析之间有毫秒级耗散,不断言精确值)
+        String soon = fmt.format(ZonedDateTime.now(ZoneOffset.UTC).plusSeconds(2));
+        long d = WithRetry.parseRetryAfter(soon);
+        assertTrue(d > 0 && d <= 2000, "未来 2 秒应解析为 0<d<=2000ms,实际 " + d);
+        // 已过期 → -1(调用方用指数退避兜底)
+        String past = fmt.format(ZonedDateTime.now(ZoneOffset.UTC).minusSeconds(60));
+        assertEquals(-1, WithRetry.parseRetryAfter(past), "过期日期应返回 -1");
+        // 非数字非日期 → -1
+        assertEquals(-1, WithRetry.parseRetryAfter("next tuesday"));
+        // 负数(RFC 要求非负)→ -1
+        assertEquals(-1, WithRetry.parseRetryAfter("-5"));
     }
 
     @Test

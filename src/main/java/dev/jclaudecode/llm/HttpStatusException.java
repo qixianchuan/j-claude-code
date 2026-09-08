@@ -11,6 +11,8 @@ import java.util.Map;
  */
 public final class HttpStatusException extends IOException {
 
+    private static final long serialVersionUID = 1L;
+
     private final int statusCode;
     private final Map<String, String> headers;
     private final String body;

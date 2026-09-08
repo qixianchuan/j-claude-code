@@ -16,8 +16,9 @@ import java.util.Set;
  *   5. allow 规则命中(settings 文件 + 会话记忆)→ ALLOWED;
  *   6. 其余 → ASK(由交互层弹"允许一次 / 本次会话 / 永久[仅Bash] / 拒绝")。
  *
- * 规则形态:`Tool` | `Tool(exact)` | `Tool(prefix *)`(FR-23 简化版);
- * 复合命令拆分、wrapper 剥离、参数级规则等官方细节暂不实现(记录于 ADR-003 开放问题)。
+ * 规则形态:`Tool` | `Tool(exact)` | `Tool(prefix *)` | `Tool(/regex/)`(notes/43);
+ * allow 规则对 Bash 复合命令做拆段逐段裁决、命令替换一律不放行(探针回归修复);
+ * wrapper 剥离、参数级规则等官方细节暂不实现(记录于 ADR-003 开放问题)。
  *
  * 不变量:
  * - deny 永远压倒一切(包括 bypassAll 与 plan 模式),用户显式禁止的命令不会被任何开关打开;
@@ -55,6 +56,27 @@ public final class PermissionGate {
     /** 出现任一子串即视为"复合/改写意图",不再享受只读免确认。 */
     private static final List<String> DANGEROUS_TOKENS =
             List.of(">", "|", "&", ";", "$(", "`", "\n", "-delete", "-exec", "-ok");
+
+    /**
+     * 命令替换标记(notes/43 探针回归):出现即视为"间接执行任意命令"。
+     *
+     * <p>{@code echo $(rm -rf /)} 首词是 {@code echo},但真正执行的是替换体里的任意命令;
+     * allow 规则匹配的只是整串字面量,看到 {@code $(} 就必须放弃放行。
+     */
+    private static final List<String> COMMAND_SUBSTITUTION_TOKENS = List.of("$(", "`");
+
+    /** 重定向标记:拆段后的单段含重定向也不放行 —— 输出/输入被改道写盘,规则匹配看不到改道目标。 */
+    private static final List<String> REDIRECT_TOKENS = List.of(">", "<");
+
+    /**
+     * 复合命令连接符(&&、||、;、|、换行)的拆分正则。
+     *
+     * <p>"是否复合命令"的探测({@code find})与"按段裁决"的拆分({@code split})
+     * 共用同一份定义,避免两处标记列表漂移。注意备选顺序:{@code ||} 必须排在
+     * {@code |} 之前,否则两个连接符会被拆成三段空段。
+     */
+    private static final java.util.regex.Pattern COMMAND_CONNECTOR =
+            java.util.regex.Pattern.compile("&&|\\|\\||;|\\||\n");
 
     /** 裁决结果:放行 / 拒绝 / 需询问(三态而非布尔,便于交互层区分"不许做"与"要确认")。 */
     public enum Verdict {
@@ -203,10 +225,94 @@ public final class PermissionGate {
         if (toolName.equals("Bash") && primaryValue != null && isReadOnlyCommand(primaryValue)) {
             return Verdict.ALLOWED;
         }
-        if (matchesAny(allowRules, toolName, primaryValue) || matchesIn(sessionAllows, toolName, primaryValue)) {
+        // ADR-003 round 28 补漏:allow 规则路径也要做复合命令防护,
+        // 否则"链式命令免确认"的注入洞会从 allow 规则重新打开
+        if (isAllowedByAllowRules(toolName, primaryValue)) {
             return Verdict.ALLOWED;
         }
         return Verdict.ASK;
+    }
+
+    /**
+     * allow 规则分支裁决(settings 文件 + 会话记忆),含 Bash 复合命令防护。
+     *
+     * <p>为什么需要防护:allow 规则匹配的是"整串命令字面量",用户授权
+     * {@code Bash(git status*)} 的本意是"可以跑 git status 开头的只读查看",
+     * 但 {@code git status && rm -rf /} 同样以它为前缀 —— round 28 修掉的
+     * "链式命令免确认"只覆盖了内置只读命令集,allow 规则路径会重新放行。
+     * 因此仅对 Bash 工具(其他工具的 primaryValue 是文件路径,不含复合语义):
+     * <ul>
+     *   <li>含命令替换({@code $(} / 反引号)= 间接执行任意命令,即使规则命中也不放行;</li>
+     *   <li>含连接符({@code &&} {@code ||} {@code ;} {@code |} 换行)的命令按连接符拆段,
+     *       每段单独过规则且不得含重定向,全部命中才 ALLOWED,任一段未命中落到 ASK;</li>
+     *   <li>其余(单段命令 / 非 Bash 工具)维持原整串匹配语义不变。</li>
+     * </ul>
+     *
+     * @param toolName     工具名
+     * @param primaryValue 规则匹配用主值(Bash 命令串 / 文件路径),可为 null
+     * @return true 表示 allow 规则允许放行;false 落到 ASK
+     */
+    private boolean isAllowedByAllowRules(String toolName, String primaryValue) {
+        // 非 Bash 工具的主值是文件路径("a;b/c.txt"是合法文件名),不做复合命令防护
+        if (!"Bash".equals(toolName) || primaryValue == null) {
+            return matchesAny(allowRules, toolName, primaryValue)
+                    || matchesIn(sessionAllows, toolName, primaryValue);
+        }
+        // 命令替换:规则即使命中也放弃放行(宁可错问,不间接执行任意命令)
+        if (containsAnyToken(primaryValue, COMMAND_SUBSTITUTION_TOKENS)) {
+            return false;
+        }
+        // 单段命令:原逻辑不变(整串匹配)
+        if (!COMMAND_CONNECTOR.matcher(primaryValue).find()) {
+            return matchesAny(allowRules, toolName, primaryValue)
+                    || matchesIn(sessionAllows, toolName, primaryValue);
+        }
+        // 复合命令:拆段逐段裁决,全部命中才放行
+        return allSegmentsAllowedByRules(primaryValue, toolName);
+    }
+
+    /**
+     * 复合命令拆段逐段裁决:每段单独命中 allow 规则(且不含重定向)才放行。
+     *
+     * <p>为什么每段还要查重定向:拆段后 {@code git status > /etc/hosts} 单看是
+     * "规则命中的只读样子",但输出已被改道写盘,规则匹配看不到改道目标,落到 ASK。
+     * 空段(如 {@code a && && b} 的中间段)视为未命中 —— 畸形命令不享受免确认。
+     *
+     * @param command  含连接符的整条命令串
+     * @param toolName 工具名(恒为 Bash,由调用方保证)
+     * @return true 表示每段都被 allow 规则覆盖
+     */
+    private boolean allSegmentsAllowedByRules(String command, String toolName) {
+        for (String segment : COMMAND_CONNECTOR.split(command)) {
+            String trimmed = segment.strip();
+            if (trimmed.isEmpty() || containsAnyToken(trimmed, REDIRECT_TOKENS)) {
+                return false;
+            }
+            if (!matchesAny(allowRules, toolName, trimmed)
+                    && !matchesIn(sessionAllows, toolName, trimmed)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * 子串标记扫描:任一标记出现即命中。
+     *
+     * <p>抽出为方法是因为三处判定共用同一种"包含即危险"的口径
+     * ({@link #isReadOnlyCommand} 的危险标记、命令替换、重定向),避免循环体复制粘贴。
+     *
+     * @param value  待判定字符串
+     * @param tokens 危险标记列表
+     * @return true 表示包含任一标记
+     */
+    private static boolean containsAnyToken(String value, List<String> tokens) {
+        for (String token : tokens) {
+            if (value.contains(token)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -228,10 +334,8 @@ public final class PermissionGate {
             return false;
         }
         // 仅当命令不含任何复合/改写意图标记时,才按首词匹配
-        for (String token : DANGEROUS_TOKENS) {
-            if (trimmed.contains(token)) {
-                return false;
-            }
+        if (containsAnyToken(trimmed, DANGEROUS_TOKENS)) {
+            return false;
         }
         // limit=3:只切出 "命令 子命令 其余",既不丢首词/子命令,也不会把一整条长命令
         // 切成几十段(我们只需要前两个词)

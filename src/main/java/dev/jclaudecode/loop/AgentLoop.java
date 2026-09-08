@@ -259,14 +259,26 @@ public final class AgentLoop {
                     resolveSystem(), requestMessages, resolveTools(), maxTokens);
             // 重试链(notes/32 D3):429/529/5xx/网络错误自动重试,指数退避+Retry-After;
             // 401/403/422 等客户端错误不重试,直接抛出。
+            // 循环条件是 attempt < MAX_ATTEMPTS:MAX_ATTEMPTS 语义是"含首次调用共尝试几次",
+            // 用 <= 会多发一次请求(attempt=MAX_ATTEMPTS 那次发出后才被 shouldRetry 拒绝)。
+            // 流式增量跟踪(实测缺陷):provider.stream 失败重试会整体重发请求,
+            // 若监听器已把前半段文本推给终端,重试后同段内容会再次流入,造成 UI 重复输出。
+            // 因此包装一层计数装饰器,记录"是否已产出过非空增量"。
+            DeltaTrackingListener trackedListener =
+                    listener == null ? null : new DeltaTrackingListener(listener);
             AssistantTurn turn = null;
             IOException lastException = null;
-            for (int attempt = 0; attempt <= WithRetry.MAX_ATTEMPTS; attempt++) {
+            for (int attempt = 0; attempt < WithRetry.MAX_ATTEMPTS; attempt++) {
                 try {
-                    turn = provider.stream(request, listener);
+                    turn = provider.stream(request, trackedListener);
                     lastException = null;
                     break;
                 } catch (IOException e) {
+                    if (trackedListener != null && trackedListener.streamedAnyDelta) {
+                        // 已向终端输出过增量:重试必然导致同段内容重复输出,放弃重试直接抛原异常。
+                        // session 不受影响 —— assistant 消息只在成功后才落盘。
+                        throw e;
+                    }
                     long delay = WithRetry.shouldRetry(e, attempt);
                     if (delay < 0) {
                         throw e; // 不可重试,直接抛出
@@ -565,6 +577,34 @@ public final class AgentLoop {
     /** 核心工具名集(notes/49 D2):延迟加载时始终发送的工具。 */
     private static final java.util.Set<String> CORE_TOOLS = java.util.Set.of(
             "Bash", "Read", "Edit", "Write", "Glob", "Grep", "ToolSearch");
+
+    /**
+     * Listener 装饰器:记录是否已产出过非空文本增量(实测缺陷修复)。
+     * AgentLoop 的重试判定用它区分"请求还没吐字就失败"(可安全重试)与
+     * "流中途断开、终端已有前半段输出"(重试会重复输出,必须放弃)。
+     */
+    private static final class DeltaTrackingListener implements ChatProvider.Listener {
+        private final ChatProvider.Listener delegate;
+        /** 是否已收到过非空 {@code onTextDelta}。 */
+        boolean streamedAnyDelta;
+
+        DeltaTrackingListener(ChatProvider.Listener delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public void onTextDelta(String text) {
+            if (text != null && !text.isEmpty()) {
+                streamedAnyDelta = true;
+            }
+            delegate.onTextDelta(text);
+        }
+
+        @Override
+        public void onTurnFinished(AssistantTurn turn) {
+            delegate.onTurnFinished(turn);
+        }
+    }
 
     /** 最大直发工具数(notes/49 D1);env 可覆盖,默认 50。 */
     static int maxDirectTools() {

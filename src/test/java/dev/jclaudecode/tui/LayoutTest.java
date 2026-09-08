@@ -215,4 +215,77 @@ class LayoutTest {
         assertThrows(NullPointerException.class,
                 () -> Layout.compose(5, 30, null, false, Palette.defaults()));
     }
+
+    // ---- 状态栏保留行回归(修复"状态栏强改消息行吞掉最新输出") ----
+
+    /** 探针场景:一个 20 行正文的助手块,L20 是滚到底时必须可见的最后一行正文。 */
+    private static UiState stateWith20Lines() {
+        UiState s = state();
+        StringBuilder text = new StringBuilder();
+        for (int i = 1; i <= 20; i++) {
+            if (i > 1) {
+                text.append('\n');
+            }
+            text.append('L').append(i);
+        }
+        s.blocks.add(UiState.Block.of("助手", Tui.MAGENTA, text.toString()));
+        return s;
+    }
+
+    @Test
+    void statusBarUsesReservedRowAndLastMessageStaysVisible() {
+        UiState s = stateWith20Lines();
+        s.scroll = Integer.MAX_VALUE; // 滚到底
+        // 布局:0=header,1..9=消息区(9 行),10=状态栏,11=输入
+        Layout.Frame frame = Layout.compose(12, 60, s, false);
+        assertEquals(12, frame.rows().size(), "总行数恒等于 height");
+        assertEquals("L20", frame.rows().get(8).strip(), "滚到底时最后一行正文 L20 必须可见");
+        assertEquals("└──────", frame.rows().get(9).strip(), "消息区最后一行是块尾框");
+        assertTrue(frame.rows().get(10).contains("[msg:0"), "状态栏在固定槽位(倒数第二行)");
+        assertTrue(frame.rows().get(11).contains("请修复"), "末行仍是输入行");
+        for (int r = 1; r <= 9; r++) {
+            assertFalse(frame.rows().get(r).contains("[msg:"),
+                    "消息区行 " + r + " 不得被状态栏覆盖");
+        }
+    }
+
+    @Test
+    void tinyHeightsKeepHeaderAndReservedSlots() {
+        UiState s = stateWith20Lines();
+        // 旧实现 height=4 时状态栏顶掉首行 header、height=5 顶掉第一条消息
+        for (int height : new int[]{4, 5}) {
+            Layout.Frame frame = Layout.compose(height, 60, s, false);
+            assertEquals(height, frame.rows().size(), "height=" + height + " 总行数恒等于 height");
+            assertTrue(frame.rows().get(0).contains("claude-sonnet-4-6"),
+                    "height=" + height + " 时 header 不得被状态栏顶掉");
+            assertTrue(frame.rows().get(height - 2).contains("[msg:0"),
+                    "height=" + height + " 时状态栏在倒数第二行");
+            assertTrue(frame.rows().get(height - 1).contains("请修复"), "末行仍是输入行");
+        }
+    }
+
+    // ---- 高亮缓存回归 ----
+
+    @Test
+    void highlightCacheHitsForUnchangedBlocks() {
+        UiState s = stateWith20Lines();
+        Layout.compose(12, 60, s, true, Palette.defaults());
+        int afterFirst = Layout.highlightCacheSize();
+        assertTrue(afterFirst > 0, "首帧渲染后高亮缓存应写入条目");
+        Layout.compose(12, 60, s, true, Palette.defaults());
+        assertEquals(afterFirst, Layout.highlightCacheSize(),
+                "内容不变的块第二帧应命中缓存,不再新增条目");
+    }
+
+    @Test
+    void highlightCacheEvictsOldestBeyondCap() {
+        UiState s = state();
+        int blocks = Layout.highlightCacheCapacity() + 20;
+        for (int i = 0; i < blocks; i++) {
+            s.blocks.add(UiState.Block.of("助手", Tui.MAGENTA, "内容-" + i));
+        }
+        Layout.compose(12, 60, s, true, Palette.defaults());
+        assertTrue(Layout.highlightCacheSize() <= Layout.highlightCacheCapacity(),
+                "缓存必须封顶,避免长会话内存无界");
+    }
 }

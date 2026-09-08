@@ -128,6 +128,28 @@ class AnthropicProviderTest {
     }
 
     @Test
+    void sseErrorStateDoesNotLeakAcrossStreams() throws Exception {
+        // 复现实测缺陷(实例字段跨调用残留):同一个 provider 实例连续两次 stream。
+        // 第一次流:error 帧 + 有效内容块 —— 有块不抛异常,但旧实现把 error 类型存进了实例字段。
+        var p = provider("ok-key");
+        sseReroute(ex -> sse(ex, 200,
+                "data: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"busy\"}}\n\n"
+                + "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"hi\"}}\n\n"
+                + "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+                + "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n"));
+        var first = p.stream(req(), null);
+        assertFalse(first.blocks().isEmpty(), "第一次流有内容块,不应抛异常");
+
+        // 第二次流:正常但内容为空。旧实现因残留的 sseErrorType 会误报
+        // IOException("[overloaded_error] ...");修复后(SSE 状态为局部变量)应正常返回空轮。
+        sseReroute(ex -> sse(ex, 200,
+                "data: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"model\":\"t\"}}\n\n"));
+        var second = p.stream(req(), null);
+        assertNotNull(second, "空流不应因上一轮的 error 帧残留状态误报");
+        assertTrue(second.blocks().isEmpty(), "空流应产出零内容块");
+    }
+
+    @Test
     void malformedSseFramesAreSkipped() throws Exception {
         // 坏 JSON 帧被跳过,流仍正常结束(不抛异常)
         sseReroute(ex -> sse(ex, 200, "data: not-json\n\n"

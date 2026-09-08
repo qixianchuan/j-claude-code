@@ -497,6 +497,9 @@ public final class Fullscreen implements AutoCloseable {
                     // 会话统计(notes/55 D1):每轮结束后从 Session 同步消息数与压缩次数
                     state.messageCount = session.messages().size();
                     state.compactionCount = session.compactions().size();
+                    // 工具耗时接线(notes/54 D3):AgentLoop 里算完即弃的 lastToolDurationMs
+                    // 必须在这里同步进状态,状态栏的 [tool:Nms] 才有数据来源,否则是死字段
+                    state.toolDurationMs = currentLoop.lastToolDurationMs();
                 }
             } catch (InterruptedException e) {
                 appendAssistant("(已中断)");

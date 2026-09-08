@@ -3,8 +3,10 @@ package dev.jclaudecode.loop;
 import dev.jclaudecode.TestProvider;
 import dev.jclaudecode.llm.AssistantTurn;
 import dev.jclaudecode.llm.ChatProvider;
+import dev.jclaudecode.llm.HttpStatusException;
 import dev.jclaudecode.llm.ProviderInfo;
 import dev.jclaudecode.llm.TurnRequest;
+import dev.jclaudecode.llm.WithRetry;
 import dev.jclaudecode.model.ContentBlock;
 import dev.jclaudecode.model.Message;
 import dev.jclaudecode.session.Session;
@@ -14,12 +16,17 @@ import dev.jclaudecode.tool.ToolRegistry;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** AgentLoop 测试:消息规范化、文本拼接、自动压缩触发(FR-07b)。 */
@@ -228,5 +235,106 @@ class AgentLoopTest {
     private static com.fasterxml.jackson.databind.JsonNode readInput(String file) {
         return com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode()
                 .put("file_path", file);
+    }
+
+    // ---- 重试循环(off-by-one 修复 + 产出增量后不再重试)----
+
+    /** 构造不触发压缩的普通 loop(大上下文配置,消息远低于有效窗口)。 */
+    private static AgentLoop plainLoop(ChatProvider provider, Session session, Path dir) {
+        return new AgentLoop(provider, new ToolRegistry(), PermissionGate.defaults(),
+                Approver.alwaysDeny(), session, dir, null,
+                4096, 5, ToolObserver.noop(), 200_000, 20_000, 8_000, 4096);
+    }
+
+    /** 一直抛可重试 429 的假 provider;Retry-After: 0 免休眠,统计实际发出的请求次数。 */
+    private static final class Always429Provider implements ChatProvider {
+        final AtomicInteger calls = new AtomicInteger();
+
+        @Override
+        public ProviderInfo info() {
+            return new ProviderInfo("test", "test", "test");
+        }
+
+        @Override
+        public AssistantTurn stream(TurnRequest r, ChatProvider.Listener l) throws IOException {
+            calls.incrementAndGet();
+            throw new HttpStatusException(429, Map.of("retry-after", "0"), "rate limited");
+        }
+    }
+
+    /** 一直抛纯网络错误(Connection reset,可重试)的假 provider。 */
+    private static final class ConnectionResetProvider implements ChatProvider {
+        final AtomicInteger calls = new AtomicInteger();
+
+        @Override
+        public ProviderInfo info() {
+            return new ProviderInfo("test", "test", "test");
+        }
+
+        @Override
+        public AssistantTurn stream(TurnRequest r, ChatProvider.Listener l) throws IOException {
+            calls.incrementAndGet();
+            throw new IOException("Connection reset by peer");
+        }
+    }
+
+    /** 模拟流中途断开:先吐一段文本增量,再抛可重试的 Connection reset。 */
+    private static final class StreamThenResetProvider implements ChatProvider {
+        final AtomicInteger calls = new AtomicInteger();
+
+        @Override
+        public ProviderInfo info() {
+            return new ProviderInfo("test", "test", "test");
+        }
+
+        @Override
+        public AssistantTurn stream(TurnRequest r, ChatProvider.Listener l) throws IOException {
+            calls.incrementAndGet();
+            if (l != null) {
+                l.onTextDelta("前半段");
+            }
+            throw new IOException("Connection reset by peer");
+        }
+    }
+
+    @Test
+    void retryLoopMakesExactlyMaxAttemptsRequests(@TempDir Path dir) throws Exception {
+        Session session = Session.create(dir.resolve("s.jsonl"));
+        Always429Provider provider = new Always429Provider();
+        AgentLoop loop = plainLoop(provider, session, dir);
+
+        IOException ex = assertThrows(IOException.class, () -> loop.runOnce("hi", null));
+        // MAX_ATTEMPTS=3 语义是"含首次调用共 3 次":旧实现 attempt<=MAX_ATTEMPTS 会在
+        // attempt=3 时多发一个请求(429 场景实际发出 4 个),此处复现并固化修复后的次数。
+        assertEquals(WithRetry.MAX_ATTEMPTS, provider.calls.get(),
+                "含首次调用共 MAX_ATTEMPTS 次请求");
+        assertTrue(ex.getMessage().contains("429"), "耗尽后应抛出原始异常");
+    }
+
+    @Test
+    void noRetryAfterDeltaAlreadyStreamed(@TempDir Path dir) throws Exception {
+        Session session = Session.create(dir.resolve("s.jsonl"));
+        StreamThenResetProvider provider = new StreamThenResetProvider();
+        AgentLoop loop = plainLoop(provider, session, dir);
+        // 计数假 listener:统计 onTextDelta 收到的增量
+        CopyOnWriteArrayList<String> deltas = new CopyOnWriteArrayList<>();
+
+        assertThrows(IOException.class, () -> loop.runOnce("hi", deltas::add));
+        assertEquals(1, provider.calls.get(),
+                "已向终端产出过增量后不得重试(重试会整体重发导致重复输出)");
+        assertEquals(1, deltas.size(), "同段内容不得流入两次");
+        assertEquals("前半段", deltas.get(0));
+    }
+
+    @Test
+    void pureNetworkErrorWithoutDeltasStillRetries(@TempDir Path dir) throws Exception {
+        Session session = Session.create(dir.resolve("s.jsonl"));
+        ConnectionResetProvider provider = new ConnectionResetProvider();
+        AgentLoop loop = plainLoop(provider, session, dir);
+
+        assertThrows(IOException.class, () -> loop.runOnce("hi", null));
+        // 无增量产出时重试行为不变:含首次共 MAX_ATTEMPTS 次
+        assertEquals(WithRetry.MAX_ATTEMPTS, provider.calls.get(),
+                "未产出增量时仍应按 MAX_ATTEMPTS 正常重试");
     }
 }

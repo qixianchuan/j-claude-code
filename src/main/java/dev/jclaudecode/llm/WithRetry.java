@@ -1,6 +1,10 @@
 package dev.jclaudecode.llm;
 
 import java.io.IOException;
+import java.time.Duration;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.Random;
 
 /**
@@ -92,25 +96,40 @@ public final class WithRetry {
     }
 
     /**
-     * 解析 Retry-After 响应头(notes/32 D6):
-     * - 纯数字 → 毫秒(若 <=86400 视为秒) → 转毫秒
-     * - HTTP 日期 → 与当前时间差
-     * - 无效/缺失 → 返回 -1(调用方用指数退避兜底)
+     * 解析 Retry-After 响应头(notes/32 D6)。按 RFC 7231,该头只有两种合法形态:
+     * <ul>
+     *   <li>非负整数秒(如 {@code "3"} → 3000ms)。刻意不做"毫秒语义"猜测 ——
+     *       旧实现 {@code numeric<=86400 视为秒、否则视为毫秒} 的启发式,实测会把
+     *       毫秒语义的 {@code 30000}(30s)解析成 30,000,000ms(8.3 小时);
+     *       与其猜,不如按标准按秒解析、再由指数退避兜底;</li>
+     *   <li>HTTP-date(RFC 1123,如 {@code Wed, 09 Sep 2026 12:00:00 GMT}):
+     *       按与当前时间的差值计算(见 {@link DateTimeFormatter#RFC_1123_DATE_TIME});</li>
+     * </ul>
+     * 无效/缺失/负数/已过期的日期返回 -1(调用方用指数退避兜底);
+     * 任何有效结果都会夹断到 {@link #MAX_DELAY_MS},防止异常大的头值导致超长休眠。
      */
     static long parseRetryAfter(String value) {
         if (value == null || value.isBlank()) {
             return -1;
         }
-        value = value.strip();
+        String v = value.strip();
         try {
-            long numeric = Long.parseLong(value);
-            // Anthropic 文档:429 响应的 Retry-After 单位是毫秒;某些实现给秒(<86400)
-            if (numeric <= 86400) {
-                return numeric * 1000;
+            long seconds = Long.parseLong(v);
+            if (seconds < 0) {
+                return -1; // RFC 7231 要求非负整数
             }
-            return numeric; // 已是毫秒
+            return Math.min(seconds * 1000, MAX_DELAY_MS);
         } catch (NumberFormatException ignored) {
-            // 可能是 HTTP 日期格式;不解析(复杂且收益低),回退到指数退避
+            // 不是纯数字,按 HTTP-date 解析
+        }
+        try {
+            ZonedDateTime date = ZonedDateTime.parse(v, DateTimeFormatter.RFC_1123_DATE_TIME);
+            long diffMs = Duration.between(ZonedDateTime.now(date.getZone()), date).toMillis();
+            if (diffMs <= 0) {
+                return -1; // 已过期 → 立即可重试,交给调用方兜底
+            }
+            return Math.min(diffMs, MAX_DELAY_MS);
+        } catch (DateTimeParseException ignored) {
             return -1;
         }
     }
