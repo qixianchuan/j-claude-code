@@ -715,6 +715,11 @@ public final class Cli {
             int compacts = session.compactions().size();
             System.err.println("已恢复 " + msgs + " 条历史消息"
                     + (compacts > 0 ? "(已压缩 " + compacts + " 次)" : ""));
+            // 旧会话提示(notes/62 D1/D2):文件超 30 天提示建议
+            long ageDays = (System.currentTimeMillis() - Files.getLastModifiedTime(transcriptFile).toMillis()) / 86_400_000L;
+            if (ageDays > 30) {
+                System.err.println("[提示] 该会话较旧(超过 " + ageDays + " 天),建议 /compact 或新建会话");
+            }
 
             // 默认模型:--model 旗标优先,否则沿用会话 meta 记录的模型(notes/14 D3)
             String model = modelOverride;
