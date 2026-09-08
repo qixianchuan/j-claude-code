@@ -28,6 +28,7 @@ class BashToolTimeoutWarningTest {
         ToolResult result = tool.invoke(ctx, input);
         assertTrue(result.content().contains("截断到"),
                 "超限应含截断提示: " + result.content());
+        // token 预算说明仅在命令实际被超时终止时出现(timedOut 分支),截断分支不触发
     }
 
     @Test
