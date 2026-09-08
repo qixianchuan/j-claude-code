@@ -122,6 +122,7 @@ class AgentLoopTest {
                 + stats.beforeTokens() + " after=" + stats.afterTokens());
         assertTrue(stats.savedPct() > 0, "节省百分比应 > 0: " + stats.savedPct());
         assertNotNull(stats.summary(), "统计应携带摘要文本");
+        assertNotNull(stats.beforeSummary(), "统计应携带压缩前摘要(notes/127 D1)");
         assertTrue(stats.summary().contains("Objective"), "摘要内容应来自总结模型");
     }
 
