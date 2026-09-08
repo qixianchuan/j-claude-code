@@ -855,6 +855,7 @@ public final class Cli {
         out.println("  /plan 进入/退出 plan 模式(只读探索,不修改文件)");
         out.println("  /theme [plain|default] 查看/切换主题(会话内即时生效)");
         out.println("  /init 创建项目 .jcc/settings.json + .mcp.json 模板(首次使用)");
+        out.println("  ToolSearch <关键词> 搜索工具能力(工具多时按名称/描述匹配)");
         out.println();
         out.println("界面:真机 tty 下默认全屏 TUI(↑↓滚动/PgUp PgDn 翻页/Ctrl+L 重绘/ESC 退出);JCC_TUI=0 或非 tty 回退区块模式");
         out.println();
