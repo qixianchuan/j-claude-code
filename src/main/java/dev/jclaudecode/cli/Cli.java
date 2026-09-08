@@ -621,7 +621,15 @@ public final class Cli {
             if (Files.exists(settingsPath)) {
                 out.println("[/init] " + settingsPath + " 已存在,跳过");
             } else {
-                String settingsTemplate = "{\n  \"deny\": [],\n  \"allow\": [],\n  \"systemAppend\": null\n}\n";
+                String settingsTemplate = "{\n"
+                        + "  \"deny\": [],\n"
+                        + "  \"allow\": [],\n"
+                        + "  \"systemAppend\": null,\n"
+                        + "  \"_example\": {\n"
+                        + "    \"deny\": [\"Bash(rm -rf *)\"],\n"
+                        + "    \"allow\": [\"Bash(git commit*)\"]\n"
+                        + "  }\n"
+                        + "}\n";
                 Files.writeString(settingsPath, settingsTemplate, StandardCharsets.UTF_8);
                 out.println("[/init] 已创建 " + settingsPath);
             }
