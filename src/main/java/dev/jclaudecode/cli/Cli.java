@@ -878,6 +878,7 @@ public final class Cli {
         out.println();
         out.println("MCP 配置:当前目录 .mcp.json,文件缺失→无 MCP");
         out.println("  格式: {\"mcpServers\":{\"github\":{\"command\":\"npx\",\"args\":[\"@modelcontextprotocol/server-github\"]}}}");
+        out.println("  能力:工具调用 + resources 资源读取 + prompts 提示词消费(自动发现)");
     }
 
     static String escape(String s) {
