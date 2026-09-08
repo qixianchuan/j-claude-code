@@ -90,6 +90,26 @@ class CliReplTest {
         assertTrue(text.contains("你>"), "应有输入提示:" + text);
     }
 
+    /** 空输入友好提示(notes/108 D1,R71):空行应提示"请输入任务描述"。 */
+    @Test
+    void runReplEmptyInputShowsPrompt() throws Exception {
+        Path dir = Files.createTempDirectory("jcc-repl");
+        Session session = Session.create(dir);
+        ToolRegistry tools = Cli.defaultTools();
+        PermissionGate gate = PermissionGate.defaults();
+        // 首行空行(仅回车)应触发空输入提示,然后 /exit 退出
+        BufferedReader reader = new BufferedReader(new StringReader("\n/exit\n"));
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        PrintStream out = new PrintStream(bos, true, StandardCharsets.UTF_8);
+        Approver approver = Cli.approverFor(false, reader);
+
+        int code = Cli.runRepl(endTurnProvider(), tools, gate, approver, session, dir,
+                ToolObserver.noop(), "system", reader, out, false, false);
+        assertEquals(0, code);
+        String text = bos.toString(StandardCharsets.UTF_8);
+        assertTrue(text.contains("请输入任务描述"), "空输入应提示任务描述:" + text);
+    }
+
     @Test
     void runReplHandlesCompactCommand() throws Exception {
         Path dir = Files.createTempDirectory("jcc-repl");
