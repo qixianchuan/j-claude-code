@@ -1,0 +1,57 @@
+package dev.jclaudecode.mcp;
+
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * OAuthFlow 纯函数测试(notes/150,round 190):
+ * WWW-Authenticate 头解析、PKCE 生成、授权 URL 组装。
+ */
+class OAuthFlowTest {
+
+    @Test
+    void parseChallengeQuotedEndpoint() {
+        assertEquals("https://auth.example.com/authorize",
+                OAuthFlow.parseChallenge("Bearer authorization_endpoint=\"https://auth.example.com/authorize\""),
+                "带引号端点应被解析");
+    }
+
+    @Test
+    void parseChallengeUnquotedEndpoint() {
+        // 实现已去掉尾部逗号(notes/150 修正:authorize, error="invalid" → authorize)
+        assertEquals("https://auth.example.com/authorize",
+                OAuthFlow.parseChallenge("Bearer authorization_endpoint=https://auth.example.com/authorize, error=\"invalid\""),
+                "不带引号端点应被解析并去掉尾部逗号");
+    }
+
+    @Test
+    void parseChallengeMissingOrBlankReturnsNull() {
+        assertNull(OAuthFlow.parseChallenge(null), "null 头应返回 null");
+        assertNull(OAuthFlow.parseChallenge("   "), "空白头应返回 null");
+        assertNull(OAuthFlow.parseChallenge("Basic realm=\"x\""), "无 authorization_endpoint 应返回 null");
+    }
+
+    @Test
+    void pkcePairProducesValidVerifierAndChallenge() {
+        OAuthFlow.PkcePair pkce = OAuthFlow.pkcePair();
+        assertNotNull(pkce.verifier(), "verifier 不应为 null");
+        assertTrue(pkce.verifier().length() >= 43 && pkce.verifier().length() <= 128,
+                "RFC 7636 verifier 应为 43~128 字符,实际=" + pkce.verifier().length());
+        assertFalse(pkce.challenge().isBlank(), "challenge 不应为空白");
+        // 两次调用应产生不同的 verifier(随机性)
+        assertNotEquals(pkce.verifier(), OAuthFlow.pkcePair().verifier(), "两次 PKCE 生成不应相同");
+    }
+
+    @Test
+    void authorizeUrlContainsOAuthParams() {
+        OAuthFlow.PkcePair pkce = new OAuthFlow.PkcePair("verifier0123456789012345678901234567890123456789",
+                "challenge-value");
+        String url = OAuthFlow.authorizeUrl("https://auth.example.com/authorize", "my-client", pkce);
+        assertTrue(url.startsWith("https://auth.example.com/authorize?"), "应以 ? 连接参数: " + url);
+        assertTrue(url.contains("response_type=code"), "应含 response_type=code: " + url);
+        assertTrue(url.contains("client_id=my-client"), "应含 client_id: " + url);
+        assertTrue(url.contains("code_challenge=challenge-value"), "应含 code_challenge: " + url);
+        assertTrue(url.contains("code_challenge_method=S256"), "应含 S256: " + url);
+    }
+}

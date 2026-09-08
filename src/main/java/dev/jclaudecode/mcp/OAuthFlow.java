@@ -44,7 +44,9 @@ final class OAuthFlow {
             return rest.substring(1, end);
         }
         int end = rest.indexOf(' ');
-        return (end < 0 ? rest : rest.substring(0, end)).trim();
+        String value = (end < 0 ? rest : rest.substring(0, end)).trim();
+        // 去掉尾部逗号(形如 `authorize, error="invalid"` 的 challenge 参数分隔,notes/150 修正)
+        return value.replaceAll(",$", "");
     }
 
     /**
