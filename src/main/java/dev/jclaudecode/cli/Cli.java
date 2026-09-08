@@ -730,12 +730,12 @@ public final class Cli {
             }
             // 路径可读(notes/75 D1):用 cwd.relativize 转相对路径
             String displayPath = cwd.relativize(transcriptFile).toString();
-            System.err.println("恢复会话: " + displayPath);
             Session session = Session.resume(transcriptFile);
             int msgs = session.messages().size();
             int compacts = session.compactions().size();
-            System.err.println("已恢复 " + msgs + " 条历史消息"
-                    + (compacts > 0 ? "(已压缩 " + compacts + " 次)" : ""));
+            // 合并输出(notes/83 D1):一行显示完整会话概况
+            System.err.println("[恢复] " + displayPath + ": " + msgs + " 条消息"
+                    + (compacts > 0 ? "(" + compacts + " 次压缩)" : ""));
             // 旧会话提示(notes/62 D1/D2):文件超 30 天提示建议
             long ageDays = (System.currentTimeMillis() - Files.getLastModifiedTime(transcriptFile).toMillis()) / 86_400_000L;
             if (ageDays > 30) {
