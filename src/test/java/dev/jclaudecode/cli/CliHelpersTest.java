@@ -84,6 +84,8 @@ class CliHelpersTest {
         Cli.help(new PrintStream(bos, true, StandardCharsets.UTF_8));
         String text = bos.toString(StandardCharsets.UTF_8);
         assertTrue(text.contains("jClaudeCode"));
+        assertTrue(text.contains("退出码:"), "help 应含退出码表(notes/103 D1): " + text.substring(0, Math.min(400, text.length())));
+        assertTrue(text.contains("v0.5 亮点"), "help 应含 v0.5 亮点(notes/103 D1)");
         assertTrue(text.contains("--resume"));
         assertTrue(text.contains("--dangerously-skip-permissions"));
     }
