@@ -143,6 +143,7 @@ class CliHelpersTest {
         assertTrue(meta.contains("test-provider"));
         assertTrue(meta.contains("test-model"));
         assertTrue(meta.contains("cwd"), "meta 应含 cwd 字段(notes/102 D1): " + meta);
+        // cwd 精确值由 metaCwdOfReadsCwdFromMeta 覆盖;此处仅验证字段存在(notes/132)
         assertTrue(meta.contains(session.sessionId()));
     }
 
