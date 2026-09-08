@@ -763,8 +763,9 @@ public final class Cli {
             System.err.println("[恢复] " + displayPath + ": " + msgs + " 条消息"
                     + (compacts > 0 ? "(" + compacts + " 次压缩)" : "")
                     + " 会话龄: " + ageDays + " 天");
-            // 旧会话提示(notes/62 D1/D2):文件超 30 天提示建议(ageDays 已在上方计算)
-            if (ageDays > 30) {
+            // 旧会话提示(notes/62 D1/D2 + notes/111 D1):阈值 JCC_SESSION_OLD_DAYS(默认30),<=0 禁用
+            long oldDays = Long.parseLong(System.getenv().getOrDefault("JCC_SESSION_OLD_DAYS", "30").strip());
+            if (oldDays > 0 && ageDays > oldDays) {
                 System.err.println("[提示] 该会话较旧(超过 " + ageDays + " 天),建议 /compact 或新建会话");
             }
             // 目录一致性提示(notes/94 D2):meta 记录的创建目录与当前目录不同时警告
