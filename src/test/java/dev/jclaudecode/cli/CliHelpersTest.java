@@ -88,6 +88,9 @@ class CliHelpersTest {
         assertTrue(text.contains("v0.5 亮点"), "help 应含 v0.5 亮点(notes/103 D1)");
         assertTrue(text.contains("mcpServers"), "help 应含 MCP 配置格式(notes/133 D1): " + text.substring(0, Math.min(400, text.length())));
         assertTrue(text.contains("能力:"), "help 应含 MCP 能力说明(notes/133 D1)");
+        assertTrue(text.contains("示例: ToolSearch"), "help 应含 ToolSearch 搜索示例(notes/138 D1): " + text.substring(0, Math.min(400, text.length())));
+        // G4 修正:token 预算说明在 BashTool 超时提示(notes/82),/help 仅列 Bash 超时环境变量
+        assertTrue(text.contains("JCC_BASH_DEFAULT_TIMEOUT_MS"), "help 应含 Bash 超时环境变量说明(notes/138 D2)");
         assertTrue(text.contains("--resume"));
         assertTrue(text.contains("--dangerously-skip-permissions"));
     }
