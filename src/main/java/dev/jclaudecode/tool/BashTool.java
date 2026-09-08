@@ -138,6 +138,7 @@ public final class BashTool implements Tool {
 
         ProcessBuilder pb = ShellRunner.newProcess(command, ctx.cwd());
         pb.redirectErrorStream(false);
+        long startMs = System.currentTimeMillis();
         Process process = pb.start();
         // 必须立刻关闭子进程 stdin:默认 Redirect.PIPE 时 Java 端持有写端且不关闭,
         // 任何读 stdin 的命令(cat / sort / python -i / read)都会阻塞到超时被杀
@@ -171,6 +172,9 @@ public final class BashTool implements Tool {
                 process.waitFor(5, TimeUnit.SECONDS);
             }
         }
+        // 耗时统计(notes/82 D2):capture end time for output
+        long endMs = System.currentTimeMillis();
+
         // 带上限地等待汇流线程:脱离控制的子进程(守护进程/被强杀失败的孙进程)可能一直
         // 持有管道写端,无限 join 会让本回合永久卡死;宁可丢掉尾部输出也要保证工具能返回
         outThread.join(2000);
@@ -201,6 +205,9 @@ public final class BashTool implements Tool {
             content.append(" ").append(desc);
         }
         content.append(']');
+        // 耗时统计(notes/82 D2):append timing to output
+        long durationMs = endMs - startMs;
+        content.append(" [耗时 ").append(durationMs).append("ms]");
         // 超限截断提示(notes/57 D1/D2):requested > 上限时告知模型
         if (originalRequested > maxTimeoutMs()) {
             content.append("\n[提示] timeout 已从 ").append(originalRequested)
