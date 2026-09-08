@@ -187,6 +187,10 @@ src/main/java/dev/jclaudecode/
 | | | 88 | 会话 meta 记录 cwd + resume 路径校验 |
 | | | 89 | ToolSearch 同级别稳定排序 |
 | | | 90 | JCC_SESSION_MAX_LINES 可配置阈值 |
+| | | 91 | /help 退出码速查表 |
+| | | 92 | /help ToolSearch 命令条目 |
+| | | 93 | BashTool ASCII '...' 截断标记 |
+| | | 94 | /init .mcp.json 服务器说明 |
 
 ## 路线图
 
