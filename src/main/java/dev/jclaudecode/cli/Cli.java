@@ -422,6 +422,7 @@ public final class Cli {
         if (modelName == null || modelName.isEmpty()) {
             out.println("当前模型: " + current.info().displayName());
             out.println("用法: /model <模型名> 切换模型(会话与历史保留)");
+            out.println("提示: /compact 压缩上下文 | /theme 切换主题 | /init 初始化项目");
             return current;
         }
         return Providers.fromEnv(modelName);
