@@ -112,6 +112,9 @@ class ToolSearchToolTest {
         String upper = search(registry(), "SQL").content();
         assertTrue(lower.contains("db_query"), "小写 sql 均应命中 db_query");
         assertTrue(upper.contains("db_query"), "大写 SQL 均应命中 db_query");
+        // 反向:大写查询命中小写描述(notes/96 D1)
+        String upperQuery = search(registry(), "DATABASE").content();
+        assertTrue(upperQuery.contains("db_query"), "大写 DATABASE 应命中 db_query 小写描述");
         // 头部不同("匹配 sql" vs "匹配 SQL"),但工具列表应一致
         String lowerBody = lower.substring(lower.indexOf('\n'));
         String upperBody = upper.substring(upper.indexOf('\n'));
