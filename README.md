@@ -3,7 +3,7 @@
 用 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态:v0.4(123 轮;MCP 全传输 + GET 下行长连 + CJK 估算修复 + 错误自动重试 + 测试接缝 + /init + 工具延迟加载 + Session 容错 + 状态行消息数/工具耗时 + ToolSearch 稳定排序 + 会话 meta cwd 校验 + JCC_SESSION_MAX_LINES/OLD_DAYS 可配置 + 会话龄显示 + 空输入提示;GraalVM 原生构建打通)。**
+> **项目状态:v0.4(161 轮;MCP 全传输 + GET 下行长连 + CJK 估算修复 + 错误自动重试 + 测试接缝 + /init + 工具延迟加载 + Session 容错 + 状态行消息数/工具耗时 + ToolSearch 稳定排序 + 会话 meta cwd 校验 + JCC_SESSION_MAX_LINES/OLD_DAYS 可配置 + 会话龄显示 + 空输入提示 + MCP 资源/提示词消费;GraalVM 原生构建打通)。**
 > 这是一个**文档先行、学习驱动**的项目:需求见 SRS,设计决策见 ADR,输入来源见学习笔记,
 > 全部按"先学透再动手"的节奏推进 —— 详见 [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md)。
 
