@@ -184,8 +184,8 @@ public final class BashTool implements Tool {
         // 抛 IllegalThreadStateException(未检查),会穿透 AgentLoop 炸掉整个回合。
         int exitCode = process.isAlive() ? -1 : process.exitValue();
         StringBuilder content = new StringBuilder();
-        // 命令摘要(notes/72 D1):长命令截断到 50 字符
-        String cmdDisplay = command.length() > 50 ? command.substring(0, 50) + "…" : command;
+        // 命令摘要(notes/72 D1 + notes/100):长命令截断到 50 字符,用 ASCII '...'
+        String cmdDisplay = command.length() > 50 ? command.substring(0, 50) + "..." : command;
         content.append("$ ").append(cmdDisplay).append('\n');
         if (!out.text.isEmpty()) {
             content.append("\n[stdout]\n").append(out.text);
