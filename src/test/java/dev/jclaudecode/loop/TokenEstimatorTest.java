@@ -101,7 +101,7 @@ class TokenEstimatorTest {
         String text = TokenEstimator.statusText(msgs, 1);
         // 视觉百分比夹 100%,但状态文字是 OVER_LIMIT(信号不丢,notes/34 D2)
         assertTrue(text.contains("[OVER_LIMIT]"), "应显示 OVER_LIMIT 状态:" + text);
-        assertTrue(text.contains("100%"), "百分比应夹在 100%:" + text);
+        assertTrue(text.contains("100.0%"), "百分比应夹在 100.0%:" + text);
     }
 
     @Test
