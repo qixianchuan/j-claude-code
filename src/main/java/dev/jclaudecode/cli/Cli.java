@@ -525,9 +525,10 @@ public final class Cli {
         List<McpClient> mcpClients = connectMcp(cwd, tools);
         try {
             while (true) {
-                // Session 自动分段提示(notes/70 D2):行数超阈值时建议压缩
+                // Session 自动分段提示(notes/70 D2 + notes/96):行数超阈值(JCC_SESSION_MAX_LINES,默认500)时建议压缩
                 long lineCount = session.messages().size() + session.compactions().size();
-                if (lineCount > 500) {
+                long maxLines = Long.parseLong(System.getenv().getOrDefault("JCC_SESSION_MAX_LINES", "500").strip());
+                if (maxLines > 0 && lineCount > maxLines) {
                     out.println("[会话已达 " + lineCount + " 条记录,建议 /compact 压缩上下文]");
                 }
                 out.println();
@@ -867,6 +868,7 @@ public final class Cli {
         out.println("  JCC_MAX_DIRECT_TOOLS  工具直发上限(默认50),超出时仅发核心工具+ToolSearch按需发现");
         out.println("  JCC_MCP_GET_STREAM     MCP GET 下行流:1=开启(默认) / 0=关闭(纯 POST 模式)");
         out.println("  JCC_SESSION_OLD_DAYS   旧会话天数阈值(默认30),resume 时超龄提示");
+        out.println("  JCC_SESSION_MAX_LINES  会话记录数阈值(默认500),超限建议 /compact");
         out.println();
         out.println("MCP 配置:当前目录 .mcp.json,文件缺失→无 MCP");
         out.println("  格式: {\"mcpServers\":{\"github\":{\"command\":\"npx\",\"args\":[\"@modelcontextprotocol/server-github\"]}}}");
