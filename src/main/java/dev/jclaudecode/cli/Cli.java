@@ -837,7 +837,8 @@ public final class Cli {
         out.println("  JCC_MAX_DIRECT_TOOLS  工具直发上限(默认50),超出时仅发核心工具+ToolSearch按需发现");
         out.println("  JCC_MCP_GET_STREAM     MCP GET 下行流:1=开启(默认) / 0=关闭(纯 POST 模式)");
         out.println();
-        out.println("MCP 配置:当前目录 .mcp.json 格式{\"mcpServers\":{\"名字\":{\"command/args 或 url/headers\"}}},文件缺失→无 MCP");
+        out.println("MCP 配置:当前目录 .mcp.json,文件缺失→无 MCP");
+        out.println("  格式: {\"mcpServers\":{\"github\":{\"command\":\"npx\",\"args\":[\"@modelcontextprotocol/server-github\"]}}}");
     }
 
     static String escape(String s) {
