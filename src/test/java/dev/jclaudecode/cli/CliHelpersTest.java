@@ -140,6 +140,7 @@ class CliHelpersTest {
         assertTrue(meta.contains("session_meta"), "meta 应含类型:" + meta);
         assertTrue(meta.contains("test-provider"));
         assertTrue(meta.contains("test-model"));
+        assertTrue(meta.contains("cwd"), "meta 应含 cwd 字段(notes/102 D1): " + meta);
         assertTrue(meta.contains(session.sessionId()));
     }
 
@@ -280,6 +281,33 @@ class CliHelpersTest {
                 .filter(s -> s.name().equals("Read")).findFirst().orElseThrow();
         assertEquals(Approver.PermissionChoice.DENY,
                 approver.choose(spec, JsonNodeFactory.instance.objectNode()));
+    }
+
+    @Test
+    void metaCwdOfReadsCwdFromMeta() throws Exception {
+        Path dir = Files.createTempDirectory("jcc-helpers");
+        Session session = Session.create(dir);
+        Path tf = session.transcriptFile();
+        Files.createDirectories(tf.getParent());
+        Files.writeString(tf, "{\"type\":\"session_meta\",\"cwd\":\"/tmp/proj\"}\n",
+                java.nio.charset.StandardCharsets.UTF_8,
+                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.WRITE);
+        Session resumed = Session.resume(tf);
+        assertEquals("/tmp/proj", Cli.metaCwdOf(resumed), "应读出 meta 中的 cwd");
+    }
+
+    @Test
+    void metaCwdOfWithoutCwdFieldReturnsNull() throws Exception {
+        Path dir = Files.createTempDirectory("jcc-helpers");
+        Session session = Session.create(dir);
+        Path tf = session.transcriptFile();
+        Files.createDirectories(tf.getParent());
+        // 旧会话 meta 无 cwd 字段(notes/102 D2)
+        Files.writeString(tf, "{\"type\":\"session_meta\",\"model\":\"m\"}\n",
+                java.nio.charset.StandardCharsets.UTF_8,
+                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.WRITE);
+        Session resumed = Session.resume(tf);
+        assertNull(Cli.metaCwdOf(resumed), "无 cwd 字段时应返回 null");
     }
 
     @Test
