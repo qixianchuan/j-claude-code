@@ -156,6 +156,10 @@ src/main/java/dev/jclaudecode/
 | | | 57 | BashTool timeout 范围验证(超限截断提示) |
 | | | 58 | Session resume 恢复统计(消息数+压缩次数) |
 | | | 59 | TokenEstimator 百分比精度(%.1f%%) |
+| | | 60 | BashTool description 验证(超长截断/空值回退) |
+| | | 61 | /help 紧凑格式(每个命令加用法说明) |
+| | | 62 | Session resume 旧文件提示(>30天) |
+| | | 63 | max_turns 退出提示文档化 |
 
 ## 路线图
 
