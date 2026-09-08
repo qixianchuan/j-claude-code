@@ -529,7 +529,7 @@ public final class Cli {
                 long lineCount = session.messages().size() + session.compactions().size();
                 long maxLines = Long.parseLong(System.getenv().getOrDefault("JCC_SESSION_MAX_LINES", "500").strip());
                 if (maxLines > 0 && lineCount > maxLines) {
-                    out.println("[会话已达 " + lineCount + " 条记录,建议 /compact 压缩上下文]");
+                    out.println("[会话已达 " + lineCount + " 条记录(阈值 " + maxLines + "),建议 /compact 压缩上下文]");
                 }
                 out.println();
                 out.print("你> ");
