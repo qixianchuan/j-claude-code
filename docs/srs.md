@@ -1,7 +1,7 @@
 # jClaudeCode 软件需求规格说明书(SRS)
 
-> 版本:v0.16(原生构建链路打通)· 2026-09-06
-> 状态:v0.4 进行中 —— 全屏 TUI SP2a/b/c 已实现;GraalVM 21.0.12 已接入,native-image 构建启动正常,Windows 链接需 MSVC(Build Tools)
+> 版本:v0.17(详细使用说明书 + 全量测试覆盖)· 2026-09-08
+> 状态:v0.4 进行中 —— 165 轮迭代 · 350 测试 · 135 份笔记 · README 重写为详细使用说明书
 > 依据:docs/notes/01~12、claurst spec 01/03/06、官方 docs、桌面 PDF 97页、opencode V2 compaction 源码
 > 约束:文档中每个性能数字、参数名、错误路径均有学习依据可追溯
 
