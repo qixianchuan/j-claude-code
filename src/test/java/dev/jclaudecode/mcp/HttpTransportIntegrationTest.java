@@ -28,6 +28,7 @@ class HttpTransportIntegrationTest {
     private static HttpServer server;
     private static String endpoint;
     private static String capturedSessionIdHeader = null;
+    private static String capturedCustomHeader = null; // notes/148 D2:验证自定义头(如 Authorization)被实际发出
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     @BeforeAll
@@ -49,6 +50,10 @@ class HttpTransportIntegrationTest {
         // 记录会话头(验证第二次请求带上了 Mcp-Session-Id)
         if (capturedSessionIdHeader == null) {
             capturedSessionIdHeader = exchange.getRequestHeaders().getFirst("Mcp-Session-Id");
+        }
+        // 记录自定义头(notes/148 D2:验证构造传入的 Authorization/自定义头被实际附加到请求)
+        if (capturedCustomHeader == null) {
+            capturedCustomHeader = exchange.getRequestHeaders().getFirst("X-Api-Key");
         }
         // GET 下行流(round 34 / notes/35):返回 SSE 推送(server 主动 notifications/requests)
         if ("GET".equals(exchange.getRequestMethod())) {
@@ -167,6 +172,17 @@ class HttpTransportIntegrationTest {
         // 第二次请求(带 session 之后)应携带 Mcp-Session-Id —— 校验服务端最后一次收到非空
         assertTrue(capturedSessionIdHeader == null || !capturedSessionIdHeader.isBlank(),
                 "后续请求应携带 Mcp-Session-Id(最后一次捕获=" + capturedSessionIdHeader + ")");
+    }
+
+    @Test
+    void customHeaderIsAttachedToRequests() throws Exception {
+        // notes/148 D2:构造传入的自定义头(如 Authorization)应被实际附加到每个请求
+        HttpTransport transport = newTransport(); // 内部带 X-Api-Key: test-key
+        try (McpClient client = McpClient.connect(transport, "fake-http")) {
+            client.callTool("echo", MAPPER.readTree("{\"text\":\"hi\"}"));
+        }
+        assertEquals("test-key", capturedCustomHeader,
+                "构造传入的自定义头应被实际发出(captured=" + capturedCustomHeader + ")");
     }
 
     @Test

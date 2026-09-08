@@ -438,7 +438,17 @@ public final class HttpTransport implements Transport {
         }
         // 401/403/5xx 不降级:认证失败与服务端错误在两种协议下含义一致,
         // 降级只会把真实错误掩盖成"等 endpoint 事件超时",让排障更难。
-        throw new IOException("MCP HTTP " + status + ": " + truncate(resp.body()));
+        // 401 增强(notes/148 D1):解析 WWW-Authenticate 头,命中 authorization_endpoint 时给出 OAuth 提示
+        String message = "MCP HTTP " + status + ": " + truncate(resp.body());
+        if (status == 401) {
+            String challenge = resp.headers().firstValue("WWW-Authenticate").orElse(null);
+            String endpoint = OAuthFlow.parseChallenge(challenge);
+            if (endpoint != null) {
+                message += " (server 要求 OAuth 授权,authorization endpoint: " + endpoint
+                        + ";完整授权流未启用,请配置访问令牌或等待 R189+ 支持)";
+            }
+        }
+        throw new IOException(message);
     }
 
     /**
