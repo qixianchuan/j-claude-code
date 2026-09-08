@@ -119,6 +119,15 @@ public final class BashTool implements Tool {
         if (command.isBlank()) {
             throw new ToolException("command 不能为空。");
         }
+        // description 验证(notes/60 D1/D2):超长截断;空值用 command 首行替代
+        String description = input.path("description").asText("").strip();
+        if (description.isBlank()) {
+            String fallback = command.strip().split("\\s+", 2)[0];
+            ((com.fasterxml.jackson.databind.node.ObjectNode) input).put("description", fallback);
+        } else if (description.length() > 200) {
+            ((com.fasterxml.jackson.databind.node.ObjectNode) input).put("description",
+                    description.substring(0, 200) + "…");
+        }
         // 生效超时 = min(requested(>0) ?: 默认, 上限);超上限被截断并提示(notes/57 D1/D2)
         long requested = input.path("timeout").isIntegralNumber() && input.path("timeout").asLong() > 0
                 ? input.path("timeout").asLong()
