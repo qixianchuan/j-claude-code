@@ -184,6 +184,7 @@ class CliReplTest {
         assertEquals(0, code);
         String text = bos.toString(StandardCharsets.UTF_8);
         assertTrue(text.contains("当前模型: Test"), "应打印当前模型展示名:" + text);
+        assertTrue(text.contains("tokens"), "/model 无参应输出 token 用量(notes/109 D1):" + text);
     }
 
     @Test
