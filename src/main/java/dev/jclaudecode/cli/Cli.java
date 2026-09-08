@@ -425,6 +425,7 @@ public final class Cli {
             out.println("提示: /compact 压缩上下文 | /theme 切换主题 | /init 初始化项目");
             return current;
         }
+        // 有参时切换模型(notes/73)
         return Providers.fromEnv(modelName);
     }
     /**
@@ -541,6 +542,9 @@ public final class Cli {
                             session.writeMeta(metaFor(provider, session));
                             loop = newLoop(provider, tools, gate, approver, session, cwd, observer, systemPrompt);
                             out.println("[已切换模型] " + provider.info().displayName());
+                            // token 百分比(notes/73 D1):切换后显示当前 token 用量
+                            String tokenInfo = dev.jclaudecode.loop.TokenEstimator.statusText(session.messages(), 200_000);
+                            out.println(tokenInfo);
                         } catch (IOException e) {
                             out.println("[切换失败] " + e.getMessage());
                         }
