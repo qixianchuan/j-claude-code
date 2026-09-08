@@ -567,6 +567,9 @@ public final class Cli {
                         } catch (IOException e) {
                             out.println("[切换失败] " + e.getMessage());
                         }
+                    } else {
+                        // /model 无参(notes/115 D1):handleModelInput 已打印模型信息,这里补 token 用量
+                        out.println(dev.jclaudecode.loop.TokenEstimator.statusText(session.messages(), 200_000));
                     }
                     continue;
                 }
