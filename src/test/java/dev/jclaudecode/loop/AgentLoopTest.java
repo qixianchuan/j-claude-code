@@ -123,6 +123,9 @@ class AgentLoopTest {
         assertTrue(stats.savedPct() > 0, "节省百分比应 > 0: " + stats.savedPct());
         assertNotNull(stats.summary(), "统计应携带摘要文本");
         assertNotNull(stats.beforeSummary(), "统计应携带压缩前摘要(notes/127 D1)");
+        // beforeSummary = 上一次压缩摘要的预览(notes/80 D2,AgentLoop L546);首次压缩无历史 → 空串
+        assertEquals("", stats.beforeSummary(),
+                "首次压缩无前置摘要, beforeSummary 应为空串(notes/142 D2 修正)");
         assertTrue(stats.summary().contains("Objective"), "摘要内容应来自总结模型");
     }
 
