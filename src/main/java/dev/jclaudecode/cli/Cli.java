@@ -858,6 +858,8 @@ public final class Cli {
         out.println();
         out.println("界面:真机 tty 下默认全屏 TUI(↑↓滚动/PgUp PgDn 翻页/Ctrl+L 重绘/ESC 退出);JCC_TUI=0 或非 tty 回退区块模式");
         out.println();
+        out.println("退出码:0 成功 / 1 内部错误 / 2 shell误用 / 126 权限不足 / 127 命令未找到 / 130 Ctrl+C / 137 强杀 / 255 SSH/范围越界");
+        out.println();
         out.println("环境变量:");
         out.println("  ANTHROPIC_API_KEY      必填(API 密钥)");
         out.println("  JCC_PROVIDER           供应商选择:anthropic(默认) / openai");
