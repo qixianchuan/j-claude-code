@@ -793,9 +793,11 @@ public final class Cli {
         out.println("  jcc --system-prompt <file>  用文件内容覆盖内置默认系统提示词");
         out.println();
         out.println("交互内斜杠命令:");
-        out.println("  /exit 退出    /compact 手动压缩上下文    /model [模型名] 查看/切换模型");
-        out.println("  /plan 进入/退出 plan 模式    /theme [plain|default] 查看/切换主题");
-        out.println("  /init 创建项目 .jcc/settings.json + .mcp.json 模板");
+        out.println("  /exit 退出    /model [模型名] 查看/切换模型");
+        out.println("  /compact 手动压缩上下文(摘要+token统计,防溢出上下文窗口)");
+        out.println("  /plan 进入/退出 plan 模式(只读探索,不修改文件)");
+        out.println("  /theme [plain|default] 查看/切换主题(会话内即时生效)");
+        out.println("  /init 创建项目 .jcc/settings.json + .mcp.json 模板(首次使用)");
         out.println();
         out.println("界面:真机 tty 下默认全屏 TUI(↑↓滚动/PgUp PgDn 翻页/Ctrl+L 重绘/ESC 退出);JCC_TUI=0 或非 tty 回退区块模式");
         out.println();
