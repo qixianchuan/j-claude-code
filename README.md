@@ -270,6 +270,8 @@ jClaudeCode 支持完整的 MCP (Model Context Protocol) 集成:
 }
 ```
 
+**OAuth 认证**(notes/174):受保护端点返回 401 时可触发 OAuth 授权流——自动起 localhost 回调收 code → 换取 token → 自动附加 Bearer 头;token 过期时用 refresh_token 静默刷新。
+
 **支持的传输**:
 - **stdio**:进程标准输入/输出通信
 - **Streamable HTTP**(新):POST SSE 流,内插发通知容忍
