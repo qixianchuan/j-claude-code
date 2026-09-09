@@ -136,7 +136,7 @@
 
 | 项 | 规格 |
 |---|---|
-| 参数 | `path`(目录,默认".");`tokens`(int,可选,默认1024) |
+| 参数 | `path`(目录,默认".");`max_tokens`(int,声明预留,**当前未参与计算**——实际体量由 MAX_SYMBOLS=200 与 TruncateService 兜底控制,与实现 javadoc 同口径,notes/215) |
 | 输出 | 仓库结构图:文件→类/方法签名+行号(只含定义,省略函数体) |
 | 排序 | 按"重要性"排序:chat_files(当前聊的文件)权重最高;用户提及的文件/符号加权;其余按 PageRank 排序(参照 aider repomap.py) |
 | token 控制 | 默认1024;有 chat_files 时 repo-map 占1/8;无文件时可占8倍(看清全貌) |
