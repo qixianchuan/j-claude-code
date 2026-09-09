@@ -6,6 +6,7 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 
@@ -64,6 +65,37 @@ class OAuthIntegrationTest {
             assertEquals("new-refresh-012", pair.refreshToken(), "新 refresh_token 应匹配");
         } finally {
             tokenServer.stop(0);
+        }
+    }
+
+    /** 模拟 token endpoint:返回错误码。 */
+    private HttpServer startTokenErrorServer(int statusCode) throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/token", exchange -> {
+            String error = "{\"error\":\"invalid_grant\"}";
+            byte[] body = error.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(statusCode, body.length);
+            try (var os = exchange.getResponseBody()) { os.write(body); }
+            exchange.close();
+        });
+        server.start();
+        return server;
+    }
+
+    @Test
+    void exchangeCodeHttpErrorReturnsIOException() throws Exception {
+        // G11 闭环(notes/171 D1):token server 返回 400 → IOException 含状态码
+        HttpServer errorServer = startTokenErrorServer(400);
+        try {
+            String endpoint = "http://127.0.0.1:" + errorServer.getAddress().getPort() + "/token";
+            IOException ex = assertThrows(IOException.class,
+                    () -> OAuthFlow.exchangeCode(endpoint, "my-client", "bad-code", "verifier"),
+                    "HTTP 400 应抛 IOException");
+            assertTrue(ex.getMessage().contains("400"),
+                    "IOException 应含 HTTP 状态码 400: " + ex.getMessage());
+        } finally {
+            errorServer.stop(0);
         }
     }
 
