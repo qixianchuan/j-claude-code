@@ -880,8 +880,10 @@ public final class Cli {
     }
 
     /**
-     * 状态行组装(notes/200 D3,round 263):CLI /status 与 TUI /status 共用的单一口径——
-     * 输出 5 行(provider/model、权限模式、会话、上下文占用、主题),不含 [status] 头。
+     * 状态行组装(notes/200 D3,round 263):单一口径,输出 5 行(provider/model、权限模式、
+     * 会话、上下文占用、主题),不含 [status] 头。
+     * <p><b>共同消费方(改签名须同步)</b>:CLI {@link #printStatus} 与 TUI
+     * {@code Fullscreen.statusNotice}(notes/228 G42,round 292 补注)。
      * theme 由调用方传入:CLI 取 env,TUI 取运行期 palette(运行期可切,比 env 准)。
      *
      * @return 不可变状态行列表
