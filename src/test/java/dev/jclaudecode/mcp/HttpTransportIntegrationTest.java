@@ -269,4 +269,33 @@ class HttpTransportIntegrationTest {
             rejectServer.stop(0);
         }
     }
+
+    @Test
+    void fourOhOneWithAuthChallengeShowsOAuthHint() throws Exception {
+        // G9 闭环(notes/160 D1):server 返回 401 + WWW-Authenticate 含 authorization_endpoint
+        var auth401 = com.sun.net.httpserver.HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        auth401.createContext("/mcp", exchange -> {
+            exchange.getResponseHeaders().add("WWW-Authenticate",
+                    "Bearer authorization_endpoint=\"https://auth.example.com/authorize\"");
+            exchange.sendResponseHeaders(401, -1);
+            exchange.close();
+        });
+        auth401.start();
+        try {
+            String url = "http://127.0.0.1:" + auth401.getAddress().getPort() + "/mcp";
+            HttpTransport transport = new HttpTransport(url, java.util.Map.of());
+            try (McpClient client = McpClient.connect(transport, "auth401")) {
+                fail("401 应抛出 IOException");
+            } catch (IOException e) {
+                assertTrue(e.getMessage().contains("OAuth"),
+                        "401 错误应含 OAuth 提示(notes/160 D2): " + e.getMessage());
+                assertTrue(e.getMessage().contains("https://auth.example.com/authorize"),
+                        "401 错误应含 authorization_endpoint: " + e.getMessage());
+            } finally {
+                transport.close();
+            }
+        } finally {
+            auth401.stop(0);
+        }
+    }
 }
