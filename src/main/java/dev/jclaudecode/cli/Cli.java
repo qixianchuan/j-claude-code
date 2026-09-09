@@ -728,7 +728,7 @@ public final class Cli {
                 out.println("[/init] 已创建 " + settingsPath);
             }
         } catch (IOException e) {
-            out.println("[/init] 创建 settings.json 失败: " + e.getMessage());
+            out.println("[/init 失败] 创建 settings.json: " + e.getMessage());
         }
 
         // .mcp.json
@@ -741,7 +741,7 @@ public final class Cli {
                 out.println("[/init] 已创建 " + mcpPath);
             }
         } catch (IOException e) {
-            out.println("[/init] 创建 .mcp.json 失败: " + e.getMessage());
+            out.println("[/init 失败] 创建 .mcp.json: " + e.getMessage());
         }
     }
 
