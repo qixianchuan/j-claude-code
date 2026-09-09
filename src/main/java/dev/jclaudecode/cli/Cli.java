@@ -613,6 +613,11 @@ public final class Cli {
                     handleInitCommand(cwd, out);
                     continue;
                 }
+                if (input.equals("/status")) {
+                    // 状态一览(notes/193 D1,round 251):对齐官方 /status 最小集
+                    printStatus(provider, session, gate, planFeatures, out);
+                    continue;
+                }
                 if (planFeatures && input.equals("/plan")) {
                     // plan 模式切换(ADR-003 round 25 / notes/25):规划(只读)↔ 执行;
                     // bypass 时拒绝开启 plan(ADR-003 D6:plan 与 bypass 互斥,因为 bypass 下
@@ -853,6 +858,26 @@ public final class Cli {
         return id.length() <= 8 ? id : id.substring(0, 8);
     }
 
+    /**
+     * /status 状态一览(notes/193 D1,round 251):对齐官方 /status 最小集——
+     * provider/model、plan/bypass 权限模式、会话 id 与消息数、上下文占用。
+     * 不做 account/connectivity(jcc 无对应概念,notes/192 §1)。
+     */
+    static void printStatus(ChatProvider provider, Session session,
+                            PermissionGate gate, boolean planFeatures, java.io.PrintStream out) {
+        out.println("[status]");
+        out.println("  provider/model: " + provider.info().displayName() + " / " + provider.info().model());
+        String mode = gate.isBypassAll() ? "bypass(--dangerously-skip-permissions)"
+                : gate.isPlanMode() ? "plan(只读探索)" : "normal";
+        out.println("  permission mode: " + mode + (planFeatures ? "" : "  (plan 特性未启用)"));
+        out.println("  session: " + session.sessionId() + " (" + session.messages().size() + " 条消息)");
+        // 上下文占用:复用 TokenEstimator(与 footer//model 一致口径,200k 为 JCC_CONTEXT_LIMIT 默认)
+        String status = dev.jclaudecode.loop.TokenEstimator.statusText(session.messages(), 200_000);
+        out.println("  context: " + status);
+        out.println("  theme: " + System.getenv().getOrDefault("JCC_THEME", "default"));
+    }
+
+
     static String summarize(JsonNode input) {
         if (input == null) {
             return "";
@@ -879,6 +904,7 @@ public final class Cli {
         out.println("交互内斜杠命令:");
         out.println("  /exit 退出    /model [模型名] 查看/切换模型");
         out.println("  /compact 手动压缩上下文(摘要+token统计,防溢出上下文窗口)");
+        out.println("  /status  状态一览(provider/model、权限模式、会话、上下文占用)");
         out.println("  /plan 进入/退出 plan 模式(只读探索,不修改文件)");
         out.println("  /theme [plain|default] 查看/切换主题(会话内即时生效)");
         out.println("  /init 创建项目 .jcc/settings.json + .mcp.json 模板(首次使用)");

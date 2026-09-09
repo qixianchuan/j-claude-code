@@ -97,6 +97,7 @@ class CliHelpersTest {
         assertTrue(text.contains("JCC_CONTEXT_LIMIT"), "help 应含 JCC_CONTEXT_LIMIT(notes/161 D1)");
         assertTrue(text.contains("JCC_AUTO_COMPACT_BUFFER"), "help 应含 JCC_AUTO_COMPACT_BUFFER(notes/161 D1)");
         assertTrue(text.contains("OAuth 授权流"), "help 应含 OAuth 授权流说明(notes/175 D2)");
+        assertTrue(text.contains("/status"), "help 应含 /status 命令(notes/193 D4)");
         assertTrue(text.contains("--resume"));
         assertTrue(text.contains("--dangerously-skip-permissions"));
     }

@@ -183,6 +183,7 @@ java -jar target/jcc.jar -p "任务描述" --model gpt-4o-mini
 | `/model` | `/model` | 查看当前模型、token 用量、可用模型列表 |
 | `/model` | `/model <模型名>` | 切换模型(会话与历史保留) |
 | `/compact` | `/compact` | 手动压缩上下文(摘要+token 统计) |
+| `/status` | `/status` | 状态一览(provider/model、权限模式、会话、上下文占用) |
 | `/plan` | `/plan` | 进入/退出 plan 模式(只读探索) |
 | `/theme` | `/theme [plain\|default]` | 查看/切换主题 |
 | `/init` | `/init` | 创建 `.jcc/settings.json` + `.mcp.json` 模板 |
