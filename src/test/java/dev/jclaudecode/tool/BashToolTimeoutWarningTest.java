@@ -42,4 +42,19 @@ class BashToolTimeoutWarningTest {
         assertFalse(result.content().contains("截断到"),
                 "未超限不应含截断提示: " + result.content());
     }
+
+    @Test
+    void timedOutShowsUnifiedPrefix() throws Exception {
+        // R229(notes/181 D3):真正触发 timedOut 分支 → 断言 [超时] 统一前缀
+        BashTool tool = new BashTool();
+        JsonNode input = JsonNodeFactory.instance.objectNode()
+                .put("command", "sleep 3")
+                .put("timeout", 200L); // 远小于 sleep 3,必超时
+        ToolContext ctx = new ToolContext(tmpDir, new FileStateCache());
+        ToolResult result = tool.invoke(ctx, input);
+        assertTrue(result.content().contains("[超时]"),
+                "超时警告应含 [超时] 前缀(notes/181 D1): " + result.content());
+        assertTrue(result.content().contains("200ms"),
+                "超时警告应含实际超时值(notes/181 D1): " + result.content());
+    }
 }

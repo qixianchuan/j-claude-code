@@ -214,9 +214,10 @@ public final class BashTool implements Tool {
                     .append("ms 截断到 ").append(timeoutMs).append("ms(上限)");
         }
         if (timedOut) {
-            // 含生效上限提示(notes/29 D5),便于模型下次调参
-            content.append("\n[命令超过 ").append(timeoutMs).append("ms 未完成,已被终止;"
-                    + "上限为 ").append(maxTimeoutMs()).append("ms,可传更大 timeout 重试]");
+            // 含生效上限提示(notes/29 D5),便于模型下次调参;前缀统一 [超时](notes/181 D1)
+            content.append("\n[超时] 命令执行超过 ").append(timeoutMs / 1000.0).append("s(")
+                    .append(timeoutMs).append("ms)未完成,已被终止;"
+                    + "上限为 ").append(maxTimeoutMs()).append("ms,可传更大 timeout 重试");
             // 超时与 token 无关说明(notes/82 D1)
             content.append("\n[注意:命令超时与 token 预算无关,仅与执行时间相关]");
             if (process.isAlive()) {
