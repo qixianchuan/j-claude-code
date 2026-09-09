@@ -1,9 +1,15 @@
 package dev.jclaudecode.mcp;
 
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.util.Base64;
 
 /**
@@ -95,5 +101,53 @@ final class OAuthFlow {
             }
         }
         return sb.toString();
+    }
+
+    /** OAuth token 交换结果(notes/156 D2):access_token + refresh_token + expires_in(秒)。 */
+    public record TokenPair(String accessToken, String refreshToken, int expiresInSeconds) {
+    }
+
+    /**
+     * 用 authorization code 换取 token(notes/156 D1, RFC 6749 §4.1.3):
+     * POST tokenEndpoint,form-urlencoded body。
+     *
+     * @return TokenPair;非 200 或缺 access_token → IOException
+     */
+    public static TokenPair exchangeCode(String tokenEndpoint, String clientId,
+                                         String code, String verifier) throws IOException {
+        try {
+            HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(30)).build();
+            String body = "grant_type=authorization_code"
+                    + "&code=" + urlEncode(code)
+                    + "&client_id=" + urlEncode(clientId)
+                    + "&code_verifier=" + urlEncode(verifier)
+                    + "&redirect_uri=" + urlEncode("http://127.0.0.1/callback");
+            HttpRequest request = HttpRequest.newBuilder(URI.create(tokenEndpoint))
+                    .timeout(Duration.ofSeconds(30))
+                    .header("Content-Type", "application/x-www-form-urlencoded")
+                    .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
+                    .build();
+            HttpResponse<String> resp = http.send(request, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() != 200) {
+                throw new IOException("OAuth token exchange HTTP " + resp.statusCode() + ": "
+                        + resp.body().substring(0, Math.min(200, resp.body().length())));
+            }
+            var node = new com.fasterxml.jackson.databind.ObjectMapper().readTree(resp.body());
+            String accessToken = node.path("access_token").asText(null);
+            if (accessToken == null || accessToken.isBlank()) {
+                throw new IOException("OAuth token response missing access_token: "
+                        + resp.body().substring(0, Math.min(200, resp.body().length())));
+            }
+            String refreshToken = node.path("refresh_token").asText(null);
+            int expiresIn = node.path("expires_in").asInt(3600);
+            return new TokenPair(accessToken, refreshToken, expiresIn);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("OAuth token exchange interrupted", e);
+        } catch (java.io.IOException e) {
+            throw e; // 透传已包装的 IOException
+        } catch (Exception e) {
+            throw new IOException("OAuth token exchange failed: " + e.getMessage(), e);
+        }
     }
 }
