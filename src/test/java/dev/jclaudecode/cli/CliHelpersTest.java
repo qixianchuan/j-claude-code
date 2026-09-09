@@ -91,6 +91,11 @@ class CliHelpersTest {
         assertTrue(text.contains("示例: ToolSearch"), "help 应含 ToolSearch 搜索示例(notes/138 D1): " + text.substring(0, Math.min(400, text.length())));
         // G4 修正:token 预算说明在 BashTool 超时提示(notes/82),/help 仅列 Bash 超时环境变量
         assertTrue(text.contains("JCC_BASH_DEFAULT_TIMEOUT_MS"), "help 应含 Bash 超时环境变量说明(notes/138 D2)");
+        // G10 闭环(notes/161 D1):补 R194 新增的 6 个环境变量行断言
+        assertTrue(text.contains("OPENAI_API_KEY"), "help 应含 OPENAI_API_KEY(notes/161 D1)");
+        assertTrue(text.contains("JCC_MODEL"), "help 应含 JCC_MODEL(notes/161 D1)");
+        assertTrue(text.contains("JCC_CONTEXT_LIMIT"), "help 应含 JCC_CONTEXT_LIMIT(notes/161 D1)");
+        assertTrue(text.contains("JCC_AUTO_COMPACT_BUFFER"), "help 应含 JCC_AUTO_COMPACT_BUFFER(notes/161 D1)");
         assertTrue(text.contains("--resume"));
         assertTrue(text.contains("--dangerously-skip-permissions"));
     }
