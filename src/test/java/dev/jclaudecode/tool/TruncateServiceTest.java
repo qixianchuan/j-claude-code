@@ -67,4 +67,17 @@ class TruncateServiceTest {
         assertFalse(result.truncated());
         assertEquals("", result.content());
     }
+
+    @Test
+    void zeroMaxCharsFallsBackToDefaultLimit() {
+        // G33 闭环(notes/215,round 279):maxChars<=0 → DEFAULT_MAX_CHARS(30k);
+        // BashTool/ReadTool/RepoMapTool 三处调用都传 0,依赖此分支
+        String withinDefault = "x".repeat((int) (TruncateService.DEFAULT_MAX_CHARS - 1));
+        TruncateService.Result ok = TruncateService.truncate(withinDefault, 0);
+        assertFalse(ok.truncated(), "30k 以内不应截断");
+
+        TruncateService.Result cut = TruncateService.truncate("y".repeat(40_000), 0);
+        assertTrue(cut.truncated(), "超 30k 默认上限应截断");
+        assertTrue(cut.content().startsWith("y".repeat((int) TruncateService.DEFAULT_MAX_CHARS)));
+    }
 }
