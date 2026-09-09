@@ -53,4 +53,21 @@ class StatusCommandTest {
 
         assertTrue(text.contains("plan(只读探索)"), "plan 模式应显示: " + text);
     }
+
+    @Test
+    void statusLinesSharedSingleSourceOfTruth(@TempDir Path dir) throws Exception {
+        // G21 接入验证(notes/200 D3,round 263):CLI 与 TUI 共用 statusLines——5 行固定结构
+        TestProvider provider = new TestProvider(false);
+        Session session = Session.create(dir);
+        session.add(dev.jclaudecode.model.Message.userText("一条"));
+
+        var lines = Cli.statusLines(provider, session, PermissionGate.defaults(), true, "default");
+
+        assertEquals(5, lines.size(), "应为 5 行固定结构(notes/200 D3): " + lines);
+        assertTrue(lines.get(0).startsWith("provider/model: test / test-model"));
+        assertTrue(lines.get(1).startsWith("permission mode: normal"));
+        assertTrue(lines.get(2).contains(session.messages().size() + " 条消息"));
+        assertTrue(lines.get(3).startsWith("context: "), "第 4 行应为上下文占用: " + lines.get(3));
+        assertEquals("theme: default", lines.get(4), "主题行应取调用方传入值");
+    }
 }

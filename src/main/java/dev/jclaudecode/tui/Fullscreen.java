@@ -428,6 +428,17 @@ public final class Fullscreen implements AutoCloseable {
             dirty.set(true);
             return true;
         }
+        if (text.equals("/status")) {
+            // 状态一览(notes/200 D1/D2,round 263):与 CLI /status 共用 statusLines 单一口径;
+            // notice 是单行提示 → 逐行以 " ; " 连接;主题取运行期 palette(比 env 准);
+            // planFeatures=true(TUI 无该开关,plan 模式由 gate.isPlanMode() 直接反映)
+            String joined = String.join("  ;  ",
+                    dev.jclaudecode.cli.Cli.statusLines(provider, session, gate, true,
+                            palette.toolColor().isEmpty() ? "plain" : "default"));
+            state.notice = joined;
+            dirty.set(true);
+            return true;
+        }
         return false;
     }
 

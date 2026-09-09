@@ -878,15 +878,31 @@ public final class Cli {
     static void printStatus(ChatProvider provider, Session session,
                             PermissionGate gate, boolean planFeatures, java.io.PrintStream out) {
         out.println("[status]");
-        out.println("  provider/model: " + provider.info().displayName() + " / " + provider.info().model());
+        for (String line : statusLines(provider, session, gate, planFeatures,
+                System.getenv().getOrDefault("JCC_THEME", "default"))) {
+            out.println("  " + line);
+        }
+    }
+
+    /**
+     * 状态行组装(notes/200 D3,round 263):CLI /status 与 TUI /status 共用的单一口径——
+     * 输出 5 行(provider/model、权限模式、会话、上下文占用、主题),不含 [status] 头。
+     * theme 由调用方传入:CLI 取 env,TUI 取运行期 palette(运行期可切,比 env 准)。
+     *
+     * @return 不可变状态行列表
+     */
+    public static java.util.List<String> statusLines(ChatProvider provider, Session session,
+                                                     PermissionGate gate, boolean planFeatures, String theme) {
         String mode = gate.isBypassAll() ? "bypass(--dangerously-skip-permissions)"
                 : gate.isPlanMode() ? "plan(只读探索)" : "normal";
-        out.println("  permission mode: " + mode + (planFeatures ? "" : "  (plan 特性未启用)"));
-        out.println("  session: " + session.sessionId() + " (" + session.messages().size() + " 条消息)");
         // 上下文占用:复用 TokenEstimator(与 footer、/model 分支一致口径,200k 为 JCC_CONTEXT_LIMIT 默认)
-        String status = dev.jclaudecode.loop.TokenEstimator.statusText(session.messages(), 200_000);
-        out.println("  context: " + status);
-        out.println("  theme: " + System.getenv().getOrDefault("JCC_THEME", "default"));
+        String context = dev.jclaudecode.loop.TokenEstimator.statusText(session.messages(), 200_000);
+        return List.of(
+                "provider/model: " + provider.info().displayName() + " / " + provider.info().model(),
+                "permission mode: " + mode + (planFeatures ? "" : "  (plan 特性未启用)"),
+                "session: " + session.sessionId() + " (" + session.messages().size() + " 条消息)",
+                "context: " + context,
+                "theme: " + theme);
     }
 
     static String summarize(JsonNode input) {
