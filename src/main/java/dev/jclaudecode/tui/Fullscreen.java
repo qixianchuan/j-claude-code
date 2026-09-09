@@ -427,6 +427,17 @@ public final class Fullscreen implements AutoCloseable {
             dirty.set(true);
             return true;
         }
+        if (text.equals("/plan")) {
+            // plan 模式切换(round 267):与 REPL /plan(Cli L633-645)同口径——
+            // ADR-003 D6 bypass 互斥;提示文案与 gate 状态变更收敛到 planToggle 纯函数
+            boolean now = !gate.isPlanMode();
+            String notice = planToggle(gate, now);
+            if (notice != null) {
+                state.notice = notice;
+            }
+            dirty.set(true);
+            return true;
+        }
         if (text.equals("/status")) {
             // 状态一览(notes/200 D1/D2,round 263):与 CLI /status 共用 statusLines 单一口径;
             // notice 是单行提示 → 逐行以 " ; " 连接;主题取运行期 palette(比 env 准);
@@ -459,6 +470,23 @@ public final class Fullscreen implements AutoCloseable {
      */
     static String themeName(Palette palette) {
         return palette.toolColor().isEmpty() ? "plain" : "default";
+    }
+
+    /**
+     * /plan 切换语义(notes/204,round 267):与 REPL /plan(Cli L633-645,ADR-003 D6)同口径——
+     * bypass 下拒绝开启 plan(互斥);否则切换 gate 并返回提示文案。包私有纯函数,便于测试。
+     *
+     * @param gate 权限门(会被切换)
+     * @param now  目标状态(true=开 plan)
+     * @return notice 文案;拒绝时返回提示且不切 gate
+     */
+    static String planToggle(dev.jclaudecode.tool.PermissionGate gate, boolean now) {
+        if (now && gate.isBypassAll()) {
+            return "[--dangerously-skip-permissions 下不可用 plan 模式]";
+        }
+        gate.setPlanMode(now);
+        return now ? "[plan 模式开:只读探索,不会修改文件]"
+                : "[plan 模式关:可正常执行写操作]";
     }
 
     /**
