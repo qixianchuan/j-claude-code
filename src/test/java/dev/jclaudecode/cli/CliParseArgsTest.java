@@ -48,6 +48,14 @@ class CliParseArgsTest {
     }
 
     @Test
+    void versionShortAndLong() {
+        // -V/--version 分派信号(notes/197 D2):version=true 且不与 help 混淆
+        assertTrue(Cli.parseArgs(new String[]{"-V"}).version());
+        assertTrue(Cli.parseArgs(new String[]{"--version"}).version());
+        assertFalse(Cli.parseArgs(new String[]{"--version"}).help(), "version 不应触发 help");
+    }
+
+    @Test
     void helpShortAndLong() {
         assertTrue(Cli.parseArgs(new String[]{"-h"}).help());
         assertTrue(Cli.parseArgs(new String[]{"--help"}).help());

@@ -85,22 +85,29 @@ public final class Cli {
      */
     record CliConfig(String printPrompt, boolean bypass, boolean planAtStartup,
                      String resumeSession, String modelOverride, String systemPromptFile,
-                     boolean help, String error) {
+                     boolean help, boolean version, String error) {
 
         static CliConfig ok(String printPrompt, boolean bypass, boolean planAtStartup,
                             String resumeSession, String modelOverride, String systemPromptFile) {
             return new CliConfig(printPrompt, bypass, planAtStartup, resumeSession,
-                    modelOverride, systemPromptFile, false, null);
+                    modelOverride, systemPromptFile, false, false, null);
         }
 
         static CliConfig requestHelp() {
-            return new CliConfig(null, false, false, null, null, null, true, null);
+            return new CliConfig(null, false, false, null, null, null, true, false, null);
+        }
+
+        static CliConfig requestVersion() {
+            return new CliConfig(null, false, false, null, null, null, false, true, null);
         }
 
         static CliConfig fail(String message) {
-            return new CliConfig(null, false, false, null, null, null, false, message);
+            return new CliConfig(null, false, false, null, null, null, false, false, message);
         }
     }
+
+    /** 版本号单一来源:与 pom.xml <version> 同步(0.4.0,pom 0.4.0 单一版本源纪律)。 */
+    static final String VERSION = "0.4.0";
 
     /**
      * 纯函数参数解析(notes/33 D3):无 IO、无 System.err,全部结果放进 {@link CliConfig}。
@@ -125,6 +132,7 @@ public final class Cli {
                 case "-p", "--print" -> printPrompt = "";
                 case "--dangerously-skip-permissions" -> bypass = true;
                 case "-h", "--help" -> { return CliConfig.requestHelp(); }
+                case "-V", "--version" -> { return CliConfig.requestVersion(); }
                 case "--resume" -> resumeSession = "";
                 case "--plan" -> planAtStartup = true;
                 case "--system-prompt" -> {
@@ -203,6 +211,10 @@ public final class Cli {
         }
         if (cfg.help()) {
             help(System.out);
+            return 0;
+        }
+        if (cfg.version()) {
+            System.out.println("jcc " + VERSION);
             return 0;
         }
         String printPrompt = cfg.printPrompt();
@@ -898,6 +910,7 @@ public final class Cli {
         out.println("  jcc --dangerously-skip-permissions   跳过权限确认(危险!)");
         out.println("  jcc --resume <id|path>  恢复已有会话(交互模式继续对话,沿用原会话模型)");
         out.println("  jcc --model <name>     指定模型(如 claude-sonnet-4-6 / gpt-4o-mini)");
+        out.println("  jcc --version          显示版本号");
         out.println("  jcc --plan             启动即进入 plan 模式(只读探索,不修改文件)");
         out.println("  jcc --system-prompt <file>  用文件内容覆盖内置默认系统提示词");
         out.println();
