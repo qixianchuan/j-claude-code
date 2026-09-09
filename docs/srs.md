@@ -149,8 +149,8 @@
 
 | 项 | 规格 |
 |---|---|
-| 行为 | 公共输出截断服务,替代各工具自行截断;统一接口:`truncate(output, maxChars, agent) → {content, truncated, outputPath?}` |
-| 超限 | 超 maxChars → 截断内容 + 生成 outputPath(落盘到 tool-results/目录,参照 notes/05 tool-results/) |
+| 行为 | 公共输出截断服务,替代各工具自行截断;统一接口:`truncate(output, maxChars) → {content, truncated, outputPath?}`(maxChars≤0 → DEFAULT_MAX_CHARS=30k,notes/216 G33) |
+| 超限 | 超 maxChars → 截断内容 + truncated 标记;**v0.1 现状:outputPath 恒为 null(预留字段)**,落盘 tool-results/ 为 v0.2 演进方向(未实现,notes/226) |
 | 依据 | opencode Truncate, notes/05 §2.6, notes/06 §2 |
 
 #### FR-17 工具并发标记(v0.1 起)与并行执行(v0.4+,来自 notes/31,方向 D4)
