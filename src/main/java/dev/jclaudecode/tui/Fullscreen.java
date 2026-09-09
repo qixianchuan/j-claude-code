@@ -116,6 +116,22 @@ public final class Fullscreen implements AutoCloseable {
     }
 
     /**
+     * 测试工厂(notes/273 D2,round 338):注入终端构造实例,供分支集成测试(G48/G26 解阻)
+     * 使用;生产路径一律走 {@link #runAll}(系统终端)。
+     *
+     * @param terminal 注入的终端(测试用 dumb 终端);null 时 loop() 会自建系统终端
+     */
+    static Fullscreen forTest(ChatProvider provider, ToolRegistry tools, PermissionGate gate,
+                              Session session, Path cwd, boolean bypass, Terminal terminal) {
+        return new Fullscreen(provider, tools, gate, session, cwd, bypass, terminal);
+    }
+
+    /** 包私有访问器(round 338):分支集成测试读取 state.notice(与 forTest 同为测试缝隙)。 */
+    UiState stateForTest() {
+        return state;
+    }
+
+    /**
      * 可注入构造器(notes/273,round 337):测试经 {@code terminal} 注入 jline dumb 终端
      * (非 system,不碰真实 tty)以驱动分支逻辑;生产路径传 {@code null},loop() 自行构建
      * 系统终端,行为与旧构造器完全一致。
@@ -369,7 +385,9 @@ public final class Fullscreen implements AutoCloseable {
      * <p>运行中有任务时直接返回(不接受新输入),避免并发跑两个 AgentLoop
      * 争抢同一个会话与终端。
      */
-    private void submit() {
+    /** 提交一行输入(round 338 起包私有):分支集成测试直接驱动本方法(notes/275);
+     *  生产路径仅 ENTER 键处理调用。 */
+    void submit() {
         if (state.busy) {
             return;
         }
