@@ -406,6 +406,15 @@ public final class Session {
     }
 
     /**
+     * 转写行快照(包可见,round 255):供同包测试断言坏行/未识别行保留(notes/195 G-c)。
+     *
+     * @return transcript 只读视图
+     */
+    List<String> transcriptLines() {
+        return List.copyOf(transcript);
+    }
+
+    /**
      * 内存中的消息列表(不可修改视图,按产生顺序)。
      *
      * @return 不可修改视图;与内部列表共享底层数据,
