@@ -78,6 +78,9 @@ class McpWrapperToolTest {
         McpClient client = connectedClient(new ScriptedTransport());
         McpResourceTool tool = new McpResourceTool(client);
         assertEquals("srv_read_resource", tool.spec().name());
+        // 空清单分支(notes/243 G47,round 307):resources+templates 全空 → description 含占位文案
+        assertTrue(tool.spec().description().contains("(server 未暴露任何资源)"),
+                "空清单应含占位文案: " + tool.spec().description());
         ToolException e = assertThrows(ToolException.class,
                 () -> tool.invoke(ctx(), JsonNodeFactory.instance.objectNode()));
         assertEquals("参数 uri 必填", e.getMessage());
@@ -106,6 +109,9 @@ class McpWrapperToolTest {
         McpClient client = connectedClient(new ScriptedTransport());
         McpPromptTool tool = new McpPromptTool(client);
         assertEquals("srv_get_prompt", tool.spec().name());
+        // 空清单分支(notes/243 G47,round 307):prompts 全空 → description 含占位文案
+        assertTrue(tool.spec().description().contains("(server 未暴露任何提示词)"),
+                "空清单应含占位文案: " + tool.spec().description());
         assertTrue(tool.spec().readOnly(), "模板是 server 公开内容 → 只读自动放行(notes/21 §4)");
         ToolException e = assertThrows(ToolException.class,
                 () -> tool.invoke(ctx(), JsonNodeFactory.instance.objectNode()));
