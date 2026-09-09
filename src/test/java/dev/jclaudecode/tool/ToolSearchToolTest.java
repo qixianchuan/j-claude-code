@@ -167,6 +167,23 @@ class ToolSearchToolTest {
         assertTrue(result.contains("建议"), "无匹配应含搜索建议(notes/168 D1): " + result);
     }
 
+    /** 动态注册可见性(notes/236 G46,round 299):javadoc D3 契约——持有 registry 引用而非快照,
+     *  注册新工具后(如 MCP connectMcp 运行期注册)下一次搜索立刻可见。防未来误改成快照。 */
+    @Test
+    void dynamicallyRegisteredToolIsImmediatelySearchable() throws Exception {
+        ToolRegistry reg = new ToolRegistry();
+        reg.register(new ReadTool());
+        reg.register(new ToolSearchTool(reg));
+        // 注册前:搜不到 db_query
+        String before = search(reg, "db_query").content();
+        assertFalse(before.contains("- db_query"), "注册前不应命中 db_query: " + before);
+        // 运行期注册(模拟 MCP connectMcp 注册路径)
+        reg.register(new FakeTool("db_query", "execute SQL queries against the connected database"));
+        String after = search(reg, "db_query").content();
+        assertTrue(after.contains("- db_query"), "动态注册后应立刻可检索(javadoc D3 契约): " + after);
+        assertTrue(after.contains("[MCP db]"), "动态注册的 MCP 工具应带来源标注: " + after);
+    }
+
     /** 极简假工具(MCP server 形态:描述里带数据库能力)。 */
     private record FakeTool(String name, String description) implements Tool {
         @Override
