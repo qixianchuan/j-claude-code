@@ -68,6 +68,22 @@ class OAuthIntegrationTest {
         }
     }
 
+    @Test
+    void refreshTokenHttpErrorReturnsIOException() throws Exception {
+        // G12 闭环(notes/172 D1):token server 返回 500 → IOException 含状态码
+        HttpServer errorServer = startTokenErrorServer(500);
+        try {
+            String endpoint = "http://127.0.0.1:" + errorServer.getAddress().getPort() + "/token";
+            IOException ex = assertThrows(IOException.class,
+                    () -> OAuthFlow.refreshToken(endpoint, "my-client", "old-refresh"),
+                    "HTTP 500 应抛 IOException");
+            assertTrue(ex.getMessage().contains("500"),
+                    "IOException 应含 HTTP 状态码 500: " + ex.getMessage());
+        } finally {
+            errorServer.stop(0);
+        }
+    }
+
     /** 模拟 token endpoint:返回错误码。 */
     private HttpServer startTokenErrorServer(int statusCode) throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
