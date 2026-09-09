@@ -428,13 +428,10 @@ public final class Fullscreen implements AutoCloseable {
             return true;
         }
         if (text.equals("/plan")) {
-            // plan 模式切换(round 267):与 REPL /plan(Cli L633-645)同口径——
-            // ADR-003 D6 bypass 互斥;提示文案与 gate 状态变更收敛到 planToggle 纯函数
+            // plan 模式切换(round 267):单一来源 planToggle——REPL /plan(round 275 起)也委托本方法;
+            // ADR-003 D6 bypass 互斥(拒绝时不动 gate)
             boolean now = !gate.isPlanMode();
-            String notice = planToggle(gate, now);
-            if (notice != null) {
-                state.notice = notice;
-            }
+            state.notice = planToggle(gate, now);
             dirty.set(true);
             return true;
         }
@@ -473,13 +470,14 @@ public final class Fullscreen implements AutoCloseable {
     }
 
     /**
-     * /plan 切换语义(notes/204,round 267):与 REPL /plan(Cli L633-645,ADR-003 D6)同口径——
-     * bypass 下拒绝开启 plan(互斥);否则切换 gate 并返回提示文案。纯函数,便于测试。
-     * round 275(notes/211 G29)起 public:CLI REPL /plan 复用本方法,双口径收敛为单一来源。
+     * /plan 切换语义(notes/204,round 267):规划(只读)↔ 执行——bypass 下拒绝开启 plan
+     * (互斥,ADR-003 D6);否则切换 gate 并返回提示文案。纯函数,便于测试。
+     * round 275(notes/211 G29)起 public:CLI REPL /plan 也委托本方法,单一来源
+     * (PlanToggleTest 4 例守护同时覆盖两条路径,notes/231)。
      *
      * @param gate 权限门(会被切换)
      * @param now  目标状态(true=开 plan)
-     * @return notice 文案;拒绝时返回提示且不切 gate
+     * @return notice 文案(永不为 null);拒绝时返回提示且不切 gate
      */
     public static String planToggle(dev.jclaudecode.tool.PermissionGate gate, boolean now) {
         if (now && gate.isBypassAll()) {
