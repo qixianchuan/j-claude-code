@@ -33,6 +33,17 @@ class OAuthFlowTest {
     }
 
     @Test
+    void parseChallengeMalformedReturnsNull() {
+        // G18 闭环(notes/186 D1):malformed challenge → null(下游降级为通用 401 文案)
+        assertNull(OAuthFlow.parseChallenge("Bearer authorization_endpoint=\""),
+                "引号不闭合应返回 null");
+        assertNull(OAuthFlow.parseChallenge("Bearer authorization_endpoint="),
+                "空值(无引号)应返回 null");
+        assertNull(OAuthFlow.parseChallenge("Bearer authorization_endpoint=\"\""),
+                "空值(带引号)应返回 null");
+    }
+
+    @Test
     void pkcePairProducesValidVerifierAndChallenge() {
         OAuthFlow.PkcePair pkce = OAuthFlow.pkcePair();
         assertNotNull(pkce.verifier(), "verifier 不应为 null");

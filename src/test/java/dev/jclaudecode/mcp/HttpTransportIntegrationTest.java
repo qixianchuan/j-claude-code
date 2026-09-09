@@ -14,6 +14,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -291,6 +292,61 @@ class HttpTransportIntegrationTest {
                         "401 错误应含 OAuth 提示(notes/160 D2): " + e.getMessage());
                 assertTrue(e.getMessage().contains("https://auth.example.com/authorize"),
                         "401 错误应含 authorization_endpoint: " + e.getMessage());
+            } finally {
+                transport.close();
+            }
+        } finally {
+            auth401.stop(0);
+        }
+    }
+
+    @Test
+    void fourOhOneWithoutChallengeShowsGenericMessageOnly() throws Exception {
+        // G18 闭环(notes/186 D2):401 无 WWW-Authenticate 头 → 通用 401 文案,不含 OAuth 提示
+        var auth401 = com.sun.net.httpserver.HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        auth401.createContext("/mcp", exchange -> {
+            exchange.sendResponseHeaders(401, -1);
+            exchange.close();
+        });
+        auth401.start();
+        try {
+            String url = "http://127.0.0.1:" + auth401.getAddress().getPort() + "/mcp";
+            HttpTransport transport = new HttpTransport(url, java.util.Map.of());
+            try (McpClient client = McpClient.connect(transport, "auth401-nochallenge")) {
+                fail("401 应抛出 IOException");
+            } catch (IOException e) {
+                assertFalse(e.getMessage().contains("OAuth"),
+                        "无 challenge 的 401 不应含 OAuth 提示(notes/186 D2): " + e.getMessage());
+                assertTrue(e.getMessage().contains("MCP HTTP 401"),
+                        "应保留通用 401 文案: " + e.getMessage());
+            } finally {
+                transport.close();
+            }
+        } finally {
+            auth401.stop(0);
+        }
+    }
+
+    @Test
+    void fourOhOneWithMalformedChallengeDegradesToGenericMessage() throws Exception {
+        // G18 闭环(notes/186 D2):malformed challenge(空端点)→ parseChallenge null → 降级通用文案
+        var auth401 = com.sun.net.httpserver.HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        auth401.createContext("/mcp", exchange -> {
+            exchange.getResponseHeaders().add("WWW-Authenticate", "Bearer authorization_endpoint=");
+            exchange.sendResponseHeaders(401, -1);
+            exchange.close();
+        });
+        auth401.start();
+        try {
+            String url = "http://127.0.0.1:" + auth401.getAddress().getPort() + "/mcp";
+            HttpTransport transport = new HttpTransport(url, java.util.Map.of());
+            try (McpClient client = McpClient.connect(transport, "auth401-malformed")) {
+                fail("401 应抛出 IOException");
+            } catch (IOException e) {
+                assertFalse(e.getMessage().contains("OAuth"),
+                        "malformed challenge 不应产生带空端点的 OAuth 提示(notes/186 D2): " + e.getMessage());
+                assertTrue(e.getMessage().contains("MCP HTTP 401"),
+                        "应保留通用 401 文案: " + e.getMessage());
             } finally {
                 transport.close();
             }

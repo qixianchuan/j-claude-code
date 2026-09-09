@@ -47,12 +47,16 @@ final class OAuthFlow {
             if (end < 0) {
                 return null;
             }
-            return rest.substring(1, end);
+            String quoted = rest.substring(1, end);
+            // 空值视同缺失(notes/186 D2):避免下游追加带空端点的 OAuth 提示
+            return quoted.isBlank() ? null : quoted;
         }
         int end = rest.indexOf(' ');
         String value = (end < 0 ? rest : rest.substring(0, end)).trim();
         // 去掉尾部逗号(形如 `authorize, error="invalid"` 的 challenge 参数分隔,notes/150 修正)
-        return value.replaceAll(",$", "");
+        String unquoted = value.replaceAll(",$", "");
+        // 空值视同缺失(notes/186 D2)
+        return unquoted.isBlank() ? null : unquoted;
     }
 
     /**
