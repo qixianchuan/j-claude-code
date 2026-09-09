@@ -113,6 +113,7 @@ public final class HttpTransport implements Transport {
     private final HttpClient http;
     private final URI startUrl;
     private final Map<String, String> headers;
+    private final OAuthTokenManager tokenManager; // notes/201 D1:自动附加 Bearer;null=无 OAuth
 
     private Mode mode = null;                 // 探测后确定
     private URI postEndpoint;                 // NEW:startUrl;LEGACY:endpoint 事件给的 URI
@@ -167,9 +168,21 @@ public final class HttpTransport implements Transport {
      * @throws NullPointerException url 为 {@code null}
      */
     public HttpTransport(String url, Map<String, String> headers) {
+        this(url, headers, null);
+    }
+
+    /**
+     * 创建 HTTP 传输(notes/201 D2):支持 OAuth 自动 Bearer 附加。
+     *
+     * @param url MCP endpoint
+     * @param headers 附加请求头(如自定义 X-Api-Key);为 null 时按空表处理
+     * @param tokenManager OAuth 令牌管理器;为 null 时不附加 Bearer
+     */
+    public HttpTransport(String url, Map<String, String> headers, OAuthTokenManager tokenManager) {
         this.startUrl = URI.create(url);
         this.postEndpoint = startUrl;
         this.headers = headers == null ? Map.of() : headers;
+        this.tokenManager = tokenManager;
         this.http = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(30))
                 .build();
@@ -292,7 +305,7 @@ public final class HttpTransport implements Transport {
      * - GET 同 URL(Accept: text/event-stream)非 2xx(405/404 等)→ 静默降级,不开;
      * - 2xx → 存 BufferedReader,起守护线程读 SSE 帧入推送队列(线程随流关闭退出,不泄漏)。
      */
-    private void maybeOpenGetStream() {
+    private void maybeOpenGetStream() throws IOException {
         // getStreamUnavailable:降级是终态——server 已明确拒绝 GET 下行流(405/404/网络异常),
         // 每轮重试只会重复发 GET 并泄漏连接,故一旦置位永不再试。
         if (!getStreamEnabled || getStreamUnavailable || getIn != null || mode != Mode.NEW) {
@@ -311,6 +324,7 @@ public final class HttpTransport implements Transport {
         for (var e : headers.entrySet()) {
             builder.header(e.getKey(), e.getValue());
         }
+        injectAuth(builder); // notes/201 D3
         try {
             HttpResponse<InputStream> resp = http.send(builder.build(),
                     HttpResponse.BodyHandlers.ofInputStream());
@@ -468,6 +482,7 @@ public final class HttpTransport implements Transport {
         for (var e : headers.entrySet()) {
             builder.header(e.getKey(), e.getValue());
         }
+        injectAuth(builder); // notes/201 D3
         HttpResponse<InputStream> resp;
         try {
             resp = http.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
@@ -624,6 +639,7 @@ public final class HttpTransport implements Transport {
         for (var e : headers.entrySet()) {
             builder.header(e.getKey(), e.getValue());
         }
+        injectAuth(builder); // notes/201 D3
         try {
             return http.send(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         } catch (InterruptedException e) {
@@ -787,6 +803,16 @@ public final class HttpTransport implements Transport {
 
     /** 截断响应体后再放进错误信息:把整个 HTML 错误页塞进异常消息只会淹没真正的原因。 */
     private static String truncate(String s) {
-        return s == null ? "" : (s.length() <= TRUNCATE_LIMIT ? s : s.substring(0, TRUNCATE_LIMIT) + "…");
+        return s == null ? "" : (s.length() <= TRUNCATE_LIMIT ? s : s.substring(0, TRUNCATE_LIMIT) + "...");
+    }
+
+    /**
+     * 自动附加 Bearer 到请求构建器(notes/201 D1):
+     * tokenManager 非 null → 从缓存取 token;IOException 表示需重新授权(透传给上层)。
+     */
+    private void injectAuth(HttpRequest.Builder builder) throws IOException {
+        if (tokenManager == null) return;
+        String token = tokenManager.getBearerToken();
+        builder.header("Authorization", "Bearer " + token);
     }
 }
