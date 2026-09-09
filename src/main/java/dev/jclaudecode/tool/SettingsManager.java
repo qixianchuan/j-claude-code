@@ -120,7 +120,12 @@ public final class SettingsManager {
         }
         try {
             JsonNode root = MAPPER.readTree(Files.readString(file, StandardCharsets.UTF_8));
-            JsonNode append = root.path("system_append");
+            // 兼容两种键名(notes/187 D2):/init 模板与 R148 示例用 systemAppend(camelCase),
+            // 早期蛇形 system_append 也接受;project 层 camelCase 优先
+            JsonNode append = root.path("systemAppend");
+            if (!append.isTextual()) {
+                append = root.path("system_append");
+            }
             return append.isTextual() && !append.asText().isBlank() ? append.asText() : null;
         } catch (IOException e) {
             System.err.println("[警告] " + label + "解析失败,已跳过该层: " + file + " (" + e.getMessage() + ")");

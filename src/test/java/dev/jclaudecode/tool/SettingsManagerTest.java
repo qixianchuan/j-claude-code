@@ -71,4 +71,37 @@ class SettingsManagerTest {
                 dir.resolve("no-global.json"), cwd.resolve(".jcc").resolve("settings.json"));
         assertEquals(1, merged.allow().size());
     }
+
+    @Test
+    void underscorePrefixedKeysAreIgnored() throws Exception {
+        // G20 闭环(notes/187 D1):/init 模板的 _mcpAuth/_example 等下划线键不应影响规则解析
+        Path global = dir.resolve("global.json");
+        Path project = dir.resolve("project.json");
+        Files.writeString(global, "{\"_mcpAuth\":\"见 .mcp.json\",\"_example\":{\"deny\":[\"不应被读到\"]},"
+                + "\"permissions\":{\"deny\":[\"Read(./.env)\"]}}");
+        Files.writeString(project, "{\"permissions\":{\"allow\":[\"Bash(echo hi)\"]},\"_mcpAuth\":\"x\"}");
+
+        SettingsManager.PermissionSettings merged = SettingsManager.load(global, project);
+
+        assertEquals(1, merged.allow().size(), "_example 里的 deny 不应混入 allow");
+        assertTrue(merged.deny().contains("Read(./.env)"), "permissions.deny 应正常解析");
+        assertTrue(merged.allow().contains("Bash(echo hi)"), "project allow 应正常解析");
+    }
+
+    @Test
+    void loadSystemAppendReadsTemplateCamelCaseKey() throws Exception {
+        // G20 闭环(notes/187 D1):/init 模板写的是 systemAppend(camelCase),readAppend 应能读到
+        Path cwd = dir.resolve("repo");
+        Files.createDirectories(cwd);
+        // 与 /init 模板同构:systemAppend + _mcpAuth + _example
+        Path settings = SettingsManager.projectSettingsFile(cwd);
+        Files.createDirectories(settings.getParent());
+        Files.writeString(settings,
+                "{\"deny\":[],\"allow\":[],\"systemAppend\":\"你可以用中文回复,除非用户指定英文。\","
+                        + "\"_mcpAuth\":\"MCP OAuth 见 .mcp.json\",\"_example\":{}}");
+
+        SettingsManager.PromptSettings ps = SettingsManager.loadSystemAppend(cwd);
+        assertEquals("你可以用中文回复,除非用户指定英文。",
+                ps.systemAppend(), "模板 camelCase systemAppend 应被读取(notes/187 D1)");
+    }
 }
