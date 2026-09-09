@@ -1,7 +1,7 @@
 # jClaudeCode 软件需求规格说明书(SRS)
 
-> 版本:v0.24(expires_in 缺省语义 ADR-012 + onToolEndDuration + /status + --version + 第五波盘点)· 2026-09-09
-> 状态:v0.4 进行中 —— 261 轮迭代 · 399 测试 · 198 份笔记 · OAuth 全链路(expires_in RFC 9700 语义) · G9-G24 闭环 · /status 状态一览 · --version · 耗时回调通路 · 启动基准 291-322ms
+> 版本:v0.25(TUI /status + --version + 第六波盘点 + 文档一致性 · 2026-09-09)
+> 状态:v0.4 进行中 —— 263 轮迭代 · 400 测试 · 201 份笔记 · OAuth 全链路(expires_in RFC 9700 语义) · G9-G24 闭环 · /status 状态一览 · --version · 耗时回调通路 · 启动基准 291-322ms
 > 依据:docs/notes/01~12、claurst spec 01/03/06、官方 docs、桌面 PDF 97页、opencode V2 compaction 源码
 > 约束:文档中每个性能数字、参数名、错误路径均有学习依据可追溯
 
@@ -42,7 +42,7 @@
 | 06 | P0 | 默认系统提示词内置;`--system`覆盖;每次请求注入动态上下文{cwd,platform,date} | 见§3.6 | notes/05 §2.9, notes/05b §7 |
 | 07 | P1 | token估算:序列化消息→**按码点分类折算**(ASCII 4字符≈1 token;CJK ~1.2字符≈1 token;notes/34 D1);阈值60%/80%/100%分级提示;**v0.2 叠加自动压缩触发** | **已实现**(TokenEstimator + 交互模式显示 + AgentLoop 每轮触发;round 32 修 CJK 低估) | notes/05 §2.2, notes/12 §1.6, notes/34 |
 | 08 | P0 | 模型/网络/解析错误→可读错误文本→回到输入态;prompt过长→触发压缩/重试路径 | **自动重试**(notes/32):429/529/500-504 指数退避+Retry-After;401/403/422 不重试;SSE error 帧→重试判定(notes/32 D1~D6);max_turns 退出补孤立 tool_result(is_error) | notes/05 §2.4, notes/32 |
-| 09 | P2 | `/init` 初始化脚手架:创建 `.jcc/settings.json` + `.mcp.json` 默认模板;文件已存在→提示跳过(不覆盖);目录不存在时自动创建 | **待实现**(round 35,notes/36) | notes/36 |
+| 09 | P2 | `/init` 初始化脚手架:创建 `.jcc/settings.json` + `.mcp.json` 默认模板;文件已存在→提示跳过(不覆盖);目录不存在时自动创建 | **已实现**(round 35,notes/36;round 72 补 _example 模板,notes/71;round 122 补 deny 正则示例,notes/134) | notes/36, notes/71, notes/134 |
 
 **消息规范化**(FR-01 内部步骤,发送 API 前):
 1. 过滤空消息
