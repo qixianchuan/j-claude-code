@@ -1,7 +1,7 @@
 # jClaudeCode 软件需求规格说明书(SRS)
 
 > 版本:v0.30(三十轮里程碑:G26~G43 十七缺口闭环 + FR-09/15/16 Done 达成 + 三十轮复盘 · 2026-09-09)
-> 状态:v0.4 进行中 —— 300 轮迭代 · 418 测试 · 217 份笔记(编号至 237) · native 二进制就绪(启动 38ms) · OAuth 全链路(expires_in RFC 9700 语义) · G9-G46 闭环 · /status 状态一览 · TUI /plan、/status · --version · resolveTools 会话缓存 · 启动基准 291-322ms(JAR)
+> 状态:v0.4 进行中 —— 304 轮迭代 · 424 测试 · 221 份笔记(编号至 241) · native 二进制就绪(启动 38ms) · OAuth 全链路(expires_in RFC 9700 语义) · G9-G46 闭环 · /status 状态一览 · TUI /plan、/status · --version · resolveTools 会话缓存 · MCP 包装工具契约测试 · 启动基准 251-282ms(JAR,R304 复测)
 > 依据:docs/notes/01~12、claurst spec 01/03/06、官方 docs、桌面 PDF 97页、opencode V2 compaction 源码
 > 约束:文档中每个性能数字、参数名、错误路径均有学习依据可追溯
 
