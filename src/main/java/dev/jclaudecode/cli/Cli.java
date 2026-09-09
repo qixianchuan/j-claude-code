@@ -907,6 +907,7 @@ public final class Cli {
         out.println("MCP 配置:当前目录 .mcp.json,文件缺失→无 MCP");
         out.println("  格式: {\"mcpServers\":{\"github\":{\"command\":\"npx\",\"args\":[\"@modelcontextprotocol/server-github\"]}}}");
         out.println("  认证:支持 Authorization 头(如 OAuth Bearer token);HTTP 传输时构造 headers 传入即可(notes/201)");
+        out.println("  401 时可触发 OAuth 授权流(自动开 localhost 回调收 code→换取 token→自动附加 Bearer,notes/174)");
         out.println("  能力:工具调用 + resources 资源读取 + prompts 提示词消费(自动发现)");
     }
 
