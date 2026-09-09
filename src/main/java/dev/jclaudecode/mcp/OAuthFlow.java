@@ -70,14 +70,16 @@ final class OAuthFlow {
     }
 
     /**
-     * 组装授权 URL(notes/147 D4):response_type=code + client_id + PKCE 参数。
+     * 组装授权 URL(notes/147 D4):response_type=code + client_id + PKCE challenge。
+     * <p>按 RFC 7636,code_verifier <b>不</b>进授权 URL(仅供后续 token 交换,保持机密);
+     * 仅 code_challenge 与 code_challenge_method 发送给授权端点。
      */
     static String authorizeUrl(String endpoint, String clientId, PkcePair pkce) {
         return endpoint
                 + (endpoint.contains("?") ? "&" : "?")
                 + "response_type=code&client_id=" + urlEncode(clientId)
                 + "&code_challenge=" + urlEncode(pkce.challenge())
-                + "&code_challenge_method=S256&code_verifier=" + urlEncode(pkce.verifier());
+                + "&code_challenge_method=S256";
     }
 
     /** 查询串值百分号编码(notes/147 D4):仅转义非 unreserved 字符(RFC 3986)。 */
