@@ -252,6 +252,58 @@ class AgentLoopTest {
                 .put("file_path", file);
     }
 
+    /** 记录结束回调的观察者(notes/191,round 249):同时记 onToolEnd 与 onToolEndDuration。 */
+    private static final class RecordingObserver implements ToolObserver {
+        final List<String> endDurations = new CopyOnWriteArrayList<>();
+        final List<String> endNames = new CopyOnWriteArrayList<>();
+
+        @Override
+        public void onToolStart(String toolName, com.fasterxml.jackson.databind.JsonNode input) {
+        }
+
+        @Override
+        public void onToolEnd(String toolName, String toolUseId, boolean success, String resultPreview) {
+        }
+
+        @Override
+        public void onToolEndDuration(String toolName, String toolUseId, boolean success,
+                                      String resultPreview, String durationText) {
+            endNames.add(toolName);
+            endDurations.add(durationText);
+        }
+    }
+
+    /** G17 接入验证(notes/191 D1/D4):invoke 成功路径补调 onToolEndDuration,耗时文本为易读格式。 */
+    @Test
+    void toolEndDurationCallbackReceivesFormattedDuration(@TempDir Path dir) throws Exception {
+        java.nio.file.Path a = dir.resolve("a.txt");
+        java.nio.file.Files.writeString(a, "AAA", java.nio.charset.StandardCharsets.UTF_8);
+
+        Session session = Session.open(dir.resolve("s.jsonl"));
+        session.add(Message.userText("读文件"));
+        ToolRegistry registry = new ToolRegistry();
+        registry.register(new ReadTool());
+        ScriptedToolProvider provider = new ScriptedToolProvider();
+        provider.firstTurn.add(ContentBlock.ToolUse.withInput("t-a", "Read", readInput("a.txt")));
+
+        RecordingObserver observer = new RecordingObserver();
+        AgentLoop loop = new AgentLoop(
+                provider, registry, PermissionGate.defaults(), Approver.alwaysAllow(),
+                session, dir, null,
+                AgentLoop.DEFAULT_MAX_TOKENS, AgentLoop.DEFAULT_MAX_TURNS, observer,
+                200_000, 20_000, 8_000, 4096);
+
+        loop.runOnce("读文件", delta -> {
+        });
+
+        assertEquals(1, observer.endDurations.size(),
+                "invoke 成功路径应恰好补调一次 onToolEndDuration(notes/190 D2)");
+        assertEquals("Read", observer.endNames.get(0), "回调工具名应匹配");
+        String duration = observer.endDurations.get(0);
+        assertTrue(duration.matches("\\d+ms|\\d+\\.\\d+s|\\d+m \\d+s"),
+                "耗时文本应为 formatDuration 三档格式之一(notes/179 D1): " + duration);
+    }
+
     // ---- 重试循环(off-by-one 修复 + 产出增量后不再重试)----
 
     /** 构造不触发压缩的普通 loop(大上下文配置,消息远低于有效窗口)。 */

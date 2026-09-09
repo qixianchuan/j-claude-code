@@ -34,6 +34,17 @@ public interface ToolObserver {
     void onToolEnd(String toolName, String toolUseId, boolean success, String resultPreview);
 
     /**
+     * 带耗时的结束回调(notes/190 D1,round 248):真实执行过 invoke 的路径在 {@link #onToolEnd}
+     * 之后补调本方法;preflight 拒绝(未注册/deny/用户拒绝)不调(非执行耗时)。
+     * default 空实现保证已有观察者零改动。
+     *
+     * @param durationText 已格式化的耗时文本(如 "35ms"、"1.2s"),由 {@code AgentLoop.formatDuration} 现算
+     */
+    default void onToolEndDuration(String toolName, String toolUseId, boolean success,
+                                   String resultPreview, String durationText) {
+    }
+
+    /**
      * 上下文压缩发生后的回调(FR-07b)。
      *
      * <p>默认空实现,已有观察者无需改动即可编译通过。压缩只在主线程进行,故该回调不存在并发问题。

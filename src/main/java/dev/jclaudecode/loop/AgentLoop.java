@@ -513,6 +513,9 @@ public final class AgentLoop {
             ToolResult result = tool.invoke(toolContext, toolUse.input());
             lastToolDurationMs = (System.nanoTime() - t0) / 1_000_000;
             observer.onToolEnd(toolUse.name(), toolUse.id(), true, preview(result.content()));
+            // 带耗时结束回调(notes/190 D2,round 248):格式化现算,无共享状态
+            observer.onToolEndDuration(toolUse.name(), toolUse.id(), true,
+                    preview(result.content()), formatDuration(System.nanoTime() - t0));
             return ContentBlock.ToolResult.ok(toolUse.id(), result.content());
         } catch (InterruptedException e) {
             // 并行批/Ctrl+C:恢复中断标记,以 is_error 回模型,不中断整批(notes/31 D3)
