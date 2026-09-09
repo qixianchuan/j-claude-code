@@ -1,7 +1,7 @@
 # jClaudeCode 软件需求规格说明书(SRS)
 
-> 版本:v0.27(native jcc.exe 重建 + 第七波 G29/G30 闭环 + /plan 双口径收敛 · 2026-09-09)
-> 状态:v0.4 进行中 —— 275 轮迭代 · 411 测试 · 212 份笔记 · native 二进制就绪(启动 38ms) · OAuth 全链路(expires_in RFC 9700 语义) · G9-G30 闭环 · /status 状态一览 · TUI /plan、/status · --version · resolveTools 会话缓存 · 启动基准 291-322ms(JAR)
+> 版本:v0.28(第八波 G32/G33 闭环:RepoMapTool 首测 + truncate 默认分支 · 2026-09-09)
+> 状态:v0.4 进行中 —— 279 轮迭代 · 417 测试 · 216 份笔记 · native 二进制就绪(启动 38ms) · OAuth 全链路(expires_in RFC 9700 语义) · G9-G33 闭环 · /status 状态一览 · TUI /plan、/status · --version · resolveTools 会话缓存 · 启动基准 291-322ms(JAR)
 > 依据:docs/notes/01~12、claurst spec 01/03/06、官方 docs、桌面 PDF 97页、opencode V2 compaction 源码
 > 约束:文档中每个性能数字、参数名、错误路径均有学习依据可追溯
 
