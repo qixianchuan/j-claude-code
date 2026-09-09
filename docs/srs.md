@@ -1,7 +1,7 @@
 # jClaudeCode 软件需求规格说明书(SRS)
 
-> 版本:v0.25(TUI /status + --version + 第六波盘点 + 文档一致性 · 2026-09-09)
-> 状态:v0.4 进行中 —— 263 轮迭代 · 400 测试 · 201 份笔记 · OAuth 全链路(expires_in RFC 9700 语义) · G9-G24 闭环 · /status 状态一览 · --version · 耗时回调通路 · 启动基准 291-322ms
+> 版本:v0.26(resolveTools 缓存 + SHA-256 校验和 + G26/G27 闭环 + TUI /plan · 2026-09-09)
+> 状态:v0.4 进行中 —— 270 轮迭代 · 410 测试 · 207 份笔记 · OAuth 全链路(expires_in RFC 9700 语义) · G9-G27 闭环 · /status 状态一览 · TUI /plan、/status · --version · 耗时回调通路 · 启动基准 291-322ms
 > 依据:docs/notes/01~12、claurst spec 01/03/06、官方 docs、桌面 PDF 97页、opencode V2 compaction 源码
 > 约束:文档中每个性能数字、参数名、错误路径均有学习依据可追溯
 
