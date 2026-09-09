@@ -160,7 +160,8 @@ final class OAuthFlow {
                         + resp.body().substring(0, Math.min(200, resp.body().length())));
             }
             String refreshToken = node.path("refresh_token").asText(null);
-            int expiresIn = node.path("expires_in").asInt(3600);
+            // RFC 9700 §6.1.2(notes/188 F1):expires_in 缺省=无限期 → 哨兵 0,不再默认 3600
+            int expiresIn = node.path("expires_in").asInt(0);
             return new TokenPair(accessToken, refreshToken, expiresIn);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -199,7 +200,8 @@ final class OAuthFlow {
                 throw new IOException("OAuth refresh response missing access_token");
             }
             String newRefresh = node.path("refresh_token").asText(refreshToken);
-            int expiresIn = node.path("expires_in").asInt(3600);
+            // RFC 9700 §6.1.2(notes/188 F1):expires_in 缺省=无限期 → 哨兵 0,不再默认 3600
+            int expiresIn = node.path("expires_in").asInt(0);
             return new TokenPair(accessToken, newRefresh, expiresIn);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

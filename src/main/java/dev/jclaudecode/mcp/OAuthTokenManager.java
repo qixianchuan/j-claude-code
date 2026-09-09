@@ -65,7 +65,13 @@ final class OAuthTokenManager {
 
     private void applyToken(OAuthFlow.TokenPair token) {
         current = token;
-        // 余量 60 秒,提前刷新避免临界过期
-        expiresAt = System.currentTimeMillis() + (token.expiresInSeconds() - 60L) * 1000L;
+        // RFC 9700 §6.1.2(notes/188 F1/F2):expires_in==0 哨兵=无限期;
+        // 余量=min(60, expires_in/2),保证小 expires_in(≤60s)时 expiresAt 仍 > now,避免刷新风暴
+        if (token.expiresInSeconds() <= 0) {
+            expiresAt = Long.MAX_VALUE;
+        } else {
+            long margin = Math.min(60L, token.expiresInSeconds() / 2L);
+            expiresAt = System.currentTimeMillis() + (token.expiresInSeconds() - margin) * 1000L;
+        }
     }
 }
