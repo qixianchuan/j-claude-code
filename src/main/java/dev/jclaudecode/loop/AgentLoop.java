@@ -311,7 +311,8 @@ public final class AgentLoop {
                 List<ContentBlock> toolResults = new ArrayList<>();
                 for (ContentBlock.ToolUse tu : turn.toolUses()) {
                     toolResults.add(ContentBlock.ToolResult.error(tu.id(),
-                            "已达 max_turns=" + maxTurns + " 上限,该工具调用被跳过。"));
+                            "已达工具轮次上限(max_turns=" + maxTurns + ",已执行 " + toolTurns
+                                    + " 轮)。可继续发消息继续对话,或用 /compact 压缩上下文后重试(notes/164 D1)。"));
                 }
                 session.add(new Message(Role.USER, toolResults));
                 return new TurnResult(
