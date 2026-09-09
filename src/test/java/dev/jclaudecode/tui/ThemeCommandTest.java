@@ -43,4 +43,12 @@ class ThemeCommandTest {
     void unknownArgReturnsNull() {
         assertNull(Fullscreen.themeFor("solarized"), "未知主题应返回 null(不切换)");
     }
+
+    @Test
+    void themeNameMapsToolColorToPlainOrDefault() {
+        // G27 闭环(notes/203,round 266):三处内联三元收敛后的纯函数断言
+        assertEquals("plain", Fullscreen.themeName(Palette.plain()), "toolColor 空 → plain");
+        assertEquals("default", Fullscreen.themeName(Palette.defaults()), "toolColor 非空 → default");
+        assertEquals("default", Fullscreen.themeName(Palette.fromEnv()), "env 主题非 plain 即 default");
+    }
 }

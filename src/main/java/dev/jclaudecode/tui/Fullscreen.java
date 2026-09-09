@@ -401,10 +401,9 @@ public final class Fullscreen implements AutoCloseable {
             Palette next = themeFor(arg);
             if (next != null) {
                 palette = next;
-                state.notice = "已切换为 " + (next.toolColor().isEmpty() ? "plain" : "default") + " 主题";
+                state.notice = "已切换为 " + themeName(next) + " 主题";
             } else if (arg == null || arg.isEmpty()) {
-                state.notice = "当前主题: " + (palette.toolColor().isEmpty() ? "plain" : "default")
-                        + "(/theme plain|default 切换)";
+                state.notice = "当前主题: " + themeName(palette) + "(/theme plain|default 切换)";
             } else {
                 state.notice = "未知主题: " + arg + "(支持: plain | default)";
             }
@@ -432,14 +431,34 @@ public final class Fullscreen implements AutoCloseable {
             // 状态一览(notes/200 D1/D2,round 263):与 CLI /status 共用 statusLines 单一口径;
             // notice 是单行提示 → 逐行以 " ; " 连接;主题取运行期 palette(比 env 准);
             // planFeatures=true(TUI 无该开关,plan 模式由 gate.isPlanMode() 直接反映)
-            String joined = String.join("  ;  ",
-                    dev.jclaudecode.cli.Cli.statusLines(provider, session, gate, true,
-                            palette.toolColor().isEmpty() ? "plain" : "default"));
-            state.notice = joined;
+            state.notice = statusNotice(provider, session, gate, palette);
             dirty.set(true);
             return true;
         }
         return false;
+    }
+
+    /**
+     * /status 的 notice 文本组装(notes/203 G26,round 266):包私有纯函数,
+     * 让 Fullscreen 分支(构造需终端、原不可测)的可测部分收敛到此处。
+     *
+     * @return 各状态行以 "  ;  " 连接的单行提示
+     */
+    static String statusNotice(ChatProvider provider, Session session,
+                               dev.jclaudecode.tool.PermissionGate gate, Palette palette) {
+        return String.join("  ;  ",
+                dev.jclaudecode.cli.Cli.statusLines(provider, session, gate, true, themeName(palette)));
+    }
+
+    /**
+     * 主题显示名(notes/203 G27,round 266):toolColor 为空即 plain 主题,否则 default。
+     * 收敛 /theme 两处与 /status 一处共三处内联三元;包私有纯函数,便于测试。
+     *
+     * @param palette 当前主题(非 null)
+     * @return "plain" 或 "default"
+     */
+    static String themeName(Palette palette) {
+        return palette.toolColor().isEmpty() ? "plain" : "default";
     }
 
     /**
