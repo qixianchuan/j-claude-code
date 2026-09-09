@@ -1,7 +1,7 @@
 # jClaudeCode 软件需求规格说明书(SRS)
 
-> 版本:v0.31(G46/G47 闭环 + MCP 包装工具契约守护 + 错误路径审计达标 · 2026-09-09)
-> 状态:v0.4 进行中 —— 341 轮迭代 · 434 测试 · 258 份笔记(编号至 278) · native 二进制就绪(启动 38ms;R340 重建 43.2MB/-19%) · OAuth 全链路(expires_in RFC 9700 语义) · G9-G49 闭环(G45 record-only) · /status 状态一览 · TUI /plan、/status、/help、分段提示 · --version · resolveTools 会话缓存 · MCP 包装工具契约测试 · 错误路径审计达标 · 启动路径审计达标 · 启动基准 251-282ms(JAR,R304 复测)
+> 版本:v0.32(G48/G26 分支断言闭环 + G50 REPL 输入历史 + Fullscreen 可注入化 + native 重建 43.2MB · 2026-09-09)
+> 状态:v0.4 进行中 —— 346 轮迭代 · 440 测试 · 262 份笔记(编号至 282) · native 二进制就绪(R340 重建 43.2MB/-19%,热启 60-71ms) · OAuth 全链路(expires_in RFC 9700 语义) · G9-G50 闭环(G45 record-only) · /status 状态一览 · TUI /plan、/status、/help、分段提示 · /history 输入历史 · --version · resolveTools 会话缓存 · MCP 包装工具契约测试 · 错误路径审计达标 · 启动路径审计达标 · 启动基准 251-282ms(JAR,R304 复测)
 > 依据:docs/notes/01~12、claurst spec 01/03/06、官方 docs、桌面 PDF 97页、opencode V2 compaction 源码
 > 约束:文档中每个性能数字、参数名、错误路径均有学习依据可追溯
 
