@@ -97,7 +97,8 @@ public final class ToolSearchTool implements Tool {
 
         if (exact.isEmpty() && nameHit.isEmpty() && descHit.isEmpty()) {
             return ToolResult.of("未找到匹配 \"" + query + "\" 的工具。全部可用工具:\n" + describeAll()
-                    + "\n共 " + totalTools + " 个工具可用");
+                    + "\n共 " + totalTools + " 个工具可用"
+                    + "\n建议:尝试更短的关键词或拆分为多个搜索(notes/168 D1)");
         }
         // 同级别内按工具名字母序(notes/89 D1):保证输出稳定可预测
         exact.sort(String::compareTo);

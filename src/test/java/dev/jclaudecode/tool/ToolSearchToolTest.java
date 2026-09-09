@@ -164,6 +164,7 @@ class ToolSearchToolTest {
         assertTrue(result.contains("zzzz_nonexistent"), "提示应含查询关键词: " + result);
         assertTrue(result.contains("共 ") && result.contains("个工具可用"),
                 "无匹配应回退全量清单含总数(notes/143 D1): " + result);
+        assertTrue(result.contains("建议"), "无匹配应含搜索建议(notes/168 D1): " + result);
     }
 
     /** 极简假工具(MCP server 形态:描述里带数据库能力)。 */
