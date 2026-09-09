@@ -883,12 +883,11 @@ public final class Cli {
                 : gate.isPlanMode() ? "plan(只读探索)" : "normal";
         out.println("  permission mode: " + mode + (planFeatures ? "" : "  (plan 特性未启用)"));
         out.println("  session: " + session.sessionId() + " (" + session.messages().size() + " 条消息)");
-        // 上下文占用:复用 TokenEstimator(与 footer//model 一致口径,200k 为 JCC_CONTEXT_LIMIT 默认)
+        // 上下文占用:复用 TokenEstimator(与 footer、/model 分支一致口径,200k 为 JCC_CONTEXT_LIMIT 默认)
         String status = dev.jclaudecode.loop.TokenEstimator.statusText(session.messages(), 200_000);
         out.println("  context: " + status);
         out.println("  theme: " + System.getenv().getOrDefault("JCC_THEME", "default"));
     }
-
 
     static String summarize(JsonNode input) {
         if (input == null) {

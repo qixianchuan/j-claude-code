@@ -14,7 +14,7 @@ import java.util.regex.Pattern;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * 第五波缺口闭环(notes/199,round 260):
+ * 第五波缺口闭环(notes/198,round 260):
  * G22 —— --version 端到端(run() 打印 "jcc <版本>" 返回 0);
  * G24 —— Cli.VERSION 与 pom.xml 版本同步守护(防手工漂移)。
  */

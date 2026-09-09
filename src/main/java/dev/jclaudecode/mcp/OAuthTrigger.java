@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit;
  */
 final class OAuthTrigger {
 
-    /** 默认授权等待超时(秒,notes/174 D3)。 */
+    /** 默认授权等待超时(毫秒,notes/174 D3)。 */
     static final long DEFAULT_TIMEOUT_MS = TimeUnit.SECONDS.toMillis(180);
 
     private OAuthTrigger() {
