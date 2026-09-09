@@ -54,6 +54,14 @@
 cd j-claude-code
 mvn -q -DskipTests package
 
+# 完整性校验(可选):发布包附带 sha256sums.txt;本地构建可比对
+# Linux/macOS/Git Bash:
+sha256sum target/jcc.jar
+# Windows PowerShell:
+# Get-FileHash target\jcc.jar -Algorithm SHA256
+# Windows cmd:
+# certutil -hashfile target\jcc.jar SHA256
+
 # 2. 设置 API Key(二选一)
 export OPENAI_API_KEY=sk-xxx        # OpenAI 兼容
 export OPENAI_BASE_URL=https://...  # 兼容端点

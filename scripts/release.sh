@@ -40,6 +40,10 @@ echo "==> mvn package(shaded jar)..."
 "$MVN" -q -DskipTests package
 test -f target/jcc.jar || { echo "构建失败:target/jcc.jar 不存在"; exit 1; }
 
+# target 阶段校验和(notes/207 D1,round 270):发布前即可校验,不依赖 dist 归档
+(cd target && sha256sum jcc.jar > jcc.jar.sha256)
+echo "==> target/jcc.jar.sha256 已生成"
+
 # --- 2. 可选:native exe(Windows,GraalVM + MSVC) ---
 DO_NATIVE="${1:-}"
 EXE=""
