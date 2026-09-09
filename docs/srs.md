@@ -320,6 +320,7 @@ cache_control 分块留 P2(Anthropic 专属,OpenAI 兼容不可用)。
 | 52 | P1 | **工具适配**:MCP 工具包装为 Tool(`工具名 = <server>_<tool>`);parameters 透传 inputSchema;readOnly=false → 默认 ASK(调用前用户同意,官方安全强制);description 视为不可信,原样透传 | notes/15 §4 |
 | 53 | P1 | **生命周期与容错**:交互/resume 会话启动时连接并注册工具;单 server 连接失败→警告跳过不崩;会话退出统一关闭(destroy 子进程 / DELETE 会话);headless(-p)不连 MCP | notes/15 §3/§5, notes/20 §2.3 |
 | 54 | P1 | **resources/prompts 消费**(v0.3+,ADR-010):握手读 capabilities;声明则注册包装工具 `mcp_<server>_read_resource`(参数 uri;附可用资源/模板清单)与 `mcp_<server>_get_prompt`(参数 name+可选 arguments);只消费 text 块,image/audio/blob 跳过并标注;权限:list 自动、read_resource **ASK**(读 server 数据)、get_prompt 自动 | notes/21 §1~§5, ADR-010 |
+| 55 | P2 | **OAuth 认证**(v0.4,R187-R234):WWW-Authenticate challenge 解析(`authorization_endpoint=`,带/不带引号,notes/147 D2);PKCE(code_verifier 43 字节 base64url + S256 challenge,RFC 7636,notes/147 D3);授权 URL(response_type=code+client_id+challenge+redirect_uri,RFC 6749 §3.1.2.2 逐字节匹配——round 234 修复硬编码无端口缺陷,notes/184);token 换取(POST form-urlencoded grant_type=authorization_code,非 200/缺 access_token→IOException 含状态码,G11);refresh 静默刷新(grant_type=refresh_token,G12);Bearer 自动附加(tokenManager 传给 HttpTransport,null=无 OAuth,notes/201);端到端授权流 OAuthTrigger(localhost 随机端口回调收 code→换 token→返回 TokenPair,180s 超时,notes/174);token 仅内存不落盘(notes/157 D4) | RFC 6749/7636, notes/147/149/156/157/158/201/174/184 |
 
 **不做(v0.3)**:sampling / 订阅与变更通知 / 二进制内容 / 分页追页 / annotations 过滤 / completion API / 旧 HTTP+SSE 传输探测 / 批处理发送(官方 MAY,按需再加)。GET 下行流已实现(round 34,见 FR-51);Last-Event-ID 重放、下行 response 处理仍不做(notes/35 D6)。
 
