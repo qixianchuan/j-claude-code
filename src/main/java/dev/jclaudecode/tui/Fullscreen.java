@@ -366,6 +366,14 @@ public final class Fullscreen implements AutoCloseable {
         if (slashCommand(text)) {
             return;
         }
+        // 会话分段提示(notes/263 G49,round 327):与 REPL(Cli L558-562)同口径;
+        // notice 一次性渲染,worker 结束后被结果提示覆盖——每轮仅在超限时提示一次
+        long lineCount = session.messages().size() + session.compactions().size();
+        long maxLines = Long.parseLong(System.getenv().getOrDefault("JCC_SESSION_MAX_LINES", "500").strip());
+        String hint = segmentHint(lineCount, maxLines);
+        if (hint != null) {
+            state.notice = hint;
+        }
         startWorker(text);
     }
 
@@ -475,6 +483,22 @@ public final class Fullscreen implements AutoCloseable {
     static String helpNotice() {
         return "命令: /quit 退出 /help 本索引 /model 切换模型 /compact 压缩上下文"
                 + " /theme 切主题 /plan 规划模式 /status 状态一览 — 详情见 README 命令表";
+    }
+
+    /**
+     * 会话分段提示(notes/263 G49,round 327):超 {@code maxLines} 时返回建议 /compact 的
+     * 单行提示,与 REPL(Cli L558-562)同口径;未超限或 {@code maxLines <= 0}(禁用,与 REPL
+     * 同语义)返回 null。包私有纯函数,便于测试。
+     *
+     * @param lineCount 当前会话记录数(messages + compactions)
+     * @param maxLines  阈值(JCC_SESSION_MAX_LINES,默认 500;<=0 禁用)
+     * @return 提示文案,或 null(不提示)
+     */
+    static String segmentHint(long lineCount, long maxLines) {
+        if (maxLines <= 0 || lineCount <= maxLines) {
+            return null;
+        }
+        return "(会话已达 " + lineCount + " 条记录(阈值 " + maxLines + "),建议 /compact 压缩上下文)";
     }
 
     /**
