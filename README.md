@@ -80,6 +80,9 @@ java -jar target/jcc.jar
 # 你> 帮我看看这个仓库的项目结构
 # 你> /help
 
+# 查看版本号
+java -jar target/jcc.jar --version
+
 # headless 模式:单次执行,输出 JSON
 java -jar target/jcc.jar -p "列出 src/main 下的 Java 文件"
 
