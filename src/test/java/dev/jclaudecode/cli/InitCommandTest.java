@@ -50,6 +50,8 @@ class InitCommandTest {
         assertTrue(settingsText.contains("git push"), "模板应含 deny 正则示例: " + settingsText);
         assertTrue(settingsText.contains("systemAppend"), "模板应含 systemAppend 示例: " + settingsText);
         assertTrue(settingsText.contains("你可以用中文回复"), "systemAppend 示例应有中文示例值: " + settingsText);
+        // R226(notes/178 D1):模板应含 MCP OAuth 认证示例
+        assertTrue(settingsText.contains("_mcpAuth"), "模板应含 _mcpAuth 示例(notes/178 D1): " + settingsText);
     }
 
     @Test

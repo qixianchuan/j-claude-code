@@ -679,7 +679,8 @@ public final class Cli {
                         + "    \"deny\": [\"Bash(rm -rf *)\", \"Bash(/^git push .*/ )\"],\n"
                         + "    \"allow\": [\"Bash(git commit*)\", \"Bash(npm test*)\"],\n"
                         + "    \"systemAppend\": \"你可以用中文回复,除非用户指定英文。\"\n"
-                        + "  }\n"
+                        + "  },\n"
+                        + "  \"_mcpAuth\": \"MCP OAuth 认证见 .mcp.json 的 headers Authorization(或 401 自动授权流,notes/174)\"\n"
                         + "}\n";
                 Files.writeString(settingsPath, settingsTemplate, StandardCharsets.UTF_8);
                 out.println("[/init] 已创建 " + settingsPath);
