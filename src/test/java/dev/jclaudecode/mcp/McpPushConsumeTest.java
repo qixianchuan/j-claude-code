@@ -57,6 +57,33 @@ class McpPushConsumeTest {
         client.close();
     }
 
+    @Test
+    void drainPushWarningIncludesMethodName() throws Exception {
+        // notes/206 D2(round 269):server request 警告必须含 method 名——
+        // 防止未来回退成不含 method 的笼统警告(server 侧无法感知 client 能力边界)
+        var responses = new java.util.ArrayDeque<String>();
+        responses.add("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"serverInfo\":{\"name\":\"fake\",\"version\":\"1.0\"}}}");
+        responses.add("{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[]}}");
+        responses.add("{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"pong\"}]}}");
+        var pushQueue = new java.util.ArrayDeque<String>();
+        pushQueue.offer("{\"jsonrpc\":\"2.0\",\"id\":999,\"method\":\"sampling/createMessage\",\"params\":{}}");
+
+        var errOrig = System.err;
+        var captured = new java.io.ByteArrayOutputStream();
+        System.setErr(new java.io.PrintStream(captured, true, java.nio.charset.StandardCharsets.UTF_8));
+        try {
+            FakeTransport transport = new FakeTransport(responses, pushQueue);
+            McpClient client = McpClient.connect(transport, "test");
+            client.callTool("echo", JsonNodeFactory.instance.objectNode());
+            client.close();
+        } finally {
+            System.setErr(errOrig);
+        }
+        String err = captured.toString(java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(err.contains("sampling/createMessage"), "警告应含 method 名: " + err);
+        assertTrue(err.contains("未响应"), "应表明 request 未响应语义: " + err);
+    }
+
     /**
      * 缺陷 2 回归:生产者(server push)灌满队列后继续灌,消费者慢速取。
      * 断言消费到的序列严格连续(0..299),整个过程在时限内完成(生产者不 OOM 不卡死)。
