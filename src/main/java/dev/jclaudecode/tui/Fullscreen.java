@@ -380,6 +380,13 @@ public final class Fullscreen implements AutoCloseable {
             running.set(false);
             return true;
         }
+        if (text.equals("/help")) {
+            // 命令索引(notes/255/256,round 319):notice 是单行通道(Layout 渲染为输入行替换),
+            // 不搬 REPL 多行 /help;语义源收敛到 helpNotice 纯函数
+            state.notice = helpNotice();
+            dirty.set(true);
+            return true;
+        }
         if (text.equals("/compact") || text.startsWith("/compact ")) {
             try {
                 var stats = loop.fullCompactNow();
@@ -456,6 +463,18 @@ public final class Fullscreen implements AutoCloseable {
                                dev.jclaudecode.tool.PermissionGate gate, Palette palette) {
         return String.join("  ;  ",
                 dev.jclaudecode.cli.Cli.statusLines(provider, session, gate, true, themeName(palette)));
+    }
+
+    /**
+     * /help 的 notice 文本(notes/255 D2,round 319):单行命令索引——notice 是单行通道
+     * (Layout.compose 渲染为输入行替换),不搬 REPL 多行 /help;详情指引 README。
+     * 包私有纯函数,便于测试(与 statusNotice/planToggle 同款)。
+     *
+     * @return 含全部 TUI 命令名与 README 指引的单行文本
+     */
+    static String helpNotice() {
+        return "命令: /quit 退出 /help 本索引 /model 切换模型 /compact 压缩上下文"
+                + " /theme 切主题 /plan 规划模式 /status 状态一览 — 详情见 README 命令表";
     }
 
     /**
