@@ -106,6 +106,17 @@ class AgentLoopTest {
         assertTrue(provider.lastMainRequest.system().contains("早期上下文摘要"));
     }
 
+    // ---- 工具耗时格式化(notes/179 D1)----
+
+    @Test
+    void formatDurationThreeTiers() {
+        assertEquals("350ms", AgentLoop.formatDuration(350_000_000L), "毫秒档");
+        assertEquals("0ms", AgentLoop.formatDuration(-5_000_000L), "负值按 0 处理");
+        assertEquals("1.2s", AgentLoop.formatDuration(1_200_000_000L), "秒档一位小数");
+        assertEquals("2m 5s", AgentLoop.formatDuration(125_000_000_000L), "分钟档");
+        assertEquals("1m 0s", AgentLoop.formatDuration(60_000_000_000L), "60s 整分钟");
+    }
+
     // ---- /compact 统计(notes/44)----
 
     /** 手动压缩成功后返回 before/after token 统计,before > after(notes/44 D1~D3)。 */

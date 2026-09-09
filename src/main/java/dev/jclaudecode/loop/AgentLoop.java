@@ -62,6 +62,27 @@ public final class AgentLoop {
     public static final int DEFAULT_MAX_TURNS = 30;
 
     /**
+     * 工具执行耗时格式化(notes/179 D1):&lt;1000ms → "{N}ms";
+     * ≥1000ms → "{X.Y}s"(一位小数);≥60s → "{M}m {S}s"。
+     *
+     * @param nanos 耗时纳秒;负值按 0 处理
+     * @return 易读时长文本,如 "35ms"、"1.2s"、"2m 5s"
+     */
+    public static String formatDuration(long nanos) {
+        long ms = Math.max(0, nanos) / 1_000_000;
+        if (ms < 1000) {
+            return ms + "ms";
+        }
+        long totalSeconds = ms / 1000;
+        if (totalSeconds < 60) {
+            return String.format("%.1fs", totalSeconds + (ms % 1000) / 1000.0);
+        }
+        long minutes = totalSeconds / 60;
+        long seconds = totalSeconds % 60;
+        return minutes + "m " + seconds + "s";
+    }
+
+    /**
      * 一次 runOnce 的出口信息。
      *
      * @param finalText    模型最终答复的纯文本(assistant 消息中所有 text 块拼接);命中 max_turns 时为提示文本
