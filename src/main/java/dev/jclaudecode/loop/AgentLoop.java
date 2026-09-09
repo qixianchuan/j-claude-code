@@ -316,7 +316,7 @@ public final class AgentLoop {
                 }
                 session.add(new Message(Role.USER, toolResults));
                 return new TurnResult(
-                        "已达 max_turns=" + maxTurns + " 上限,本轮工具未执行。回复继续,或换个更小的任务。",
+                        "已达工具轮次上限(max_turns=" + maxTurns + ",本轮工具未执行)。可继续发消息继续对话,或用 /compact 压缩上下文后重试。",
                         toolTurns, "max_turns", TokenEstimator.statusText(session.messages(), contextLimit));
             }
             toolTurns++;
