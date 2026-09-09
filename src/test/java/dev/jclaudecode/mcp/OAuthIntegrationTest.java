@@ -46,13 +46,41 @@ class OAuthIntegrationTest {
         HttpServer tokenServer = startTokenServer("test-access-123", "test-refresh-456", 3600);
         try {
             String endpoint = "http://127.0.0.1:" + tokenServer.getAddress().getPort() + "/token";
-            OAuthFlow.TokenPair pair = OAuthFlow.exchangeCode(endpoint, "my-client", "auth-code", "verifier-abc");
+            OAuthFlow.TokenPair pair = OAuthFlow.exchangeCode(endpoint, "my-client", "auth-code",
+                    "verifier-abc", "http://127.0.0.1:3789/callback");
             assertEquals("test-access-123", pair.accessToken(), "access_token 应匹配");
             assertEquals("test-refresh-456", pair.refreshToken(), "refresh_token 应匹配");
             assertEquals(3600, pair.expiresInSeconds(), "expires_in 应匹配");
         } finally {
             tokenServer.stop(0);
         }
+    }
+
+    @Test
+    void exchangeCodeForwardsRedirectUri() throws Exception {
+        // R234(notes/184 D3):钉住 redirect_uri 透传语义——form 里的 redirect_uri 必须等于传入值
+        String[] seenBody = {null};
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/token", exchange -> {
+            seenBody[0] = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            ObjectNode resp = MAPPER.createObjectNode();
+            resp.put("access_token", "a");
+            byte[] body = resp.toString().getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        try {
+            String endpoint = "http://127.0.0.1:" + server.getAddress().getPort() + "/token";
+            OAuthFlow.exchangeCode(endpoint, "my-client", "code", "verifier", "http://127.0.0.1:3789/callback");
+        } finally {
+            server.stop(0);
+        }
+        assertNotNull(seenBody[0], "应收到 token 请求体");
+        assertTrue(seenBody[0].contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A3789%2Fcallback"),
+                "redirect_uri 应逐字节透传(RFC 6749 §3.1.2.2): " + seenBody[0]);
     }
 
     @Test

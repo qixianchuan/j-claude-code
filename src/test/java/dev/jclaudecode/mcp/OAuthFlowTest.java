@@ -47,11 +47,15 @@ class OAuthFlowTest {
     void authorizeUrlContainsOAuthParams() {
         OAuthFlow.PkcePair pkce = new OAuthFlow.PkcePair("verifier0123456789012345678901234567890123456789",
                 "challenge-value");
-        String url = OAuthFlow.authorizeUrl("https://auth.example.com/authorize", "my-client", pkce);
+        String url = OAuthFlow.authorizeUrl("https://auth.example.com/authorize", "my-client", pkce,
+                "http://127.0.0.1:3789/callback");
         assertTrue(url.startsWith("https://auth.example.com/authorize?"), "应以 ? 连接参数: " + url);
         assertTrue(url.contains("response_type=code"), "应含 response_type=code: " + url);
         assertTrue(url.contains("client_id=my-client"), "应含 client_id: " + url);
         assertTrue(url.contains("code_challenge=challenge-value"), "应含 code_challenge: " + url);
         assertTrue(url.contains("code_challenge_method=S256"), "应含 S256: " + url);
+        // round 234(notes/184 D4):授权 URL 应含 redirect_uri(与 token 换取一致)
+        assertTrue(url.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A3789%2Fcallback"),
+                "应含 URL 编码的 redirect_uri: " + url);
     }
 }

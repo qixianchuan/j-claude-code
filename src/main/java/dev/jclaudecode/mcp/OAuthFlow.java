@@ -76,16 +76,19 @@ final class OAuthFlow {
     }
 
     /**
-     * 组装授权 URL(notes/147 D4):response_type=code + client_id + PKCE challenge。
+     * 组装授权 URL(notes/147 D4):response_type=code + client_id + PKCE challenge + redirect_uri。
      * <p>按 RFC 7636,code_verifier <b>不</b>进授权 URL(仅供后续 token 交换,保持机密);
      * 仅 code_challenge 与 code_challenge_method 发送给授权端点。
+     * <p>round 234(notes/184 D4):补 redirect_uri——授权服务器要求授权请求与 token 换取的
+     * redirect_uri 一致(RFC 6749 §3.1.2.2)。
      */
-    static String authorizeUrl(String endpoint, String clientId, PkcePair pkce) {
+    static String authorizeUrl(String endpoint, String clientId, PkcePair pkce, String redirectUri) {
         return endpoint
                 + (endpoint.contains("?") ? "&" : "?")
                 + "response_type=code&client_id=" + urlEncode(clientId)
                 + "&code_challenge=" + urlEncode(pkce.challenge())
-                + "&code_challenge_method=S256";
+                + "&code_challenge_method=S256"
+                + "&redirect_uri=" + urlEncode(redirectUri);
     }
 
     /** 查询串值百分号编码(notes/147 D4):仅转义非 unreserved 字符(RFC 3986)。 */
@@ -112,16 +115,30 @@ final class OAuthFlow {
      * POST tokenEndpoint,form-urlencoded body。
      *
      * @return TokenPair;非 200 或缺 access_token → IOException
+     * @deprecated 旧签名硬编码 redirect_uri(无端口),与随机端口回调 server 不匹配;请用带 redirect_uri 的重载(notes/184 D1)
      */
+    @Deprecated
     public static TokenPair exchangeCode(String tokenEndpoint, String clientId,
                                          String code, String verifier) throws IOException {
+        return exchangeCode(tokenEndpoint, clientId, code, verifier, "http://127.0.0.1/callback");
+    }
+
+    /**
+     * 用 authorization code 换取 token(round 234, RFC 6749 §3.1.2.2 redirect_uri 逐字节匹配):
+     * POST tokenEndpoint,form-urlencoded body;redirect_uri 必须与授权请求完全一致。
+     *
+     * @return TokenPair;非 200 或缺 access_token → IOException
+     */
+    public static TokenPair exchangeCode(String tokenEndpoint, String clientId,
+                                         String code, String verifier,
+                                         String redirectUri) throws IOException {
         try {
             HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(30)).build();
             String body = "grant_type=authorization_code"
                     + "&code=" + urlEncode(code)
                     + "&client_id=" + urlEncode(clientId)
                     + "&code_verifier=" + urlEncode(verifier)
-                    + "&redirect_uri=" + urlEncode("http://127.0.0.1/callback");
+                    + "&redirect_uri=" + urlEncode(redirectUri);
             HttpRequest request = HttpRequest.newBuilder(URI.create(tokenEndpoint))
                     .timeout(Duration.ofSeconds(30))
                     .header("Content-Type", "application/x-www-form-urlencoded")

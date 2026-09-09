@@ -33,7 +33,7 @@ final class OAuthTrigger {
         try (OAuthCallbackServer callback = new OAuthCallbackServer()) {
             String redirectUri = callback.start(); // start() 返回回调 URL(notes/149 D3)
             OAuthFlow.PkcePair pkce = OAuthFlow.pkcePair();
-            String authorizeUrl = OAuthFlow.authorizeUrl(challengeUrl, clientId, pkce);
+            String authorizeUrl = OAuthFlow.authorizeUrl(challengeUrl, clientId, pkce, redirectUri);
             // 调用方把 URL 打印给用户打开;这里不做浏览器拉起,保持组件纯净
             System.out.println("[OAuth] 请在浏览器打开以下地址完成授权:");
             System.out.println(authorizeUrl);
@@ -42,7 +42,8 @@ final class OAuthTrigger {
             if (code == null) {
                 throw new IOException("OAuth 授权超时(" + timeoutMs + "ms),请重试(notes/174 D3)");
             }
-            return OAuthFlow.exchangeCode(tokenEndpoint, clientId, code, pkce.verifier());
+            // RFC 6749 §3.1.2.2:redirect_uri 必须与授权请求一致 → 用真实回调 URL(round 234)
+            return OAuthFlow.exchangeCode(tokenEndpoint, clientId, code, pkce.verifier(), redirectUri);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException("OAuth 授权被中断", e);
