@@ -516,6 +516,19 @@ public final class Cli {
             }
         }
     }
+
+    /**
+     * 交互输入历史实例(notes/281 G50,round 344):仅真实交互(System.console 存在且
+     * 非 headless 测试注入)启用持久化;管道/headless/测试注入的 reader 一律 disabled()
+     * 零操作——历史只该记真人敲的命令,不该记脚本喂的行。
+     */
+    private static dev.jclaudecode.cli.InputHistory interactiveHistory(BufferedReader reader) {
+        if (reader == null || System.console() == null) {
+            return dev.jclaudecode.cli.InputHistory.disabled();
+        }
+        return dev.jclaudecode.cli.InputHistory.defaultHistory();
+    }
+
     static int headless(AgentLoop loop, String prompt) {
         try {
             // headless 模式允许更长超时;真机验证发现编辑场景可能需要多轮工具调用
@@ -553,6 +566,9 @@ public final class Cli {
             throws IOException, InterruptedException {
         AgentLoop loop = newLoop(provider, tools, gate, approver, session, cwd, observer, systemPrompt);
         List<McpClient> mcpClients = connectMcp(cwd, tools);
+        // 输入历史(notes/281 G50,round 344):默认持久化 ~/.jcc/history;12 参旧签名(测试
+        // headless 路径)经 disabled() 零操作——测试面(CliReplTest StringReader 注入)不变
+        dev.jclaudecode.cli.InputHistory history = interactiveHistory(reader);
         try {
             while (true) {
                 // Session 自动分段提示(notes/70 D2 + notes/96):行数超阈值(JCC_SESSION_MAX_LINES,默认500)时建议压缩
@@ -572,6 +588,20 @@ public final class Cli {
                 String input = line.strip();
                 if (input.isEmpty()) {
                     out.println("[请输入任务描述,如 \"看看这个仓库结构\"]");
+                    continue;
+                }
+                history.append(input);
+                if (input.equals("/history")) {
+                    // 输入历史回看(notes/281 G50,round 344):最近 20 条,时间正序
+                    var recent = history.recent(dev.jclaudecode.cli.InputHistory.DEFAULT_RECENT);
+                    if (recent.isEmpty()) {
+                        out.println("[暂无历史记录]");
+                    } else {
+                        out.println("最近 " + recent.size() + " 条输入(时间正序):");
+                        for (int i = 0; i < recent.size(); i++) {
+                            out.println("  " + (i + 1) + ". " + recent.get(i));
+                        }
+                    }
                     continue;
                 }
                 if (input.equals("exit") || input.equals("/exit") || input.equals("quit")) {
@@ -930,6 +960,7 @@ public final class Cli {
         out.println("  /exit 退出    /model [模型名] 查看/切换模型");
         out.println("  /compact 手动压缩上下文(摘要+token统计,防溢出上下文窗口)");
         out.println("  /status  状态一览(provider/model、权限模式、会话、上下文占用)");
+        out.println("  /history 最近输入历史(持久化 ~/.jcc/history,交互模式可用)");
         out.println("  /plan 进入/退出 plan 模式(只读探索,不修改文件)");
         out.println("  /theme [plain|default] 查看/切换主题(会话内即时生效)");
         out.println("  /init 创建项目 .jcc/settings.json + .mcp.json 模板(首次使用)");
