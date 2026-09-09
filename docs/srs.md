@@ -1,7 +1,7 @@
 # jClaudeCode 软件需求规格说明书(SRS)
 
-> 版本:v0.18(测试缺口闭环 + MCP OAuth 草案)· 2026-09-09
-> 状态:v0.4 进行中 —— 184 轮迭代 · 355 测试 · 146 份笔记 · 测试缺口 G1~G8 闭环 · MCP OAuth 实现草案就绪
+> 版本:v0.19(MCP OAuth 三步落地 + 一致性审计)· 2026-09-09
+> 状态:v0.4 进行中 —— 195 轮迭代 · 366 测试 · 155 份笔记 · MCP OAuth 纯函数/401 检测/回调 server 落地 · /help-README 一致性修正
 > 依据:docs/notes/01~12、claurst spec 01/03/06、官方 docs、桌面 PDF 97页、opencode V2 compaction 源码
 > 约束:文档中每个性能数字、参数名、错误路径均有学习依据可追溯
 
