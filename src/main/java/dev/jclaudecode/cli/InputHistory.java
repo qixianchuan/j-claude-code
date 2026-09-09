@@ -17,30 +17,30 @@ import java.util.List;
  * jline-terminal(无 jline-reader),新增依赖违背零成本原则;且 runRepl 的
  * BufferedReader 注入测试面(CliReplTest 多处 StringReader)保持不变。
  */
-final class InputHistory {
+public final class InputHistory {
 
     /** /history 默认展示条数。 */
-    static final int DEFAULT_RECENT = 20;
+    public static final int DEFAULT_RECENT = 20;
 
     private final Path file;
 
-    /** 包私有(round 344):测试同包注入临时历史文件路径。 */
-    InputHistory(Path file) {
+    /** public(round 348,G51):TUI 包跨包注入(tui 包不落 cli 包私有面);测试注入临时文件。 */
+    public InputHistory(Path file) {
         this.file = file;
     }
 
     /** 默认历史文件:~/.jcc/history。 */
-    static InputHistory defaultHistory() {
+    public static InputHistory defaultHistory() {
         return new InputHistory(Path.of(System.getProperty("user.home"), ".jcc", "history"));
     }
 
     /** 零操作实例:headless/测试路径(12 参 runRepl 旧签名)不落任何文件。 */
-    static InputHistory disabled() {
+    public static InputHistory disabled() {
         return new InputHistory(null);
     }
 
     /** 追加一条输入;目录不存在自动创建,任何 IO 失败静默跳过。 */
-    void append(String line) {
+    public void append(String line) {
         if (file == null || line == null || line.isBlank()) {
             return;
         }
@@ -59,7 +59,7 @@ final class InputHistory {
      * @param n 最多返回条数;n&lt;=0 返回空
      * @return 最多 n 条的历史行
      */
-    List<String> recent(int n) {
+    public List<String> recent(int n) {
         if (file == null || n <= 0) {
             return List.of();
         }

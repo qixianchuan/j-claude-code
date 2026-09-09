@@ -55,4 +55,29 @@ class BranchNoticeIntegrationTest {
         String notice = app.stateForTest().notice;
         assertTrue(notice.contains("当前主题"), "/theme 分支应把当前主题赋给 state.notice: " + notice);
     }
+
+    @Test
+    void taskInputLandsInHistory(@org.junit.jupiter.api.io.TempDir java.nio.file.Path histDir) throws Exception {
+        // G51(notes/284,round 348):TUI 任务输入经注入的 InputHistory 落盘,跨会话连续性
+        java.nio.file.Path histFile = histDir.resolve("tui-history");
+        Fullscreen app = Fullscreen.forTest(new TestProvider(false), new dev.jclaudecode.tool.ToolRegistry(),
+                PermissionGate.defaults(), Session.create(dir), dir, false, null,
+                new dev.jclaudecode.cli.InputHistory(histFile));
+        app.stateForTest().input = "帮我看看项目结构";
+        app.submit();
+        assertEquals(java.util.List.of("帮我看看项目结构"),
+                new dev.jclaudecode.cli.InputHistory(histFile).recent(10),
+                "TUI 任务输入应落历史文件");
+        // slash 命令不落历史(与 REPL 同口径:命令不是任务文本)
+        app.stateForTest().input = "/status";
+        app.submit();
+        assertEquals(java.util.List.of("帮我看看项目结构"),
+                new dev.jclaudecode.cli.InputHistory(histFile).recent(10),
+                "slash 命令不应入历史");
+        // 默认构造(旧签名)→ disabled:不落盘、不抛错
+        Fullscreen legacy = app();
+        legacy.stateForTest().input = "旧签名输入";
+        legacy.submit();
+        assertTrue(new dev.jclaudecode.cli.InputHistory(histDir.resolve("none")).recent(5).isEmpty());
+    }
 }

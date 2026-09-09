@@ -103,6 +103,8 @@ public final class Fullscreen implements AutoCloseable {
     private Palette palette = Palette.fromEnv();
     private int lastWidth = -1;
     private int lastHeight = -1;
+    /** TUI 输入历史落盘通道(notes/284 G51,round 348);构造器保证非 null(null→disabled)。 */
+    private final dev.jclaudecode.cli.InputHistory history;
 
     /**
      * 私有构造:只做字段赋值,不碰终端。
@@ -126,6 +128,13 @@ public final class Fullscreen implements AutoCloseable {
         return new Fullscreen(provider, tools, gate, session, cwd, bypass, terminal);
     }
 
+    /** 测试工厂重载(round 348,G51):注入历史通道,供 G51 落盘断言使用。 */
+    static Fullscreen forTest(ChatProvider provider, ToolRegistry tools, PermissionGate gate,
+                              Session session, Path cwd, boolean bypass, Terminal terminal,
+                              dev.jclaudecode.cli.InputHistory history) {
+        return new Fullscreen(provider, tools, gate, session, cwd, bypass, terminal, history);
+    }
+
     /** 包私有访问器(round 338):分支集成测试读取 state.notice(与 forTest 同为测试缝隙)。 */
     UiState stateForTest() {
         return state;
@@ -140,6 +149,17 @@ public final class Fullscreen implements AutoCloseable {
      */
     private Fullscreen(ChatProvider provider, ToolRegistry tools, PermissionGate gate,
                        Session session, Path cwd, boolean bypass, Terminal terminal) {
+        this(provider, tools, gate, session, cwd, bypass, terminal, null);
+    }
+
+    /**
+     * 全参构造器(round 348,G51):{@code history} 为 TUI 输入历史落盘通道——
+     * 生产路径(runAll)显式传 {@link dev.jclaudecode.cli.InputHistory#defaultHistory()}
+     * (TUI 下 System.console() 语义不可靠,不靠探测);测试/旧签名传 null → disabled() 零操作。
+     */
+    private Fullscreen(ChatProvider provider, ToolRegistry tools, PermissionGate gate,
+                       Session session, Path cwd, boolean bypass, Terminal terminal,
+                       dev.jclaudecode.cli.InputHistory history) {
         this.provider = provider;
         this.tools = tools;
         this.gate = gate;
@@ -147,6 +167,7 @@ public final class Fullscreen implements AutoCloseable {
         this.cwd = cwd;
         this.bypass = bypass;
         this.terminal = terminal;
+        this.history = history == null ? dev.jclaudecode.cli.InputHistory.disabled() : history;
     }
 
     /**
@@ -186,7 +207,10 @@ public final class Fullscreen implements AutoCloseable {
      */
     public static int runAll(ChatProvider provider, ToolRegistry tools, PermissionGate gate,
                              Session session, Path cwd, boolean bypass) throws IOException, InterruptedException {
-        try (Fullscreen app = new Fullscreen(provider, tools, gate, session, cwd, bypass)) {
+        // 生产路径显式传 defaultHistory(notes/284 G51,round 348):TUI 下 System.console()
+        // 语义不可靠,不靠探测;测试经 forTest/旧构造器传 null → disabled 零操作
+        try (Fullscreen app = new Fullscreen(provider, tools, gate, session, cwd, bypass, null,
+                dev.jclaudecode.cli.InputHistory.defaultHistory())) {
             return app.loop();
         }
     }
@@ -401,7 +425,9 @@ public final class Fullscreen implements AutoCloseable {
         if (slashCommand(text)) {
             return;
         }
-        // 会话分段提示(notes/263 G49,round 327):与 REPL(Cli L558-562)同口径;
+        // TUI 输入落历史(notes/284 G51,round 348):与 REPL 同口径,跨会话连续性;
+        // history 字段由构造器保证非 null(null → disabled 零操作)
+        history.append(text);
         // notice 一次性渲染,worker 结束后被结果提示覆盖——每轮仅在超限时提示一次
         long lineCount = session.messages().size() + session.compactions().size();
         long maxLines = Long.parseLong(System.getenv().getOrDefault("JCC_SESSION_MAX_LINES", "500").strip());
