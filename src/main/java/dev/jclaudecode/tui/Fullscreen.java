@@ -474,13 +474,14 @@ public final class Fullscreen implements AutoCloseable {
 
     /**
      * /plan 切换语义(notes/204,round 267):与 REPL /plan(Cli L633-645,ADR-003 D6)同口径——
-     * bypass 下拒绝开启 plan(互斥);否则切换 gate 并返回提示文案。包私有纯函数,便于测试。
+     * bypass 下拒绝开启 plan(互斥);否则切换 gate 并返回提示文案。纯函数,便于测试。
+     * round 275(notes/211 G29)起 public:CLI REPL /plan 复用本方法,双口径收敛为单一来源。
      *
      * @param gate 权限门(会被切换)
      * @param now  目标状态(true=开 plan)
      * @return notice 文案;拒绝时返回提示且不切 gate
      */
-    static String planToggle(dev.jclaudecode.tool.PermissionGate gate, boolean now) {
+    public static String planToggle(dev.jclaudecode.tool.PermissionGate gate, boolean now) {
         if (now && gate.isBypassAll()) {
             return "[--dangerously-skip-permissions 下不可用 plan 模式]";
         }

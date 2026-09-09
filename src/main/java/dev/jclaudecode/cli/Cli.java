@@ -632,16 +632,11 @@ public final class Cli {
                 }
                 if (planFeatures && input.equals("/plan")) {
                     // plan 模式切换(ADR-003 round 25 / notes/25):规划(只读)↔ 执行;
-                    // bypass 时拒绝开启 plan(ADR-003 D6:plan 与 bypass 互斥,因为 bypass 下
-                    // 写操作不询问,与 plan 的"阻止写操作"语义冲突——开了也白开,所以直接拒绝)。
+                    // bypass 互斥(ADR-003 D6)。语义收敛到 Fullscreen.planToggle(notes/211 G29,
+                    // round 275):与 TUI /plan 单一口径,PlanToggleTest 4 例守护同样覆盖 REPL 路径。
                     boolean now = !gate.isPlanMode();
-                    if (now && gate.isBypassAll()) {
-                        out.println("[--dangerously-skip-permissions 下不可用 plan 模式]");
-                    } else {
-                        gate.setPlanMode(now);
-                        out.println(now ? "[plan 模式开:只读探索,不会修改文件]"
-                                : "[plan 模式关:可正常执行写操作]");
-                    }
+                    String notice = dev.jclaudecode.tui.Fullscreen.planToggle(gate, now);
+                    out.println(notice);
                     continue;
                 }
                 out.println(Tui.userHeader(ansi));
