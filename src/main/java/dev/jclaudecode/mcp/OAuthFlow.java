@@ -145,9 +145,48 @@ final class OAuthFlow {
             Thread.currentThread().interrupt();
             throw new IOException("OAuth token exchange interrupted", e);
         } catch (java.io.IOException e) {
-            throw e; // 透传已包装的 IOException
+            throw e;
         } catch (Exception e) {
             throw new IOException("OAuth token exchange failed: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * 用 refresh_token 静默刷新 access_token(notes/157 D3, RFC 6749 §1.5):
+     * POST tokenEndpoint,form-urlencoded body。
+     */
+    public static TokenPair refreshToken(String tokenEndpoint, String clientId,
+                                          String refreshToken) throws IOException {
+        try {
+            HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(30)).build();
+            String body = "grant_type=refresh_token"
+                    + "&refresh_token=" + urlEncode(refreshToken)
+                    + "&client_id=" + urlEncode(clientId);
+            HttpRequest request = HttpRequest.newBuilder(URI.create(tokenEndpoint))
+                    .timeout(Duration.ofSeconds(30))
+                    .header("Content-Type", "application/x-www-form-urlencoded")
+                    .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
+                    .build();
+            HttpResponse<String> resp = http.send(request, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() != 200) {
+                throw new IOException("OAuth refresh HTTP " + resp.statusCode() + ": "
+                        + resp.body().substring(0, Math.min(200, resp.body().length())));
+            }
+            var node = new com.fasterxml.jackson.databind.ObjectMapper().readTree(resp.body());
+            String accessToken = node.path("access_token").asText(null);
+            if (accessToken == null || accessToken.isBlank()) {
+                throw new IOException("OAuth refresh response missing access_token");
+            }
+            String newRefresh = node.path("refresh_token").asText(refreshToken);
+            int expiresIn = node.path("expires_in").asInt(3600);
+            return new TokenPair(accessToken, newRefresh, expiresIn);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("OAuth refresh interrupted", e);
+        } catch (java.io.IOException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IOException("OAuth refresh failed: " + e.getMessage(), e);
         }
     }
 }
