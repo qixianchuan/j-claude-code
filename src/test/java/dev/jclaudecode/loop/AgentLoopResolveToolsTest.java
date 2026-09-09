@@ -62,6 +62,24 @@ class AgentLoopResolveToolsTest {
         assertEquals(7, result.size(), ">50 → only 7 core tools");
     }
 
+    @Test
+    void cacheHitsUntilRegistryVersionChanges() throws Exception {
+        // notes/205 D2(round 268):版本一致 → 同一引用(缓存命中);注册新工具 → 失效重算
+        ToolRegistry reg = new ToolRegistry();
+        reg.register(new BashTool());
+        reg.register(new ReadTool());
+        AgentLoop loop = buildLoop(reg);
+
+        List<ToolSpec> first = loop.resolveTools();
+        List<ToolSpec> second = loop.resolveTools();
+        assertSame(first, second, "版本未变应命中缓存(同一引用)");
+
+        reg.register(new GrepTool());
+        List<ToolSpec> third = loop.resolveTools();
+        assertNotSame(first, third, "注册后版本变化应重算");
+        assertEquals(3, third.size(), "新工具应出现在重算结果里");
+    }
+
     private AgentLoop buildLoop(ToolRegistry reg) throws Exception {
         Session session = Session.create(tmpDir.resolve("s.jsonl"));
         return new AgentLoop(

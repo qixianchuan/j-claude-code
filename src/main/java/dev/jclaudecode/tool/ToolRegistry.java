@@ -21,6 +21,18 @@ public final class ToolRegistry {
     /** 工具名 → 工具实例;保持注册顺序。 */
     private final Map<String, Tool> tools = new LinkedHashMap<>();
 
+    /** 注册代数(notes/205 D1,round 268):每次 register 自增;消费者据此失效缓存。 */
+    private long version;
+
+    /**
+     * 注册代数(notes/205 D1):初始 0,每次 {@link #register} 后 +1。
+     *
+     * @return 当前代数
+     */
+    public long version() {
+        return version;
+    }
+
     /**
      * 登记一个工具;已存在同名工具时被覆盖。
      *
@@ -28,6 +40,7 @@ public final class ToolRegistry {
      */
     public void register(Tool tool) {
         tools.put(tool.spec().name(), tool);
+        version++;
     }
 
     /**

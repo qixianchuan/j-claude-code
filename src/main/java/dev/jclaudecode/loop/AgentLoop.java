@@ -597,19 +597,29 @@ public final class AgentLoop {
      * 超过阈值时只保留核心工具(Bash/Read/Edit/Write/Glob/Grep/ToolSearch),
      * 其余靠 ToolSearch 按需发现。阈值可通过 JCC_MAX_DIRECT_TOOLS 覆盖。
      *
+     * <p>会话级缓存(notes/205 D2,round 268):按注册表版本号失效——每轮请求都会调本方法,
+     * specs() 全量遍历+过滤在工具多时有可测开销;版本号不一致(如 connectMcp 运行期注册)才重算。
+     *
      * @return 发给 Provider 的工具 spec 列表
      */
     List<ToolSpec> resolveTools() {
+        long registryVersion = tools.version();
+        if (cachedTools != null && cacheVersion == registryVersion) {
+            return cachedTools;
+        }
         List<ToolSpec> all = tools.specs();
         int limit = maxDirectTools();
-        if (all.size() <= limit) {
-            return all;
-        }
-        // 超阈值:只保留核心工具(notes/49 D2)
-        return all.stream()
-                .filter(s -> CORE_TOOLS.contains(s.name()))
-                .toList();
+        List<ToolSpec> result = all.size() <= limit ? all
+                // 超阈值:只保留核心工具(notes/49 D2)
+                : all.stream().filter(s -> CORE_TOOLS.contains(s.name())).toList();
+        cachedTools = result;
+        cacheVersion = registryVersion;
+        return result;
     }
+
+    /** resolveTools 会话级缓存(notes/205 D2):上次结果与对应的注册表版本号。 */
+    private List<ToolSpec> cachedTools;
+    private long cacheVersion = -1;
 
     /** 核心工具名集(notes/49 D2):延迟加载时始终发送的工具。 */
     private static final java.util.Set<String> CORE_TOOLS = java.util.Set.of(
