@@ -112,12 +112,25 @@ public final class Fullscreen implements AutoCloseable {
      */
     private Fullscreen(ChatProvider provider, ToolRegistry tools, PermissionGate gate,
                        Session session, Path cwd, boolean bypass) {
+        this(provider, tools, gate, session, cwd, bypass, null);
+    }
+
+    /**
+     * 可注入构造器(notes/273,round 337):测试经 {@code terminal} 注入 jline dumb 终端
+     * (非 system,不碰真实 tty)以驱动分支逻辑;生产路径传 {@code null},loop() 自行构建
+     * 系统终端,行为与旧构造器完全一致。
+     *
+     * @param terminal 预建终端(测试用);null 表示由 loop() 构建系统终端
+     */
+    private Fullscreen(ChatProvider provider, ToolRegistry tools, PermissionGate gate,
+                       Session session, Path cwd, boolean bypass, Terminal terminal) {
         this.provider = provider;
         this.tools = tools;
         this.gate = gate;
         this.session = session;
         this.cwd = cwd;
         this.bypass = bypass;
+        this.terminal = terminal;
     }
 
     /**
@@ -169,16 +182,20 @@ public final class Fullscreen implements AutoCloseable {
      * @throws IOException 终端读写失败
      */
     private int loop() throws IOException {
-        Terminal built = TerminalBuilder.builder().system(true).dumb(false).build();
-        this.terminal = built;
-        // JLine 的 Terminal 没有 leaveRawMode():close() 只关闭流,不还原属性。
-        // 不保存/还原会让用户退出后终端停在 raw 模式(不回显、Ctrl+C 失效),只能 reset。
-        this.savedAttributes = built.getAttributes();
-        built.enterRawMode();
-        built.puts(InfoCmp.Capability.enter_ca_mode);
-        built.puts(InfoCmp.Capability.cursor_invisible);
-        built.flush();
-        this.reader = built.reader();
+        // 可注入缝隙(notes/273/274,round 337):测试注入的 terminal 非 null 时不 build,
+        // 也不碰 raw mode/attributes(测试驱动路径不经真实终端属性)
+        if (terminal == null) {
+            Terminal built = TerminalBuilder.builder().system(true).dumb(false).build();
+            this.terminal = built;
+            // JLine 的 Terminal 没有 leaveRawMode():close() 只关闭流,不还原属性。
+            // 不保存/还原会让用户退出后终端停在 raw 模式(不回显、Ctrl+C 失效),只能 reset。
+            this.savedAttributes = built.getAttributes();
+            built.enterRawMode();
+            built.puts(InfoCmp.Capability.enter_ca_mode);
+            built.puts(InfoCmp.Capability.cursor_invisible);
+            built.flush();
+            this.reader = built.reader();
+        }
         // header:模型/会话
         state.model = provider.info().model();
         state.session = shortSession(session);
@@ -198,17 +215,17 @@ public final class Fullscreen implements AutoCloseable {
                     PermRequest pending = permRequest;
                     state.permissionText = pending == null ? ""
                             : "⚠ 允许执行 " + pending.spec.name() + "? [y=一次 / s=会话 / p=永久(Bash) / n=拒绝]";
-                    frame = Layout.compose(last == null ? built.getHeight() : lastHeight(),
-                            built.getWidth(), state, true, palette);
+                    frame = Layout.compose(last == null ? terminal.getHeight() : lastHeight(),
+                            terminal.getWidth(), state, true, palette);
                 }
                 List<Layout.Diff> diffs = Layout.diff(last, frame);
                 for (Layout.Diff d : diffs) {
-                    built.writer().print("\u001B[" + (d.row() + 1) + ";1H\u001B[2K" + d.content());
+                    terminal.writer().print("\u001B[" + (d.row() + 1) + ";1H\u001B[2K" + d.content());
                 }
-                built.flush();
+                terminal.flush();
                 last = frame;
-                lastWidth = built.getWidth();
-                lastHeight = built.getHeight();
+                lastWidth = terminal.getWidth();
+                lastHeight = terminal.getHeight();
             }
         }
         return 0;
