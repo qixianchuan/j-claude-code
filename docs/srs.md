@@ -1,7 +1,7 @@
 # jClaudeCode 软件需求规格说明书(SRS)
 
-> 版本:v0.20(MCP OAuth 完整链路 + Bearer 自动附加 + 一致性审计)· 2026-09-09
-> 状态:v0.4 进行中 —— 212 轮迭代 · 372 测试 · 169 份笔记 · MCP OAuth 全链路(token 换取/刷新/Bearer 附加) · G9/G10 闭环 · /help-README 一致性修正 · max_turns 提示优化
+> 版本:v0.21(OAuthTrigger 端到端授权流 + G11/G12/G15 闭环 + 一致性审计)· 2026-09-09
+> 状态:v0.4 进行中 —— 230 轮迭代 · 378 测试 · 182 份笔记 · OAuth 全链路(换取/刷新/Bearer/授权流) · G9-G15 闭环 · /help-README 一致 · max_turns 提示优化 · 耗时格式化 · [超时] 警告格式
 > 依据:docs/notes/01~12、claurst spec 01/03/06、官方 docs、桌面 PDF 97页、opencode V2 compaction 源码
 > 约束:文档中每个性能数字、参数名、错误路径均有学习依据可追溯
 
