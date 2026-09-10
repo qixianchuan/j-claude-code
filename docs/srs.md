@@ -1,7 +1,7 @@
 # jClaudeCode 软件需求规格说明书(SRS)
 
-> 版本:v0.33(TUI 主题持久化到 settings.json:settings>env 优先级 + /theme 写盘 fail-soft · 2026-09-09)
-> 状态:v0.4 进行中 —— 365 轮迭代 · 446 测试 · 281 份笔记(编号至 301) · native 二进制就绪(R340 重建 43.2MB/-19%,热启 60-71ms) · OAuth 全链路(expires_in RFC 9700 语义) · G9-G52 闭环(G45 record-only;G52=REPL /theme 误导文案,notes/300) · jline-reader 不引入(决策定案,notes/293) · /status 状态一览 · TUI /plan、/status、/help、分段提示、输入落历史、主题持久化 · /history 输入历史 · 文案一致性达标 · --version · resolveTools 会话缓存 · MCP 包装工具契约测试 · 错误路径审计达标 · 启动路径审计达标 · 启动基准 251-282ms(JAR,R304 复测)
+> 版本:v0.34(/clear 双端落地:Session.reset 清空会话+重置转写文件,不可逆 · 2026-09-09)
+> 状态:v0.4 进行中 —— 370 轮迭代 · 448 测试 · 286 份笔记(编号至 306) · native 二进制就绪(R340 重建 43.2MB/-19%,热启 60-71ms) · OAuth 全链路(expires_in RFC 9700 语义) · G9-G52 闭环(G45 record-only;G52=REPL /theme 误导文案,notes/300) · jline-reader 不引入(决策定案,notes/293) · /status 状态一览 · TUI /plan、/status、/help、分段提示、输入落历史、主题持久化 · /history 输入历史 · /clear 会话清空 · 文案一致性达标 · --version · resolveTools 会话缓存 · MCP 包装工具契约测试 · 错误路径审计达标 · 启动路径审计达标 · 启动基准 251-282ms(JAR,R304 复测)
 > 依据:docs/notes/01~12、claurst spec 01/03/06、官方 docs、桌面 PDF 97页、opencode V2 compaction 源码
 > 约束:文档中每个性能数字、参数名、错误路径均有学习依据可追溯
 
