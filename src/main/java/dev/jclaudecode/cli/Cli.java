@@ -21,6 +21,7 @@ import dev.jclaudecode.tool.BashTool;
 import dev.jclaudecode.tool.EditTool;
 import dev.jclaudecode.tool.GlobTool;
 import dev.jclaudecode.tool.GrepTool;
+import dev.jclaudecode.tool.MemoryTool;
 import dev.jclaudecode.tool.PermissionGate;
 import dev.jclaudecode.tool.ReadTool;
 import dev.jclaudecode.tool.RepoMapTool;
@@ -276,6 +277,7 @@ public final class Cli {
         tools.register(new GlobTool());
         tools.register(new GrepTool());
         tools.register(new RepoMapTool());
+        tools.register(new MemoryTool());
         tools.register(new ToolSearchTool(tools)); // 检索全部注册工具(内置+MCP,FR-18/notes/30)
         return tools;
     }
@@ -323,6 +325,11 @@ public final class Cli {
         String skillSection = Skills.skillSection(cwd);
         if (skillSection != null) {
             prompt += "\n\n" + skillSection;
+        }
+        // 长期记忆注入(notes/326,轮6):有沉淀记忆时附记忆段(超限截断,全文按需 read)
+        String memorySection = dev.jclaudecode.tool.MemoryStore.memorySection(cwd);
+        if (memorySection != null) {
+            prompt += "\n\n" + memorySection;
         }
         // 动态上下文追加 git 信息(notes/47 D1/D2):分支名 + 是否有未提交修改
         String gitInfo = gitContext(cwd);
