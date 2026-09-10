@@ -24,6 +24,7 @@ import dev.jclaudecode.tool.GrepTool;
 import dev.jclaudecode.tool.PermissionGate;
 import dev.jclaudecode.tool.ReadTool;
 import dev.jclaudecode.tool.RepoMapTool;
+import dev.jclaudecode.tool.TaskTool;
 import dev.jclaudecode.tool.ToolRegistry;
 import dev.jclaudecode.tool.ToolSearchTool;
 import dev.jclaudecode.tool.ToolSpec;
@@ -254,6 +255,10 @@ public final class Cli {
         System.err.println("对话模型: " + provider.info().displayName());
         System.err.println("会话: " + session.sessionId() + " | 转写: " + session.transcriptFile());
 
+        // 子代理工具(notes/323):provider 就绪后注册,headless/interactive 共用;
+        // 轮3 子代理固定用启动时模型(/model 跟随留轮4 并行改造时一并处理)
+        registerTaskTool(tools, gate, cwd, provider);
+
         if (printPrompt != null) {
             return headless(newLoop(provider, tools, gate, approverFor(bypass, null),
                     session, cwd, ToolObserver.noop(), systemPrompt), printPrompt);
@@ -280,6 +285,15 @@ public final class Cli {
             Approver approver, Session session, Path cwd, ToolObserver observer, String systemPrompt) {
         return new AgentLoop(provider, tools, gate, approver, session, cwd, systemPrompt,
                 AgentLoop.DEFAULT_MAX_TOKENS, AgentLoop.DEFAULT_MAX_TURNS, observer);
+    }
+
+    /**
+     * 注册子代理工具(notes/323):headless/interactive/resume 共用一套注册时机——
+     * 在 provider 就绪后的调用方侧执行。子会话文件落在 {@code .jcc/subagents/}。
+     */
+    static void registerTaskTool(ToolRegistry tools, PermissionGate gate, Path cwd, ChatProvider provider) {
+        tools.register(new TaskTool(new SubAgents(
+                () -> provider, () -> ToolObserver.noop(), gate, cwd, cwd.resolve(".jcc"))));
     }
 
     /**
@@ -883,6 +897,9 @@ public final class Cli {
             }
             ChatProvider provider = Providers.fromEnv(model);
             System.err.println("对话模型: " + provider.info().displayName());
+
+            // 子代理工具(notes/323):resume 路径同样注册(tools 与 runRepl 共用同一 registry)
+            registerTaskTool(tools, gate, cwd, provider);
 
             boolean ansi = Tui.enabled(); // JCC_ANSI=0 / NO_COLOR 降级纯文本(notes/16 D4)
             PrintStream out0 = System.out;
