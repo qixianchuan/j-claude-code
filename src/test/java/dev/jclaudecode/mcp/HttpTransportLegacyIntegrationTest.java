@@ -141,4 +141,31 @@ class HttpTransportLegacyIntegrationTest {
             assertEquals("legacy-echo:hi", result);
         }
     }
+
+    /**
+     * close() 必须真的关掉 legacy GET 流(round 400,外部 review P2)。
+     *
+     * <p>回归背景:此前 {@code close()} 从不碰 {@code legacyIn}——Javadoc 却声称
+     * "会话终止等语义由传输实现自行处理",属于文档与实现矛盾 + 真实连接泄漏:
+     * legacy 模式下每断开一个 server 就漏一条 SSE 连接。
+     *
+     * <p>断言方式:close() 后再读流,必须立刻拿到 EOF(而不是继续阻塞/返回数据),
+     * 以此证明底层流确已被关闭。
+     */
+    @Test
+    void closeReleasesLegacyStream() throws Exception {
+        HttpTransport transport = new HttpTransport(startUrl, java.util.Map.of());
+        McpClient client = McpClient.connect(transport, "legacy-server");
+        assertEquals(HttpTransport.Mode.LEGACY, transport.mode());
+
+        // close 之后再读:legacy 流已释放 → readLegacyLine 返回 null → EOF → 必须立刻抛
+        // IOException(而不是继续阻塞或返回数据)。send 在 LEGACY 下是 fire-and-forget POST,
+        // 观察不到流释放,故断言点选在 receiveLine。
+        client.close();
+
+        IOException ex = org.junit.jupiter.api.Assertions.assertThrows(IOException.class,
+                () -> transport.receiveLine(),
+                "close() 后读取应失败(legacy 流已释放)");
+        org.junit.jupiter.api.Assertions.assertNotNull(ex.getMessage());
+    }
 }

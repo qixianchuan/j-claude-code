@@ -123,6 +123,17 @@ public final class HttpTransport implements Transport {
     private String pendingBody = null;        // 最近一次 send 的请求体(NEW 模式缓存)
     private String pendingRequestId = null;   // 最近一次 send 的请求 id(用于 SSE 流内匹配 response)
     private BufferedReader legacyIn = null;   // LEGACY:GET SSE 流
+    /**
+     * LEGACY:GET SSE 流的底层原始流(round 400)。
+     *
+     * <p>与 {@code getRawIn} 对称地保存一份,是为了让"关流以打断阻塞 readLine"这件事
+     * <u>只关底层流,不碰 BufferedReader</u>。原因见 {@link #getRawIn} 上方的说明:
+     * {@code BufferedReader} 的 read 全程持有内部锁,而 {@code closeLegacyStream()} 可能在
+     * 另一线程(超时兜底 / close())被调用,跨线程调 {@code close()} 会永久等锁死锁。
+     * 此前 legacy 路径正是犯了这个错——与自家 GET 流路径注释里明确警告的模式自相矛盾,
+     * 只是因为 {@code java.net.http} 的实现细节才"侥幸"没出事。
+     */
+    private InputStream legacyRawIn = null;
     private SseFrameParser legacyParser = new SseFrameParser();
 
     // GET 下行流(round 34 / notes/35 D1~D6):NEW 模式握手后另开 GET SSE 流,
@@ -495,7 +506,8 @@ public final class HttpTransport implements Transport {
         if (resp.statusCode() != 200) {
             throw new IOException("MCP 旧协议探测失败:GET " + resp.statusCode());
         }
-        legacyIn = new BufferedReader(new InputStreamReader(resp.body(), StandardCharsets.UTF_8));
+        legacyRawIn = resp.body();
+        legacyIn = new BufferedReader(new InputStreamReader(legacyRawIn, StandardCharsets.UTF_8));
         legacyParser = new SseFrameParser();
         // 读流直到拿到第一个完整事件(endpoint)
         while (true) {
@@ -544,9 +556,13 @@ public final class HttpTransport implements Transport {
      * @throws IOException 读取超时(已关闭底层流),或等待被中断
      */
     private String readLegacyLine() throws IOException {
+        BufferedReader in = legacyIn; // 先取本地引用:close() 可能把它置空
+        if (in == null) {
+            return null; // 流已关闭 → 按 EOF 处理
+        }
         Future<String> future = LEGACY_POOL.submit(() -> {
             try {
-                return legacyIn.readLine();
+                return in.readLine();
             } catch (IOException e) {
                 return null; // 流被关闭 → 视为 EOF
             }
@@ -755,6 +771,10 @@ public final class HttpTransport implements Transport {
             getThread.interrupt();
             getThread = null;
         }
+        // LEGACY 流同样要关(round 400):此前 close() 从不碰 legacyIn,Javadoc 却声称
+        // "会话终止等语义由传输实现自行处理",属于文档与实现矛盾 + 真实连接泄漏——
+        // legacy 模式下每断开一个 server 就漏一条 SSE 连接。与 GET 流同口径:只关底层原始流。
+        closeLegacyStream();
         // NEW 模式且已握手带会话:发 DELETE 终止会话(ADR-009 决策 3,SHOULD;失败忽略)
         if (mode == Mode.NEW && sessionId != null) {
             try {
@@ -775,15 +795,27 @@ public final class HttpTransport implements Transport {
     /**
      * 关闭 legacy GET SSE 流(幂等;使阻塞的 readLine 退出)。
      *
+     * <p><b>只关底层原始流,不调 {@code BufferedReader#close()}</b>(round 400):
+     * 本方法可能在超时兜底或 {@link #close()} 里被<u>另一线程</u>调用,而
+     * {@code legacyIn.readLine()} 全程持有 {@code BufferedReader} 的内部锁;
+     * 跨线程 close 会去抢同一把锁 → 永久死锁。这与 {@code getRawIn} 路径是同一条纪律,
+     * 此前 legacy 路径没有遵守(外部 review P2)。
+     *
+     * <p>关底层流即可把 EOF 注入，阻塞中的 readLine 会以 IOException 退出，
+     * BufferedReader 由读线程自己在 finally 里关闭。
+     *
      * <p>置 {@code legacyIn = null} 既是幂等开关,也确保后续调用不会再用已关的流。
      */
     private void closeLegacyStream() {
-        if (legacyIn != null) {
+        // legacyIn 置空作为幂等标记:后续读取会因 null 而失败,符合"流已关闭"的语义
+        legacyIn = null;
+        InputStream raw = legacyRawIn;
+        legacyRawIn = null;
+        if (raw != null) {
             try {
-                legacyIn.close();
+                raw.close();
             } catch (IOException ignored) {
             }
-            legacyIn = null;
         }
     }
 

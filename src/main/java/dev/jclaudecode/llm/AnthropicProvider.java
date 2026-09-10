@@ -389,10 +389,13 @@ public final class AnthropicProvider implements ChatProvider {
                 blocks.add(block);
             }
         }
-        // SSE error 帧后置检查(notes/32 D4):若流中有 error 帧但未产生有效 content,
-        // 抛出 IOException 触发重试(如 overloaded/rate_limit)。
+        // SSE error 帧后置检查(notes/32 D4;round 400 改为结构化异常):
+        // 若流中有 error 帧但未产生有效 content,抛出 SseStreamException 触发重试
+        // (overloaded/rate_limit)。此前这里抛纯文本 IOException,而 WithRetry 对非
+        // HttpStatusException 只做网络关键词匹配("Anthropic SSE error: [...]"一个都不含),
+        // 导致 overloaded_error 这类最该退避重试的错误反而一次都不重试(外部 review P1)。
         if (sseErrorType != null && !sseErrorType.isEmpty() && blocks.isEmpty()) {
-            throw new IOException("Anthropic SSE error: [" + sseErrorType + "] " + sseErrorMessage);
+            throw new SseStreamException(sseErrorType, sseErrorMessage);
         }
 
         AssistantTurn turn = new AssistantTurn(blocks, stopReason, new Usage(usageInput, usageOutput));

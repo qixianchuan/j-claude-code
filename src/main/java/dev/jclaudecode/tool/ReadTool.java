@@ -4,11 +4,18 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.MalformedInputException;
 import java.nio.charset.StandardCharsets;
+import java.nio.charset.UnmappableCharacterException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.stream.Stream;
@@ -17,6 +24,8 @@ import java.util.stream.Stream;
  * Read 工具(FR-11 / ADR-003):读文件(可带行号窗)或列目录。
  * - 只读工具:路径在 cwd 内时权限门自动放行;
  * - 单文件内容上限约 1 MiB,超出截断并标注(FR-17);
+ * - 超过 {@link #STREAMING_THRESHOLD_BYTES} 的文件改走逐行流式读(round 400):
+ *   读够即停,堆占用与文件大小无关,不会因读大文件把进程 OOM 掉;
  * - offset/limit 同时给出时输出带行号的行窗(为后续 Edit 定位打底)。
  *
  * 越界策略与写工具不同:越界读不直接拒绝,而是走 {@code ctx.askPermission()}
@@ -31,6 +40,35 @@ public final class ReadTool implements Tool {
     public static final String NAME = "Read";
     /** 单文件内容的字符上限;超限截断并标注,避免一个日志文件挤爆上下文(FR-17)。 */
     private static final long MAX_FILE_CHARS = 1_000_000;
+    /**
+     * 触发流式读取的文件大小阈值(round 400,闭合外部 review P1「1M 上限在全文载入后才生效」)。
+     *
+     * <p><b>为什么需要它</b>:{@code Files.readAllLines} 会把整个文件读成 {@code List<String>}
+     * <u>之后</u>才轮到 {@link #MAX_FILE_CHARS} 生效——也就是说"1M 上限"保护不了内存。
+     * 一个 2GB 的日志文件会先把进程的堆吃干,{@code readAllLines} 抛
+     * {@link OutOfMemoryError};而 {@code AgentLoop.invokeTool} 只捕获
+     * {@code InterruptedException} / {@code ToolException} / {@code IOException},
+     * Error 会穿透上去炸掉整个进程。用户的观感是"让它读个文件,助手直接崩了"。
+     *
+     * <p>超过这个大小的文件改走逐行流式读(见 {@link #readLinesStreaming}),
+     * 读到够用即停,堆占用与文件大小<u>无关</u>。阈值取 2 × 上限,保证小文件路径
+     * (绝大多数情况)仍走一次性读,不给常规场景引入逐行 IO 的开销。
+     */
+    private static final long STREAMING_THRESHOLD_BYTES = MAX_FILE_CHARS * 2;
+    /**
+     * 流式读取时给头部与截断标注预留的字符数(round 400)。
+     *
+     * <p>正文预算取 {@code MAX_FILE_CHARS - STREAMING_HEADROOM_CHARS},这样拼装后的
+     * 总长天然落在上限内,不必再二次裁切——也就不会出现"先按上限装满、再被裁掉一半"
+     * 这种把中段内容悄悄丢掉的写法。
+     */
+    private static final long STREAMING_HEADROOM_CHARS = 200;
+    /**
+     * 流式读取的"还有更多内容"哨兵(round 400)。
+     *
+     * <p>以 identity 比较(不是 {@code equals}),只在本类内部流转,不可能与真实文件行混淆。
+     */
+    private static final String STOP_SENTINEL = new String("<jcc-read-stopped>");
     /** 列目录最多输出多少条目。 */
     private static final int MAX_DIR_ENTRIES = 200;
 
@@ -105,32 +143,56 @@ public final class ReadTool implements Tool {
                 ? input.path("limit").asLong()
                 : Long.MAX_VALUE;
 
-        List<String> lines = readTextLines(target);
+        // 超大文件走流式读(round 400):readAllLines 会先把整个文件载入堆,1M 上限拦不住 OOM。
+        // 阈值按"字节"判断,与字符上限是两把尺子——这里只需判断"是否大到不该整体载入"。
+        boolean streaming = Files.size(target) > STREAMING_THRESHOLD_BYTES;
+        List<String> lines = streaming ? readLinesStreaming(target) : readTextLines(target);
+        // 行数是否可信:只在"确实读到文件末尾"时为真。流式读因字符预算提前收手,
+        // 意味着后面还有内容,此时不能宣称总行数(否则模型会以为文件就这么大)。
+        boolean truncatedRead = streaming
+                && lines.size() > 0
+                && lines.get(lines.size() - 1) == STOP_SENTINEL;
+        int lineCount = truncatedRead ? lines.size() - 1 : lines.size();
+
         StringBuilder content = new StringBuilder();
-        content.append("### ").append(target.getFileName()).append(" (").append(lines.size()).append(" 行)\n");
+        content.append("### ").append(target.getFileName()).append(" (")
+                .append(truncatedRead ? "至少 " + lineCount : String.valueOf(lineCount))
+                .append(" 行)\n");
         if (windowed) {
             // 未给 limit 时 limit 为 Long.MAX_VALUE,`offset + limit - 1` 对 offset >= 2 会溢出成负数,
             // 导致静默返回空内容(模型误以为文件为空)。故先按剩余行数夹紧。
-            long end = (limit >= Long.MAX_VALUE - offset) ? lines.size() : Math.min(lines.size(), offset + limit - 1);
+            long end = (limit >= Long.MAX_VALUE - offset) ? lineCount : Math.min(lineCount, offset + limit - 1);
             // 空文件时 end 会被夹到 0,而循环从 offset 开始本就不会执行;这里保证 end 不小于
             // offset-1,使 end 恒为"[已读到的最后一行]",后续 "剩余 N 行" 的判定才正确
             end = Math.max(end, offset - 1);
-            if (offset > lines.size()) {
-                content.append("(起始行超出文件行数)");
+            if (offset > lineCount) {
+                content.append(truncatedRead ? "(起始行超出本次已读范围)" : "(起始行超出文件行数)");
             }
             for (long i = offset; i <= end; i++) {
                 content.append(String.format("%6d\t%s%n", i, lines.get((int) i - 1)));
             }
-            if (end < lines.size()) {
-                content.append("…(剩余 ").append(lines.size() - end).append(" 行未显示)");
+            if (end < lineCount) {
+                content.append("…(剩余 ").append(lineCount - end).append(" 行未显示)");
+            } else if (truncatedRead) {
+                content.append("…(文件过大,仅读取到第 ").append(lineCount).append(" 行)")
+                        .append("\n…(文件过大,已截断)");
             }
         } else {
+            // 非行窗模式:输出原文。流式路径已在读取期按预算收手,这里的循环不会再触发截断;
+            // 一次性读路径(小文件)沿用原有的"边拼边查"以防单文件仍超预算。
+            // 哨兵行只作截断标记,不是文件内容,不能输出(round 400)。
             for (String line : lines) {
+                if (line == STOP_SENTINEL) {
+                    break;
+                }
                 content.append(line).append('\n');
                 if (content.length() > MAX_FILE_CHARS) {
                     content.append("…(文件过大,已截断)");
                     break;
                 }
+            }
+            if (truncatedRead) {
+                content.append("…(文件过大,已截断)");
             }
         }
         if (content.length() > MAX_FILE_CHARS) {
@@ -139,7 +201,12 @@ public final class ReadTool implements Tool {
         }
         // read-before-write 支持:记录 路径→(mtime,size),供 Edit 校验(ADR-003)
         ctx.fileState().markRead(target, Files.getLastModifiedTime(target).toMillis(), Files.size(target));
-        return ToolResult.of(TruncateService.truncate(content.toString(), 0).content());
+        // 末尾仍走 TruncateService(round 400 明确定位为"防御性兜底",非常态路径):
+        // Read 自己的预算是 MAX_FILE_CHARS(1M),而 TruncateService 默认 30k——
+        // 两者不一致时,正文会被 30k 处横切,本工具写的"文件过大,已截断"标注会被切走,
+        // 用户看到的是一句语义重复的 [内容过长,已截断]。故这里显式传入本工具的预算,
+        // 让"谁的预算生效"只有一个答案;仅当内容仍超 1M 时才由兜底补刀。
+        return ToolResult.of(TruncateService.truncate(content.toString(), MAX_FILE_CHARS).content());
     }
 
     /**
@@ -155,6 +222,56 @@ public final class ReadTool implements Tool {
         try {
             return Files.readAllLines(target, StandardCharsets.UTF_8);
         } catch (CharacterCodingException e) {
+            throw new ToolException("文件不是 UTF-8 文本(疑似二进制或 GBK 编码),无法按文本读取: "
+                    + target.getFileName());
+        }
+    }
+
+    /**
+     * 逐行流式读取超大文件(round 400),**读够字符预算即停**。
+     *
+     * <p><b>为什么按字符预算而不是行数收手</b>:{@link #MAX_FILE_CHARS} 才是真正决定
+     * "内容放不放得下"的约束,行数只是它的一个粗粒度代理。若按行数收手,调用方拿到
+     * 一堆用不上的行,还得再判断一次"到底有多少行可用",行数头的可信性也随之含糊。
+     * 按字符预算收手,"读到哪"与"输出到哪"就是同一个界限,行数头能给出准确答案。
+     *
+     * <p><b>末尾哨兵</b>:截断时在列表尾部追加 {@link #STOP_SENTINEL},让调用方区分
+     * "读到文件末尾"与"因预算提前收手"——这两种情况下行数头的语义完全不同
+     * (精确总数 vs "至少 N 行")。用一个只在内部流转的哨兵对象比传一个 boolean 更稳:
+     * 它跟着数据走,不会因为调用方漏看某个返回值而失配。
+     *
+     * <p><b>非 UTF-8 的处理</b>:与一次性读路径一致,{@link CharacterCodingException}
+     * 转成可读的 {@link ToolException}——但流式用 {@link BufferedReader},
+     * 遇到非法字节默认替换为 U+FFFD 而不抛,故这里显式开启 REPORT 模式,
+     * 让两条路径对"二进制文件"的判定<u>完全一致</u>,不因文件大小而改变行为。
+     *
+     * @param target 已确认存在的普通文件
+     * @return 文件的若干行;因预算截断时末尾多一个 {@link #STOP_SENTINEL}
+     * @throws ToolException 文件不是合法 UTF-8 文本
+     * @throws IOException   读文件失败
+     */
+    private static List<String> readLinesStreaming(Path target) throws ToolException, IOException {
+        CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT);
+        List<String> lines = new ArrayList<>();
+        // 与拼装期同口径计数:每行内容 + 1 个换行符。预算留一点余量给头部与标注,
+        // 使拼装后的正文必然落在 MAX_FILE_CHARS 内,不需要二次裁切。
+        long budget = MAX_FILE_CHARS - STREAMING_HEADROOM_CHARS;
+        long used = 0;
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(Files.newInputStream(target), decoder))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (used + line.length() + 1 > budget) {
+                    lines.add(STOP_SENTINEL); // 装不下了,后面还有内容 → 行数不可信
+                    return lines;
+                }
+                lines.add(line);
+                used += line.length() + 1;
+            }
+            return lines; // 读到 EOF:行数即精确总数
+        } catch (MalformedInputException | UnmappableCharacterException e) {
             throw new ToolException("文件不是 UTF-8 文本(疑似二进制或 GBK 编码),无法按文本读取: "
                     + target.getFileName());
         }

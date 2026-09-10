@@ -679,6 +679,16 @@ public final class AgentLoop {
         } catch (IOException e) {
             observer.onToolEnd(toolUse.name(), toolUse.id(), false, e.getMessage());
             return ContentBlock.ToolResult.error(toolUse.id(), "工具执行出错: " + e.getMessage());
+        } catch (RuntimeException e) {
+            // 未检查异常兜底(round 400,外部 review P2):工具是自己写的,但 MCP 包装工具、
+            // 子代理工具都可能抛 NPE/IllegalState 这类运行时异常。此前它们会直接穿透
+            // invokeTool → 炸掉整个回合,而 assistant 消息已带 tool_use 落盘、没有配对结果,
+            // 于是下一次请求必 400 且不可重试——正是 notes/336 修的那类"会话永久卡死"。
+            // 这里与 IOException 同口径转成 is_error 结果回给模型,让循环继续而不是崩掉。
+            observer.onToolEnd(toolUse.name(), toolUse.id(), false, e.getMessage());
+            return ContentBlock.ToolResult.error(toolUse.id(),
+                    "工具执行内部错误: " + e.getClass().getSimpleName()
+                            + (e.getMessage() == null ? "" : ": " + e.getMessage()));
         }
     }
 

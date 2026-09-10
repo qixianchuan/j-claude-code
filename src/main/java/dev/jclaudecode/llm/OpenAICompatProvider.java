@@ -335,6 +335,10 @@ public final class OpenAICompatProvider implements ChatProvider {
         // 用量(notes/337):usage 帧的 choices 为空数组,必须在取 choices[0] 之前先读
         int usageInput = -1;
         int usageOutput = -1;
+        // SSE error 帧信息(round 400):局部变量,理由同 Anthropic 侧——做成实例字段会跨
+        // stream() 调用残留,让下一轮正常但为空的响应被误判为错误。
+        String sseErrorType = null;
+        String sseErrorMessage = null;
 
         String line;
         while ((line = reader.readLine()) != null) {
@@ -367,6 +371,18 @@ public final class OpenAICompatProvider implements ChatProvider {
                 if (chunkUsage.has("completion_tokens")) {
                     usageOutput = chunkUsage.path("completion_tokens").asInt(usageOutput);
                 }
+            }
+            // SSE error 帧(round 400,与 Anthropic 侧同口径):兼容网关在流中途失败时
+            // 会推一个 {"error":{...}} 帧而不是改 HTTP 状态码(此时响应头早已是 200)。
+            // 此前完全不认这个帧,坏帧被当成"没有 choices 的普通帧"跳过 → 流自然结束后
+            // 得到一个空 turn,模型侧表现为"莫名其妙回了空内容",重试意图也无从谈起。
+            // 记录后由下方后置检查抛出结构化异常,让 WithRetry 按错误类型决定是否退避。
+            JsonNode errNode = chunk.path("error");
+            if (errNode.isObject() && errNode.size() > 0) {
+                String errType = errNode.path("type").asText(
+                        errNode.path("code").asText("api_error"));
+                sseErrorType = errType;
+                sseErrorMessage = errNode.path("message").asText("");
             }
             JsonNode choice = chunk.path("choices").path(0);
             if (choice.isMissingNode()) {
@@ -450,6 +466,11 @@ public final class OpenAICompatProvider implements ChatProvider {
             case "content_filter" -> "content_filter";
             default -> finishReason;
         };
+        // SSE error 帧后置检查(round 400,与 Anthropic 侧同构):流里报过错且没产出任何
+        // 有效内容时抛结构化异常,让 WithRetry 按错误类型决定是否退避重试。
+        if (sseErrorType != null && !sseErrorType.isEmpty() && blocks.isEmpty()) {
+            throw new SseStreamException(sseErrorType, sseErrorMessage);
+        }
         AssistantTurn turn = new AssistantTurn(blocks, stopReason, new Usage(usageInput, usageOutput));
         if (listener != null) {
             listener.onTurnFinished(turn);

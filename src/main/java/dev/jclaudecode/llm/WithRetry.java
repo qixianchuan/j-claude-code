@@ -34,7 +34,9 @@ public final class WithRetry {
      *
      * <p>优先使用 {@link HttpStatusException}:statusCode + error.type 决定可重试性,
      * {@code Retry-After} 头指定退避(秒数/日期);超时则用指数退避兜底。
-     * <p>非 {@code HttpStatusException} 的 IOException(网络超时/连接重置)走兜底重试。
+     * <p>SSE 流内的 error 帧走 {@link SseStreamException}(round 400):它自带可重试标记,
+     * 避免"HTTP 529 会重试、同一件事走 SSE 帧却不重试"的分裂行为。
+     * <p>非上述两者的 IOException(网络超时/连接重置)走兜底重试。
      *
      * @param error   异常;null → 不重试
      * @param attempt 已尝试次数,从 0 起算;{@code >= MAX_ATTEMPTS} 时放弃
@@ -48,6 +50,12 @@ public final class WithRetry {
         // --- 结构化路径:HttpStatusException ---
         if (error instanceof HttpStatusException hse) {
             return shouldRetryHttp(hse, attempt);
+        }
+
+        // --- SSE 流内错误帧路径(round 400):过载/限流/服务端错误 → 退避重试 ---
+        if (error instanceof SseStreamException sse) {
+            // SSE 帧没有响应头,取不到 Retry-After,只能指数退避
+            return sse.retryable() ? computeDelay(attempt) : -1;
         }
 
         // --- 兜底路径:纯 IOException(网络层:超时/连接重置) ---
