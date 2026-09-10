@@ -48,14 +48,19 @@ public final class PermissionGate {
      * <p>{@code git} 本身既能读也能写({@code push} / {@code reset --hard} / {@code clean -fd}),
      * 不能整体当只读;按子命令判定的前提是已排除重定向与连接符,故
      * {@code git log > f}、{@code git status && git push} 会先被危险标记拦下。
+     *
+     * <p>{@code config}/{@code tag}/{@code branch}/{@code remote} 已移除(审查 round 340):
+     * 带参数时全是写盘操作 —— {@code git config --global core.hooksPath <dir>} 会持久化
+     * hook(下次 commit 执行任意代码),{@code git tag v1}/{@code git branch feat}/
+     * {@code git remote add} 直接改仓库;不带参数的只读用法宁可多问一次。
      */
     private static final Set<String> GIT_READ_ONLY_SUBCOMMANDS =
-            Set.of("status", "log", "diff", "show", "branch", "ls-files", "rev-parse",
-                    "describe", "blame", "ls-remote", "config", "remote", "tag");
+            Set.of("status", "log", "diff", "show", "ls-files", "rev-parse",
+                    "describe", "blame", "ls-remote");
 
     /** 出现任一子串即视为"复合/改写意图",不再享受只读免确认。 */
     private static final List<String> DANGEROUS_TOKENS =
-            List.of(">", "|", "&", ";", "$(", "`", "\n", "-delete", "-exec", "-ok");
+            List.of(">", "|", "&", ";", "$(", "`", "\n", "\r", "-delete", "-exec", "-ok");
 
     /**
      * 命令替换标记(notes/43 探针回归):出现即视为"间接执行任意命令"。
@@ -74,9 +79,13 @@ public final class PermissionGate {
      * <p>"是否复合命令"的探测({@code find})与"按段裁决"的拆分({@code split})
      * 共用同一份定义,避免两处标记列表漂移。注意备选顺序:{@code ||} 必须排在
      * {@code |} 之前,否则两个连接符会被拆成三段空段。
+     *
+     * <p>{@code \r} 必须纳入(审查 round 340):Windows 下 PowerShell 词法把裸 CR
+     * 当语句分隔符,{@code ls\rrm -rf x} 若不算复合命令就会按首词 {@code ls}
+     * 免确认放行,实际执行两条语句。
      */
     private static final java.util.regex.Pattern COMMAND_CONNECTOR =
-            java.util.regex.Pattern.compile("&&|\\|\\||;|\\||\n");
+            java.util.regex.Pattern.compile("&&|\\|\\||;|\\||\n|\r");
 
     /** 裁决结果:放行 / 拒绝 / 需询问(三态而非布尔,便于交互层区分"不许做"与"要确认")。 */
     public enum Verdict {
@@ -207,6 +216,13 @@ public final class PermissionGate {
         if (matchesAny(denyRules, toolName, primaryValue)) {
             return Verdict.DENIED;
         }
+        // round 340 补漏:deny 规则(前缀形态)只对整串命令匹配一次,复合命令中段的
+        // deny 命中探测不到 —— 拆段逐段复查,任一段命中即 DENIED("deny 压倒一切")
+        if ("Bash".equals(toolName) && primaryValue != null
+                && COMMAND_CONNECTOR.matcher(primaryValue).find()
+                && anySegmentDenied(primaryValue, toolName)) {
+            return Verdict.DENIED;
+        }
         if (bypassAll) {
             return Verdict.ALLOWED;
         }
@@ -274,6 +290,9 @@ public final class PermissionGate {
     /**
      * 复合命令拆段逐段裁决:每段单独命中 allow 规则(且不含重定向)才放行。
      *
+     * <p>deny 不在这里查 —— 由 check() 第一阶段的 {@link #anySegmentDenied} 统一逐段
+     * 探测并直接 DENIED(先 deny 后 allow,裁决顺序只有一处,不散落)。
+     *
      * <p>为什么每段还要查重定向:拆段后 {@code git status > /etc/hosts} 单看是
      * "规则命中的只读样子",但输出已被改道写盘,规则匹配看不到改道目标,落到 ASK。
      * 空段(如 {@code a && && b} 的中间段)视为未命中 —— 畸形命令不享受免确认。
@@ -294,6 +313,28 @@ public final class PermissionGate {
             }
         }
         return true;
+    }
+
+    /**
+     * 复合命令逐段 deny 探测(round 340):任一段命中 deny 规则即 true。
+     *
+     * <p>为什么 check() 第一步的整串 deny 探测不到:前缀形态 {@code Bash(git push*)}
+     * 匹配的是"整串以 git push 开头",而 {@code git status && git push origin main}
+     * 整串开头是 git status —— 只有拆段后才探得到中段/尾段的 deny 命中。
+     * 这是"deny 压倒一切"不变量在复合命令上的补全。
+     *
+     * @param command  含连接符的整条命令串
+     * @param toolName 工具名(恒为 Bash,由调用方保证)
+     * @return true 表示任一段命中 deny
+     */
+    private boolean anySegmentDenied(String command, String toolName) {
+        for (String segment : COMMAND_CONNECTOR.split(command)) {
+            String trimmed = segment.strip();
+            if (!trimmed.isEmpty() && matchesAny(denyRules, toolName, trimmed)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

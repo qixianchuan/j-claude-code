@@ -187,44 +187,82 @@ public final class BashTool implements Tool {
         // 命令摘要(notes/72 D1 + notes/100):长命令截断到 50 字符,用 ASCII '...'
         String cmdDisplay = command.length() > 50 ? command.substring(0, 50) + "..." : command;
         content.append("$ ").append(cmdDisplay).append('\n');
-        if (!out.text.isEmpty()) {
-            content.append("\n[stdout]\n").append(out.text);
-            if (out.truncated) {
-                content.append("\n[stdout 超长已截断]");
-            }
-        }
-        if (!err.text.isEmpty()) {
-            content.append("\n[stderr]\n").append(err.text);
-            if (err.truncated) {
-                content.append("\n[stderr 超长已截断]");
-            }
-        }
-        content.append("\n[exit ").append(exitCode);
+        // footer 先行装配(round 340):退出码/耗时/超时提示是模型判断成败的依据,
+        // 输出超预算时被裁的只能是 stdout/stderr 块,footer 恒保留
+        StringBuilder footer = new StringBuilder();
+        footer.append("\n[exit ").append(exitCode);
         String desc = exitDescription(exitCode);
         if (!desc.isEmpty()) {
-            content.append(" ").append(desc);
+            footer.append(" ").append(desc);
         }
-        content.append(']');
+        footer.append(']');
         // 耗时统计(notes/82 D2):append timing to output
         long durationMs = endMs - startMs;
-        content.append(" [耗时 ").append(durationMs).append("ms]");
+        footer.append(" [耗时 ").append(durationMs).append("ms]");
         // 超限截断提示(notes/57 D1/D2):requested > 上限时告知模型
         if (originalRequested > maxTimeoutMs()) {
-            content.append("\n[提示] timeout 已从 ").append(originalRequested)
+            footer.append("\n[提示] timeout 已从 ").append(originalRequested)
                     .append("ms 截断到 ").append(timeoutMs).append("ms(上限)");
         }
         if (timedOut) {
             // 含生效上限提示(notes/29 D5),便于模型下次调参;前缀统一 [超时](notes/181 D1)
-            content.append("\n[超时] 命令执行超过 ").append(timeoutMs / 1000.0).append("s(")
+            footer.append("\n[超时] 命令执行超过 ").append(timeoutMs / 1000.0).append("s(")
                     .append(timeoutMs).append("ms)未完成,已被终止;"
                     + "上限为 ").append(maxTimeoutMs()).append("ms,可传更大 timeout 重试");
             // 超时与 token 无关说明(notes/82 D1)
-            content.append("\n[注意:命令超时与 token 预算无关,仅与执行时间相关]");
+            footer.append("\n[注意:命令超时与 token 预算无关,仅与执行时间相关]");
             if (process.isAlive()) {
-                content.append("\n[警告] 进程未能终止,可能仍在后台运行");
+                footer.append("\n[警告] 进程未能终止,可能仍在后台运行");
             }
         }
+        // stdout/stderr 块在装配期按总预算裁剪(round 340 修复双层截断口径冲突):
+        // 单流上限(DEFAULT_MAX_OUTPUT_CHARS)只防捕获内存膨胀;此前 TruncateService 又对
+        // 全文按同一 30k 兜底截断,stdout 截满时 [exit N]/[stderr] 落在切点后被整体丢弃,
+        // 模型永远看不到高输出命令的退出码。现在总预算在装配期分配:footer 恒保留,
+        // 超预算先砍 stdout 再砍 stderr,末尾的 TruncateService 仅作防御性兜底(常态为 no-op)。
+        String outBlock = out.text.isEmpty() ? ""
+                : "\n[stdout]\n" + out.text + (out.truncated ? "\n[stdout 超长已截断]" : "");
+        String errBlock = err.text.isEmpty() ? ""
+                : "\n[stderr]\n" + err.text + (err.truncated ? "\n[stderr 超长已截断]" : "");
+        int budget = (int) TruncateService.DEFAULT_MAX_CHARS - content.length() - footer.length();
+        if (outBlock.length() + errBlock.length() > Math.max(budget, 0)) {
+            int share = Math.max(budget, 0) / 2;
+            int outBudget = Math.min(outBlock.length(), share);
+            int errBudget = Math.min(errBlock.length(), share);
+            // 一方没占满的配额让给另一方
+            int leftover = Math.max(budget, 0) - outBudget - errBudget;
+            if (outBlock.length() > outBudget) {
+                int extra = Math.min(leftover, outBlock.length() - outBudget);
+                outBudget += extra;
+                leftover -= extra;
+            }
+            if (errBlock.length() > errBudget) {
+                errBudget += Math.min(leftover, errBlock.length() - errBudget);
+            }
+            outBlock = keepHead(outBlock, outBudget, "[stdout 已按总预算截断,退出码与错误输出已保留]");
+            errBlock = keepHead(errBlock, errBudget, "[stderr 已按总预算截断]");
+        }
+        content.append(outBlock).append(errBlock).append(footer);
         return ToolResult.of(TruncateService.truncate(content.toString(), 0).content());
+    }
+
+    /**
+     * 保留块头部并把总长裁到 {@code cap} 以内(round 340):超出时丢弃尾部并附标注。
+     *
+     * <p>为什么保头弃尾:命令输出的问题多出现在前半段(启动横幅、首条报错),
+     * 与 {@link TruncateService} 的保头口径一致。
+     *
+     * @param block  形如 {@code "\n[stdout]\n<文本>"} 的装配块
+     * @param cap    允许保留的最大字符数
+     * @param marker 截断标注(计入 cap 预算)
+     * @return 未超限原样返回;超限返回"头部 + 换行 + 标注"
+     */
+    private static String keepHead(String block, int cap, String marker) {
+        if (block.length() <= cap) {
+            return block;
+        }
+        int keep = Math.max(0, cap - marker.length() - 1);
+        return block.substring(0, keep) + "\n" + marker;
     }
 
     /**

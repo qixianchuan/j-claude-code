@@ -281,4 +281,59 @@ class PermissionGateTest {
         assertEquals(PermissionGate.Verdict.ASK,
                 gate.check("Read", "docs/notes.md", false, true));
     }
+
+    // ===== 裸 CR 注入(round 340):Windows PowerShell 把裸 CR 当语句分隔符,必须与 \n 同防 =====
+
+    /** 探针:CR 夹在中间的多语句命令不得按首词免确认(只读集与 allow 规则两条路都堵死)。 */
+    @Test
+    void carriageReturnInjectionIsNotAutoApproved() {
+        // 只读命令路径:首词 ls/git status 合法,但 CR 后藏写命令
+        assertFalse(PermissionGate.isReadOnlyCommand("ls\rrm -rf x"));
+        assertFalse(PermissionGate.isReadOnlyCommand("git status\rrm -rf x"));
+        // allow 规则路径:整串以 git status 开头命中前缀规则,但 CR 后是未授权命令 → ASK
+        PermissionGate gate = PermissionGate.defaults();
+        gate.addAllowRule("Bash(git status*)");
+        assertEquals(PermissionGate.Verdict.ASK,
+                gate.check("Bash", "git status\rrm -rf x", false, true),
+                "裸 CR 不得借前缀 allow 规则放行 CR 后的语句");
+        // 真正的单段命令不受影响(修复不误伤)
+        assertTrue(PermissionGate.isReadOnlyCommand("ls -la"));
+        assertEquals(PermissionGate.Verdict.ALLOWED,
+                gate.check("Bash", "git status --short", false, true));
+    }
+
+    /** 探针:deny 规则在复合命令中段的命中必须 DENIED(前缀 deny 只能匹配整串开头,拆段才探得到)。 */
+    @Test
+    void denyRuleWinsInsideCompoundCommand() {
+        PermissionGate gate = PermissionGate.defaults();
+        gate.addDenyRule("Bash(git push*)");
+        gate.addAllowRule("Bash(git *)");
+        assertEquals(PermissionGate.Verdict.DENIED,
+                gate.check("Bash", "git status && git push origin main", false, true),
+                "deny 命中的是中段,整串探测不到 —— 拆段复查后必须压过 allow");
+        // 单段命令的 deny 语义不变
+        assertEquals(PermissionGate.Verdict.DENIED,
+                gate.check("Bash", "git push origin main", false, true));
+        // 不含 deny 子命令的复合命令仍按 allow 放行(修复不误伤)
+        assertEquals(PermissionGate.Verdict.ALLOWED,
+                gate.check("Bash", "git add -A && git commit -m x", false, true));
+    }
+
+    /** git config/tag/branch/remote 带参数是写操作(round 340),从只读白名单移除。 */
+    @Test
+    void gitWritingSubcommandsAsk() {
+        List<String> writing = List.of(
+                "git config user.name x",
+                "git config --global core.hooksPath /tmp/hooks",
+                "git tag v1.0",
+                "git branch feat-x",
+                "git remote add origin url");
+        for (String command : writing) {
+            assertFalse(PermissionGate.isReadOnlyCommand(command),
+                    "不应被判为只读命令: " + command);
+        }
+        // 纯只读子命令不受影响
+        assertTrue(PermissionGate.isReadOnlyCommand("git rev-parse HEAD"));
+        assertTrue(PermissionGate.isReadOnlyCommand("git ls-remote"));
+    }
 }
