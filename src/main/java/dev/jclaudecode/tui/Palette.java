@@ -59,10 +59,47 @@ public record Palette(String userColor, String assistantColor, String toolColor,
      * @return {@code JCC_THEME=plain} 时为 {@link #plain()},否则 {@link #defaults()}
      */
     public static Palette fromEnv() {
-        String theme = System.getenv("JCC_THEME");
-        if (theme != null && "plain".equalsIgnoreCase(theme.strip())) {
+        return fromName(System.getenv("JCC_THEME"));
+    }
+
+    /**
+     * 按主题名解析(notes/296,round 360):settings.json 持久化与 env 共用的取值逻辑。
+     * null/空白/未知值一律回落 {@link #defaults()}(与 fromEnv 历史行为一致)。
+     *
+     * @param name 主题名(default/plain,忽略大小写与首尾空白);可为 null
+     * @return 对应色板;无法识别时 {@link #defaults()}
+     */
+    public static Palette fromName(String name) {
+        if (name != null && "plain".equalsIgnoreCase(name.strip())) {
             return plain();
         }
         return defaults();
+    }
+
+    /**
+     * 按项目 settings.json 解析(notes/296 D2,round 360):{@code theme} 字段优先于
+     * JCC_THEME env(显式选择 &gt; 环境默认,与 permission 规则 settings&gt;默认 同哲学)。
+     *
+     * <p>fail-soft:文件不存在/非法 JSON/无 theme 字段/未知取值,一律回落 {@link #fromEnv()}
+     * 行为——主题解析永不阻断 TUI 启动。
+     *
+     * @param settingsFile 项目 .jcc/settings.json 路径;可为 null(直接走 env)
+     * @return 解析出的色板
+     */
+    public static Palette from(java.nio.file.Path settingsFile) {
+        if (settingsFile == null || !java.nio.file.Files.isRegularFile(settingsFile)) {
+            return fromEnv();
+        }
+        try {
+            com.fasterxml.jackson.databind.JsonNode root = new com.fasterxml.jackson.databind.ObjectMapper()
+                    .readTree(settingsFile.toFile());
+            if (root == null || !root.hasNonNull("theme")) {
+                return fromEnv();
+            }
+            return fromName(root.get("theme").asText());
+        } catch (Exception e) {
+            // 非法 JSON/读取失败:回落 env,不阻断启动(与 PermissionGate 解析容错同哲学)
+            return fromEnv();
+        }
     }
 }

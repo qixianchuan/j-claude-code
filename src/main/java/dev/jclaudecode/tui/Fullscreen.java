@@ -211,6 +211,9 @@ public final class Fullscreen implements AutoCloseable {
         // 语义不可靠,不靠探测;测试经 forTest/旧构造器传 null → disabled 零操作
         try (Fullscreen app = new Fullscreen(provider, tools, gate, session, cwd, bypass, null,
                 dev.jclaudecode.cli.InputHistory.defaultHistory())) {
+            // 主题持久化接线(notes/296 D2,round 360):settings.json theme 字段优先于 env;
+            // palette 为实例字段(默认 fromEnv),启动时按 settings 覆盖
+            app.palette = Palette.from(cwd.resolve(".jcc").resolve("settings.json"));
             return app.loop();
         }
     }
@@ -478,6 +481,11 @@ public final class Fullscreen implements AutoCloseable {
             if (next != null) {
                 palette = next;
                 state.notice = "已切换为 " + themeName(next) + " 主题";
+                // 主题持久化(notes/296 D1,round 360):写 settings.json theme 字段,fail-soft
+                String saved = persistTheme(themeName(next));
+                if (saved != null) {
+                    state.notice += "、" + saved;
+                }
             } else if (arg == null || arg.isEmpty()) {
                 state.notice = "当前主题: " + themeName(palette) + "(/theme plain|default 切换)";
             } else {
@@ -571,6 +579,36 @@ public final class Fullscreen implements AutoCloseable {
      */
     static String themeName(Palette palette) {
         return palette.toolColor().isEmpty() ? "plain" : "default";
+    }
+
+    /**
+     * 主题持久化(notes/296 D1,round 360):把主题名写进 {@code <cwd>/.jcc/settings.json}
+     * 的 {@code theme} 字段(read-modify-write,保留既有字段)。fail-soft:任何 IO/JSON
+     * 失败返回 {@code null}(切换本身已生效,仅不落盘);成功返回提示后缀("已保存到 settings.json")。
+     *
+     * @param name 主题名(plain/default)
+     * @return 成功时的提示后缀;失败返回 null
+     */
+    private String persistTheme(String name) {
+        Path settingsFile = cwd.resolve(".jcc").resolve("settings.json");
+        try {
+            com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+            com.fasterxml.jackson.databind.node.ObjectNode root;
+            if (java.nio.file.Files.isRegularFile(settingsFile)) {
+                com.fasterxml.jackson.databind.JsonNode parsed = mapper.readTree(settingsFile.toFile());
+                root = parsed != null && parsed.isObject()
+                        ? (com.fasterxml.jackson.databind.node.ObjectNode) parsed
+                        : mapper.createObjectNode();
+            } else {
+                java.nio.file.Files.createDirectories(settingsFile.getParent());
+                root = mapper.createObjectNode();
+            }
+            root.put("theme", name);
+            mapper.writerWithDefaultPrettyPrinter().writeValue(settingsFile.toFile(), root);
+            return "已保存到 settings.json";
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /**
