@@ -617,7 +617,8 @@ public final class Cli {
      * 当前 provider 是否为 Anthropic 形态(notes/327,轮7):/models 拉取时决定
      * 鉴权头(x-api-key vs Bearer)与默认端点。
      */
-    private static boolean isAnthropicProvider() {
+    /** provider 是否 Anthropic 风格(JCC_PROVIDER 判定;TUI /models 与 REPL 同口径,notes/348)。 */
+    public static boolean isAnthropicProvider() {
         String which = System.getenv("JCC_PROVIDER");
         if (which == null || which.isBlank()) {
             return true; // 默认 anthropic

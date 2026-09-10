@@ -458,6 +458,11 @@ public final class Fullscreen implements AutoCloseable {
         if (slashCommand(text)) {
             return;
         }
+        // 目标模式拦截(notes/348,轮23):goal 活跃时普通输入转插话语义与 REPL 一致——
+        // REPL 是直接拦截,TUI 有 steer 邮箱所以放行为插话,但要明确告知用户这是插话不是新对话
+        if (goalRunner != null && goalRunner.active()) {
+            state.notice = "[目标模式进行中] " + goalRunner.statusLine() + " — 输入将作为插话注入下一轮;控制: /goal status|pause|resume|stop";
+        }
         // 自定义命令展开(notes/325,轮5):内置命令未命中后查 commands/<name>.md;
         // 命中以展开正文作为用户消息;未命中原样走模型对话(与 REPL 同口径)
         String expanded = dev.jclaudecode.cli.Skills.expandCommand(text, cwd);
@@ -524,6 +529,74 @@ public final class Fullscreen implements AutoCloseable {
                 state.notice = "当前主题: " + themeName(palette) + "(/theme plain|default 切换)";
             } else {
                 state.notice = "未知主题: " + arg + "(支持: plain | default)";
+            }
+            dirty.set(true);
+            return true;
+        }
+        if (text.equals("/models") || text.startsWith("/models ")) {
+            // 模型发现(notes/327,轮7;TUI 消化 notes/348,轮23):有参转 /model 复用切换链路;
+            // 无参=后台线程拉取(notice 是单行通道,拉取结果以一行清单呈现),不阻塞渲染循环
+            String arg = text.equals("/models") ? "" : text.substring("/models ".length()).strip();
+            if (!arg.isEmpty()) {
+                return slashCommand("/model " + arg);
+            }
+            state.notice = "(正在从端点拉取模型列表...)";
+            dirty.set(true);
+            Thread fetcher = new Thread(() -> {
+                boolean anthropic = dev.jclaudecode.cli.Cli.isAnthropicProvider();
+                String base = anthropic ? System.getenv("ANTHROPIC_BASE_URL") : System.getenv("OPENAI_BASE_URL");
+                String key = anthropic ? System.getenv("ANTHROPIC_API_KEY") : System.getenv("OPENAI_API_KEY");
+                try {
+                    java.util.List<String> ids = dev.jclaudecode.llm.ModelDiscovery.list(base, key, anthropic);
+                    synchronized (state) {
+                        state.notice = modelsNotice(ids);
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                } catch (Exception e) {
+                    synchronized (state) {
+                        state.notice = "[拉取失败] " + e.getMessage() + " — /model <名> 手工切换仍可用";
+                    }
+                }
+                dirty.set(true);
+            }, "jcc-tui-models");
+            fetcher.setDaemon(true);
+            fetcher.start();
+            return true;
+        }
+        if (text.equals("/goal") || text.startsWith("/goal ")) {
+            // goal 持续执行(notes/328,轮8;TUI 消化 notes/348,轮23):与 REPL 同一 GoalRunner;
+            // busy 中禁止开新目标(先让当前任务跑完);status/pause/stop 快速路径内联执行,
+            // start/resume 会同步跑 runLoop(长驻)→ 后台线程驱动并把 busy 置真(运行期输入走插话)
+            if (state.busy) {
+                state.notice = "(任务运行中,结束后再操作 /goal)";
+                dirty.set(true);
+                return true;
+            }
+            dev.jclaudecode.cli.GoalRunner runner = ensureGoalRunner();
+            String arg = text.equals("/goal") ? "" : text.substring("/goal ".length()).strip();
+            boolean runsLoop = arg.isEmpty() || !(arg.equals("status") || arg.equals("pause") || arg.equals("stop"));
+            if (runsLoop && runner.active() && (arg.equals("resume") || !arg.isEmpty())) {
+                // 开新目标或 resume:runLoop 同步长驻,后台线程驱动
+                synchronized (state) {
+                    state.busy = true;
+                }
+                dirty.set(true);
+                Thread driver = new Thread(() -> {
+                    try {
+                        runner.handle(text);
+                    } finally {
+                        synchronized (state) {
+                            state.busy = false;
+                        }
+                        dirty.set(true);
+                    }
+                }, "jcc-tui-goal");
+                driver.setDaemon(true);
+                driver.start();
+            } else {
+                runner.handle(text);
             }
             dirty.set(true);
             return true;
@@ -599,6 +672,33 @@ public final class Fullscreen implements AutoCloseable {
             return true;
         }
         return false;
+    }
+
+    /**
+     * /models 的 notice 文本(notes/348,轮23):拉取结果压成单行清单(notice 是单行通道);
+     * 包私有纯函数,便于测试。
+     */
+    static String modelsNotice(java.util.List<String> ids) {
+        if (ids.isEmpty()) {
+            return "(端点未返回任何模型)";
+        }
+        return "可用模型(" + ids.size() + "): " + String.join(", ", ids) + " — /models <名> 切换";
+    }
+
+    /** 惰性创建的 GoalRunner(notes/348,轮23):/goal 接线;REPL 与 TUI 同一实现。 */
+    private dev.jclaudecode.cli.GoalRunner goalRunner;
+
+    /** 惰性创建 GoalRunner(notes/348,轮23):与 REPL 同口径(JCC_GOAL_VALIDATE_CMD 决定验证器)。 */
+    private dev.jclaudecode.cli.GoalRunner ensureGoalRunner() {
+        if (goalRunner == null) {
+            String validateCmd = System.getenv("JCC_GOAL_VALIDATE_CMD");
+            goalRunner = new dev.jclaudecode.cli.GoalRunner(loop, tools,
+                    validateCmd != null && !validateCmd.isBlank()
+                            ? new dev.jclaudecode.tool.TestsPassValidator(validateCmd, cwd)
+                            : dev.jclaudecode.tool.GoalValidator.noop(),
+                    delta -> appendAssistant(delta));
+        }
+        return goalRunner;
     }
 
     /**

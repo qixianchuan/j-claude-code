@@ -14,8 +14,8 @@ class HelpNoticeTest {
     @Test
     void helpNoticeListsAllTuiCommands() {
         String help = Fullscreen.helpNotice();
-        // 全部 TUI 可用命令(斜杠形态逐一出现;round 368 增 /clear)
-        for (String cmd : new String[]{"/quit", "/help", "/model", "/compact", "/clear", "/theme", "/plan", "/status"}) {
+        // 全部 TUI 可用命令(斜杠形态逐一出现;round 368 增 /clear;notes/348 增 /models /goal /rewind)
+        for (String cmd : new String[]{"/quit", "/help", "/model", "/models", "/compact", "/clear", "/rewind", "/goal", "/theme", "/plan", "/status"}) {
             assertTrue(help.contains(cmd), "命令索引应含 " + cmd + ": " + help);
         }
         // 详情指引
@@ -35,5 +35,16 @@ class HelpNoticeTest {
         String help = Fullscreen.helpNotice();
         assertFalse(help.contains("ToolSearch"), "TUI 索引不应含 REPL 专属 ToolSearch 行: " + help);
         assertFalse(help.contains("/init"), "TUI 索引不应含 /init(plan §5:TUI 不做): " + help);
+    }
+
+    @Test
+    void modelsNoticeCompressesToSingleLine() {
+        // notes/348(轮23):拉取结果压成单行清单;notice 是单行通道
+        String one = Fullscreen.modelsNotice(java.util.List.of("m-a", "m-b"));
+        assertFalse(one.contains("\n"), "modelsNotice 必须是单行: " + one);
+        assertTrue(one.contains("m-a") && one.contains("m-b"), "应含全部模型 id: " + one);
+        assertTrue(one.contains("2"), "应含数量: " + one);
+        String empty = Fullscreen.modelsNotice(java.util.List.of());
+        assertTrue(empty.contains("未返回"), "空列表应有明确提示: " + empty);
     }
 }
