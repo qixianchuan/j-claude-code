@@ -416,6 +416,18 @@ public final class Fullscreen implements AutoCloseable {
      *  生产路径仅 ENTER 键处理调用。 */
     void submit() {
         if (state.busy) {
+            // 运行中插话(notes/321,学自 soloncode-ref SteerInterceptor):
+            // busy 时输入不再直接丢弃,转为插话进邮箱,由 AgentLoop 在下一推理回合注入;
+            // 任务已结束(loop 为 null 或 worker 已退出)时入箱的插话由出口兜底转排队输入。
+            String text = state.input.strip();
+            state.input = "";
+            state.cursor = 0;
+            if (!text.isEmpty() && this.loop != null && this.loop.steer(text)) {
+                state.notice = "(插话已提交,将在下一轮生效)";
+            } else {
+                state.notice = "(任务未在运行,输入未生效)";
+            }
+            dirty.set(true);
             return;
         }
         String text = state.input.strip();

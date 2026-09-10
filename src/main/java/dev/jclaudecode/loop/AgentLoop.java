@@ -114,6 +114,66 @@ public final class AgentLoop {
     private final dev.jclaudecode.tool.FileStateCache fileState = new dev.jclaudecode.tool.FileStateCache();
 
     /**
+     * 插话注入消息的前缀(notes/321):向模型标识这是运行中的用户补充,自带表意,不改 system prompt。
+     * 同时是会话回放时识别插话的判据。
+     */
+    public static final String STEER_PREFIX = "[用户实时补充] ";
+    /** 单条插话长度上限,超出部分截断(对齐 soloncode-ref SteerInterceptor.MAX_TEXT_LENGTH)。 */
+    public static final int MAX_STEER_TEXT_LENGTH = 4096;
+
+    /**
+     * 运行中插话邮箱(notes/321,学自 soloncode-ref SteerInterceptor):
+     * 用户在任务运行期间提交的补充/纠偏文本暂存于此,不打断进行中的模型流与工具调用;
+     * 在下一次组装请求前(新的推理回合开始时)排空注入。volatile 语义由并发队列保证。
+     */
+    private final java.util.concurrent.ConcurrentLinkedQueue<String> steerBox =
+            new java.util.concurrent.ConcurrentLinkedQueue<>();
+
+    /**
+     * 提交一条运行中插话(steer)。仅在 {@link #runOnce} 执行期间调用才会生效:
+     * 任务未运行时提交的插话会在下一次 runOnce 的首个推理回合被当作排队输入落盘。
+     *
+     * @param text 插话文本;空白视为无效返回 false,超长部分截断
+     * @return 是否成功入箱
+     */
+    public boolean steer(String text) {
+        if (text == null || text.isBlank()) {
+            return false;
+        }
+        String t = text.strip();
+        if (t.length() > MAX_STEER_TEXT_LENGTH) {
+            t = t.substring(0, MAX_STEER_TEXT_LENGTH);
+        }
+        steerBox.add(t);
+        return true;
+    }
+
+    /** 邮箱当前是否还有未消费的插话(测试/交互层提示用)。 */
+    boolean hasPendingSteers() {
+        return !steerBox.isEmpty();
+    }
+
+    /** 排空邮箱。 */
+    private List<String> drainSteers() {
+        List<String> out = new ArrayList<>();
+        for (String s; (s = steerBox.poll()) != null; ) {
+            out.add(s);
+        }
+        return out;
+    }
+
+    /**
+     * 无悬挂兜底(notes/321,对齐 Codex issue #15842 教训):runOnce 正常出口处邮箱若仍有残留
+     * (如模型直接答复、没有进入第二个推理回合),绝不允许"已接受但永不生效"——
+     * 转为普通用户消息落盘,随下一次请求发给模型(等效 soloncode-ref 的 steer_dropped 转排队)。
+     */
+    private void drainSteersAsQueued() throws IOException {
+        for (String s : drainSteers()) {
+            session.add(Message.userText(s));
+        }
+    }
+
+    /**
      * 便捷构造器:不传观察者(用 {@link ToolObserver#noop()}),压缩配置全部读取环境变量。
      *
      * @param provider     模型供应商适配层,屏蔽各家协议差异,只经 {@link ChatProvider#stream} 使用
@@ -274,6 +334,14 @@ public final class AgentLoop {
             if (Thread.currentThread().isInterrupted()) {
                 throw new InterruptedException("用户中断");
             }
+            // 插话注入点(notes/321):每个新推理回合组装请求前排空邮箱,以带前缀的 user 消息入会话。
+            // 守卫 1(首轮不注入):本次 runOnce 的原始 prompt 必须先被采样,不篡改初始意图;
+            // 首轮前到达的插话由出口处的 drainSteersAsQueued 转为排队输入。
+            if (toolTurns > 0) {
+                for (String s : drainSteers()) {
+                    session.add(Message.userText(STEER_PREFIX + s));
+                }
+            }
             // 先准备请求消息(可能触发压缩、改写会话),再组装 system(摘要在压缩后已就绪)
             List<Message> requestMessages = prepareRequestMessages();
             TurnRequest request = new TurnRequest(
@@ -319,6 +387,9 @@ public final class AgentLoop {
             session.add(assistantMessage);
 
             if (!turn.wantsToolUse() || turn.toolUses().isEmpty()) {
+                // 无悬挂兜底(notes/321):模型直接答复未进入下一推理回合,残留插话转排队输入落盘,
+                // 随下一次请求发给模型,绝不静默丢弃
+                drainSteersAsQueued();
                 // token 估算显示(notes/09)
                 String tokenStatus = TokenEstimator.statusText(session.messages(), contextLimit);
                 String text = textOf(turn.blocks());
