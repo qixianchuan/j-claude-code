@@ -162,7 +162,9 @@ public final class AnthropicProvider implements ChatProvider {
      * @return 新的 Provider 实例
      */
     private AnthropicProvider(URI endpoint, String apiKey, String model) {
-        this(endpoint, HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(30)).build(), apiKey, model);
+        // 代理(notes/334):统一注入 JDK ProxySelector,未配置时回落 JVM 默认选择器
+        this(endpoint, HttpClient.newBuilder().connectTimeout(Duration.ofMillis(dev.jclaudecode.net.Timeouts.connectMillis()))
+                .proxy(dev.jclaudecode.net.ProxySettings.fromEnv()).build(), apiKey, model);
     }
 
     /**
@@ -208,7 +210,8 @@ public final class AnthropicProvider implements ChatProvider {
 
         HttpRequest httpRequest = HttpRequest.newBuilder()
                 .uri(endpoint)
-                .timeout(Duration.ofMinutes(10))
+                // 等响应头超时(notes/335):沿用既有 10 分钟默认,但改为可配
+                .timeout(Duration.ofMillis(dev.jclaudecode.net.Timeouts.responseMillis()))
                 .header("content-type", "application/json")
                 .header("x-api-key", apiKey)
                 .header("anthropic-version", API_VERSION)
@@ -225,9 +228,24 @@ public final class AnthropicProvider implements ChatProvider {
                     errorBody.length() > 500 ? errorBody.substring(0, 500) + "…" : errorBody);
         }
 
-        try (InputStream in = response.body();
-             BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+        // 流内空闲看门狗(notes/335):只设 .timeout 挡不住"流开始了但网关再也不推数据",
+        // 这里让看门狗在空闲超时时从外部关流,把永久挂死变成可报错的超时
+        long idle = dev.jclaudecode.net.Timeouts.idleMillis();
+        InputStream in = dev.jclaudecode.net.IdleGuard.wrap(response.body(), idle);
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
             return consumeSse(reader, listener);
+        } catch (IOException e) {
+            if (dev.jclaudecode.net.IdleGuard.wasIdleClosed(in)) {
+                throw new IOException("模型响应中断:超过 " + idle
+                        + "ms 未收到新数据(可用 JCC_API_IDLE_TIMEOUT_MS 调整)", e);
+            }
+            throw e;
+        } finally {
+            try {
+                in.close();
+            } catch (IOException ignore) {
+                // 关流失败无需掩盖主异常
+            }
         }
     }
 

@@ -87,26 +87,33 @@ public final class Cli {
      */
     record CliConfig(String printPrompt, boolean bypass, boolean planAtStartup, boolean serve,
                      String resumeSession, String modelOverride, String systemPromptFile,
+                     boolean continueLast, String outputFormat,
                      boolean help, boolean version, String error) {
 
         static CliConfig ok(String printPrompt, boolean bypass, boolean planAtStartup, boolean serve,
-                            String resumeSession, String modelOverride, String systemPromptFile) {
+                            String resumeSession, String modelOverride, String systemPromptFile,
+                            boolean continueLast, String outputFormat) {
             return new CliConfig(printPrompt, bypass, planAtStartup, serve, resumeSession,
-                    modelOverride, systemPromptFile, false, false, null);
+                    modelOverride, systemPromptFile, continueLast, outputFormat, false, false, null);
         }
 
         static CliConfig requestHelp() {
-            return new CliConfig(null, false, false, false, null, null, null, true, false, null);
+            return new CliConfig(null, false, false, false, null, null, null, false, null, true, false, null);
         }
 
         static CliConfig requestVersion() {
-            return new CliConfig(null, false, false, false, null, null, null, false, true, null);
+            return new CliConfig(null, false, false, false, null, null, null, false, null, false, true, null);
         }
 
         static CliConfig fail(String message) {
-            return new CliConfig(null, false, false, false, null, null, null, false, false, message);
+            return new CliConfig(null, false, false, false, null, null, null, false, null, false, false, message);
         }
     }
+
+    /** headless 输出格式(notes/333,学自 soloncode-ref run-headless-mode.md 的三格式约定)。 */
+    static final String FORMAT_TEXT = "text";
+    static final String FORMAT_JSON = "json";
+    static final String FORMAT_STREAM_JSON = "stream-json";
 
     /** 版本号单一来源:与 pom.xml <version> 同步(0.4.0,pom 0.4.0 单一版本源纪律)。 */
     static final String VERSION = "0.4.0";
@@ -129,6 +136,8 @@ public final class Cli {
         String resumeSession = null;
         String modelOverride = null;
         String systemPromptFile = null;
+        boolean continueLast = false;
+        String outputFormat = null;
         for (int i = 0; i < args.length; i++) {
             String arg = args[i];
             switch (arg) {
@@ -137,8 +146,21 @@ public final class Cli {
                 case "-h", "--help" -> { return CliConfig.requestHelp(); }
                 case "-V", "--version" -> { return CliConfig.requestVersion(); }
                 case "--resume" -> resumeSession = "";
+                case "--continue" -> continueLast = true;
                 case "--serve" -> serve = true;
                 case "--plan" -> planAtStartup = true;
+                case "--output-format" -> {
+                    if (i + 1 >= args.length) {
+                        return CliConfig.fail("--output-format 需要一个格式名:"
+                                + " text | json | stream-json");
+                    }
+                    outputFormat = args[++i];
+                    if (!FORMAT_TEXT.equals(outputFormat) && !FORMAT_JSON.equals(outputFormat)
+                            && !FORMAT_STREAM_JSON.equals(outputFormat)) {
+                        return CliConfig.fail("未知输出格式: " + outputFormat
+                                + "(可选: text | json | stream-json)");
+                    }
+                }
                 case "--system-prompt" -> {
                     if (i + 1 >= args.length) {
                         return CliConfig.fail("--system-prompt 需要一个文件路径(内容将覆盖内置默认系统提示词)");
@@ -162,7 +184,18 @@ public final class Cli {
                 }
             }
         }
-        return CliConfig.ok(printPrompt, bypass, planAtStartup, serve, resumeSession, modelOverride, systemPromptFile);
+        if (continueLast && printPrompt != null) {
+            // 刻意取舍(notes/333):--continue 走"恢复会话进交互"的既有 resume 链路,
+            // 而 -p 用的是新建会话的 headless 链路,两者合流要重做 meta 模型解析;
+            // 与其静默选一条,不如明确拒绝——后续若有需求再按 --resume 的路径合并
+            return CliConfig.fail("--continue 与 -p/--print 暂不能同时使用:"
+                    + " 请改用 --resume <id> -p <任务>");
+        }
+        if (outputFormat != null && printPrompt == null) {
+            return CliConfig.fail("--output-format 仅用于 -p/--print 的无头模式");
+        }
+        return CliConfig.ok(printPrompt, bypass, planAtStartup, serve, resumeSession,
+                modelOverride, systemPromptFile, continueLast, outputFormat);
     }
 
     /**
@@ -228,7 +261,25 @@ public final class Cli {
         String resumeSession = cfg.resumeSession();
         String modelOverride = cfg.modelOverride();
         String systemPromptFile = cfg.systemPromptFile();
+        String outputFormat = cfg.outputFormat();
         Path cwd = Path.of("").toAbsolutePath().normalize();
+
+        // --continue(notes/333,学自 soloncode-ref ContinueCommand):等价于"自动解析最近会话 id
+        // 的 --resume",省掉手工复制会话 id;无会话时明确报错而不是静默新开一个
+        if (resumeSession == null && cfg.continueLast()) {
+            try {
+                List<Path> sessions = Session.listSessions(cwd);
+                if (sessions.isEmpty()) {
+                    System.err.println("没有可继续的会话:当前项目目录下未找到任何 .jsonl 会话文件");
+                    return 1;
+                }
+                String name = sessions.get(0).getFileName().toString();
+                resumeSession = name.endsWith(".jsonl") ? name.substring(0, name.length() - 6) : name;
+            } catch (IOException e) {
+                System.err.println("查找最近会话失败: " + e.getMessage());
+                return 1;
+            }
+        }
         ToolRegistry tools = defaultTools();
         PermissionGate gate = PermissionGate.defaults();
         gate.setBypassAll(bypass);
@@ -264,8 +315,13 @@ public final class Cli {
         registerTaskTool(tools, gate, cwd, provider);
 
         if (printPrompt != null) {
+            // 无头输出(notes/333):三种格式共用同一个 HeadlessOutput——它同时是 ToolObserver,
+            // 这样工具事件与文本增量都能落到同一条输出通道
+            HeadlessOutput out = new HeadlessOutput(
+                    outputFormat == null ? FORMAT_JSON : outputFormat, System.out,
+                    session.sessionId(), provider.info().displayName(), toolNames(tools));
             return headless(newLoop(provider, tools, gate, approverFor(bypass, null),
-                    session, cwd, ToolObserver.noop(), systemPrompt), printPrompt);
+                    session, cwd, out, systemPrompt), printPrompt, out);
         }
         if (serve) {
             // 无头 HTTP SSE 服务(notes/329,轮9):同 headless 内核,零依赖 JDK httpserver;
@@ -613,22 +669,38 @@ public final class Cli {
         return dev.jclaudecode.cli.InputHistory.defaultHistory();
     }
 
+    /**
+     * headless 执行(notes/333):输出形态全部交给 {@link HeadlessOutput},
+     * 本方法只负责跑循环与退出码映射。
+     * 保留旧的二参重载给既有测试与调用方使用(等价于 json 格式)。
+     */
     static int headless(AgentLoop loop, String prompt) {
+        return headless(loop, prompt,
+                new HeadlessOutput(FORMAT_JSON, System.out, null, null, List.of()));
+    }
+
+    static int headless(AgentLoop loop, String prompt, HeadlessOutput out) {
         try {
-            // headless 模式允许更长超时;真机验证发现编辑场景可能需要多轮工具调用
-            AgentLoop.TurnResult result = loop.runOnce(prompt, text -> {
-            });
-            // FR-33:结构化输出(极简 JSON,单行,可被 CI 消费)
-            System.out.println("{\"stopReason\":\"" + escape(result.stopReason())
-                    + "\",\"toolTurns\":" + result.toolTurns()
-                    + ",\"text\":" + jsonString(result.finalText()) + "}");
+            out.init();
+            AgentLoop.TurnResult result = loop.runOnce(prompt, out::text);
+            out.result(result.finalText(), result.stopReason(), result.toolTurns());
             return "max_turns".equals(result.stopReason()) ? 2 : 0;
         } catch (InterruptedException e) {
-            System.err.println("中断");
+            Thread.currentThread().interrupt();
+            out.error("中断");
             return 130;
         } catch (Exception e) {
-            System.err.println("错误: " + e.getMessage());
+            out.error(String.valueOf(e.getMessage()));
             return 1;
+        }
+    }
+
+    /** 工具名清单(system/init 事件与 /status 复用);取不到契约时降级为空列表。 */
+    static List<String> toolNames(ToolRegistry tools) {
+        try {
+            return tools.specs().stream().map(ToolSpec::name).sorted().toList();
+        } catch (RuntimeException e) {
+            return List.of();
         }
     }
 
@@ -1125,6 +1197,9 @@ public final class Cli {
         out.println("用法:");
         out.println("  jcc                    交互模式(写文件/命令会先询问)");
         out.println("  jcc -p \"<任务描述>\"      headless 单次执行(输出 JSON,供 CI 使用;写操作默认拒绝)");
+        out.println("  jcc -p \"<任务>\" --output-format text|json|stream-json");
+        out.println("                         无头输出格式(text 纯文本 / json 单行结果(默认) / stream-json 逐行事件流)");
+        out.println("  jcc --continue         继续当前项目最近一次会话(等价于自动解析 id 的 --resume)");
         out.println("  jcc --dangerously-skip-permissions   跳过权限确认(危险!)");
         out.println("  jcc --resume <id|path>  恢复已有会话(交互模式继续对话,沿用原会话模型)");
         out.println("  jcc --model <name>     指定模型(如 claude-sonnet-4-6 / gpt-4o-mini)");
@@ -1170,6 +1245,12 @@ public final class Cli {
         out.println("  JCC_BASH_DEFAULT_TIMEOUT_MS   Bash 默认超时(默认 120000,上限 600000)");
         out.println("  JCC_BASH_MAX_TIMEOUT_MS       Bash 超时上限(默认 600000)");
         out.println("  JCC_MAX_DIRECT_TOOLS  工具直发上限(默认50),超出时仅发核心工具+ToolSearch按需发现");
+        out.println("  JCC_HTTP_PROXY / JCC_HTTPS_PROXY / JCC_NO_PROXY   出网代理(兼容通用 http_proxy/HTTPS_PROXY/no_proxy)");
+        out.println("                        形如 http://host:port;no_proxy 逗号分隔支持 主机名/.后缀/*;回环恒直连");
+        out.println("  JCC_API_CONNECT_TIMEOUT_MS   建连超时(默认 30000)");
+        out.println("  JCC_API_RESPONSE_TIMEOUT_MS  等响应头超时(默认 600000)");
+        out.println("  JCC_API_IDLE_TIMEOUT_MS      SSE 流内最长无数据时间(默认 120000;0=关闭看门狗)");
+        out.println("  JCC_MCP_STDIO_TIMEOUT_MS     MCP stdio 读一行超时(默认 120000;0=不限)");
         out.println("  JCC_MCP_GET_STREAM     MCP GET 下行流:1=开启(默认) / 0=关闭(纯 POST 模式)");
         out.println("  JCC_SESSION_OLD_DAYS   旧会话天数阈值(默认30),resume 时超龄提示");
         out.println("  JCC_SESSION_MAX_LINES  会话记录数阈值(默认500),超限建议 /compact");

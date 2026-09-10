@@ -120,4 +120,39 @@ class CliParseArgsTest {
         assertEquals("id1", cfg.resumeSession());
         assertEquals("任务", cfg.printPrompt());
     }
+
+    // ---- notes/333:--continue 与 --output-format ----
+
+    @Test
+    void continueFlagParsed() {
+        assertTrue(Cli.parseArgs(new String[]{"--continue"}).continueLast());
+        assertFalse(Cli.parseArgs(new String[]{}).continueLast(), "缺省不续跑");
+        // 与 --resume 并存时以显式 id 为准(run 里 --resume 优先消费)
+        assertEquals("id1", Cli.parseArgs(new String[]{"--resume", "id1", "--continue"}).resumeSession());
+    }
+
+    @Test
+    void continueWithPrintIsRejected() {
+        Cli.CliConfig cfg = Cli.parseArgs(new String[]{"--continue", "-p", "任务"});
+        assertNotNull(cfg.error(), "--continue 与 -p 合流未实现,应明确拒绝而非静默选一条");
+        assertTrue(cfg.error().contains("--continue"));
+    }
+
+    @Test
+    void outputFormatParsedAndValidated() {
+        assertEquals("text", Cli.parseArgs(new String[]{"-p", "t", "--output-format", "text"}).outputFormat());
+        assertEquals("json", Cli.parseArgs(new String[]{"-p", "t", "--output-format", "json"}).outputFormat());
+        assertEquals("stream-json",
+                Cli.parseArgs(new String[]{"-p", "t", "--output-format", "stream-json"}).outputFormat());
+
+        Cli.CliConfig bad = Cli.parseArgs(new String[]{"-p", "t", "--output-format", "yaml"});
+        assertNotNull(bad.error());
+        assertTrue(bad.error().contains("未知输出格式"));
+
+        Cli.CliConfig missing = Cli.parseArgs(new String[]{"-p", "t", "--output-format"});
+        assertNotNull(missing.error(), "缺值应立即报错而不是落到未知参数分支");
+
+        Cli.CliConfig withoutPrint = Cli.parseArgs(new String[]{"--output-format", "json"});
+        assertNotNull(withoutPrint.error(), "无 -p 时 --output-format 无意义");
+    }
 }

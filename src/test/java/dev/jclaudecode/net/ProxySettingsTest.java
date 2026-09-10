@@ -1,0 +1,131 @@
+package dev.jclaudecode.net;
+
+import org.junit.jupiter.api.Test;
+
+import java.net.InetSocketAddress;
+import java.net.Proxy;
+import java.net.ProxySelector;
+import java.net.URI;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * HTTP(S) 代理(notes/334,学自 soloncode-ref ProxyConfig):解析、协议选择、
+ * NO_PROXY 白名单、回环恒直连、未配置回落 JVM 默认选择器。
+ */
+class ProxySettingsTest {
+
+    private static ProxySelector selector(String https, String http, String noProxy) {
+        return ProxySettings.fromEnvMap(Map.of(
+                "JCC_HTTPS_PROXY", https == null ? "" : https,
+                "JCC_HTTP_PROXY", http == null ? "" : http,
+                "JCC_NO_PROXY", noProxy == null ? "" : noProxy));
+    }
+
+    private static Proxy first(ProxySelector sel, String uri) {
+        List<Proxy> list = sel.select(URI.create(uri));
+        assertNotNull(list);
+        return list.isEmpty() ? Proxy.NO_PROXY : list.get(0);
+    }
+
+    // ---- 解析 ----
+
+    @Test
+    void parsesCommonProxyForms() {
+        assertEquals(InetSocketAddress.createUnresolved("p.example.com", 8080),
+                ProxySettings.parse("p.example.com:8080"));
+        assertEquals(InetSocketAddress.createUnresolved("p.example.com", 8080),
+                ProxySettings.parse("http://p.example.com:8080"));
+        assertEquals(InetSocketAddress.createUnresolved("p.example.com", 8080),
+                ProxySettings.parse("http://user:secret@p.example.com:8080"),
+                "带凭据的形式要能解析(凭据本身不保留)");
+        assertEquals(InetSocketAddress.createUnresolved("p.example.com", 8080),
+                ProxySettings.parse("http://p.example.com:8080/path?x=1"));
+        assertEquals(InetSocketAddress.createUnresolved("::1", 8080),
+                ProxySettings.parse("[::1]:8080"), "IPv6 字面量去方括号");
+    }
+
+    @Test
+    void rejectsMalformedProxy() {
+        assertNull(ProxySettings.parse(null));
+        assertNull(ProxySettings.parse("   "));
+        assertNull(ProxySettings.parse("host:notaport"));
+        assertNull(ProxySettings.parse("http://user@"), "只有凭据没有主机");
+        assertNull(ProxySettings.parse("http://p.example.com:99999"), "端口越界");
+    }
+
+    // ---- 选择 ----
+
+    @Test
+    void httpsAndHttpTargetsUseRespectiveProxy() {
+        ProxySelector sel = selector("https-p:8443", "http-p:8080", null);
+
+        Proxy httpsProxy = first(sel, "https://api.anthropic.com/v1/messages");
+        assertEquals(Proxy.Type.HTTP, httpsProxy.type());
+        assertEquals(InetSocketAddress.createUnresolved("https-p", 8443), httpsProxy.address());
+
+        Proxy httpProxy = first(sel, "http://example.com/x");
+        assertEquals(InetSocketAddress.createUnresolved("http-p", 8080), httpProxy.address());
+    }
+
+    @Test
+    void unconfiguredSchemeFallsBackToDirect() {
+        ProxySelector sel = selector(null, "http-p:8080", null);
+        assertEquals(Proxy.NO_PROXY, first(sel, "https://api.anthropic.com/v1/messages"),
+                "只配了 http 代理时 https 目标不应被硬塞给 http 代理");
+    }
+
+    @Test
+    void loopbackAlwaysDirectEvenWithProxy() {
+        ProxySelector sel = selector("https-p:8443", "http-p:8080", null);
+        assertEquals(Proxy.NO_PROXY, first(sel, "http://127.0.0.1:8787/run"),
+                "本机 --serve 不能被代理拦下");
+        assertEquals(Proxy.NO_PROXY, first(sel, "http://localhost:8787/run"));
+        assertEquals(Proxy.NO_PROXY, first(sel, "http://[::1]:8787/run"));
+    }
+
+    @Test
+    void noProxyRulesHonored() {
+        ProxySelector sel = selector("https-p:8443", "https-p:8443", "internal.dev,.corp,*.cn");
+
+        assertEquals(Proxy.NO_PROXY, first(sel, "https://internal.dev/api"), "精确主机名");
+        assertEquals(Proxy.NO_PROXY, first(sel, "https://a.corp/api"), "域后缀");
+        assertEquals(Proxy.NO_PROXY, first(sel, "https://x.internal.dev/api"), "子域");
+        assertEquals(Proxy.Type.HTTP, first(sel, "https://api.anthropic.com/v1").type(),
+                "白名单外仍走代理");
+    }
+
+    @Test
+    void wildcardNoProxyDisablesEverything() {
+        ProxySelector sel = selector("https-p:8443", "https-p:8443", "*");
+        assertEquals(Proxy.NO_PROXY, first(sel, "https://api.anthropic.com/v1"));
+    }
+
+    @Test
+    void unsetEnvFallsBackToJvmDefaultSelector() {
+        assertSame(ProxySelector.getDefault(), ProxySettings.fromEnvMap(Map.of()),
+                "未配置 ≠ 强制直连:应让 -Dhttp.proxyHost 等 JVM 属性继续生效");
+        assertSame(ProxySelector.getDefault(),
+                ProxySettings.fromEnvMap(Map.of("JCC_HTTP_PROXY", "  ", "JCC_NO_PROXY", "")));
+    }
+
+    @Test
+    void jccPrefixWinsOverStandardNames() {
+        ProxySelector sel = ProxySettings.fromEnvMap(Map.of(
+                "JCC_HTTPS_PROXY", "jcc-p:1", "HTTPS_PROXY", "std-p:2", "https_proxy", "lower-p:3"));
+        assertEquals(InetSocketAddress.createUnresolved("jcc-p", 1),
+                first(sel, "https://api.anthropic.com/v1").address());
+    }
+
+    @Test
+    void nullUriIsSafe() {
+        ProxySelector sel = selector("https-p:8443", "https-p:8443", null);
+        assertTrue(sel.select(null).contains(Proxy.NO_PROXY), "null URI 不应 NPE");
+    }
+}

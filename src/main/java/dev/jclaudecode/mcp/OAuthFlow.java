@@ -137,7 +137,9 @@ final class OAuthFlow {
                                          String code, String verifier,
                                          String redirectUri) throws IOException {
         try {
-            HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(30)).build();
+            // 代理(notes/334):OAuth 换 token 走出网,与 MCP 主链路同口径
+            HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofMillis(dev.jclaudecode.net.Timeouts.connectMillis()))
+                    .proxy(dev.jclaudecode.net.ProxySettings.fromEnv()).build();
             String body = "grant_type=authorization_code"
                     + "&code=" + urlEncode(code)
                     + "&client_id=" + urlEncode(clientId)
@@ -180,7 +182,9 @@ final class OAuthFlow {
     public static TokenPair refreshToken(String tokenEndpoint, String clientId,
                                           String refreshToken) throws IOException {
         try {
-            HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(30)).build();
+            // 代理(notes/334):OAuth 换 token 走出网,与 MCP 主链路同口径
+            HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofMillis(dev.jclaudecode.net.Timeouts.connectMillis()))
+                    .proxy(dev.jclaudecode.net.ProxySettings.fromEnv()).build();
             String body = "grant_type=refresh_token"
                     + "&refresh_token=" + urlEncode(refreshToken)
                     + "&client_id=" + urlEncode(clientId);

@@ -76,11 +76,43 @@ public final class StdioTransport implements Transport {
      */
     @Override
     public String receiveLine() throws IOException {
-        String line = reader.readLine();
-        if (line == null) {
+        long timeout = dev.jclaudecode.net.Timeouts.stdioMillis();
+        if (timeout <= 0) {
+            String direct = reader.readLine();
+            if (direct == null) {
+                throw new IOException("MCP 服务端进程已退出(stdout 关闭)");
+            }
+            return direct;
+        }
+        // 读超时(notes/335):readLine 是阻塞调用且无法被 interrupt 唤醒,
+        // 故放到虚拟线程里等,超时就放弃——卡死的子进程由 close() 的 destroy 收尾
+        String[] box = new String[1];
+        IOException[] failure = new IOException[1];
+        Thread readerThread = Thread.ofVirtual().unstarted(() -> {
+            try {
+                box[0] = reader.readLine();
+            } catch (IOException e) {
+                failure[0] = e;
+            }
+        });
+        readerThread.start();
+        try {
+            readerThread.join(timeout);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("等待 MCP 服务端响应时被中断", e);
+        }
+        if (readerThread.isAlive()) {
+            throw new IOException("等待 MCP 服务端响应超时(超过 " + timeout
+                    + "ms 未收到一行;可用 JCC_MCP_STDIO_TIMEOUT_MS 调整)");
+        }
+        if (failure[0] != null) {
+            throw failure[0];
+        }
+        if (box[0] == null) {
             throw new IOException("MCP 服务端进程已退出(stdout 关闭)");
         }
-        return line;
+        return box[0];
     }
 
     /**

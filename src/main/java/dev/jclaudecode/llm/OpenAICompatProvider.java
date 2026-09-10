@@ -67,7 +67,9 @@ public final class OpenAICompatProvider implements ChatProvider {
         this.apiKey = apiKey;
         this.baseUrl = (baseUrl == null || baseUrl.isBlank()) ? DEFAULT_BASE_URL : baseUrl;
         this.model = (model == null || model.isBlank()) ? DEFAULT_MODEL : model;
-        this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(30)).build();
+        // 代理(notes/334):同 AnthropicProvider,未配置时回落 JVM 默认选择器
+        this.http = HttpClient.newBuilder().connectTimeout(Duration.ofMillis(dev.jclaudecode.net.Timeouts.connectMillis()))
+                .proxy(dev.jclaudecode.net.ProxySettings.fromEnv()).build();
     }
 
     /**
@@ -167,7 +169,8 @@ public final class OpenAICompatProvider implements ChatProvider {
 
         HttpRequest httpRequest = HttpRequest.newBuilder()
                 .uri(URI.create(baseUrl.replaceAll("/+$", "") + "/chat/completions"))
-                .timeout(Duration.ofMinutes(10))
+                // 等响应头超时(notes/335):沿用既有 10 分钟默认,但改为可配
+                .timeout(Duration.ofMillis(dev.jclaudecode.net.Timeouts.responseMillis()))
                 .header("content-type", "application/json")
                 .header("authorization", "Bearer " + apiKey)
                 .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
@@ -183,9 +186,23 @@ public final class OpenAICompatProvider implements ChatProvider {
             throw new HttpStatusException(response.statusCode(), hdrs, truncated);
         }
 
-        try (InputStream in = response.body();
-             BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+        // 流内空闲看门狗(notes/335):与 AnthropicProvider 同口径
+        long idle = dev.jclaudecode.net.Timeouts.idleMillis();
+        InputStream in = dev.jclaudecode.net.IdleGuard.wrap(response.body(), idle);
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
             return consumeSse(reader, listener);
+        } catch (IOException e) {
+            if (dev.jclaudecode.net.IdleGuard.wasIdleClosed(in)) {
+                throw new IOException("模型响应中断:超过 " + idle
+                        + "ms 未收到新数据(可用 JCC_API_IDLE_TIMEOUT_MS 调整)", e);
+            }
+            throw e;
+        } finally {
+            try {
+                in.close();
+            } catch (IOException ignore) {
+                // 关流失败无需掩盖主异常
+            }
         }
     }
 

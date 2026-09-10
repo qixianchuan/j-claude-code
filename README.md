@@ -7,7 +7,7 @@
 用纯 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态**:v0.4(392 轮 · 514 测试 · 312 份笔记 · GraalVM 原生构建打通 · 运行中插话 steer · /rewind 会话回退 · task 子代理串行+并行+自定义角色 · Skills/自定义命令 · memory 长期记忆 · /models 模型发现 · /goal 持续执行 · --serve 无头 HTTP SSE)
+> **项目状态**:v0.4(395 轮 · 543 测试 · 315 份笔记 · GraalVM 原生构建打通 · 运行中插话 steer · /rewind 会话回退 · task 子代理串行+并行+自定义角色 · Skills/自定义命令 · memory 长期记忆 · /models 模型发现 · /goal 持续执行 · --serve 无头 HTTP SSE · 无头三格式输出+--continue · HTTP 代理 · 分层超时与 SSE 空闲看门狗)
 > 这是一个**文档先行、学习驱动**的项目:需求见 [SRS](docs/srs.md),设计决策见 [ADR](docs/design/),
 > 输入来源见[学习笔记](docs/notes/),详见[工程记录](docs/工程记录-迭代过程.md)。
 
@@ -87,6 +87,12 @@ java -jar target/jcc.jar --version
 
 # headless 模式:单次执行,输出 JSON
 java -jar target/jcc.jar -p "列出 src/main 下的 Java 文件"
+
+# headless 流式事件流(jq 可直消费;事件形态对齐 Claude Code)
+java -jar target/jcc.jar -p "分析代码质量" --output-format stream-json | jq -r 'select(.type=="result") | .result'
+
+# 继续当前项目最近一次会话(不用手工复制会话 id)
+java -jar target/jcc.jar --continue
 
 # 恢复已有会话
 java -jar target/jcc.jar --resume <会话ID或路径>
@@ -397,6 +403,12 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 | `JCC_AUTO_COMPACT_BUFFER` | 压缩安全垫 token | 20000 |
 | `JCC_BASH_DEFAULT_TIMEOUT_MS` | Bash 默认超时 | 120000 |
 | `JCC_BASH_MAX_TIMEOUT_MS` | Bash 超时上限 | 600000 |
+| `JCC_HTTP_PROXY` / `JCC_HTTPS_PROXY` | 出网代理(兼容 `http_proxy`/`HTTPS_PROXY`) | 未设置(回落 JVM 默认) |
+| `JCC_NO_PROXY` | 代理白名单(逗号分隔;支持 `主机名`/`.域后缀`/`*`) | 未设置 |
+| `JCC_API_CONNECT_TIMEOUT_MS` | LLM 建连超时 | 30000 |
+| `JCC_API_RESPONSE_TIMEOUT_MS` | LLM 等响应头超时 | 600000 |
+| `JCC_API_IDLE_TIMEOUT_MS` | SSE 流内最长无数据时间(0=关闭看门狗) | 120000 |
+| `JCC_MCP_STDIO_TIMEOUT_MS` | MCP stdio 读一行超时(0=不限) | 120000 |
 | `JCC_MAX_DIRECT_TOOLS` | 工具直发上限(超出用 ToolSearch) | 50 |
 | `JCC_TUI` | TUI 模式: 1=全屏 / 0=区块 | 1 |
 | `JCC_ANSI` | ANSI 颜色: 1=启用 / 0=禁用 | 1 |

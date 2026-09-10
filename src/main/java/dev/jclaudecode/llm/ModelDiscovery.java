@@ -52,7 +52,8 @@ public final class ModelDiscovery {
             builder.header("Authorization", "Bearer " + (apiKey == null ? "" : apiKey));
         }
         HttpClient client = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(TIMEOUT_SECONDS))
+                .connectTimeout(Duration.ofMillis(dev.jclaudecode.net.Timeouts.connectMillis()))
+                .proxy(dev.jclaudecode.net.ProxySettings.fromEnv())
                 .build();
         HttpResponse<String> resp;
         try {

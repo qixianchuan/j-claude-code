@@ -183,8 +183,10 @@ public final class HttpTransport implements Transport {
         this.postEndpoint = startUrl;
         this.headers = headers == null ? Map.of() : headers;
         this.tokenManager = tokenManager;
+        // 代理(notes/334):MCP 远程端点同样受企业出网策略约束
         this.http = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(30))
+                .connectTimeout(Duration.ofMillis(dev.jclaudecode.net.Timeouts.connectMillis()))
+                .proxy(dev.jclaudecode.net.ProxySettings.fromEnv())
                 .build();
         // JCC_MCP_GET_STREAM=0 关闭 GET 下行流(notes/35 D5);默认开。
         String env = System.getenv("JCC_MCP_GET_STREAM");
