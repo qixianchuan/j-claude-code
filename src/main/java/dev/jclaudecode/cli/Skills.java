@@ -1,0 +1,239 @@
+package dev.jclaudecode.cli;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
+
+/**
+ * Skills 与自定义命令加载器(notes/325,学自 soloncode-ref 的
+ * ~/.soloncode/{skills,commands}/ 目录约定,零依赖自解析):
+ *
+ * <ul>
+ *   <li><b>技能</b>:{@code skills/<name>/SKILL.md},frontmatter 提供 name/description;
+ *       清单注入系统提示词,正文由模型按需 Read(渐进式披露,不占上下文)</li>
+ *   <li><b>自定义命令</b>:{@code commands/<name>.md},正文即提示词模板;
+ *       用户输入 {@code /name [args]} 时展开为用户消息</li>
+ * </ul>
+ *
+ * <p><b>两层目录</b>:全局 {@code ~/.jclaudecode/} 与项目级 {@code .jclaudecode/};
+ * 同名时项目级覆盖全局。解析容错:目录缺失/文件损坏一律跳过,不影响启动。</p>
+ */
+public final class Skills {
+
+    /** 一个已解析的技能或命令定义。 */
+    public record Definition(String name, String description, Path file, String body) {
+    }
+
+    private Skills() {
+    }
+
+    /** 全局配置根:~/.jclaudecode(可用 JCC_HOME 覆盖,测试注入临时目录)。 */
+    public static Path homeDir() {
+        String home = System.getenv("JCC_HOME");
+        return Path.of(home != null && !home.isBlank() ? home : System.getProperty("user.home"))
+                .resolve(".jclaudecode");
+    }
+
+    /** 测试接缝:显式注入全局根目录(生产路径 homeDir() 读 ~/.jclaudecode)。 */
+    static List<Definition> loadSkillsWithHome(Path cwd, Path globalHome) {
+        Map<String, Definition> merged = new LinkedHashMap<>();
+        mergeSkills(merged, loadDir(globalHome.resolve("skills")));
+        mergeSkills(merged, loadDir(cwd.resolve(".jclaudecode").resolve("skills")));
+        List<Definition> list = new ArrayList<>(merged.values());
+        list.sort(Comparator.comparing(Definition::name));
+        return list;
+    }
+
+    static String skillSectionWithHome(Path cwd, Path globalHome) {
+        return sectionFor(loadSkillsWithHome(cwd, globalHome));
+    }
+
+    static String expandCommandWithHome(String input, Path cwd, Path globalHome) {
+        return expandFor(input, loadCommandsWithHome(cwd, globalHome));
+    }
+
+    static List<Definition> loadCommandsWithHome(Path cwd, Path globalHome) {
+        Map<String, Definition> merged = new LinkedHashMap<>();
+        mergeSkills(merged, loadCommandDir(globalHome.resolve("commands")));
+        mergeSkills(merged, loadCommandDir(cwd.resolve(".jclaudecode").resolve("commands")));
+        List<Definition> list = new ArrayList<>(merged.values());
+        list.sort(Comparator.comparing(Definition::name));
+        return list;
+    }
+
+    /**
+     * 加载技能清单:全局 + 项目级,项目级同名覆盖,按名称排序。
+     *
+     * @param cwd 项目工作目录(扫描 {@code cwd/.jclaudecode/skills})
+     * @return 技能定义列表(可能为空,永不为 null)
+     */
+    public static List<Definition> loadSkills(Path cwd) {
+        return loadSkillsWithHome(cwd, homeDir());
+    }
+
+    private static void mergeSkills(Map<String, Definition> merged, List<Definition> from) {
+        for (Definition d : from) {
+            merged.put(d.name(), d);
+        }
+    }
+
+    /** 扫描一个 skills 目录:name/SKILL.md 形态;解析失败跳过。 */
+    private static List<Definition> loadDir(Path dir) {
+        List<Definition> out = new ArrayList<>();
+        if (!Files.isDirectory(dir)) {
+            return out;
+        }
+        try (Stream<Path> entries = Files.list(dir)) {
+            entries.filter(Files::isDirectory)
+                    .forEach(sub -> {
+                        Path skillFile = sub.resolve("SKILL.md");
+                        if (!Files.isRegularFile(skillFile)) {
+                            return;
+                        }
+                        Definition d = parseFrontmatter(skillFile);
+                        if (d != null && !d.name().isBlank()) {
+                            out.add(d);
+                        }
+                    });
+        } catch (IOException ignore) {
+            // 目录不可读视为无技能
+        }
+        return out;
+    }
+
+    /**
+     * 解析 frontmatter(--- 分隔的 key: value)+ 正文。name 缺失时的回退:
+     * SKILL.md 取父目录名(技能目录即技能名),其它取文件名去扩展。
+     * 容错:无 frontmatter 视为空描述;IO 失败返回 null。
+     */
+    static Definition parseFrontmatter(Path file) {
+        String content;
+        try {
+            content = Files.readString(file, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            return null;
+        }
+        String fallbackName = file.getFileName().toString().equals("SKILL.md")
+                ? file.getParent().getFileName().toString()
+                : stripExt(file.getFileName().toString());
+        String name = fallbackName;
+        String description = "";
+        String body = content;
+        if (content.startsWith("---")) {
+            int end = content.indexOf("\n---", 3);
+            if (end > 0) {
+                String fm = content.substring(3, end).strip();
+                body = content.substring(content.indexOf('\n', end + 1) + 1);
+                for (String line : fm.split("\n")) {
+                    int colon = line.indexOf(':');
+                    if (colon <= 0) {
+                        continue;
+                    }
+                    String key = line.substring(0, colon).strip();
+                    String value = line.substring(colon + 1).strip();
+                    if (key.equals("name") && !value.isBlank()) {
+                        name = value;
+                    } else if (key.equals("description")) {
+                        description = value;
+                    }
+                }
+            }
+        }
+        return new Definition(name, description, file, body);
+    }
+
+    // ---- 自定义命令 ----
+
+    /**
+     * 加载自定义命令:全局 + 项目级,项目级同名覆盖,按名称排序。
+     */
+    public static List<Definition> loadCommands(Path cwd) {
+        return loadCommandsWithHome(cwd, homeDir());
+    }
+
+    private static List<Definition> loadCommandDir(Path dir) {
+        List<Definition> out = new ArrayList<>();
+        if (!Files.isDirectory(dir)) {
+            return out;
+        }
+        try (Stream<Path> entries = Files.list(dir)) {
+            entries.filter(p -> Files.isRegularFile(p) && p.getFileName().toString().endsWith(".md"))
+                    .forEach(p -> {
+                        Definition d = parseFrontmatter(p);
+                        if (d != null && !d.name().isBlank()) {
+                            out.add(d);
+                        }
+                    });
+        } catch (IOException ignore) {
+            // 目录不可读视为无命令
+        }
+        return out;
+    }
+
+    /**
+     * 展开自定义命令:输入形如 {@code /name args} 时,读 commands/&lt;name&gt;.md 正文,
+     * args 追加在正文尾部;未命中返回 null(调用方继续走内置命令/模型对话)。
+     *
+     * @param input 用户原始输入(以 / 开头)
+     * @param cwd   项目工作目录
+     * @return 展开后的用户消息文本;非自定义命令返回 null
+     */
+    public static String expandCommand(String input, Path cwd) {
+        return expandFor(input, loadCommands(cwd));
+    }
+
+    /** 展开核心:在给定命令列表中查 name,args 追加在尾部。 */
+    private static String expandFor(String input, List<Definition> commands) {
+        if (input == null || !input.startsWith("/") || input.length() < 2) {
+            return null;
+        }
+        int space = input.indexOf(' ');
+        String name = space < 0 ? input.substring(1) : input.substring(1, space);
+        String args = space < 0 ? "" : input.substring(space + 1).strip();
+        for (Definition d : commands) {
+            if (d.name().equals(name)) {
+                return args.isEmpty() ? d.body().strip()
+                        : d.body().strip() + "\n\n" + args;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 生成注入系统提示词的技能清单段(名 + 描述 + 正文路径);
+     * 无技能返回 null(不注入)。
+     */
+    public static String skillSection(Path cwd) {
+        return sectionFor(loadSkills(cwd));
+    }
+
+    /** 清单段生成核心:名 + 描述 + 正文路径(供模型按需 Read)。 */
+    private static String sectionFor(List<Definition> skills) {
+        if (skills.isEmpty()) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder("## 可用技能\n\n"
+                + "以下技能由用户安装。当任务匹配某个技能的描述时,先用 Read 工具读取其 SKILL.md 路径\n"
+                + "获取完整指令,再按指令执行:\n\n");
+        for (Definition d : skills) {
+            sb.append("- ").append(d.name());
+            if (!d.description().isBlank()) {
+                sb.append(": ").append(d.description());
+            }
+            sb.append("(指令文件: ").append(d.file().toAbsolutePath().normalize()).append(")\n");
+        }
+        return sb.toString().strip();
+    }
+
+    private static String stripExt(String fileName) {
+        int dot = fileName.lastIndexOf('.');
+        return dot < 0 ? fileName : fileName.substring(0, dot);
+    }
+}

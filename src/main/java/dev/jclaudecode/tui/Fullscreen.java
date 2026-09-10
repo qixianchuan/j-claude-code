@@ -440,6 +440,10 @@ public final class Fullscreen implements AutoCloseable {
         if (slashCommand(text)) {
             return;
         }
+        // 自定义命令展开(notes/325,轮5):内置命令未命中后查 commands/<name>.md;
+        // 命中以展开正文作为用户消息;未命中原样走模型对话(与 REPL 同口径)
+        String expanded = dev.jclaudecode.cli.Skills.expandCommand(text, cwd);
+        String effective = expanded != null ? expanded : text;
         // TUI 输入落历史(notes/284 G51,round 348):与 REPL 同口径,跨会话连续性;
         // history 字段由构造器保证非 null(null → disabled 零操作)
         history.append(text);
@@ -450,7 +454,7 @@ public final class Fullscreen implements AutoCloseable {
         if (hint != null) {
             state.notice = hint;
         }
-        startWorker(text);
+        startWorker(effective);
     }
 
     /**

@@ -319,6 +319,11 @@ public final class Cli {
         String append = dev.jclaudecode.tool.SettingsManager.loadSystemAppend(cwd).systemAppend();
         String prompt = SystemPrompts.build(override, append, cwd.toString(),
                 System.getProperty("os.name", ""));
+        // 技能清单注入(notes/325,轮5):有已安装技能时附清单段(渐进式披露,正文按需 Read)
+        String skillSection = Skills.skillSection(cwd);
+        if (skillSection != null) {
+            prompt += "\n\n" + skillSection;
+        }
         // 动态上下文追加 git 信息(notes/47 D1/D2):分支名 + 是否有未提交修改
         String gitInfo = gitContext(cwd);
         if (!gitInfo.isEmpty()) {
@@ -718,10 +723,14 @@ public final class Cli {
                     out.println(notice);
                     continue;
                 }
+                // 自定义命令展开(notes/325,轮5):内置命令全部未命中后,查 commands/<name>.md;
+                // 命中则以展开后的正文作为用户消息发送;未命中原样走模型对话(不误吞斜杠输入)
+                String expanded = Skills.expandCommand(input, cwd);
+                String effective = expanded != null ? expanded : input;
                 out.println(Tui.userHeader(ansi));
-                out.println(input);
+                out.println(effective);
                 out.println(Tui.assistantHeader(ansi));
-                AgentLoop.TurnResult result = loop.runOnce(input, text -> out.print(Tui.stripAnsi(text)));
+                AgentLoop.TurnResult result = loop.runOnce(effective, text -> out.print(Tui.stripAnsi(text)));
                 out.println();
                 out.println(Tui.sep(ansi));
                 out.println(Tui.footer(ansi, provider.info().model(), result.tokenStatus(), shortSession(session)));
