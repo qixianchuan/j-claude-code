@@ -245,6 +245,23 @@ public final class Session {
     }
 
     /**
+     * 清空会话(/clear,notes/304 D1,round 368):消息、转写行、压缩点全部清零并同步
+     * 重写转写文件(文件保留、meta 行保留,JSONL 仍有效);压缩点随之丢弃——与 compact
+     * 一样是"磁盘上永久丢失"的不可逆操作,由调用方负责向用户确认/提示。
+     *
+     * <p>与 {@link #compact(List, String)} 的差异:不保留任何消息、不追加压缩点行;
+     * reset 后会话回到"空会话"状态,可继续 {@link #add(Message)} 正常落盘。
+     *
+     * @throws IOException 转写文件重写失败(目录被删、磁盘满、无写权限等)
+     */
+    public synchronized void reset() throws IOException {
+        messages.clear();
+        compactions.clear();
+        transcript.clear();
+        flushTranscript();
+    }
+
+    /**
      * 执行一次全量压缩(v0.2,notes/12):用 [保留消息] 替换会话消息,
      * 追加 compaction 压缩点行并重写转写文件(旧消息行丢弃)。
      *

@@ -14,8 +14,8 @@ class HelpNoticeTest {
     @Test
     void helpNoticeListsAllTuiCommands() {
         String help = Fullscreen.helpNotice();
-        // 全部 6 个 TUI 可用命令(斜杠形态逐一出现)
-        for (String cmd : new String[]{"/quit", "/help", "/model", "/compact", "/theme", "/plan", "/status"}) {
+        // 全部 TUI 可用命令(斜杠形态逐一出现;round 368 增 /clear)
+        for (String cmd : new String[]{"/quit", "/help", "/model", "/compact", "/clear", "/theme", "/plan", "/status"}) {
             assertTrue(help.contains(cmd), "命令索引应含 " + cmd + ": " + help);
         }
         // 详情指引

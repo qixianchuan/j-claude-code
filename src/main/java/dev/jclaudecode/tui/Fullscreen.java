@@ -519,6 +519,17 @@ public final class Fullscreen implements AutoCloseable {
             dirty.set(true);
             return true;
         }
+        if (text.equals("/clear")) {
+            // /clear(notes/304 D3,round 368):清空会话上下文(plan 模式允许——plan 只约束工具,不约束会话管理)
+            try {
+                session.reset();
+                state.notice = "会话已清空(上下文与转写文件已重置)";
+            } catch (IOException e) {
+                state.notice = "清空失败: " + e.getMessage();
+            }
+            dirty.set(true);
+            return true;
+        }
         if (text.equals("/status")) {
             // 状态一览(notes/200 D1/D2,round 263):与 CLI /status 共用 statusLines 单一口径;
             // notice 是单行提示 → 逐行以 " ; " 连接;主题取运行期 palette(比 env 准);
@@ -551,7 +562,7 @@ public final class Fullscreen implements AutoCloseable {
      */
     static String helpNotice() {
         return "命令: /quit 退出 /help 本索引 /model 切换模型 /compact 压缩上下文"
-                + " /theme 切主题 /plan 规划模式 /status 状态一览 — 详情见 README 命令表";
+                + " /clear 清空会话 /theme 切主题 /plan 规划模式 /status 状态一览 — 详情见 README 命令表";
     }
 
     /**

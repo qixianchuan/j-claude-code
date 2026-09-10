@@ -607,6 +607,16 @@ public final class Cli {
                 if (input.equals("exit") || input.equals("/exit") || input.equals("quit")) {
                     break;
                 }
+                if (input.equals("/clear")) {
+                    // /clear(notes/304 D2,round 368):清空会话上下文,转写文件重置(meta 行保留)
+                    try {
+                        session.reset();
+                        out.println("会话已清空(上下文与转写文件已重置,历史压缩点已丢弃)");
+                    } catch (IOException e) {
+                        out.println("[清空失败] " + e.getMessage());
+                    }
+                    continue;
+                }
                 if (input.equals("/model") || input.startsWith("/model ")) {
                     ChatProvider switched;
                     try {
@@ -959,6 +969,7 @@ public final class Cli {
         out.println("交互内斜杠命令:");
         out.println("  /exit 退出    /model [模型名] 查看/切换模型");
         out.println("  /compact 手动压缩上下文(摘要+token统计,防溢出上下文窗口)");
+        out.println("  /clear   清空会话上下文并重置转写文件(不可逆,压缩点丢弃)");
         out.println("  /status  状态一览(provider/model、权限模式、会话、上下文占用)");
         out.println("  /history 最近输入历史(持久化 ~/.jcc/history,交互模式可用)");
         out.println("  /plan 进入/退出 plan 模式(只读探索,不修改文件)");
