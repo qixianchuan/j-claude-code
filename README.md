@@ -7,7 +7,7 @@
 用纯 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态**:v0.4(391 轮 · 502 测试 · 311 份笔记 · GraalVM 原生构建打通 · 运行中插话 steer · /rewind 会话回退 · task 子代理串行+并行 · Skills/自定义命令 · memory 长期记忆 · /models 模型发现 · /goal 持续执行 · --serve 无头 HTTP SSE)
+> **项目状态**:v0.4(392 轮 · 514 测试 · 312 份笔记 · GraalVM 原生构建打通 · 运行中插话 steer · /rewind 会话回退 · task 子代理串行+并行+自定义角色 · Skills/自定义命令 · memory 长期记忆 · /models 模型发现 · /goal 持续执行 · --serve 无头 HTTP SSE)
 > 这是一个**文档先行、学习驱动**的项目:需求见 [SRS](docs/srs.md),设计决策见 [ADR](docs/design/),
 > 输入来源见[学习笔记](docs/notes/),详见[工程记录](docs/工程记录-迭代过程.md)。
 
@@ -24,7 +24,8 @@
   - [权限管理](#权限管理)
   - [模型切换](#模型切换)
 - [核心功能](#核心功能)
-  - [8 个内置工具](#8-个内置工具)
+  - [10 个内置工具](#10-个内置工具)
+  - [扩展机制](#扩展机制)
   - [MCP 集成](#mcp-集成)
   - [会话管理](#会话管理)
   - [自动压缩](#自动压缩)
@@ -252,7 +253,7 @@ java -jar target/jcc.jar --model gpt-4o-mini
 
 ## 核心功能
 
-### 8 个内置工具
+### 10 个内置工具
 
 | 工具 | 说明 | 关键参数 |
 |---|---|---|
@@ -263,9 +264,41 @@ java -jar target/jcc.jar --model gpt-4o-mini
 | `Glob` | 按模式查找文件 | `pattern`(必需), `path` |
 | `Grep` | 正则搜索文件内容 | `pattern`(必需), `path`, `max_results` |
 | `RepoMap` | 仓库结构图 | (无参数) |
+| `memory` | 长期记忆读写 | `action`(read/append), `scope`(project/global), `content` |
+| `task` | 派发只读子代理子任务 | `prompt`(必需), `subagent`(角色名,默认 `explore`) |
 | `ToolSearch` | 搜索工具能力 | `query`(必需) |
 
+`memory` 与 `ToolSearch` 由内置注册表提供;`task` 在 provider 就绪后按需注册。
+
 **并行执行**:单轮多个只读工具自动虚拟线程并发,写工具串行,结果按原顺序回填。
+
+### 扩展机制
+
+三层文件约定,全局目录 `~/.jclaudecode/`,项目级目录 `<项目>/.jclaudecode/`(**同名项目级覆盖全局**):
+
+| 能力 | 路径 | 效果 |
+|---|---|---|
+| 技能 | `skills/<名>/SKILL.md` | frontmatter 写 `name`/`description`;清单注入系统提示词,正文由模型按需 Read |
+| 自定义命令 | `commands/<名>.md` | 正文即提示词模板;输入 `/<名> [args]` 展开为用户消息 |
+| 子代理角色 | `agents/<名>.md` | frontmatter 写 `description`,正文即该角色的追加指令;经 `task` 工具的 `subagent` 参数选用 |
+
+子代理角色示例:
+
+```markdown
+---
+description: 严格的代码审查员,只挑错不夸奖
+---
+你是严格的代码审查员。逐条列出问题(文件:行号 + 原因 + 建议),不确定的标"待确认",
+不要给正面评价,不要改代码。
+```
+
+```bash
+# 之后模型可用 task 工具派发:
+#   task(subagent="reviewer", prompt="审查 PermissionGate 的绕过风险")
+```
+
+解析容错:目录缺失/文件损坏一律跳过,不影响启动。自定义角色**只改提示词不改能力**——
+子代理的工具集始终静态限定为只读的 Read/Glob/Grep/RepoMap,角色文件无法扩权。
 
 ### MCP 集成
 

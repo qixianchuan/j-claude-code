@@ -365,6 +365,12 @@ public final class Cli {
         if (skillSection != null) {
             prompt += "\n\n" + skillSection;
         }
+        // 自定义子代理角色清单注入(notes/332,轮12):有 agents/*.md 时附角色段,
+        // 让模型知道 task 工具的 subagent 参数可填哪些名字(纯自定义角色才会注入)
+        String roleSection = AgentRoles.roleSection(cwd);
+        if (roleSection != null) {
+            prompt += "\n\n" + roleSection;
+        }
         // 长期记忆注入(notes/326,轮6):有沉淀记忆时附记忆段(超限截断,全文按需 read)
         String memorySection = dev.jclaudecode.tool.MemoryStore.memorySection(cwd);
         if (memorySection != null) {
@@ -1146,6 +1152,8 @@ public final class Cli {
         out.println("  自定义命令: ~/.jclaudecode/commands/<名>.md 或 .jclaudecode/commands/<名>.md → /<名> [args] 展开");
         out.println("  自定义技能: ~/.jclaudecode/skills/<名>/SKILL.md → 清单注入系统提示词,模型按需读正文");
         out.println("  子代理: 模型经 task 工具派发只读子任务(Read/Glob/Grep/RepoMap),并行执行");
+        out.println("  自定义角色: ~/.jclaudecode/agents/<名>.md 或 .jclaudecode/agents/<名>.md → task 的 subagent 参数");
+        out.println("              frontmatter 写 description,正文即该角色的追加指令(只改提示词,不扩权)");
         out.println("界面:真机 tty 下默认全屏 TUI(↑↓滚动/PgUp PgDn 翻页/Ctrl+L 重绘/ESC 退出);JCC_TUI=0 或非 tty 回退区块模式");
         out.println();
         out.println("退出码:0 成功 / 1 内部错误 / 2 shell误用 / 126 权限不足 / 127 命令未找到 / 130 Ctrl+C / 137 强杀 / 255 SSH/范围越界");

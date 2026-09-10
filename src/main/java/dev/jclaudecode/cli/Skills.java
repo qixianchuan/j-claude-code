@@ -232,7 +232,8 @@ public final class Skills {
         return sb.toString().strip();
     }
 
-    private static String stripExt(String fileName) {
+    /** 去扩展名(name.md -> name)。同包加载器 AgentRoles 复用,故为包级可见。 */
+    static String stripExt(String fileName) {
         int dot = fileName.lastIndexOf('.');
         return dot < 0 ? fileName : fileName.substring(0, dot);
     }

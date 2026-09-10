@@ -13,6 +13,7 @@ import dev.jclaudecode.tool.TaskTool;
 import dev.jclaudecode.tool.ToolRegistry;
 
 import java.nio.file.Path;
+import java.util.List;
 
 /**
  * 子代理运行时(notes/323,轮3 串行版):把子任务提示词跑成一个独立的只读 Agent 循环。
@@ -23,6 +24,10 @@ import java.nio.file.Path;
  * <p><b>独立子会话</b>:每次派发新建一个子会话文件
  * ({@code ~/.jcc/subagents/<主会话id>-<序号>.jsonl}),子过程可追溯、
  * 崩溃不损主会话,主会话里只回填最终结论。</p>
+ *
+ * <p><b>角色(notes/332,轮12)</b>:subagent 名先经 {@link AgentRoles} 解析——
+ * 内置 {@code explore} 恒可用;{@code agents/<名>.md} 自定义角色把正文作为
+ * 提示词前缀拼在子任务头部。角色只改提示词不改能力:工具集始终是静态只读集。</p>
  *
  * <p><b>事件归属</b>:子循环的工具回调加 {@code [task:NAME]} 前缀转给主 observer
  * (对应 SAEP 的 taskId 分组;轮4 并行时升级)。</p>
@@ -59,8 +64,13 @@ public final class SubAgents implements TaskTool.SubAgentRunner {
 
     @Override
     public String run(String subagent, String prompt) throws Exception {
-        if (!"explore".equals(subagent)) {
-            throw new IllegalArgumentException("未知子代理: " + subagent + "(当前支持: explore)");
+        // 角色解析(notes/332,轮12):agents/<名>.md 自定义角色;一次加载复用给解析与报错名单。
+        // 未知角色报错并列出可用名单(TaskTool 会转成 is_error 回给模型,模型据此改名重试)。
+        List<AgentRoles.Role> roles = AgentRoles.load(cwd);
+        String rolePrefix = AgentRoles.resolvePrompt(roles, subagent);
+        if (rolePrefix == null) {
+            throw new IllegalArgumentException("未知子代理: " + subagent
+                    + "(可用: " + AgentRoles.names(roles) + ")");
         }
         ToolRegistry readOnly = new ToolRegistry();
         readOnly.register(new ReadTool());
@@ -91,7 +101,8 @@ public final class SubAgents implements TaskTool.SubAgentRunner {
                 Approver.alwaysAllow(),   // 子循环只含只读工具,gate 已放行;approver 兜底不阻塞
                 sub, cwd, null,
                 AgentLoop.DEFAULT_MAX_TOKENS, SUB_MAX_TURNS, prefixed);
-        AgentLoop.TurnResult result = subLoop.runOnce(prompt, null);
+        // 角色前缀拼在提示词头部:内置 explore 前缀为空串,行为与轮3/轮4 完全一致
+        AgentLoop.TurnResult result = subLoop.runOnce(rolePrefix + prompt, null);
         return result.finalText();
     }
 }

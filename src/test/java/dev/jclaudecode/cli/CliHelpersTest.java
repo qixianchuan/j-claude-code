@@ -100,6 +100,7 @@ class CliHelpersTest {
         assertTrue(text.contains("/status"), "help 应含 /status 命令(notes/193 D4)");
         assertTrue(text.contains("--resume"));
         assertTrue(text.contains("--dangerously-skip-permissions"));
+        assertTrue(text.contains("自定义角色"), "help 应含自定义子代理角色入口(notes/332 轮12)");
     }
 
     @Test
