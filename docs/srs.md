@@ -236,7 +236,7 @@ ToolContext.PermissionAsker askPermission:  bool ask(toolName, input, reason)
 | FR | 优先级 | 规格 | 依据 |
 |---|---|---|---|
 | 30 | P0 | 交互模式:流式文本增量(System.out.print) + ToolObserver显示"⚙ ToolName {input}" / "✔ ToolName 完成 — preview";权限询问:读stdin | FR-30 |
-| 31 | P1 | 斜杠命令:`/exit`(退出);`/help`(帮助);`/compact`(**已实现**=手动全量压缩);`/model <name>`(**v0.2 已实现**=会话内切换,无参显示当前;重启 --model/-m 旗标) | PDF ch31 输入管道, notes/14 §3 D2 |
+| 31 | P1 | 斜杠命令:`/exit`(退出);`/help`(帮助);`/compact`(**已实现**=手动全量压缩);`/clear`(**v0.33 已实现**=Session.reset 清空会话+重置转写文件,不可逆,双端);`/model <name>`(**v0.2 已实现**=会话内切换,无参显示当前;重启 --model/-m 旗标) | PDF ch31 输入管道, notes/14 §3 D2, notes/304/305 |
 | 32 | P2 | 区块式 UI:**SP1 已实现**(滚动式);**SP2a 已实现(v0.4)**:alt-screen 全屏 + header 状态栏(模型·token·会话)+ 消息列表(↑↓/PgUp/PgDn 滚动)+ 输入行(编辑/Enter 提交/ESC 退出/Ctrl+L 重绘)+ Ctrl+C;JLine3 终端层 + 自研行缓冲差分渲染(Layout);工作线程跑 loop、主线程渲染读键(Listener/ToolObserver 回调接缝);/exit /compact /model 可用;**SP2b 已实现**:底部工具面板(Tab 折叠,最近 50 条事件)、Home/End 跳消息顶/底、←→ 移动输入光标、权限询问协作式弹窗(y/s/p/n);**SP2c 已实现**:主题(Palette default/plain,环境 JCC_THEME + 会话内 /theme [default|plain];**v0.33 持久化**:settings.json theme 字段 > env 优先级,/theme 写盘 fail-soft,重启保持)、斜杠命令提示行(输入以 / 开头)、Ctrl+U 清输入、空会话欢迎占位;非 tty/JCC_ANSI=0/JCC_TUI=0/初始化失败 → 回退 SP1 | notes/18, ADR-008 |
 | 33 | P1 | headless:`-p "任务"` → 单次循环 → 输出 JSON `{stopReason,toolTurns,text}`;写操作默认拒绝(Approver.alwaysDeny);退出码:0成功/1错误/2上限;**真机验证:默认 60s 超时不够编辑场景,需增至 120s 或可配** | PDF ch31, 真机验证 |
 
