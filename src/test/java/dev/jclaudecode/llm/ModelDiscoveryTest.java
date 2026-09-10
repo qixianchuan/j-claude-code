@@ -1,0 +1,83 @@
+package dev.jclaudecode.llm;
+
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** 模型发现(notes/327,学自 soloncode-ref ModelSpecService"远程拉取+失败不影响主流程")。 */
+class ModelDiscoveryTest {
+
+    /** 起一个本地 mock 端点,返回给定状态码与响应体;返回 base url。 */
+    private static String serve(int status, String body) throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/models", exchange -> {
+            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(status, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        server.start();
+        return "http://127.0.0.1:" + server.getAddress().getPort();
+    }
+
+    @Test
+    void parsesOpenAiStyleList() throws Exception {
+        String base = serve(200,
+                "{\"object\":\"list\",\"data\":[{\"id\":\"gpt-4o\"},{\"id\":\"gpt-3.5-turbo\"},{\"id\":\"gpt-4o\"}]}");
+        List<String> ids = ModelDiscovery.list(base, "sk-test", false);
+        // 排序 + 去重(大小写不敏感)
+        assertEquals(List.of("gpt-3.5-turbo", "gpt-4o"), ids);
+    }
+
+    @Test
+    void parsesAnthropicStyleList() throws Exception {
+        String base = serve(200,
+                "{\"data\":[{\"id\":\"claude-sonnet-4-5\"},{\"id\":\"claude-opus-4-1\"}]}");
+        List<String> ids = ModelDiscovery.list(base, "sk-ant", true);
+        assertEquals(List.of("claude-opus-4-1", "claude-sonnet-4-5"), ids);
+    }
+
+    @Test
+    void trailingSlashAndEmptyDataTolerated() throws Exception {
+        String base = serve(200, "{\"data\":[]}");
+        assertTrue(ModelDiscovery.list(base + "/", "k", false).isEmpty(), "空列表返回空,不报错");
+    }
+
+    @Test
+    void unauthorizedAndServerErrorAreDescriptive() throws Exception {
+        String base401 = serve(401, "{\"error\":{\"message\":\"invalid api key\"}}");
+        IOException e1 = assertThrows(IOException.class,
+                () -> ModelDiscovery.list(base401, "bad", false));
+        assertTrue(e1.getMessage().contains("401"), "状态码必须在错误信息里: " + e1.getMessage());
+
+        String base500 = serve(500, "boom");
+        IOException e2 = assertThrows(IOException.class,
+                () -> ModelDiscovery.list(base500, "k", false));
+        assertTrue(e2.getMessage().contains("500"));
+    }
+
+    @Test
+    void connectionRefusedBecomesIoException() {
+        // 未监听端口:连接拒绝 → IOException(不向上漏原始连接异常)
+        assertThrows(IOException.class,
+                () -> ModelDiscovery.list("http://127.0.0.1:1", "k", false));
+    }
+
+    @Test
+    void parseIdsRejectsGarbage() {
+        assertThrows(IllegalStateException.class, () -> ModelDiscovery.parseIds("not-json"));
+    }
+
+    @TempDir
+    java.nio.file.Path dir;
+}

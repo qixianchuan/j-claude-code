@@ -486,6 +486,19 @@ public final class Cli {
     }
 
     /**
+     * 当前 provider 是否为 Anthropic 形态(notes/327,轮7):/models 拉取时决定
+     * 鉴权头(x-api-key vs Bearer)与默认端点。
+     */
+    private static boolean isAnthropicProvider() {
+        String which = System.getenv("JCC_PROVIDER");
+        if (which == null || which.isBlank()) {
+            return true; // 默认 anthropic
+        }
+        String p = which.trim().toLowerCase();
+        return p.equals("anthropic") || p.equals("claude");
+    }
+
+    /**
      * /model 输入处理(notes/14 D2):无参打印当前模型并返回原 provider;
      * 有参时构建新 provider(可能抛 RuntimeException:密钥缺失等)。
      */
@@ -665,6 +678,36 @@ public final class Cli {
                         out.println("[回退失败] " + e.getMessage());
                     }
                     continue;
+                }
+                if (input.equals("/models") || input.startsWith("/models ")) {
+                    // 模型发现(notes/327,轮7,学自 soloncode-ref ModelSpecService"远程拉取+失败不影响主流程"):
+                    // 无参=从端点拉可用模型列表;有参=转 /model <id> 复用既有切换链路(meta/loop/task 跟随)
+                    String arg = input.equals("/models") ? "" : input.substring("/models ".length()).strip();
+                    if (!arg.isEmpty()) {
+                        input = "/model " + arg;
+                    } else {
+                        boolean anthropic = isAnthropicProvider();
+                        String base = anthropic ? System.getenv("ANTHROPIC_BASE_URL") : System.getenv("OPENAI_BASE_URL");
+                        String key = anthropic ? System.getenv("ANTHROPIC_API_KEY") : System.getenv("OPENAI_API_KEY");
+                        try {
+                            java.util.List<String> ids = dev.jclaudecode.llm.ModelDiscovery.list(base, key, anthropic);
+                            if (ids.isEmpty()) {
+                                out.println("(端点未返回任何模型)");
+                            } else {
+                                out.println("可用模型(" + ids.size() + "):");
+                                for (String id : ids) {
+                                    out.println("  " + id);
+                                }
+                                out.println("切换: /models <模型名>(等效 /model <模型名>)");
+                            }
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            out.println("[拉取被中断] /model <名> 手工切换仍可用");
+                        } catch (IOException e) {
+                            out.println("[拉取失败] " + e.getMessage() + " — /model <名> 手工切换仍可用");
+                        }
+                        continue;
+                    }
                 }
                 if (input.equals("/model") || input.startsWith("/model ")) {
                     ChatProvider switched;
