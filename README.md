@@ -7,7 +7,7 @@
 用纯 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态**:v0.4(377 轮 · 451 测试 · 297 份笔记 · GraalVM 原生构建打通)
+> **项目状态**:v0.4(378 轮 · 452 测试 · 298 份笔记 · GraalVM 原生构建打通)
 > 这是一个**文档先行、学习驱动**的项目:需求见 [SRS](docs/srs.md),设计决策见 [ADR](docs/design/),
 > 输入来源见[学习笔记](docs/notes/),详见[工程记录](docs/工程记录-迭代过程.md)。
 
@@ -65,6 +65,7 @@ sha256sum target/jcc.jar
 # 2. 设置 API Key(二选一)
 export OPENAI_API_KEY=sk-xxx        # OpenAI 兼容
 export OPENAI_BASE_URL=https://...  # 兼容端点
+export ANTHROPIC_BASE_URL=https://...  # Anthropic 自定义端点(中转/代理网关,可选)
 export OPENAI_MODEL=gpt-4o-mini
 export JCC_PROVIDER=openai
 
@@ -352,6 +353,7 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 | `ANTHROPIC_API_KEY` | Anthropic API Key | (必填) |
 | `OPENAI_API_KEY` | OpenAI API Key | (必填, provider=openai 时) |
 | `OPENAI_BASE_URL` | OpenAI 兼容端点 URL | — |
+| `ANTHROPIC_BASE_URL` | Anthropic 自定义端点(中转/代理网关;兼容主机根/含 /v1/完整 /messages 三种写法) | 官方 `https://api.anthropic.com/v1/messages` |
 | `OPENAI_MODEL` | OpenAI 模型名 | — |
 | `JCC_PROVIDER` | 供应商: `anthropic` / `openai` | `anthropic` |
 | `JCC_MODEL` | 默认模型名 | `claude-sonnet-4-6` |

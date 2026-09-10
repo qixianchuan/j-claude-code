@@ -1,7 +1,7 @@
 # jClaudeCode 软件需求规格说明书(SRS)
 
 > 版本:v0.35(Bash 安全加固:CR 注入 / deny 拆段 / 只读白名单收窄 / 输出预算装配 · 2026-09-10)
-> 状态:v0.4 进行中 —— 377 轮迭代 · 451 测试 · 297 份笔记(编号至 317) · **PDF 学习完结(notes/05/05b/317)** · native 二进制就绪(R376 重建 53.9MB,热启 45-70ms,notes/316) · OAuth 全链路(expires_in RFC 9700 语义) · G9-G52 闭环(G45 record-only;G52=REPL /theme 误导文案,notes/300) · jline-reader 不引入(决策定案,notes/293) · Bash 安全加固(CR 注入/deny 拆段/只读白名单收窄,notes/315) · /status 状态一览 · TUI /plan、/status、/help、分段提示、输入落历史、主题持久化 · /history 输入历史 · /clear 会话清空 · release 演练零缺口(notes/310) · R356-375 段 code review 零缺陷(notes/313) · 细致 review 3 修 5 记(notes/314) · PDF 附录类型对照零结构性缺失(notes/317) · 文案一致性达标 · --version · resolveTools 会话缓存 · MCP 包装工具契约测试 · 错误路径审计达标 · 启动路径审计达标 · 启动基准 251-282ms(JAR,R304 复测)
+> 状态:v0.4 进行中 —— 378 轮迭代 · 452 测试 · 298 份笔记(编号至 318) · **PDF 学习完结(notes/05/05b/317)** · ANTHROPIC_BASE_URL 自定义端点(notes/318,候选 C2 关闭) · native 二进制就绪(R376 重建 53.9MB,热启 45-70ms,notes/316) · OAuth 全链路(expires_in RFC 9700 语义) · G9-G52 闭环(G45 record-only;G52=REPL /theme 误导文案,notes/300) · jline-reader 不引入(决策定案,notes/293) · Bash 安全加固(CR 注入/deny 拆段/只读白名单收窄,notes/315) · /status 状态一览 · TUI /plan、/status、/help、分段提示、输入落历史、主题持久化 · /history 输入历史 · /clear 会话清空 · release 演练零缺口(notes/310) · R356-375 段 code review 零缺陷(notes/313) · 细致 review 3 修 5 记(notes/314) · PDF 附录类型对照零结构性缺失(notes/317) · 文案一致性达标 · --version · resolveTools 会话缓存 · MCP 包装工具契约测试 · 错误路径审计达标 · 启动路径审计达标 · 启动基准 251-282ms(JAR,R304 复测)
 > 依据:docs/notes/01~12、claurst spec 01/03/06、官方 docs、桌面 PDF 97页、opencode V2 compaction 源码
 > 约束:文档中每个性能数字、参数名、错误路径均有学习依据可追溯
 

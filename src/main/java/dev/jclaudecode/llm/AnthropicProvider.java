@@ -67,10 +67,32 @@ public final class AnthropicProvider implements ChatProvider {
     private final URI endpoint;
 
     private AnthropicProvider(String apiKey, String model) {
-        this.apiKey = apiKey;
-        this.model = model == null || model.isBlank() ? DEFAULT_MODEL : model;
-        this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(30)).build();
-        this.endpoint = URI.create(API_URL);
+        this(URI.create(API_URL), apiKey, model);
+    }
+
+    /**
+     * 端点解析(notes/318 D1,round 378):ANTHROPIC_BASE_URL → Messages 端点。
+     * 兼容三种写法:主机根(补 /v1/messages)、已含 /v1(补 /messages)、完整 /messages 端点;
+     * null/空白回落官方 {@link #API_URL}。OpenAI 侧 OPENAI_BASE_URL 先例(同类配置对称)。
+     *
+     * @param base 自定义端点根;可为 null
+     * @return 完整 Messages 端点 URI
+     */
+    static URI endpointFor(String base) {
+        if (base == null || base.isBlank()) {
+            return URI.create(API_URL);
+        }
+        String b = base.strip();
+        while (b.endsWith("/")) {
+            b = b.substring(0, b.length() - 1);
+        }
+        if (b.endsWith("/messages")) {
+            return URI.create(b);
+        }
+        if (b.endsWith("/v1")) {
+            return URI.create(b + "/messages");
+        }
+        return URI.create(b + "/v1/messages");
     }
 
     /**
@@ -126,7 +148,21 @@ public final class AnthropicProvider implements ChatProvider {
         String model = (modelOverride == null || modelOverride.isBlank())
                 ? System.getenv("ANTHROPIC_MODEL")
                 : modelOverride;
-        return new AnthropicProvider(key, model);
+        // 自定义端点(notes/318 D1,round 378):ANTHROPIC_BASE_URL(中转/代理网关),与 OPENAI_BASE_URL 对称
+        URI endpoint = endpointFor(System.getenv("ANTHROPIC_BASE_URL"));
+        return new AnthropicProvider(endpoint, key, model);
+    }
+
+    /**
+     * 指定端点构建(notes/318 D1,round 378):private 主构造的带端点形态,复用测试注入构造器建默认 HttpClient。
+     *
+     * @param endpoint Messages 端点 URI
+     * @param apiKey   Anthropic API key
+     * @param model    模型名;null 或空白时回退 {@link #DEFAULT_MODEL}
+     * @return 新的 Provider 实例
+     */
+    private AnthropicProvider(URI endpoint, String apiKey, String model) {
+        this(endpoint, HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(30)).build(), apiKey, model);
     }
 
     /**

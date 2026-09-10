@@ -163,6 +163,24 @@ class AnthropicProviderTest {
         assertFalse(turn.blocks().isEmpty(), "坏帧后正常帧仍应解析出块");
     }
 
+    @Test
+    void endpointForResolvesBaseUrls() {
+        // null/空白 → 官方端点
+        assertEquals(URI.create("https://api.anthropic.com/v1/messages"), AnthropicProvider.endpointFor(null));
+        assertEquals(URI.create("https://api.anthropic.com/v1/messages"), AnthropicProvider.endpointFor("  "));
+        // 主机根 → 补 /v1/messages
+        assertEquals(URI.create("https://gw.example.com/v1/messages"),
+                AnthropicProvider.endpointFor("https://gw.example.com"));
+        // 已含 /v1 → 只补 /messages
+        assertEquals(URI.create("https://gw.example.com/v1/messages"),
+                AnthropicProvider.endpointFor("https://gw.example.com/v1"));
+        // 完整端点 → 原样;尾斜杠先剥
+        assertEquals(URI.create("https://gw.example.com/v1/messages"),
+                AnthropicProvider.endpointFor("https://gw.example.com/v1/messages"));
+        assertEquals(URI.create("https://gw.example.com/v1/messages"),
+                AnthropicProvider.endpointFor("https://gw.example.com///"));
+    }
+
     @FunctionalInterface
     private interface Handler {
         void accept(HttpExchange ex) throws IOException;
