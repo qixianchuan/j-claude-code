@@ -6,13 +6,12 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * 主题持久化测试(notes/296/297,round 360):Palette.from(settings) 解析契约——
- * settings 优先于 env、fail-soft 回落、round-trip。
+ * settings 优先于 env、命名容错、fail-soft 回落。
  */
 class PalettePersistenceTest {
 
@@ -28,8 +27,6 @@ class PalettePersistenceTest {
     @Test
     void themeFieldWinsOverEnvDefault() throws Exception {
         // env 未设 JCC_THEME(测试进程默认)→ fromEnv()=default;settings=plain 应胜出
-        assertEquals("plain", Palette.fromName(Palette.from(write("{\"theme\":\"plain\"}")).toString())
-                == null ? "" : (Palette.from(write("{\"theme\":\"plain\"}")).toolColor().isEmpty() ? "plain" : "default"));
         assertTrue(Palette.from(write("{\"theme\":\"plain\"}")).toolColor().isEmpty(),
                 "settings theme=plain 应生效(toolColor 为空)");
     }
@@ -43,7 +40,7 @@ class PalettePersistenceTest {
     @Test
     void missingOrBrokenFileFallsBackToEnv() throws Exception {
         // 缺文件
-        assertTrue(Palette.from(dir.resolve("not-exist.json")).toolColor() != null,
+        assertTrue(Palette.from(dir.resolve("not-exist.json")).userColor() != null,
                 "缺文件应回落 env(不抛错)");
         // 非法 JSON
         assertTrue(Palette.from(write("{broken")).userColor() != null,

@@ -80,8 +80,8 @@ public record Palette(String userColor, String assistantColor, String toolColor,
      * 按项目 settings.json 解析(notes/296 D2,round 360):{@code theme} 字段优先于
      * JCC_THEME env(显式选择 &gt; 环境默认,与 permission 规则 settings&gt;默认 同哲学)。
      *
-     * <p>fail-soft:文件不存在/非法 JSON/无 theme 字段/未知取值,一律回落 {@link #fromEnv()}
-     * 行为——主题解析永不阻断 TUI 启动。
+     * <p>fail-soft,永不阻断 TUI 启动:文件不存在/非法 JSON/无 theme 字段
+     * → 回落 {@link #fromEnv()};theme 取值未知 → 按 {@link #fromName} 回落 {@link #defaults()}。
      *
      * @param settingsFile 项目 .jcc/settings.json 路径;可为 null(直接走 env)
      * @return 解析出的色板
