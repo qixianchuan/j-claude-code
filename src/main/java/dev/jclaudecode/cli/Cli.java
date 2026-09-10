@@ -617,6 +617,29 @@ public final class Cli {
                     }
                     continue;
                 }
+                if (input.equals("/rewind") || input.startsWith("/rewind ")) {
+                    // /rewind(notes/322,round 382):回退最近 N 轮用户输入及其全部产物,与 TUI 同口径
+                    String arg = input.equals("/rewind") ? "" : input.substring("/rewind ".length()).strip();
+                    int turns;
+                    try {
+                        turns = arg.isEmpty() ? 1 : Integer.parseInt(arg);
+                    } catch (NumberFormatException e) {
+                        out.println("[用法] /rewind [N](N 为要回退的用户输入轮数,默认 1)");
+                        continue;
+                    }
+                    if (turns <= 0) {
+                        out.println("[N 必须为正整数]");
+                        continue;
+                    }
+                    try {
+                        int removed = session.rewindTurns(turns);
+                        out.println(removed == 0 ? "(无可回退的轮次)"
+                                : "[已回退 " + turns + " 轮,删除 " + removed + " 条消息]");
+                    } catch (IOException e) {
+                        out.println("[回退失败] " + e.getMessage());
+                    }
+                    continue;
+                }
                 if (input.equals("/model") || input.startsWith("/model ")) {
                     ChatProvider switched;
                     try {

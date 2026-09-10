@@ -262,6 +262,69 @@ public final class Session {
     }
 
     /**
+     * 会话回退(notes/322,学自 soloncode-ref SessionRewindService):删除"倒数第 {@code turns}
+     * 个用户输入轮"及其之后的全部消息,并整体重写转写文件。
+     *
+     * <p><b>锚点口径</b>:用户输入轮 = user 消息且含 {@link ContentBlock.Text} 块;
+     * 纯 tool_result 载体消息(只有 ToolResult 块的 user 消息)绝不作为锚点。
+     * 切点天然在用户输入轮头部,保留侧的 tool_use/tool_result 配对因此天然完整
+     * (不需要 soloncode-ref 的链式回溯模拟——本项目的消息序列里工具链必然整体位于
+     * 一次用户输入之后)。</p>
+     *
+     * <p><b>落盘与不可逆性</b>:同步重写转写文件,被删消息在磁盘上永久丢失
+     * (与 {@link #compact(List, String)} / {@link #reset()} 同一模型)。
+     * 压缩点({@code compactions})不受回退影响,全部保留。</p>
+     *
+     * @param turns 回退的用户输入轮数;{@code <= 0} 视为无效直接返回 0;
+     *              超过实际轮数时回退到空会话(清空全部消息)
+     * @return 实际删除的消息条数;无可回退轮次时为 0
+     * @throws IOException 转写文件重写失败
+     */
+    public synchronized int rewindTurns(int turns) throws IOException {
+        if (turns <= 0 || messages.isEmpty()) {
+            return 0;
+        }
+        int seen = 0;
+        int anchor = -1;
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            if (isUserInputTurn(messages.get(i))) {
+                seen++;
+                if (seen == turns) {
+                    anchor = i;
+                    break;
+                }
+            }
+        }
+        if (anchor < 0) {
+            anchor = 0; // 轮数超过实际:回退到空会话
+        }
+        int removed = messages.size() - anchor;
+        messages.subList(anchor, messages.size()).clear();
+        transcript.clear();
+        for (CompactionRecord record : compactions) {
+            transcript.add(MAPPER.writeValueAsString(compactionNode(record)));
+        }
+        for (Message message : messages) {
+            transcript.add(MAPPER.writeValueAsString(message.toJsonNode()));
+        }
+        flushTranscript();
+        return removed;
+    }
+
+    /** 是否为"用户输入轮"锚点:user 角色 + 至少一个 Text 块;纯 tool_result 载体不算。 */
+    private static boolean isUserInputTurn(Message message) {
+        if (message.role() != Role.USER) {
+            return false;
+        }
+        for (ContentBlock block : message.content()) {
+            if (block instanceof ContentBlock.Text) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * 执行一次全量压缩(v0.2,notes/12):用 [保留消息] 替换会话消息,
      * 追加 compaction 压缩点行并重写转写文件(旧消息行丢弃)。
      *

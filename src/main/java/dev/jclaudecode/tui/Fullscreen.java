@@ -542,6 +542,32 @@ public final class Fullscreen implements AutoCloseable {
             dirty.set(true);
             return true;
         }
+        if (text.equals("/rewind") || text.startsWith("/rewind ")) {
+            // /rewind(notes/322,round 382):回退最近 N 轮用户输入及其全部产物(plan 模式允许,同 /clear)
+            String arg = text.equals("/rewind") ? "" : text.substring("/rewind ".length()).strip();
+            int turns;
+            try {
+                turns = arg.isEmpty() ? 1 : Integer.parseInt(arg);
+            } catch (NumberFormatException e) {
+                state.notice = "用法: /rewind [N](N 为要回退的用户输入轮数,默认 1)";
+                dirty.set(true);
+                return true;
+            }
+            if (turns <= 0) {
+                state.notice = "N 必须为正整数";
+                dirty.set(true);
+                return true;
+            }
+            try {
+                int removed = session.rewindTurns(turns);
+                state.notice = removed == 0 ? "(无可回退的轮次)"
+                        : "(已回退 " + turns + " 轮,删除 " + removed + " 条消息)";
+            } catch (IOException e) {
+                state.notice = "回退失败: " + e.getMessage();
+            }
+            dirty.set(true);
+            return true;
+        }
         if (text.equals("/status")) {
             // 状态一览(notes/200 D1/D2,round 263):与 CLI /status 共用 statusLines 单一口径;
             // notice 是单行提示 → 逐行以 " ; " 连接;主题取运行期 palette(比 env 准);
