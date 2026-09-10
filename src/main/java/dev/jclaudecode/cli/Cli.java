@@ -85,26 +85,26 @@ public final class Cli {
      * {@code help} 与 {@code error} 是"分派信号":help=true → 打印帮助返回 0;
      * error 非空 → 打印错误返回 2。两者都非真时按模式分派。
      */
-    record CliConfig(String printPrompt, boolean bypass, boolean planAtStartup,
+    record CliConfig(String printPrompt, boolean bypass, boolean planAtStartup, boolean serve,
                      String resumeSession, String modelOverride, String systemPromptFile,
                      boolean help, boolean version, String error) {
 
-        static CliConfig ok(String printPrompt, boolean bypass, boolean planAtStartup,
+        static CliConfig ok(String printPrompt, boolean bypass, boolean planAtStartup, boolean serve,
                             String resumeSession, String modelOverride, String systemPromptFile) {
-            return new CliConfig(printPrompt, bypass, planAtStartup, resumeSession,
+            return new CliConfig(printPrompt, bypass, planAtStartup, serve, resumeSession,
                     modelOverride, systemPromptFile, false, false, null);
         }
 
         static CliConfig requestHelp() {
-            return new CliConfig(null, false, false, null, null, null, true, false, null);
+            return new CliConfig(null, false, false, false, null, null, null, true, false, null);
         }
 
         static CliConfig requestVersion() {
-            return new CliConfig(null, false, false, null, null, null, false, true, null);
+            return new CliConfig(null, false, false, false, null, null, null, false, true, null);
         }
 
         static CliConfig fail(String message) {
-            return new CliConfig(null, false, false, null, null, null, false, false, message);
+            return new CliConfig(null, false, false, false, null, null, null, false, false, message);
         }
     }
 
@@ -125,6 +125,7 @@ public final class Cli {
         String printPrompt = null;
         boolean bypass = false;
         boolean planAtStartup = false;
+        boolean serve = false;
         String resumeSession = null;
         String modelOverride = null;
         String systemPromptFile = null;
@@ -136,6 +137,7 @@ public final class Cli {
                 case "-h", "--help" -> { return CliConfig.requestHelp(); }
                 case "-V", "--version" -> { return CliConfig.requestVersion(); }
                 case "--resume" -> resumeSession = "";
+                case "--serve" -> serve = true;
                 case "--plan" -> planAtStartup = true;
                 case "--system-prompt" -> {
                     if (i + 1 >= args.length) {
@@ -160,7 +162,7 @@ public final class Cli {
                 }
             }
         }
-        return CliConfig.ok(printPrompt, bypass, planAtStartup, resumeSession, modelOverride, systemPromptFile);
+        return CliConfig.ok(printPrompt, bypass, planAtStartup, serve, resumeSession, modelOverride, systemPromptFile);
     }
 
     /**
@@ -222,6 +224,7 @@ public final class Cli {
         String printPrompt = cfg.printPrompt();
         boolean bypass = cfg.bypass();
         boolean planAtStartup = cfg.planAtStartup();
+        boolean serve = cfg.serve();
         String resumeSession = cfg.resumeSession();
         String modelOverride = cfg.modelOverride();
         String systemPromptFile = cfg.systemPromptFile();
@@ -263,6 +266,42 @@ public final class Cli {
         if (printPrompt != null) {
             return headless(newLoop(provider, tools, gate, approverFor(bypass, null),
                     session, cwd, ToolObserver.noop(), systemPrompt), printPrompt);
+        }
+        if (serve) {
+            // 无头 HTTP SSE 服务(notes/329,轮9):同 headless 内核,零依赖 JDK httpserver;
+            // token 必须来自 JCC_HTTP_TOKEN(未配置则 start 拒绝——不提供无鉴权模式)
+            AgentLoop serveLoop = newLoop(provider, tools, gate, approverFor(bypass, null),
+                    session, cwd, ToolObserver.noop(), systemPrompt);
+            HeadlessHttpServer server = new HeadlessHttpServer(
+                    System.getenv("JCC_HTTP_TOKEN"),
+                    (prompt, onDelta) -> serveLoop.runOnce(prompt,
+                            // AgentLoop 的 delta 回调是 Consumer(不抛受检异常);
+                            // SSE 写流失败属传输层故障,包 UncheckedIOException 上抛由执行路径收尾
+                            text -> {
+                                if (text != null && !text.isEmpty()) {
+                                    try {
+                                        onDelta.accept(text);
+                                    } catch (IOException e) {
+                                        throw new java.io.UncheckedIOException(e);
+                                    }
+                                }
+                            }).finalText());
+            try {
+                int port = server.start(0);
+                System.err.println("HTTP SSE 服务已启动: http://127.0.0.1:" + port
+                        + " (/run POST {\"prompt\":...}, Authorization: Bearer <JCC_HTTP_TOKEN>; /health 探活)");
+                Thread.currentThread().join(); // 服务长驻:主线程挂起,进程由 kill/SIGINT 结束
+                return 0;
+            } catch (IllegalStateException e) {
+                System.err.println(e.getMessage());
+                return 2;
+            } catch (IOException e) {
+                System.err.println("HTTP 服务启动失败: " + e.getMessage());
+                return 1;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return 130;
+            }
         }
         return interactive(provider, tools, gate, session, cwd, bypass, planAtStartup, systemPrompt);
     }
