@@ -18,20 +18,11 @@ import java.util.List;
  *   <li><b>主线程读(渲染)</b>:几乎全部字段,由 {@code Layout.compose} 读取。</li>
  * </ul>
  *
- * <p><b>已知隐患(如实记录,未修)</b>:<u>锁对象不一致</u>。
- * <ul>
- *   <li>{@link #addToolEvent(String)} 锁的是 {@link #toolEvents} 这个 List 实例
- *       ({@code synchronized (toolEvents)});</li>
- *   <li>而 {@code Fullscreen} 渲染时锁的是 {@code state} 这个 UiState 实例
- *       ({@code synchronized (state)}),{@code Layout.compose} 就在该临界区内读
- *       {@code toolEvents}。</li>
- * </ul>
- * 两把锁不同,因此"渲染遍历 toolEvents"与"worker 插入 toolEvents"之间没有互斥,
- * 理论上存在 {@link java.util.ConcurrentModificationException} 或读到撕裂状态的风险
- * (实践中发生概率低,因为事件插入是瞬时的、渲染是周期性的)。
- * 真正安全的修法是统一锁对象——要么都锁 {@code state},要么把 {@code toolEvents}
- * 换成并发容器(如 {@code CopyOnWriteArrayList})或不可变快照发布。
- * 未修的原因是这属于并发语义改动,需要连同 {@code Fullscreen} 的临界区一起调整并压测。
+ * <p><b>锁约定(notes/342 轮16 已修)</b>:worker 写 toolEvents 经 {@link #addToolEvent(String)},
+ * 锁 {@code this};主线程渲染在 {@code synchronized(state)}(即同一把锁)下由
+ * {@code Layout.compose} 遍历 toolEvents。此前 addToolEvent 锁 toolEvents 实例、
+ * 渲染锁 state 实例,两把锁无互斥,并发压测(UiStateConcurrencyTest)复现了
+ * {@link java.util.ConcurrentModificationException},已统一锁对象修复并锁定回归。</p>
  *
  * <p><b>其它约定</b>:字段全部是 public 可变字段而非 getter/setter,因为这是
  * "渲染快照"式的内部数据结构,细粒度封装会带来大量样板代码却挡不住任何真正的并发问题。
@@ -125,11 +116,13 @@ public final class UiState {
      *
      * @param line 事件文本(通常已 stripAnsi)
      *
-     * @implNote 本方法锁 {@link #toolEvents},而 {@code Fullscreen} 渲染时锁 {@code state},
-     *           二者不是同一把锁——存在已知竞态隐患,详见类注释"已知隐患"。
+     * @implNote 锁对象是 {@code this}(UiState 实例),与 {@code Fullscreen} 渲染遍历
+     *           {@code toolEvents} 的锁({@code synchronized(state)})一致——
+     *           notes/342 轮16 修复:此前锁 {@code toolEvents} 与渲染锁不同,
+     *           已用并发压测复现 CME 后统一(UiStateConcurrencyTest 锁定为回归)。
      */
     public void addToolEvent(String line) {
-        synchronized (toolEvents) {
+        synchronized (this) {
             toolEvents.add(0, line);
             while (toolEvents.size() > 50) {
                 toolEvents.remove(toolEvents.size() - 1);
