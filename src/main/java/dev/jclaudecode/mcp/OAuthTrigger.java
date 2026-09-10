@@ -31,9 +31,12 @@ final class OAuthTrigger {
     static OAuthFlow.TokenPair run(String challengeUrl, String tokenEndpoint,
                                    String clientId, long timeoutMs) throws IOException {
         try (OAuthCallbackServer callback = new OAuthCallbackServer()) {
-            String redirectUri = callback.start(); // start() 返回回调 URL(notes/149 D3)
             OAuthFlow.PkcePair pkce = OAuthFlow.pkcePair();
-            String authorizeUrl = OAuthFlow.authorizeUrl(challengeUrl, clientId, pkce, redirectUri);
+            // state CSRF 防护(notes/347,轮22;RFC 6749 §10.12):先定 state,
+            // 授权 URL 带出、回调校验原样带回,两端同源一处持有
+            String state = OAuthFlow.newState();
+            String redirectUri = callback.start(state); // start() 返回回调 URL 并登记期望 state(notes/149 D3)
+            String authorizeUrl = OAuthFlow.authorizeUrl(challengeUrl, clientId, pkce, redirectUri, state);
             // 调用方把 URL 打印给用户打开;这里不做浏览器拉起,保持组件纯净
             System.out.println("[OAuth] 请在浏览器打开以下地址完成授权:");
             System.out.println(authorizeUrl);

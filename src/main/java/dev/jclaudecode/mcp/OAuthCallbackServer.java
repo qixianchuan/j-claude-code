@@ -24,6 +24,8 @@ final class OAuthCallbackServer implements AutoCloseable {
     private final CompletableFuture<String> codeFuture = new CompletableFuture<>();
     private HttpServer server;
     private String callbackUrl;
+    /** 期望的 state(notes/347,轮22):非 null 时回调必须原样带回,否则拒绝(RFC 6749 §10.12)。 */
+    private volatile String expectedState;
 
     /**
      * 启动回调 server(notes/149 D3):localhost 随机端口,路径 /callback。
@@ -32,9 +34,20 @@ final class OAuthCallbackServer implements AutoCloseable {
      * @throws IOException 端口绑定失败
      */
     synchronized String start() throws IOException {
+        return start(null);
+    }
+
+    /**
+     * 启动回调 server 并登记期望 state(notes/347,轮22):
+     * 回调请求的 state 与期望值不符时返回 400 且不完成 codeFuture(CSRF 防护)。
+     *
+     * @param expectedState 期望的 state;null 表示不校验(兼容旧调用)
+     */
+    synchronized String start(String expectedState) throws IOException {
         if (server != null) {
             return callbackUrl;
         }
+        this.expectedState = expectedState;
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/callback", this::handleCallback);
         server.start();
@@ -65,6 +78,15 @@ final class OAuthCallbackServer implements AutoCloseable {
         URI uri = exchange.getRequestURI();
         String query = uri.getRawQuery() == null ? "" : uri.getRawQuery();
         String code = extractCode(query);
+        // state 校验(notes/347,轮22):期望值已登记时,回调必须原样带回(RFC 6749 §10.12)
+        String expected = expectedState;
+        if (expected != null) {
+            String returned = extractState(query);
+            if (!expected.equals(returned)) {
+                respond(exchange, 400, "state 校验失败,授权请求可能被篡改(CSRF 防护)。");
+                return;
+            }
+        }
         if (code != null && !code.isBlank()) {
             codeFuture.complete(code);
             respond(exchange, 200, "授权成功,可关闭此页面。");
@@ -75,12 +97,22 @@ final class OAuthCallbackServer implements AutoCloseable {
 
     /** 从查询串提取 code 参数(notes/149 D1):{@code code=xxx} 首参优先,容忍 & 分隔。 */
     static String extractCode(String query) {
+        return extractParam(query, "code");
+    }
+
+    /** 从查询串提取 state 参数(notes/347,轮22);与 extractCode 同解析口径。 */
+    static String extractState(String query) {
+        return extractParam(query, "state");
+    }
+
+    /** 查询串参数提取:{@code <key>=xxx} 首参优先,容忍 & 分隔。 */
+    private static String extractParam(String query, String key) {
         if (query == null || query.isBlank()) {
             return null;
         }
         for (String pair : query.split("&")) {
             int eq = pair.indexOf('=');
-            if (eq > 0 && pair.substring(0, eq).equals("code")) {
+            if (eq > 0 && pair.substring(0, eq).equals(key)) {
                 return pair.substring(eq + 1);
             }
         }

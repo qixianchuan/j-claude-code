@@ -80,19 +80,33 @@ final class OAuthFlow {
     }
 
     /**
-     * 组装授权 URL(notes/147 D4):response_type=code + client_id + PKCE challenge + redirect_uri。
+     * 生成 OAuth state 参数(notes/347,轮22;RFC 6749 §10.12 CSRF 防护):
+     * 32 字节 SecureRandom base64url,与 PKCE verifier 同熵级别。
+     */
+    static String newState() {
+        byte[] bytes = new byte[32];
+        RANDOM.nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    /**
+     * 组装授权 URL(notes/147 D4):response_type=code + client_id + PKCE challenge + redirect_uri + state。
      * <p>按 RFC 7636,code_verifier <b>不</b>进授权 URL(仅供后续 token 交换,保持机密);
      * 仅 code_challenge 与 code_challenge_method 发送给授权端点。
      * <p>round 234(notes/184 D4):补 redirect_uri——授权服务器要求授权请求与 token 换取的
      * redirect_uri 一致(RFC 6749 §3.1.2.2)。
+     * <p>notes/347(轮22):补 state——回调侧必须原样带回并校验,防 CSRF
+     * (跨站/恶意应用把别人的授权码重定向进本回调)。
      */
-    static String authorizeUrl(String endpoint, String clientId, PkcePair pkce, String redirectUri) {
+    static String authorizeUrl(String endpoint, String clientId, PkcePair pkce, String redirectUri,
+                               String state) {
         return endpoint
                 + (endpoint.contains("?") ? "&" : "?")
                 + "response_type=code&client_id=" + urlEncode(clientId)
                 + "&code_challenge=" + urlEncode(pkce.challenge())
                 + "&code_challenge_method=S256"
-                + "&redirect_uri=" + urlEncode(redirectUri);
+                + "&redirect_uri=" + urlEncode(redirectUri)
+                + "&state=" + urlEncode(state);
     }
 
     /** 查询串值百分号编码(notes/147 D4):仅转义非 unreserved 字符(RFC 3986)。 */

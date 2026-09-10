@@ -59,7 +59,7 @@ class OAuthFlowTest {
         OAuthFlow.PkcePair pkce = new OAuthFlow.PkcePair("verifier0123456789012345678901234567890123456789",
                 "challenge-value");
         String url = OAuthFlow.authorizeUrl("https://auth.example.com/authorize", "my-client", pkce,
-                "http://127.0.0.1:3789/callback");
+                "http://127.0.0.1:3789/callback", "state-abc");
         assertTrue(url.startsWith("https://auth.example.com/authorize?"), "应以 ? 连接参数: " + url);
         assertTrue(url.contains("response_type=code"), "应含 response_type=code: " + url);
         assertTrue(url.contains("client_id=my-client"), "应含 client_id: " + url);
@@ -68,5 +68,16 @@ class OAuthFlowTest {
         // round 234(notes/184 D4):授权 URL 应含 redirect_uri(与 token 换取一致)
         assertTrue(url.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A3789%2Fcallback"),
                 "应含 URL 编码的 redirect_uri: " + url);
+        // notes/347(轮22):授权 URL 应含 state(CSRF 防护)
+        assertTrue(url.contains("state=state-abc"), "应含 state: " + url);
+    }
+
+    @Test
+    void newStateIsRandomAndUrlSafe() {
+        String s1 = OAuthFlow.newState();
+        String s2 = OAuthFlow.newState();
+        assertNotEquals(s1, s2, "两次 state 生成不应相同");
+        assertTrue(s1.length() >= 40, "32 字节 base64url 应 ≥40 字符: " + s1.length());
+        assertTrue(s1.matches("[A-Za-z0-9_-]+"), "应为 base64url 字符集: " + s1);
     }
 }

@@ -102,18 +102,23 @@ class OAuthTriggerTest {
             if (authorizeUrl == null) {
                 return; // 10s 超时路径会走 IOException,由上方断言兜底
             }
-            // 从授权 URL 取 redirect_uri(URL 编码)并解码出真实端口回调地址
+            // 从授权 URL 取 redirect_uri(URL 编码)并解码出真实端口回调地址;
+            // state 原样带回(notes/347,轮22):回调校验要求授权 URL 的 state 回传
             String redirectUri = null;
+            String state = null;
             for (String p : authorizeUrl.split("\\?")[1].split("&")) {
                 if (p.startsWith("redirect_uri=")) {
                     redirectUri = URLDecoder.decode(p.substring("redirect_uri=".length()), StandardCharsets.UTF_8);
+                } else if (p.startsWith("state=")) {
+                    state = URLDecoder.decode(p.substring("state=".length()), StandardCharsets.UTF_8);
                 }
             }
             if (redirectUri == null) {
                 return;
             }
             HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
-            http.send(HttpRequest.newBuilder(URI.create(redirectUri + "?code=sim-code")).build(),
+            String stateQuery = state == null ? "" : "&state=" + state;
+            http.send(HttpRequest.newBuilder(URI.create(redirectUri + "?code=sim-code" + stateQuery)).build(),
                     HttpResponse.BodyHandlers.ofString());
         } catch (Exception e) {
             // 模拟浏览器失败 → awaitCode 超时 → 由上方断言兜底

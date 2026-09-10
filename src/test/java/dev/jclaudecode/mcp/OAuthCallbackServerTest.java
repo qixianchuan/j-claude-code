@@ -66,4 +66,38 @@ class OAuthCallbackServerTest {
             callback.close();
         }
     }
+
+    @Test
+    void stateMismatchIsRejected() throws Exception {
+        // notes/347(轮22):登记期望 state 后,回调带回错误 state 应 400 且不完成 codeFuture(CSRF 防护)
+        OAuthCallbackServer callback = new OAuthCallbackServer();
+        try {
+            String callbackUrl = callback.start("expected-state");
+            HttpClient client = HttpClient.newHttpClient();
+            HttpRequest request = HttpRequest.newBuilder(URI.create(callbackUrl + "?code=xyz-123&state=evil"))
+                    .GET().build();
+            HttpResponse<String> resp = client.send(request, HttpResponse.BodyHandlers.ofString());
+            assertEquals(400, resp.statusCode(), "state 不符应返回 400");
+            assertNull(callback.awaitCode(300), "state 校验失败不得交付 code");
+        } finally {
+            callback.close();
+        }
+    }
+
+    @Test
+    void stateMatchDeliversCode() throws Exception {
+        // notes/347(轮22):state 原样带回时应正常交付 code
+        OAuthCallbackServer callback = new OAuthCallbackServer();
+        try {
+            String callbackUrl = callback.start("expected-state");
+            HttpClient client = HttpClient.newHttpClient();
+            HttpRequest request = HttpRequest.newBuilder(URI.create(callbackUrl + "?code=xyz-123&state=expected-state"))
+                    .GET().build();
+            HttpResponse<String> resp = client.send(request, HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, resp.statusCode(), "state 一致应返回 200");
+            assertEquals("xyz-123", callback.awaitCode(3000), "state 校验通过应交付 code");
+        } finally {
+            callback.close();
+        }
+    }
 }
