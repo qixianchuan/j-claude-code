@@ -294,6 +294,10 @@ public final class AnthropicProvider implements ChatProvider {
         // 并发调用时还会互相污染。局部变量随流传递,天然隔离。
         String sseErrorType = null;
         String sseErrorMessage = null;
+        // 用量(notes/337):input 在 message_start 的 message.usage 里,output 在 message_delta 的
+        // usage 里(增量式,需累加)。仍是局部变量,理由同上面的 SSE error:避免跨调用残留。
+        int usageInput = -1;
+        int usageOutput = -1;
 
         String line;
         while ((line = reader.readLine()) != null) {
@@ -321,6 +325,11 @@ public final class AnthropicProvider implements ChatProvider {
                 case "message_start", "message_stop", "ping" -> {
                     // message_start 只带空 message 壳;message_stop 只是结束信号;
                     // ping 为保活帧。
+                    // 唯一有用的部分是 message_start 里的 usage.input_tokens(输入侧用量)
+                    JsonNode startUsage = data.path("message").path("usage");
+                    if (startUsage.has("input_tokens")) {
+                        usageInput = startUsage.path("input_tokens").asInt(usageInput);
+                    }
                 }
                 case "error" -> {
                     // SSE error 帧携带结构化错误信息(notes/32 D4):
@@ -334,7 +343,18 @@ public final class AnthropicProvider implements ChatProvider {
                 }
                 // message_delta 是唯一携带 stop_reason 的帧:它决定 AgentLoop 是结束还是继续调工具,
                 // 必须保留最后一次取值(某些实现会先发 null 再发真值,故用 asText(stopReason) 兜底)。
-                case "message_delta" -> stopReason = data.path("delta").path("stop_reason").asText(stopReason);
+                case "message_delta" -> {
+                    stopReason = data.path("delta").path("stop_reason").asText(stopReason);
+                    // 输出侧用量也在这帧里(累加:某些实现分多次上报)
+                    JsonNode deltaUsage = data.path("usage");
+                    if (deltaUsage.has("output_tokens")) {
+                        int add = deltaUsage.path("output_tokens").asInt(0);
+                        usageOutput = (usageOutput < 0 ? 0 : usageOutput) + add;
+                    }
+                    if (deltaUsage.has("input_tokens")) {
+                        usageInput = deltaUsage.path("input_tokens").asInt(usageInput);
+                    }
+                }
                 case "content_block_start" -> {
                     int index = data.path("index").asInt();
                     JsonNode block = data.path("content_block");
@@ -375,7 +395,7 @@ public final class AnthropicProvider implements ChatProvider {
             throw new IOException("Anthropic SSE error: [" + sseErrorType + "] " + sseErrorMessage);
         }
 
-        AssistantTurn turn = new AssistantTurn(blocks, stopReason);
+        AssistantTurn turn = new AssistantTurn(blocks, stopReason, new Usage(usageInput, usageOutput));
         if (listener != null) {
             listener.onTurnFinished(turn);
         }

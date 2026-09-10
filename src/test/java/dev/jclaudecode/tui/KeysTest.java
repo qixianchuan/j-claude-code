@@ -110,4 +110,43 @@ class KeysTest {
         assertEquals(new Keys.Key(Keys.Type.CHAR, '你'), Keys.read(reader));
         assertEquals(new Keys.Key(Keys.Type.CHAR, '好'), Keys.read(reader));
     }
+
+    // ---- notes/338 修 P1:带参数的 CSI 序列(Delete/Home/End 替代写法) ----
+
+    @Test
+    void deleteKeyIsDeleteNotEscape() throws Exception {
+        // 回归点:ESC[3~ 曾把 '3' 落进 default 返回裸 ESC,非 busy 时直接退出应用,
+        // 残下的 '~' 还会被当普通字符插进输入框
+        NonBlockingReader reader = readerWith("\u001B[3~");
+        assertEquals(new Keys.Key(Keys.Type.DELETE, 0), Keys.read(reader));
+        // 序列必须被完整吃掉:后面紧跟的字符才是下一个键,不能吞掉也不该残留 '~'
+        NonBlockingReader reader2 = readerWith("\u001B[3~ab");
+        assertEquals(new Keys.Key(Keys.Type.DELETE, 0), Keys.read(reader2));
+        assertEquals(new Keys.Key(Keys.Type.CHAR, 'a'), Keys.read(reader2), "序列后不得残留 '~'");
+    }
+
+    @Test
+    void parameterizedHomeEndAndPaging() throws Exception {
+        assertEquals(new Keys.Key(Keys.Type.HOME, 0), Keys.read(readerWith("\u001B[1~")));
+        assertEquals(new Keys.Key(Keys.Type.HOME, 0), Keys.read(readerWith("\u001B[7~")));
+        assertEquals(new Keys.Key(Keys.Type.END, 0), Keys.read(readerWith("\u001B[4~")));
+        assertEquals(new Keys.Key(Keys.Type.END, 0), Keys.read(readerWith("\u001B[8~")));
+        assertEquals(new Keys.Key(Keys.Type.PAGE_UP, 0), Keys.read(readerWith("\u001B[5~")));
+        assertEquals(new Keys.Key(Keys.Type.PAGE_DOWN, 0), Keys.read(readerWith("\u001B[6~")));
+    }
+
+    @Test
+    void unknownCsiSwallowedInsteadOfBecomingEscape() throws Exception {
+        // Insert(ESC[2~) 未接入动作,但绝不能退化成 ESC——那等于"按一下就退出应用"
+        assertEquals(new Keys.Key(Keys.Type.IGNORE, 0), Keys.read(readerWith("\u001B[2~")));
+        // 带修饰的序列(如 ESC[1;5A = Ctrl+Up)整段吞掉
+        assertEquals(new Keys.Key(Keys.Type.IGNORE, 0), Keys.read(readerWith("\u001B[1;5A")));
+        assertEquals(new Keys.Key(Keys.Type.IGNORE, 0), Keys.read(readerWith("\u001B[99X")));
+    }
+
+    @Test
+    void unknownSs3Swallowed() throws Exception {
+        assertEquals(new Keys.Key(Keys.Type.IGNORE, 0), Keys.read(readerWith("\u001BOP")));
+        assertEquals(new Keys.Key(Keys.Type.UP, 0), Keys.read(readerWith("\u001BOA")));
+    }
 }

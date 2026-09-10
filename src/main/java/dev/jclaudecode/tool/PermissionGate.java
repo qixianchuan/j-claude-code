@@ -114,6 +114,26 @@ public final class PermissionGate {
     /** "本次会话允许"记忆(FR-20/notes/13 D4):Tool(exact) 形态,仅内存,不落盘。 */
     private final Set<String> sessionAllows = new HashSet<>();
     private boolean bypassAll;
+
+    /**
+     * 权限模式(notes/338,学自 soloncode-ref 的 plan/acceptEdits/sandbox 档位)。
+     *
+     * <ul>
+     *   <li>{@link #DEFAULT} —— 现有行为:只读自动放行,写/执行按规则或询问</li>
+     *   <li>{@link #ACCEPT_EDITS} —— 编辑(Edit/Write)免确认;Bash 仍逐条询问</li>
+     *   <li>{@link #SANDBOX} —— 最严:只读工具 + 工作区内写 + Bash 只读命令,其余一律拒绝;
+     *       <b>优先级高于 bypassAll</b></li>
+     * </ul>
+     */
+    public enum Mode {
+        DEFAULT, ACCEPT_EDITS, SANDBOX
+    }
+
+    /** 免确认编辑模式下受豁免的工具(刻意只含文件编辑,不含 Bash)。 */
+    private static final java.util.Set<String> EDIT_TOOLS = java.util.Set.of("Edit", "Write");
+
+    /** 当前模式;volatile 因为 TUI worker 线程读、输入线程写。 */
+    private volatile Mode mode = Mode.DEFAULT;
     /** plan 模式(ADR-003 round 25 / notes/25 D1):非只读工具一律拒绝,只读照常。 */
     private boolean planMode;
 
@@ -186,6 +206,25 @@ public final class PermissionGate {
         this.bypassAll = bypass;
     }
 
+    /** 当前权限模式。 */
+    public Mode mode() {
+        return mode;
+    }
+
+    /** 设置权限模式;null 视为 {@link Mode#DEFAULT}。 */
+    public void setMode(Mode m) {
+        this.mode = m == null ? Mode.DEFAULT : m;
+    }
+
+    /** 模式的可读名(供 /status 与 /mode 提示)。 */
+    public String modeName() {
+        return switch (mode) {
+            case ACCEPT_EDITS -> "acceptEdits";
+            case SANDBOX -> "sandbox";
+            default -> planMode ? "plan" : "default";
+        };
+    }
+
     /** @return 当前是否开启绕过全部权限(--dangerously-skip-permissions) */
     public boolean isBypassAll() {
         return bypassAll;
@@ -223,6 +262,17 @@ public final class PermissionGate {
                 && anySegmentDenied(primaryValue, toolName)) {
             return Verdict.DENIED;
         }
+        // 沙盒模式(notes/338,学自 soloncode-ref GeneralGroupDo.sandboxMode):
+        // 刻意排在 bypassAll **之前** —— 沙盒是"更严"的档位,不能被
+        // --dangerously-skip-permissions 顺手打开,否则它就没有存在意义
+        if (mode == Mode.SANDBOX) {
+            boolean readOnlyTool = toolReadOnly && insideCwd;
+            boolean writeInsideCwd = EDIT_TOOLS.contains(toolName) && insideCwd;
+            boolean readOnlyCommand = "Bash".equals(toolName) && primaryValue != null
+                    && isReadOnlyCommand(primaryValue);
+            return (readOnlyTool || writeInsideCwd || readOnlyCommand)
+                    ? Verdict.ALLOWED : Verdict.DENIED;
+        }
         if (bypassAll) {
             return Verdict.ALLOWED;
         }
@@ -234,6 +284,12 @@ public final class PermissionGate {
             if (!readOnlyTool && !readOnlyCommand) {
                 return Verdict.DENIED;
             }
+        }
+        // 接受编辑模式(notes/338,学自 soloncode-ref 的 acceptEdits):文件编辑不再逐个确认,
+        // 但两道边界必须留住 —— ① 只免确认编辑类工具(Bash 无论何时都要问,避免"免编辑"
+        // 被顺手当成"免命令");② 仍限工作区内(区外写继续询问,不放宽爆炸半径)
+        if (mode == Mode.ACCEPT_EDITS && EDIT_TOOLS.contains(toolName) && insideCwd) {
+            return Verdict.ALLOWED;
         }
         if (toolReadOnly && insideCwd) {
             return Verdict.ALLOWED;

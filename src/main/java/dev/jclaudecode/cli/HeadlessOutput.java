@@ -42,6 +42,7 @@ public final class HeadlessOutput implements ToolObserver {
     private final String sessionId;
     private final String model;
     private final List<String> tools;
+    private final dev.jclaudecode.llm.UsageTracker usage;
     private final long startedNanos = System.nanoTime();
 
     private final Object lock = new Object();
@@ -61,11 +62,21 @@ public final class HeadlessOutput implements ToolObserver {
      */
     public HeadlessOutput(String format, PrintStream out, String sessionId, String model,
                           List<String> tools) {
+        this(format, out, sessionId, model, tools, null);
+    }
+
+    /**
+     * @param usage 用量累计器;非 null 时 result 事件会带上 {@code metrics} 与
+     *              {@code total_cost_usd}(对齐 soloncode-ref / Claude Code 的 result 事件)
+     */
+    public HeadlessOutput(String format, PrintStream out, String sessionId, String model,
+                          List<String> tools, dev.jclaudecode.llm.UsageTracker usage) {
         this.format = format;
         this.out = out;
         this.sessionId = sessionId;
         this.model = model;
         this.tools = tools == null ? List.of() : tools;
+        this.usage = usage;
     }
 
     boolean isStream() {
@@ -167,10 +178,23 @@ public final class HeadlessOutput implements ToolObserver {
                 ev.put("type", "result");
                 ev.put("result", body);
                 ev.put("session_id", sessionId);
-                ev.put("is_error", false);
+                // 超预算也是"跑完了但要告警":is_error 让 CI 一眼看出这不是正常完成
+                ev.put("is_error", "budget_exceeded".equals(stopReason));
                 ev.put("stop_reason", stopReason);
                 ev.put("tool_turns", toolTurns);
                 ev.put("duration_ms", elapsedMillis());
+                if (usage != null) {
+                    ObjectNode metrics = ev.putObject("metrics");
+                    metrics.put("input_tokens", usage.totalInput());
+                    metrics.put("output_tokens", usage.totalOutput());
+                    metrics.put("total_tokens", usage.totalInput() + usage.totalOutput());
+                    metrics.put("turns", usage.turns());
+                    metrics.put("estimated_turns", usage.estimatedTurns());
+                    double cost = usage.costUsd();
+                    if (cost >= 0) {
+                        ev.put("total_cost_usd", cost);
+                    }
+                }
                 emit(ev);
                 return;
             }

@@ -155,4 +155,21 @@ class CliParseArgsTest {
         Cli.CliConfig withoutPrint = Cli.parseArgs(new String[]{"--output-format", "json"});
         assertNotNull(withoutPrint.error(), "无 -p 时 --output-format 无意义");
     }
+
+    @Test
+    void jsonSchemaParsedAndScopedToHeadless() {
+        assertEquals("s.json",
+                Cli.parseArgs(new String[]{"-p", "t", "--json-schema", "s.json"}).jsonSchema());
+        Cli.CliConfig missing = Cli.parseArgs(new String[]{"-p", "t", "--json-schema"});
+        assertNotNull(missing.error());
+        Cli.CliConfig withoutPrint = Cli.parseArgs(new String[]{"--json-schema", "s.json"});
+        assertNotNull(withoutPrint.error(), "结构化输出只对无头模式有意义");
+        assertNull(Cli.parseArgs(new String[]{"-p", "t"}).jsonSchema(), "缺省不约束");
+    }
+
+    @Test
+    void modeCommandIsNotAFlag() {
+        // 防呆:/mode 是会话内命令,不该被当成启动旗标吃掉
+        assertNotNull(Cli.parseArgs(new String[]{"/mode"}).error());
+    }
 }

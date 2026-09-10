@@ -7,7 +7,7 @@
 用纯 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态**:v0.4(395 轮 · 543 测试 · 315 份笔记 · GraalVM 原生构建打通 · 运行中插话 steer · /rewind 会话回退 · task 子代理串行+并行+自定义角色 · Skills/自定义命令 · memory 长期记忆 · /models 模型发现 · /goal 持续执行 · --serve 无头 HTTP SSE · 无头三格式输出+--continue · HTTP 代理 · 分层超时与 SSE 空闲看门狗)
+> **项目状态**:v0.4(399 轮 · 590 测试 · 319 份笔记 · GraalVM 原生构建打通 · 运行中插话 steer · /rewind 会话回退 · task 子代理串行+并行+自定义角色 · Skills/自定义命令 · memory 长期记忆 · /models 模型发现 · /goal 持续执行 · --serve 无头 HTTP SSE · 无头三格式输出+--continue+--json-schema · HTTP 代理 · 分层超时与 SSE 空闲看门狗 · 用量/成本+预算熔断 · 权限模式 acceptEdits/sandbox)
 > 这是一个**文档先行、学习驱动**的项目:需求见 [SRS](docs/srs.md),设计决策见 [ADR](docs/design/),
 > 输入来源见[学习笔记](docs/notes/),详见[工程记录](docs/工程记录-迭代过程.md)。
 
@@ -207,6 +207,8 @@ java -jar target/jcc.jar -p "任务描述" --model gpt-4o-mini
 | `/models` | `/models` / `/models <模型名>` | 从端点拉取可用模型列表 / 切换(等效 `/model <模型名>`) |
 | `/goal` | `/goal <条件>` | 开启持续执行(默认上限 10 轮;`/goal status\|pause\|resume\|stop` 控制;`JCC_GOAL_VALIDATE_CMD` 配置客观验证命令) |
 | `/status` | `/status` | 状态一览(provider/model、权限模式、会话、上下文占用) |
+| `/usage` | `/usage` | 本会话用量与成本(实测/估算分列;成本需配 `JCC_PRICE_*_PER_MTOK`) |
+| `/mode` | `/mode [模式]` | 权限模式:`default` / `acceptEdits`(编辑免确认,Bash 仍问) / `sandbox`(只读+工作区内写) |
 | `/plan` | `/plan` | 进入/退出 plan 模式(只读探索) |
 | `/theme` | `/theme [plain\|default]` | 切换主题并持久化到 settings.json(重启保持;仅 TUI) |
 | `/init` | `/init` | 创建 `.jcc/settings.json` + `.mcp.json` 模板 |
@@ -409,6 +411,11 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 | `JCC_API_RESPONSE_TIMEOUT_MS` | LLM 等响应头超时 | 600000 |
 | `JCC_API_IDLE_TIMEOUT_MS` | SSE 流内最长无数据时间(0=关闭看门狗) | 120000 |
 | `JCC_MCP_STDIO_TIMEOUT_MS` | MCP stdio 读一行超时(0=不限) | 120000 |
+| `JCC_PRICE_INPUT_PER_MTOK` / `JCC_PRICE_OUTPUT_PER_MTOK` | 单价(美元/百万 token),用于 `/usage` 与预算 | 未设置(不报金额) |
+| `JCC_MAX_BUDGET_USD` | 本会话成本上限,超限即停(退出码 4) | 未设置(不限制) |
+| `JCC_REASONING_EFFORT` | o 系列/gpt-5 推理强度 `minimal\|low\|medium\|high` | 未设置(不发送) |
+| `JCC_OPENAI_TOKEN_FIELD` | 强制输出上限字段名(方言逃生口) | 按模型自动判定 |
+| `JCC_OPENAI_INCLUDE_USAGE` | 流式 usage 上报:官方端点默认开,自建网关需设 `1` | 仅官方端点 |
 | `JCC_MAX_DIRECT_TOOLS` | 工具直发上限(超出用 ToolSearch) | 50 |
 | `JCC_TUI` | TUI 模式: 1=全屏 / 0=区块 | 1 |
 | `JCC_ANSI` | ANSI 颜色: 1=启用 / 0=禁用 | 1 |

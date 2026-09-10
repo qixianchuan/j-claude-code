@@ -106,6 +106,23 @@ public final class AgentLoop {
     private final int maxTokens;
     private final int maxTurns;
     private final ToolObserver observer;
+    /**
+     * 会话级用量累计(notes/337)。默认取进程共享实例,这样 /model 切换重建 loop 后
+     * 累计不会归零;测试可 {@link #setUsageTracker} 注入隔离实例。
+     */
+    private dev.jclaudecode.llm.UsageTracker usageTracker = dev.jclaudecode.llm.UsageTracker.shared();
+
+    /** 当前用量累计器(供 {@code /usage} 与状态行读取)。 */
+    public dev.jclaudecode.llm.UsageTracker usageTracker() {
+        return usageTracker;
+    }
+
+    /** 测试接缝:注入隔离的用量累计器。 */
+    public void setUsageTracker(dev.jclaudecode.llm.UsageTracker tracker) {
+        if (tracker != null) {
+            this.usageTracker = tracker;
+        }
+    }
     /** 压缩配置(FR-07b,notes/12):context 上限 / buffer 安全垫 / 尾段预算 / 总结输出上限。 */
     private final int contextLimit;
     private final int compactBuffer;
@@ -171,6 +188,43 @@ public final class AgentLoop {
         for (String s : drainSteers()) {
             session.add(Message.userText(s));
         }
+    }
+
+    /**
+     * 孤儿 tool_use 回填(notes/336/337):本轮产出了 tool_use 块但不会真的执行它们时,
+     * 必须补一批 {@code is_error} 的 tool_result 紧跟其后,否则下一次请求带着未配对的
+     * tool_use 发出去,模型侧必 400 且重试无用——会话就此永久卡死。
+     *
+     * @param turn   本轮结果
+     * @param reason 写进 tool_result 的解释文案(让模型知道为什么没执行)
+     */
+    private void backfillOrphanToolResults(AssistantTurn turn, String reason) throws IOException {
+        if (turn == null || turn.toolUses().isEmpty()) {
+            return;
+        }
+        List<ContentBlock> orphans = new ArrayList<>();
+        for (ContentBlock.ToolUse tu : turn.toolUses()) {
+            orphans.add(ContentBlock.ToolResult.error(tu.id(), reason));
+        }
+        session.add(new Message(Role.USER, orphans));
+    }
+
+    /**
+     * 记录本轮用量(notes/337):供应商回了 usage 就记实测,没回就用 TokenEstimator 估——
+     * 估算不是"凑数":若完全不计,预算熔断在自建网关上会永远不触发,给出虚假的安全感。
+     *
+     * @param request 本轮实际发出的请求(用于估算输入侧)
+     * @param turn    本轮结果(用于估算输出侧)
+     */
+    private void recordUsage(TurnRequest request, AssistantTurn turn) {
+        if (turn != null && turn.usage() != null && turn.usage().isKnown()) {
+            usageTracker.addMeasured(turn.usage());
+            return;
+        }
+        int input = TokenEstimator.estimate(request.messages())
+                + (request.system() == null ? 0 : TokenEstimator.estimate(List.of(Message.userText(request.system()))));
+        int output = turn == null ? 0 : TokenEstimator.estimateMessage(Message.assistant(turn.blocks()));
+        usageTracker.addEstimated(input, output);
     }
 
     /**
@@ -385,8 +439,34 @@ public final class AgentLoop {
 
             Message assistantMessage = Message.assistant(turn.blocks());
             session.add(assistantMessage);
+            recordUsage(request, turn);
+
+            // 预算熔断(notes/337,学自 soloncode-ref --max-budget-usd / 退出码 4):
+            // 超限立即收口,并且同样要回填孤儿 tool_result——否则助消息带着 tool_use 落盘却无结果,
+            // 下一次 --resume 进来必 400。
+            if (usageTracker.overBudget()) {
+                backfillOrphanToolResults(turn,
+                        "已达本会话成本上限(JCC_MAX_BUDGET_USD=" + usageTracker.budgetUsd()
+                                + " USD),该工具调用未执行。可调高上限或开新会话继续。");
+                return new TurnResult(
+                        "已达本会话成本上限(JCC_MAX_BUDGET_USD=" + usageTracker.budgetUsd()
+                                + " USD,当前约 $" + String.format(java.util.Locale.ROOT, "%.4f",
+                                usageTracker.costUsd()) + ")。"
+                                + "可调高上限后 --resume 继续,或开新会话。/usage 查看明细。",
+                        toolTurns, "budget_exceeded",
+                        TokenEstimator.statusText(session.messages(), contextLimit));
+            }
 
             if (!turn.wantsToolUse() || turn.toolUses().isEmpty()) {
+                // 孤儿 tool_use 兜底(notes/336,round 396;外部 review P1):
+                // 停因不是 tool_use(流被截断 EOF / max_tokens 截断 / OpenAI 兼容后端 finish_reason
+                // 标错)但本轮确实产出了 tool_use 块时,assistant 消息已落盘。若不补配对 tool_result,
+                // 下一轮请求会带着"没有结果的 tool_use"发出去 —— 模型侧必 400 且重试无用,会话永久卡死。
+                // 必须在 drainSteersAsQueued 之前:tool_result 要紧紧跟在含 tool_use 的 assistant 之后。
+                backfillOrphanToolResults(turn,
+                        "本轮未执行该工具调用:模型停因为 " + turn.stopReason()
+                                + "(非 tool_use),可能被输出上限或流中断截断。"
+                                + "可直接重试本任务,或把任务拆小后重试。");
                 // 无悬挂兜底(notes/321):模型直接答复未进入下一推理回合,残留插话转排队输入落盘,
                 // 随下一次请求发给模型,绝不静默丢弃
                 drainSteersAsQueued();

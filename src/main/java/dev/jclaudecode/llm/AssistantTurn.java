@@ -14,8 +14,14 @@ import java.util.List;
  * @param blocks     本轮全部内容块,按模型生成顺序排列(text / thinking / tool_use)
  * @param stopReason 停因字符串({@code end_turn} / {@code tool_use} / {@code max_tokens} …);
  *                   个别供应商可能返回 null(流异常中断时)
+ * @param usage      本轮用量(notes/337);供应商未回时为 {@link Usage#UNKNOWN}
  */
-public record AssistantTurn(List<ContentBlock> blocks, String stopReason) {
+public record AssistantTurn(List<ContentBlock> blocks, String stopReason, Usage usage) {
+
+    /** 兼容构造器:未提供用量时按"未知"处理(既有适配器与测试零改动)。 */
+    public AssistantTurn(List<ContentBlock> blocks, String stopReason) {
+        this(blocks, stopReason, Usage.UNKNOWN);
+    }
 
     /**
      * 模型是否在等工具结果。

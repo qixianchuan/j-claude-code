@@ -87,26 +87,30 @@ public final class Cli {
      */
     record CliConfig(String printPrompt, boolean bypass, boolean planAtStartup, boolean serve,
                      String resumeSession, String modelOverride, String systemPromptFile,
-                     boolean continueLast, String outputFormat,
+                     boolean continueLast, String outputFormat, String jsonSchema,
                      boolean help, boolean version, String error) {
 
         static CliConfig ok(String printPrompt, boolean bypass, boolean planAtStartup, boolean serve,
                             String resumeSession, String modelOverride, String systemPromptFile,
-                            boolean continueLast, String outputFormat) {
+                            boolean continueLast, String outputFormat, String jsonSchema) {
             return new CliConfig(printPrompt, bypass, planAtStartup, serve, resumeSession,
-                    modelOverride, systemPromptFile, continueLast, outputFormat, false, false, null);
+                    modelOverride, systemPromptFile, continueLast, outputFormat, jsonSchema,
+                    false, false, null);
         }
 
         static CliConfig requestHelp() {
-            return new CliConfig(null, false, false, false, null, null, null, false, null, true, false, null);
+            return new CliConfig(null, false, false, false, null, null, null, false, null, null,
+                    true, false, null);
         }
 
         static CliConfig requestVersion() {
-            return new CliConfig(null, false, false, false, null, null, null, false, null, false, true, null);
+            return new CliConfig(null, false, false, false, null, null, null, false, null, null,
+                    false, true, null);
         }
 
         static CliConfig fail(String message) {
-            return new CliConfig(null, false, false, false, null, null, null, false, null, false, false, message);
+            return new CliConfig(null, false, false, false, null, null, null, false, null, null,
+                    false, false, message);
         }
     }
 
@@ -138,6 +142,7 @@ public final class Cli {
         String systemPromptFile = null;
         boolean continueLast = false;
         String outputFormat = null;
+        String jsonSchema = null;
         for (int i = 0; i < args.length; i++) {
             String arg = args[i];
             switch (arg) {
@@ -167,6 +172,12 @@ public final class Cli {
                     }
                     systemPromptFile = args[++i];
                 }
+                case "--json-schema" -> {
+                    if (i + 1 >= args.length) {
+                        return CliConfig.fail("--json-schema 需要一个文件路径或内联 JSON Schema");
+                    }
+                    jsonSchema = args[++i];
+                }
                 case "--model", "-m" -> {
                     if (i + 1 >= args.length) {
                         return CliConfig.fail("--model 需要一个模型名(如 claude-sonnet-4-6 / gpt-4o-mini)");
@@ -194,8 +205,11 @@ public final class Cli {
         if (outputFormat != null && printPrompt == null) {
             return CliConfig.fail("--output-format 仅用于 -p/--print 的无头模式");
         }
+        if (jsonSchema != null && printPrompt == null) {
+            return CliConfig.fail("--json-schema 仅用于 -p/--print 的无头模式");
+        }
         return CliConfig.ok(printPrompt, bypass, planAtStartup, serve, resumeSession,
-                modelOverride, systemPromptFile, continueLast, outputFormat);
+                modelOverride, systemPromptFile, continueLast, outputFormat, jsonSchema);
     }
 
     /**
@@ -286,6 +300,18 @@ public final class Cli {
         // 分层组装一次,贯穿 resume/headless/interactive(ADR-011;每轮动态段由 AgentLoop 组装时已含启动时 cwd/os/date)
         String systemPrompt = assembledSystemPrompt(cwd, systemPromptFile);
 
+        // 结构化输出约束(notes/339):schema 读不到就当参数错误(2)退出,别等到跑完才发现
+        String jsonSchemaText = null;
+        if (cfg.jsonSchema() != null) {
+            try {
+                jsonSchemaText = JsonSchemaGuard.readSchema(cfg.jsonSchema());
+            } catch (IOException e) {
+                System.err.println(e.getMessage());
+                return 2;
+            }
+            systemPrompt += "\n\n" + JsonSchemaGuard.instruction(jsonSchemaText);
+        }
+
         // 恢复会话:先取 meta 里的默认模型(--model 旗标优先),再建 provider(notes/14 D3)
         if (resumeSession != null) {
             return resumeSession(resumeSession, cwd, tools, gate, bypass, modelOverride, systemPrompt);
@@ -319,9 +345,10 @@ public final class Cli {
             // 这样工具事件与文本增量都能落到同一条输出通道
             HeadlessOutput out = new HeadlessOutput(
                     outputFormat == null ? FORMAT_JSON : outputFormat, System.out,
-                    session.sessionId(), provider.info().displayName(), toolNames(tools));
+                    session.sessionId(), provider.info().displayName(), toolNames(tools),
+                    dev.jclaudecode.llm.UsageTracker.shared());
             return headless(newLoop(provider, tools, gate, approverFor(bypass, null),
-                    session, cwd, out, systemPrompt), printPrompt, out);
+                    session, cwd, out, systemPrompt), printPrompt, out, jsonSchemaText);
         }
         if (serve) {
             // 无头 HTTP SSE 服务(notes/329,轮9):同 headless 内核,零依赖 JDK httpserver;
@@ -680,11 +707,33 @@ public final class Cli {
     }
 
     static int headless(AgentLoop loop, String prompt, HeadlessOutput out) {
+        return headless(loop, prompt, out, null);
+    }
+
+    /**
+     * headless 执行:输出形态交给 {@link HeadlessOutput},结构化校验交给
+     * {@link JsonSchemaGuard},本方法只负责跑循环与退出码映射。
+     *
+     * @param jsonSchema 非 null 时校验模型输出是否符合该 JSON Schema
+     */
+    static int headless(AgentLoop loop, String prompt, HeadlessOutput out, String jsonSchema) {
         try {
             out.init();
             AgentLoop.TurnResult result = loop.runOnce(prompt, out::text);
+            if (jsonSchema != null) {
+                String violation = JsonSchemaGuard.validate(result.finalText(), jsonSchema);
+                if (violation != null) {
+                    out.error("结构化输出不符合 --json-schema: " + violation);
+                    return 5;
+                }
+            }
             out.result(result.finalText(), result.stopReason(), result.toolTurns());
-            return "max_turns".equals(result.stopReason()) ? 2 : 0;
+            // 退出码是 CI 契约(notes/333/337/339):2=轮数用尽,4=超成本预算,5=结构化输出不合规
+            return switch (String.valueOf(result.stopReason())) {
+                case "max_turns" -> 2;
+                case "budget_exceeded" -> 4;
+                default -> 0;
+            };
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             out.error("中断");
@@ -894,6 +943,17 @@ public final class Cli {
                 if (input.equals("/init")) {
                     // 初始化脚手架(FR-09 / round 35 / notes/36):创建 .jcc/settings.json + .mcp.json 模板
                     handleInitCommand(cwd, out);
+                    continue;
+                }
+                if (input.equals("/usage")) {
+                    // 用量与成本(notes/337):累计口径见 UsageTracker(实测/估算分列)
+                    out.println(loop.usageTracker().summary());
+                    continue;
+                }
+                if (input.equals("/mode") || input.startsWith("/mode ")) {
+                    // 权限模式(notes/338):default / acceptEdits / sandbox
+                    out.println(applyMode(gate,
+                            input.equals("/mode") ? null : input.substring("/mode ".length()).strip()));
                     continue;
                 }
                 if (input.equals("/status")) {
@@ -1148,6 +1208,44 @@ public final class Cli {
      * provider/model、plan/bypass 权限模式、会话 id 与消息数、上下文占用。
      * 不做 account/connectivity(jcc 无对应概念,notes/192 §1)。
      */
+    /**
+     * 切换权限模式(notes/338,学自 soloncode-ref 的 plan/acceptEdits/sandbox 档位)。
+     *
+     * <p><b>为什么模式与 plan 互斥</b>:两者都能表达"更严/更松",同时打开会出现
+     * "sandbox 里套着 plan"这类无法解释的状态。故切模式即清 plan,{@code /plan} 切回 default。</p>
+     *
+     * @param gate 权限网关(就地修改)
+     * @param arg  模式名;null/空表示只查询当前模式
+     * @return 给用户看的提示文案
+     */
+    static String applyMode(PermissionGate gate, String arg) {
+        String usage = "可用: default(默认) / acceptEdits(编辑免确认,Bash 仍问) / sandbox(只读+工作区内写)";
+        if (arg == null || arg.isBlank()) {
+            return "当前权限模式: " + gate.modeName() + "。" + usage;
+        }
+        switch (arg) {
+            case "default" -> {
+                gate.setMode(PermissionGate.Mode.DEFAULT);
+                gate.setPlanMode(false);
+                return "已切到 default 模式:只读自动放行,写/执行按规则或询问。";
+            }
+            case "acceptEdits" -> {
+                gate.setMode(PermissionGate.Mode.ACCEPT_EDITS);
+                gate.setPlanMode(false);
+                return "已切到 acceptEdits 模式:Edit/Write 不再逐个确认;Bash 仍需确认。";
+            }
+            case "sandbox" -> {
+                gate.setMode(PermissionGate.Mode.SANDBOX);
+                gate.setPlanMode(false);
+                return "已切到 sandbox 模式:只读工具 + 工作区内写 + Bash 只读命令,其余一律拒绝"
+                        + "(该档优先于 --dangerously-skip-permissions)。";
+            }
+            default -> {
+                return "未知模式: " + arg + "。" + usage;
+            }
+        }
+    }
+
     static void printStatus(ChatProvider provider, Session session,
                             PermissionGate gate, boolean planFeatures, java.io.PrintStream out) {
         out.println("[status]");
@@ -1169,7 +1267,10 @@ public final class Cli {
     public static java.util.List<String> statusLines(ChatProvider provider, Session session,
                                                      PermissionGate gate, boolean planFeatures, String theme) {
         String mode = gate.isBypassAll() ? "bypass(--dangerously-skip-permissions)"
-                : gate.isPlanMode() ? "plan(只读探索)" : "normal";
+                : gate.isPlanMode() ? "plan(只读探索)"
+                : gate.mode() == dev.jclaudecode.tool.PermissionGate.Mode.SANDBOX ? "sandbox(只读+区内写)"
+                : gate.mode() == dev.jclaudecode.tool.PermissionGate.Mode.ACCEPT_EDITS ? "acceptEdits(编辑免确认)"
+                : "normal";
         // 上下文占用:复用 TokenEstimator(与 footer、/model 分支一致口径,200k 为 JCC_CONTEXT_LIMIT 默认)
         String context = dev.jclaudecode.loop.TokenEstimator.statusText(session.messages(), 200_000);
         return List.of(
@@ -1200,6 +1301,7 @@ public final class Cli {
         out.println("  jcc -p \"<任务>\" --output-format text|json|stream-json");
         out.println("                         无头输出格式(text 纯文本 / json 单行结果(默认) / stream-json 逐行事件流)");
         out.println("  jcc --continue         继续当前项目最近一次会话(等价于自动解析 id 的 --resume)");
+        out.println("  jcc -p \"<任务>\" --json-schema <文件|内联JSON>   要求模型只输出符合该 Schema 的 JSON(不合规退出码 5)");
         out.println("  jcc --dangerously-skip-permissions   跳过权限确认(危险!)");
         out.println("  jcc --resume <id|path>  恢复已有会话(交互模式继续对话,沿用原会话模型)");
         out.println("  jcc --model <name>     指定模型(如 claude-sonnet-4-6 / gpt-4o-mini)");
@@ -1215,6 +1317,8 @@ public final class Cli {
         out.println("  /models [模型名] 从端点拉取可用模型列表/切换(等效 /model)");
         out.println("  /goal <条件> 开启持续执行(迭代上限内反复推进);/goal status|pause|resume|stop 控制");
         out.println("  /status  状态一览(provider/model、权限模式、会话、上下文占用)");
+        out.println("  /usage   本会话用量与成本(实测/估算分列;成本需配 JCC_PRICE_*_PER_MTOK)");
+        out.println("  /mode [模式] 查看/切换权限模式: default | acceptEdits(编辑免确认) | sandbox(只读+区内写)");
         out.println("  /history 最近输入历史(持久化 ~/.jcc/history,交互模式可用)");
         out.println("  /plan 进入/退出 plan 模式(只读探索,不修改文件)");
         out.println("  /theme   仅全屏 TUI 可用(TUI 内 /theme [plain|default] 切换并持久化到 settings.json,重启保持)");
@@ -1251,6 +1355,12 @@ public final class Cli {
         out.println("  JCC_API_RESPONSE_TIMEOUT_MS  等响应头超时(默认 600000)");
         out.println("  JCC_API_IDLE_TIMEOUT_MS      SSE 流内最长无数据时间(默认 120000;0=关闭看门狗)");
         out.println("  JCC_MCP_STDIO_TIMEOUT_MS     MCP stdio 读一行超时(默认 120000;0=不限)");
+        out.println("  JCC_PRICE_INPUT_PER_MTOK / JCC_PRICE_OUTPUT_PER_MTOK   单价(美元/百万 token),用于 /usage 与预算");
+        out.println("  JCC_MAX_BUDGET_USD           本会话成本上限,超限即停(headless 退出码 4);未配则不限制");
+        out.println("  JCC_OPENAI_INCLUDE_USAGE     流式 usage 上报:官方端点默认开,自建网关需设 1(=0 关闭)");
+        out.println("  JCC_REASONING_EFFORT         o 系列/gpt-5 推理强度 minimal|low|medium|high(默认不发送)");
+        out.println("  JCC_OPENAI_TOKEN_FIELD       强制输出上限字段名 max_tokens|max_completion_tokens(方言逃生口)");
+        out.println("  退出码补充:-p 模式下 4=超 JCC_MAX_BUDGET_USD,5=--json-schema 校验不通过");
         out.println("  JCC_MCP_GET_STREAM     MCP GET 下行流:1=开启(默认) / 0=关闭(纯 POST 模式)");
         out.println("  JCC_SESSION_OLD_DAYS   旧会话天数阈值(默认30),resume 时超龄提示");
         out.println("  JCC_SESSION_MAX_LINES  会话记录数阈值(默认500),超限建议 /compact");

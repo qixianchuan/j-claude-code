@@ -311,6 +311,8 @@ public final class Fullscreen implements AutoCloseable {
             case CHAR -> insertChar(key.code());
             case ENTER -> submit();
             case BACKSPACE -> deleteChar();
+            // Delete 键(notes/338 修 P1):此前 ESC[3~ 被误解析成裸 ESC,按一下就直接退出应用
+            case DELETE -> deleteForward();
             case UP -> scrollBy(-1);
             case DOWN -> scrollBy(1);
             case PAGE_UP -> scrollBy(-PAGE);
@@ -380,6 +382,22 @@ public final class Fullscreen implements AutoCloseable {
         }
         state.input = state.input.substring(0, pos - 1) + state.input.substring(pos);
         state.cursor = pos - 1;
+        dirty.set(true);
+    }
+
+    /**
+     * 删除光标处的字符(Delete 键,notes/338):与 {@link #deleteChar}(Backspace,删光标前)
+     * 互为反向;光标已在末尾时无操作。
+     */
+    private void deleteForward() {
+        if (state.busy || state.input.isEmpty()) {
+            return;
+        }
+        int pos = Math.max(0, Math.min(state.cursor, state.input.length()));
+        if (pos >= state.input.length()) {
+            return;
+        }
+        state.input = state.input.substring(0, pos) + state.input.substring(pos + 1);
         dirty.set(true);
     }
 

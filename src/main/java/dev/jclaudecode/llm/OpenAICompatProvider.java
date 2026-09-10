@@ -158,13 +158,21 @@ public final class OpenAICompatProvider implements ChatProvider {
 
         ObjectNode body = NODES.objectNode();
         body.put("model", model);
-        body.put("max_tokens", request.maxTokens());
+        // 方言适配(notes/336):o 系列/gpt-5 不认 max_tokens,必须写 max_completion_tokens,
+        // 否则直接 400 —— 表现是"换新模型就用不了"
+        ModelDialect.applyTokenLimit(body, model, request.maxTokens());
         body.put("stream", true);
         // Jackson 2.16+ 弃用 ObjectNode#put(String, JsonNode),语义等价替代为 set(...)
         body.set("messages", toApiMessages(request.system(), request.messages()));
         ArrayNode tools = toApiTools(request.tools());
         if (tools.size() > 0) {
             body.set("tools", tools);
+        }
+        // 用量上报(notes/337):OpenAI 要求流式显式打开 include_usage 才会回 usage 帧。
+        // 这是个"多发的参数",严格网关可能因未知字段直接 400,故默认只在官方端点开启,
+        // 自建网关需显式 JCC_OPENAI_INCLUDE_USAGE=1(=0 可强制关闭)。
+        if (includeUsage()) {
+            body.putObject("stream_options").put("include_usage", true);
         }
 
         HttpRequest httpRequest = HttpRequest.newBuilder()
@@ -300,6 +308,19 @@ public final class OpenAICompatProvider implements ChatProvider {
     }
 
     /**
+     * 是否请求 usage 帧(notes/337):官方端点默认开,自建网关需显式开启。
+     *
+     * @return true = 在请求体里带 {@code stream_options.include_usage}
+     */
+    boolean includeUsage() {
+        String env = System.getenv("JCC_OPENAI_INCLUDE_USAGE");
+        if (env != null && !env.isBlank()) {
+            return !"0".equals(env.strip()) && !"false".equalsIgnoreCase(env.strip());
+        }
+        return baseUrl != null && baseUrl.contains("api.openai.com");
+    }
+
+    /**
      * 消费 chat completions SSE:累积 content 与按 index 累积 tool_calls arguments。
      *
      * @param reader   SSE 流
@@ -311,6 +332,9 @@ public final class OpenAICompatProvider implements ChatProvider {
         StringBuilder content = new StringBuilder();
         Map<Integer, ToolCallAcc> toolCalls = new LinkedHashMap<>();
         String finishReason = null;
+        // 用量(notes/337):usage 帧的 choices 为空数组,必须在取 choices[0] 之前先读
+        int usageInput = -1;
+        int usageOutput = -1;
 
         String line;
         while ((line = reader.readLine()) != null) {
@@ -334,6 +358,15 @@ public final class OpenAICompatProvider implements ChatProvider {
             }
             if (chunk == null) {
                 continue;
+            }
+            JsonNode chunkUsage = chunk.path("usage");
+            if (chunkUsage.isObject()) {
+                if (chunkUsage.has("prompt_tokens")) {
+                    usageInput = chunkUsage.path("prompt_tokens").asInt(usageInput);
+                }
+                if (chunkUsage.has("completion_tokens")) {
+                    usageOutput = chunkUsage.path("completion_tokens").asInt(usageOutput);
+                }
             }
             JsonNode choice = chunk.path("choices").path(0);
             if (choice.isMissingNode()) {
@@ -417,7 +450,7 @@ public final class OpenAICompatProvider implements ChatProvider {
             case "content_filter" -> "content_filter";
             default -> finishReason;
         };
-        AssistantTurn turn = new AssistantTurn(blocks, stopReason);
+        AssistantTurn turn = new AssistantTurn(blocks, stopReason, new Usage(usageInput, usageOutput));
         if (listener != null) {
             listener.onTurnFinished(turn);
         }

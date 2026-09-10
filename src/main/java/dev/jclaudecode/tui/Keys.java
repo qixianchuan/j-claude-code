@@ -44,7 +44,7 @@ public final class Keys {
      * <p>{@code CHAR} 之外的类型 {@link Key#code()} 恒为 0(无附加信息);
      * {@code CHAR} 的 {@code code()} 是 Unicode 码点(可能 &gt; 0xFFFF,如 emoji)。
      */
-    public enum Type { CHAR, ENTER, BACKSPACE, UP, DOWN, PAGE_UP, PAGE_DOWN, LEFT, RIGHT, HOME, END, TAB, CTRL_C, CTRL_L, CTRL_U, ESC }
+    public enum Type { CHAR, ENTER, BACKSPACE, DELETE, UP, DOWN, PAGE_UP, PAGE_DOWN, LEFT, RIGHT, HOME, END, TAB, CTRL_C, CTRL_L, CTRL_U, ESC, IGNORE }
 
     /**
      * 一个逻辑键。
@@ -104,22 +104,40 @@ public final class Keys {
                 if (c3 == -1) {
                     return new Key(Type.ESC, 0);
                 }
+                // 通用 CSI 解析(notes/338 修 P1):
+                // 序列形如 ESC [ <参数字节 0x30-0x3F> <中间字节 0x20-0x2F> <终结字节 0x40-0x7E>。
+                // 旧实现只认"单字节终结符",于是 ESC[3~ (Delete) 的 '3' 落进 default 被当成裸 ESC——
+                // 非 busy 状态下裸 ESC 会直接退出应用,残下的 '~' 还会被当普通字符插进输入框。
+                // 现在把参数字节整段吃掉,再按终结字节分派;无法识别的序列整段丢弃(返回 IGNORE),
+                // 既不误判 ESC,也不把残字节漏进输入。
+                if (c3 >= '0' && c3 <= '9') {
+                    StringBuilder params = new StringBuilder().append((char) c3);
+                    int next = readRest(reader);
+                    while (next >= '0' && next <= '9' || next == ';') {
+                        params.append((char) next);
+                        next = readRest(reader);
+                    }
+                    if (next == '~') {
+                        return switch (params.toString()) {
+                            case "1", "7" -> new Key(Type.HOME, 0);
+                            case "4", "8" -> new Key(Type.END, 0);
+                            case "3" -> new Key(Type.DELETE, 0);
+                            case "5" -> new Key(Type.PAGE_UP, 0);
+                            case "6" -> new Key(Type.PAGE_DOWN, 0);
+                            default -> new Key(Type.IGNORE, 0);   // 如 ESC[2~(Insert)
+                        };
+                    }
+                    return new Key(Type.IGNORE, 0);   // 带参但终结符不认识的序列整段吞掉
+                }
                 return switch (c3) {
                     case 'A' -> new Key(Type.UP, 0);
                     case 'B' -> new Key(Type.DOWN, 0);
                     case 'C' -> new Key(Type.RIGHT, 0);
                     case 'D' -> new Key(Type.LEFT, 0);
-                    case '5' -> { // ESC [ 5 ~  PageUp
-                        readRest(reader);
-                        yield new Key(Type.PAGE_UP, 0);
-                    }
-                    case '6' -> { // ESC [ 6 ~  PageDown
-                        readRest(reader);
-                        yield new Key(Type.PAGE_DOWN, 0);
-                    }
                     case 'H' -> new Key(Type.HOME, 0);
                     case 'F' -> new Key(Type.END, 0);
-                    default -> new Key(Type.ESC, 0);
+                    // HOME/END 的替代写法(部分终端用 ESC[1~/ESC[4~,已在上方按参数处理)
+                    default -> new Key(Type.IGNORE, 0);
                 };
             }
             if (c2 == 'O') { // SS3 方向键变体
@@ -127,7 +145,12 @@ public final class Keys {
                 return switch (c3) {
                     case 'A' -> new Key(Type.UP, 0);
                     case 'B' -> new Key(Type.DOWN, 0);
-                    default -> new Key(Type.ESC, 0);
+                    case 'C' -> new Key(Type.RIGHT, 0);
+                    case 'D' -> new Key(Type.LEFT, 0);
+                    case 'H' -> new Key(Type.HOME, 0);
+                    case 'F' -> new Key(Type.END, 0);
+                    // 同 CSI:无法识别的序列整段丢弃,绝不退化成裸 ESC(那会直接退出应用)
+                    default -> new Key(Type.IGNORE, 0);
                 };
             }
             return new Key(Type.ESC, 0);
