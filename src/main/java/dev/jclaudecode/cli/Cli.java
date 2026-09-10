@@ -667,6 +667,8 @@ public final class Cli {
                         try {
                             session.writeMeta(metaFor(provider, session));
                             loop = newLoop(provider, tools, gate, approver, session, cwd, observer, systemPrompt);
+                            // 子代理跟随新模型(notes/324,轮4):同名覆盖重注册,TaskTool 换绑新 provider
+                            registerTaskTool(tools, gate, cwd, provider);
                             out.println("[已切换模型] " + provider.info().displayName());
                             // token 百分比(notes/73 D1):切换后显示当前 token 用量
                             String tokenInfo = dev.jclaudecode.loop.TokenEstimator.statusText(session.messages(), 200_000);
