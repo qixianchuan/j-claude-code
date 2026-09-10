@@ -468,7 +468,7 @@ public final class Cli {
         if (modelName == null || modelName.isEmpty()) {
             out.println("当前模型: " + current.info().displayName());
             out.println("用法: /model <模型名> 切换模型(会话与历史保留)");
-            out.println("提示: /compact 压缩上下文 | /theme 切换主题 | /init 初始化项目");
+            out.println("提示: /compact 压缩上下文 | /init 初始化项目 | /theme 仅 TUI 可用(切换并持久化)");
             // 可用模型列表(notes/86 D1):帮用户快速选择
             out.println("可用模型: claude-sonnet-4-6 / gpt-4o-mini");
             return current;
@@ -962,7 +962,7 @@ public final class Cli {
         out.println("  /status  状态一览(provider/model、权限模式、会话、上下文占用)");
         out.println("  /history 最近输入历史(持久化 ~/.jcc/history,交互模式可用)");
         out.println("  /plan 进入/退出 plan 模式(只读探索,不修改文件)");
-        out.println("  /theme [plain|default] 查看/切换主题(会话内即时生效)");
+        out.println("  /theme   仅全屏 TUI 可用(TUI 内 /theme [plain|default] 切换并持久化到 settings.json,重启保持)");
         out.println("  /init 创建项目 .jcc/settings.json + .mcp.json 模板(首次使用)");
         out.println("  ToolSearch <关键词> 搜索已注册工具(按名称或描述子串匹配,大小写不敏感)");
         out.println("    示例: ToolSearch search  →  匹配名称或描述含 \"search\" 的工具");
