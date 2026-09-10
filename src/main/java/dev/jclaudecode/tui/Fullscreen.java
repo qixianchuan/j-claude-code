@@ -603,8 +603,9 @@ public final class Fullscreen implements AutoCloseable {
      * @return 含全部 TUI 命令名与 README 指引的单行文本
      */
     static String helpNotice() {
-        return "命令: /quit 退出 /help 本索引 /model 切换模型 /compact 压缩上下文"
-                + " /clear 清空会话 /theme 切主题 /plan 规划模式 /status 状态一览 — 详情见 README 命令表";
+        return "命令: /quit 退出 /help 本索引 /model 切换模型 /models 模型列表 /compact 压缩上下文"
+                + " /clear 清空会话 /rewind [N] 回退轮次 /goal <条件> 持续执行(status|pause|resume|stop)"
+                + " /theme 切主题 /plan 规划模式 /status 状态一览 — 运行中直接输入即插话;详情见 README 命令表";
     }
 
     /**

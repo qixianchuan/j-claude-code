@@ -1130,6 +1130,9 @@ public final class Cli {
         out.println("  /exit 退出    /model [模型名] 查看/切换模型");
         out.println("  /compact 手动压缩上下文(摘要+token统计,防溢出上下文窗口)");
         out.println("  /clear   清空会话上下文并重置转写文件(不可逆,压缩点丢弃)");
+        out.println("  /rewind [N] 回退最近 N 轮用户输入及其全部产物(默认 1,不可逆)");
+        out.println("  /models [模型名] 从端点拉取可用模型列表/切换(等效 /model)");
+        out.println("  /goal <条件> 开启持续执行(迭代上限内反复推进);/goal status|pause|resume|stop 控制");
         out.println("  /status  状态一览(provider/model、权限模式、会话、上下文占用)");
         out.println("  /history 最近输入历史(持久化 ~/.jcc/history,交互模式可用)");
         out.println("  /plan 进入/退出 plan 模式(只读探索,不修改文件)");
@@ -1138,6 +1141,11 @@ public final class Cli {
         out.println("  ToolSearch <关键词> 搜索已注册工具(按名称或描述子串匹配,大小写不敏感)");
         out.println("    示例: ToolSearch search  →  匹配名称或描述含 \"search\" 的工具");
         out.println();
+        out.println("运行中插话与自定义扩展:");
+        out.println("  任务运行期间直接输入文本即插话(steer),下一推理回合生效,任务结束残留转排队输入");
+        out.println("  自定义命令: ~/.jclaudecode/commands/<名>.md 或 .jclaudecode/commands/<名>.md → /<名> [args] 展开");
+        out.println("  自定义技能: ~/.jclaudecode/skills/<名>/SKILL.md → 清单注入系统提示词,模型按需读正文");
+        out.println("  子代理: 模型经 task 工具派发只读子任务(Read/Glob/Grep/RepoMap),并行执行");
         out.println("界面:真机 tty 下默认全屏 TUI(↑↓滚动/PgUp PgDn 翻页/Ctrl+L 重绘/ESC 退出);JCC_TUI=0 或非 tty 回退区块模式");
         out.println();
         out.println("退出码:0 成功 / 1 内部错误 / 2 shell误用 / 126 权限不足 / 127 命令未找到 / 130 Ctrl+C / 137 强杀 / 255 SSH/范围越界");

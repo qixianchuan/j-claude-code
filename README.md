@@ -7,7 +7,7 @@
 用纯 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态**:v0.4(390 轮 · 502 测试 · 310 份笔记 · GraalVM 原生构建打通 · 运行中插话 steer · /rewind 会话回退 · task 子代理串行+并行 · Skills/自定义命令 · memory 长期记忆 · /models 模型发现 · /goal 持续执行 · --serve 无头 HTTP SSE)
+> **项目状态**:v0.4(391 轮 · 502 测试 · 311 份笔记 · GraalVM 原生构建打通 · 运行中插话 steer · /rewind 会话回退 · task 子代理串行+并行 · Skills/自定义命令 · memory 长期记忆 · /models 模型发现 · /goal 持续执行 · --serve 无头 HTTP SSE)
 > 这是一个**文档先行、学习驱动**的项目:需求见 [SRS](docs/srs.md),设计决策见 [ADR](docs/design/),
 > 输入来源见[学习笔记](docs/notes/),详见[工程记录](docs/工程记录-迭代过程.md)。
 
@@ -196,6 +196,9 @@ java -jar target/jcc.jar -p "任务描述" --model gpt-4o-mini
 | `/model` | `/model <模型名>` | 切换模型(会话与历史保留) |
 | `/compact` | `/compact` | 手动压缩上下文(摘要+token 统计) |
 | `/clear` | `/clear` | 清空会话上下文并重置转写文件(不可逆,压缩点丢弃) |
+| `/rewind` | `/rewind [N]` | 回退最近 N 轮用户输入及其全部产物(默认 1;不可逆;tool_use/tool_result 链整体回退) |
+| `/models` | `/models` / `/models <模型名>` | 从端点拉取可用模型列表 / 切换(等效 `/model <模型名>`) |
+| `/goal` | `/goal <条件>` | 开启持续执行(默认上限 10 轮;`/goal status\|pause\|resume\|stop` 控制;`JCC_GOAL_VALIDATE_CMD` 配置客观验证命令) |
 | `/status` | `/status` | 状态一览(provider/model、权限模式、会话、上下文占用) |
 | `/plan` | `/plan` | 进入/退出 plan 模式(只读探索) |
 | `/theme` | `/theme [plain\|default]` | 切换主题并持久化到 settings.json(重启保持;仅 TUI) |
