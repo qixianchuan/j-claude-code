@@ -7,7 +7,7 @@
 用纯 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态**:v0.4(387 轮 · 490 测试 · 307 份笔记 · GraalVM 原生构建打通 · 运行中插话 steer · /rewind 会话回退 · task 子代理串行+并行 · Skills/自定义命令 · memory 长期记忆 · /models 模型发现)
+> **项目状态**:v0.4(388 轮 · 497 测试 · 308 份笔记 · GraalVM 原生构建打通 · 运行中插话 steer · /rewind 会话回退 · task 子代理串行+并行 · Skills/自定义命令 · memory 长期记忆 · /models 模型发现 · /goal 持续执行)
 > 这是一个**文档先行、学习驱动**的项目:需求见 [SRS](docs/srs.md),设计决策见 [ADR](docs/design/),
 > 输入来源见[学习笔记](docs/notes/),详见[工程记录](docs/工程记录-迭代过程.md)。
 

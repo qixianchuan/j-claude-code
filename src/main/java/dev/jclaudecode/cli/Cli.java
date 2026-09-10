@@ -605,6 +605,14 @@ public final class Cli {
             throws IOException, InterruptedException {
         AgentLoop loop = newLoop(provider, tools, gate, approver, session, cwd, observer, systemPrompt);
         List<McpClient> mcpClients = connectMcp(cwd, tools);
+        // Goal 持续执行(notes/328,轮8):验证命令来自 JCC_GOAL_VALIDATE_CMD(用户显式配置,
+        // 模型不可注入);未配置时用 noop 验证器(模型自证完成)
+        String validateCmd = System.getenv("JCC_GOAL_VALIDATE_CMD");
+        GoalRunner goalRunner = new GoalRunner(loop, tools,
+                validateCmd != null && !validateCmd.isBlank()
+                        ? new dev.jclaudecode.tool.TestsPassValidator(validateCmd, cwd)
+                        : dev.jclaudecode.tool.GoalValidator.noop(),
+                out::println);
         // 输入历史(notes/281 G50,round 344):默认持久化 ~/.jcc/history;12 参旧签名(测试
         // headless 路径)经 disabled() 零操作——测试面(CliReplTest StringReader 注入)不变
         dev.jclaudecode.cli.InputHistory history = interactiveHistory(reader);
@@ -645,6 +653,18 @@ public final class Cli {
                 }
                 if (input.equals("exit") || input.equals("/exit") || input.equals("quit")) {
                     break;
+                }
+                // Goal 持续执行(notes/328,轮8):/goal 全部子命令在普通对话前拦截;
+                // goal 活跃时普通输入被拦下(防误发对话打断迭代),只允许 /goal 控制与 exit
+                if (input.equals("/goal") || input.startsWith("/goal ")) {
+                    if (goalRunner.handle(input)) {
+                        continue;
+                    }
+                }
+                if (goalRunner.active()) {
+                    out.println("[目标模式进行中,普通输入已拦截] " + goalRunner.statusLine()
+                            + "\n可用: /goal status|pause|resume|stop(退出程序请输 exit)");
+                    continue;
                 }
                 if (input.equals("/clear")) {
                     // /clear(notes/304 D2,round 368):清空会话上下文,转写文件重置(meta 行保留)

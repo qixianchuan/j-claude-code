@@ -44,6 +44,21 @@ public final class ToolRegistry {
     }
 
     /**
+     * 按名移除工具(notes/328,轮8:goal 终态后移除 GoalTool,恢复零噪音);
+     * 不存在时静默返回 false。运行期移除与 register 一样需外部同步。
+     *
+     * @param name 工具名
+     * @return 是否确有移除
+     */
+    public boolean unregister(String name) {
+        boolean removed = tools.remove(name) != null;
+        if (removed) {
+            version++;
+        }
+        return removed;
+    }
+
+    /**
      * 按名取执行器。
      *
      * @param name 工具名

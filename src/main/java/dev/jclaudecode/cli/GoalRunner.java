@@ -1,0 +1,148 @@
+package dev.jclaudecode.cli;
+
+import dev.jclaudecode.loop.AgentLoop;
+import dev.jclaudecode.tool.GoalState;
+import dev.jclaudecode.tool.GoalTool;
+import dev.jclaudecode.tool.GoalValidator;
+import dev.jclaudecode.tool.ToolRegistry;
+
+import java.io.IOException;
+
+/**
+ * Goal 持续执行驱动(notes/328,学自 soloncode-ref LoopScheduler 的循环口径,同步简化版):
+ * while 活跃态 → 组装带目标上下文的提示 → 跑一轮 → 检查状态机。
+ *
+ * <p><b>线程口径</b>:REPL 主线程同步推进(目标模式是长驻前台任务);
+ * goal 工具动态注册/移除,{@code ToolRegistry} 约定"启动期登记后只读",
+ * 运行期变更由 GoalRunner 自持同步(REPL 单线程访问,无并发)。</p>
+ */
+public final class GoalRunner {
+
+    /** 默认迭代上限:防失控熔断(参照 GoalState.maxIterations)。 */
+    static final int DEFAULT_MAX_ITERATIONS = 10;
+
+    private final AgentLoop loop;
+    private final ToolRegistry tools;
+    private final GoalValidator validator;
+    private final java.util.function.Consumer<String> out;
+
+    /** 当前活跃目标;null = 无 goal 模式。volatile 供 /goal status 旁路读取。 */
+    private volatile GoalState goal;
+
+    public GoalRunner(AgentLoop loop, ToolRegistry tools, GoalValidator validator,
+                      java.util.function.Consumer<String> out) {
+        this(loop, tools, validator, out, DEFAULT_MAX_ITERATIONS);
+    }
+
+    /** 可注入迭代上限(测试用;生产走默认构造器)。 */
+    GoalRunner(AgentLoop loop, ToolRegistry tools, GoalValidator validator,
+               java.util.function.Consumer<String> out, int maxIterations) {
+        this.loop = loop;
+        this.tools = tools;
+        this.validator = validator;
+        this.out = out;
+        this.maxIterations = Math.max(1, maxIterations);
+    }
+
+    private final int maxIterations;
+
+    /** 是否有目标在推进(PURSUING/PAUSED/BLOCKED)。 */
+    public boolean active() {
+        return goal != null && !goal.status().isTerminal();
+    }
+
+    /** 当前目标单行描述(无目标时给提示语);REPL 拦截普通输入时展示。 */
+    public String statusLine() {
+        return goal == null ? "无活跃目标" : goal.describe();
+    }
+
+    /**
+     * /goal 命令入口。
+     *
+     * @param arg 子命令:<条件> 开启 | status | pause | resume | stop
+     * @return true=命令已消费;false=不是 /goal 命令
+     */
+    public boolean handle(String input) {
+        if (input.equals("/goal")) {
+            if (goal != null && !goal.status().isTerminal()) {
+                out.accept(goal.describe());
+            } else {
+                out.accept("无活跃目标。用法: /goal <目标条件> 开启持续执行(默认上限 "
+                        + DEFAULT_MAX_ITERATIONS + " 轮);/goal status|pause|resume|stop 控制");
+            }
+            return true;
+        }
+        if (!input.startsWith("/goal ")) {
+            return false;
+        }
+        String arg = input.substring("/goal ".length()).strip();
+        switch (arg) {
+            case "status" -> out.accept(goal == null ? "无活跃目标。"
+                    : goal.describe() + (goal.status().isTerminal() ? " | 已终态" : ""));
+            case "pause" -> out.accept(goal != null && goal.pause()
+                    ? "已暂停(/goal resume 恢复)" : "无进行中的目标可暂停");
+            case "resume" -> {
+                if (goal != null && goal.resume()) {
+                    out.accept("已恢复,继续推进");
+                    runLoop();
+                } else {
+                    out.accept("无可恢复的目标");
+                }
+            }
+            case "stop" -> {
+                goal = null;
+                tools.unregister("goal");
+                out.accept("目标已停止,退出目标模式");
+            }
+            default -> {
+                // 开启新目标
+                if (active()) {
+                    out.accept("已有活跃目标,先 /goal stop 或 /goal pause 再开新的: " + goal.describe());
+                    return true;
+                }
+                GoalState created = new GoalState(arg, maxIterations);
+                this.goal = created;
+                tools.register(new GoalTool(() -> this.goal, validator));
+                out.accept("目标模式开启(迭代上限 " + created.maxIterations() + " 轮): " + arg);
+                runLoop();
+            }
+        }
+        return true;
+    }
+
+    /**
+     * 持续执行主循环:活跃态 → 注入目标上下文跑一轮 → 终态/迭代检查。
+     * 插话(notes/321)与压缩照常工作——runOnce 内部机制不变。
+     */
+    private void runLoop() {
+        while (goal != null && goal.status() == GoalState.Status.PURSUING) {
+            int iteration = goal.incrementIterations();
+            out.accept("[goal 第 " + iteration + "/" + goal.maxIterations() + " 轮]");
+            try {
+                loop.runOnce(goalPrompt(iteration), delta -> { });
+            } catch (IOException | InterruptedException e) {
+                out.accept("[goal 异常中断: " + e.getMessage() + " — 目标保持 PURSUING,可 /goal resume 或 /goal stop]");
+                return;
+            }
+            if (goal.status() == GoalState.Status.PURSUING && goal.isIterationExceeded()) {
+                goal.markIterationLimited();
+            }
+        }
+        if (goal != null && goal.status().isTerminal()) {
+            out.accept("[goal 终态] " + goal.describe());
+            tools.unregister("goal");
+            goal = null;
+        } else if (goal != null) {
+            // PAUSED/BLOCKED:可恢复态,保留工具注册,等 /goal resume
+            out.accept("[goal " + goal.status() + "] " + goal.describe() + " — /goal resume 恢复 | /goal stop 放弃");
+        }
+    }
+
+    /** 每轮注入的目标上下文提示(参照 LoopPromptBuilder 的状态感知口径)。 */
+    private String goalPrompt(int iteration) {
+        return "[持续执行·第 " + iteration + "/" + goal.maxIterations() + " 轮] 目标条件: " + goal.condition()
+                + "\n继续朝目标推进。可用 goal 工具: action=get 查看状态;"
+                + " 认为已达成时 action=complete(会触发客观校验,未通过会退回继续);"
+                + " 同一困境反复失败时 action=blocked。";
+    }
+}
