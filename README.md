@@ -196,7 +196,7 @@ java -jar target/jcc.jar -p "任务描述" --model gpt-4o-mini
 | `/compact` | `/compact` | 手动压缩上下文(摘要+token 统计) |
 | `/status` | `/status` | 状态一览(provider/model、权限模式、会话、上下文占用) |
 | `/plan` | `/plan` | 进入/退出 plan 模式(只读探索) |
-| `/theme` | `/theme [plain\|default]` | 查看/切换主题 |
+| `/theme` | `/theme [plain\|default]` | 切换主题并持久化到 settings.json(重启保持;仅 TUI) |
 | `/init` | `/init` | 创建 `.jcc/settings.json` + `.mcp.json` 模板 |
 | `ToolSearch` | `ToolSearch <关键词>` | 搜索工具能力(按名称/描述匹配) |
 | `ToolSearch` | `ToolSearch search` | 示例:搜索含 "search" 的工具 |
@@ -337,7 +337,7 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 真机 tty 下默认全屏 TUI:
 - **快捷键**:↑↓/PgUp/PgDn 滚动, Ctrl+L 重绘, ESC 退出
 - **权限弹窗**:工具调用时弹出审批界面
-- **主题切换**:`/theme` 命令切换配色
+- **主题切换**:`/theme` 切换配色,持久化到 `.jcc/settings.json`(重启保持)
 - **降级**:`JCC_TUI=0` 或非 tty 自动回退区块 CLI
 
 ---
