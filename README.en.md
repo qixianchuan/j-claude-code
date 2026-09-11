@@ -1,66 +1,554 @@
-# jClaudeCode
+# jClaudeCode — Terminal AI Coding Agent (Java)
 
-A **terminal AI coding agent written in Java** — a Java-flavored "Claude Code":
+[![Java 21](https://img.shields.io/badge/Java-21-blue)](https://openjdk.org/projects/jdk/21/)
+[![Maven](https://img.shields.io/badge/Maven-3.9+-orange)](https://maven.apache.org/)
+[![GraalVM Native](https://img.shields.io/badge/GraalVM-Native-green)](https://www.graalvm.org/)
+
+A **terminal AI coding agent written in pure Java** — a Java-flavored "Claude Code":
 it works inside your local repository and autonomously loops over
 "reason → call tools → observe results" to read code, make precise edits,
 and run commands/tests for you.
 
-> **Status: v0.1 skeleton (compiles and runs locally).**
-> This project is docs-first and learning-driven: requirements live in the
-> SRS, design decisions in ADRs, and the learning inputs in study notes.
-> See [docs/PLAN.md](docs/PLAN.md) for the roadmap.
+> **Status**: v0.5 · 0.5.0 · 423 iterations · 611 tests green · 341 study notes ·
+> **Interaction**: REPL + fullscreen TUI · mid-run steering · /rewind /goal /models /status ·
+> skills & custom commands · long-term memory · task sub-agents (serial/parallel/custom roles) ·
+> **Protocol**: headless 3 formats (text/json/stream-json) + --continue + --json-schema ·
+> --serve HTTP SSE · MCP (stdio/HTTP) · OAuth (PKCE+state) ·
+> **Robustness**: HTTP proxy · tiered timeouts + SSE idle watchdog · usage/budget circuit breaker ·
+> permission modes (acceptEdits/sandbox) · Bash hardening ·
+> **Quality**: external review P0/P1 fully closed · native exe 57.4MB (hot start 47-70ms) ·
+> per-iteration details in the [engineering log](docs/工程记录-迭代过程.md)
+>
+> This is a **docs-first, learning-driven** project: requirements in the
+> [SRS](docs/srs.md), design decisions in [ADRs](docs/design/),
+> learning inputs in [study notes](docs/notes/).
 
-## Features (v0.1)
+---
 
-- **Agent loop**: streaming conversational loop where the model calls tools
-  until the task is done; `max_turns` guard and Ctrl+C interruption
-- **Six tools**: `Bash`, `Read`, `Edit` (read-before-write + mtime check),
-  `Write`, `Glob`, `Grep`
-- **Permission gate**: read-only actions auto-approved; writes/commands ask
-  by default; `--dangerously-skip-permissions` to bypass (with a warning)
-- **Session persistence**: every message is appended to a JSONL transcript
-  under `~/.jcc/projects/...` before the next turn
-- **Provider abstraction**: `ChatProvider` interface (Anthropic and
-  OpenAI-compatible adapters; the latter works with DeepSeek/local Ollama via
-  `JCC_PROVIDER=openai` + `OPENAI_BASE_URL`)
-- **Headless reserved**: `-p` runs one task and prints JSON (writes denied
-  by default), ready for CI
+## Table of contents
+
+- [Quick start](#quick-start)
+- [Installation & build](#installation--build)
+- [Usage](#usage)
+  - [Interactive mode](#interactive-mode)
+  - [Headless mode](#headless-mode)
+  - [Slash commands](#slash-commands)
+  - [Permissions](#permissions)
+  - [Model switching](#model-switching)
+- [Core features](#core-features)
+  - [10 built-in tools](#10-built-in-tools)
+  - [Extension mechanisms](#extension-mechanisms)
+  - [MCP integration](#mcp-integration)
+  - [Session management](#session-management)
+  - [Auto compaction](#auto-compaction)
+  - [Fullscreen TUI](#fullscreen-tui)
+- [Configuration reference](#configuration-reference)
+  - [Environment variables](#environment-variables)
+  - [Project configuration](#project-configuration)
+  - [Exit codes](#exit-codes)
+- [Architecture overview](#architecture-overview)
+- [Documentation map](#documentation-map)
+- [Roadmap](#roadmap)
+- [License](#license)
+
+---
 
 ## Quick start
 
-Requires JDK 21+ and Maven 3.9+.
+### Prerequisites
+
+- **JDK 21+** (OpenJDK or GraalVM 21.0.12+ recommended)
+- **Maven 3.9+**
+
+### Three steps
 
 ```bash
-mvn -q -DskipTests package            # builds target/jcc.jar
-export ANTHROPIC_API_KEY=sk-ant-...   # API key from env only
-java -jar target/jcc.jar              # interactive mode
-java -jar target/jcc.jar -p "summarize this repository"
-java -jar target/jcc.jar --dangerously-skip-permissions
+# 1. Build
+cd j-claude-code
+mvn -q -DskipTests package
+
+# Integrity check (optional): release bundles ship sha256sums.txt
+# Linux/macOS/Git Bash:
+sha256sum target/jcc.jar
+# Windows PowerShell: Get-FileHash target\jcc.jar -Algorithm SHA256
+# Windows cmd:         certutil -hashfile target\jcc.jar SHA256
+
+# 2. Set API key (pick one)
+export OPENAI_API_KEY=sk-xxx        # OpenAI-compatible
+export OPENAI_BASE_URL=https://...  # compatible endpoint
+export ANTHROPIC_BASE_URL=https://...  # custom Anthropic endpoint (gateway/proxy, optional)
+export OPENAI_MODEL=gpt-4o-mini
+export JCC_PROVIDER=openai
+
+# 3. Launch
+java -jar target/jcc.jar
 ```
 
-Env vars: `ANTHROPIC_MODEL` (default `claude-sonnet-4-6`), `JCC_PROVIDER`
-(`anthropic` | `openai` with `OPENAI_API_KEY`/`OPENAI_BASE_URL`/`OPENAI_MODEL`).
+### Quick examples
 
-## Documentation
+```bash
+# Interactive mode: type tasks directly after launch
+java -jar target/jcc.jar
 
-New here? Start with [ARCHITECTURE](docs/ARCHITECTURE.md) → [Development guide](docs/开发指南.md) → [SRS](docs/srs.md) → [ADRs](docs/design/).
+# Show version
+java -jar target/jcc.jar --version
 
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — layering & package duties, full request/data flow,
-  concurrency model, key invariants, known trade-offs
-- [docs/开发指南.md](docs/开发指南.md) — build/test/debug, how to add a tool / provider / transport /
-  slash command, coding standards, pre-commit checklist *(Chinese)*
-- [docs/srs.md](docs/srs.md) — Software Requirements Specification (v0.8)
-- [docs/design/](docs/design/) — ADR-001..011 (data model, provider abstraction, tool/permission
-  framework, compaction, MCP client, GraalVM, fullscreen TUI, MCP HTTP transport, MCP
-  resources/prompts, system-prompt layering)
-- [docs/notes/](docs/notes/) — study notes 00..31 (concepts, compaction & tool contracts, official
-  permissions, MCP transports, TUI testing, bash timeout, tool search, parallel tool execution, …)
-- [docs/代码审查报告-2026-09-07.md](docs/代码审查报告-2026-09-07.md) — code review: JDK 21
-  compatibility, test coverage, coding standards *(Chinese)*
+# Headless: single task, JSON output
+java -jar target/jcc.jar -p "list Java files under src/main"
 
-## Layout
+# Headless streaming event stream (jq-friendly; event shapes aligned with Claude Code)
+java -jar target/jcc.jar -p "analyze code quality" --output-format stream-json \
+  | jq -r 'select(.type=="result") | .result'
 
-`Main` / `cli/` console + headless + resume · `loop/` agent loop, compaction, token estimation ·
-`llm/` `ChatProvider` + Anthropic & OpenAI-compatible adapters · `model/` neutral messages ·
-`session/` JSONL persistence · `tool/` tool framework + permission gate + 8 built-in tools ·
-`mcp/` MCP client (stdio / Streamable HTTP / legacy HTTP+SSE) · `tui/` fullscreen renderer.
+# Continue the most recent session of this project
+java -jar target/jcc.jar --continue
+
+# Resume an existing session
+java -jar target/jcc.jar --resume <session-id-or-path>
+
+# Read-only plan mode (no file modifications)
+java -jar target/jcc.jar --plan "analyze project architecture"
+
+# Custom system prompt (overrides the built-in default)
+java -jar target/jcc.jar --system-prompt ./my-prompt.txt
+
+# Run commands directly (skips permission prompts)
+java -jar target/jcc.jar -p "run mvn test" --dangerously-skip-permissions
+```
+
+---
+
+## Installation & build
+
+### From source
+
+```bash
+git clone https://gitee.com/qixianchuan/j-claude-code.git
+cd j-claude-code
+
+# Build the JAR (shaded, ~5.1MB)
+mvn -q -DskipTests package
+
+# Run tests (611 cases, 2 skipped)
+mvn test
+```
+
+### GraalVM native binary
+
+```bash
+# Requires GraalVM JDK (native-image) + VS2022 Build Tools (Windows) / gcc (Linux)
+mvn -Pnative -DskipTests package
+# Produces target/jcc.exe (~57.4MB, hot start 47-70ms)
+```
+
+> Windows one-shot helper (sets up MSVC env + native-image + Maven):
+> `build-native.bat` at repo root (pure ASCII on purpose — see docs/notes/346).
+
+### Environment template
+
+```bash
+# Copy the template and fill in keys
+cp .env.example .env
+source .env
+```
+
+Full variable reference under [Configuration > Environment variables](#environment-variables).
+
+---
+
+## Usage
+
+### Interactive mode
+
+After launch you get an interactive REPL:
+
+```bash
+# Type a task directly
+you> optimize the formatting of README
+
+# Show all commands
+you> /help
+
+# Show current model
+you> /model
+
+# Switch model
+you> /model gpt-4o-mini
+
+# Manually compact context
+you> /compact
+
+# Exit
+you> /exit
+```
+
+**UI notes**:
+- **Block mode** (default): one colored section per message, tool lines indented
+- **Fullscreen TUI** (real tty): JLine3 fullscreen rendering, ↑↓/PgUp/PgDn scrolling, ESC to quit
+- Mid-run steering: while a task is running, type a line — it lands in the steer
+  mailbox and takes effect on the next reasoning turn
+- Disable color: `JCC_ANSI=0`
+- Disable fullscreen TUI: `JCC_TUI=0`
+
+### Headless mode
+
+For CI/CD or scripting:
+
+```bash
+# Basic usage
+java -jar target/jcc.jar -p "analyze project structure and generate architecture doc"
+
+# When autonomous file edits are needed (dangerous!)
+java -jar target/jcc.jar -p "fix the typo in README" \
+  --dangerously-skip-permissions
+
+# Choose model
+java -jar target/jcc.jar -p "task" --model gpt-4o-mini
+```
+
+**Output formats** (`--output-format`): `text` (default) / `json` / `stream-json`
+(line-delimited events: `system/init`, `assistant`, `result`, `error` — shapes
+aligned with Claude Code for `jq` interop). Plus `--continue` (resume latest
+session of this project) and `--json-schema` (validate the final answer against
+a local JSON Schema).
+
+### Slash commands
+
+| Command | Usage | Description |
+|---|---|---|
+| `/exit` | `/exit` | Quit interactive mode |
+| `/model` | `/model` | Show current model, token usage, available models |
+| `/model` | `/model <name>` | Switch model (session & history preserved) |
+| `/models` | `/models` / `/models <name>` | Fetch available models from endpoint / switch (same as `/model <name>`) |
+| `/compact` | `/compact` | Manually compact context (summary + token stats) |
+| `/clear` | `/clear` | Clear session context and reset the transcript (irreversible) |
+| `/rewind` | `/rewind [N]` | Rewind the last N user turns and all their artifacts (default 1; irreversible; whole tool_use/tool_result chains) |
+| `/goal` | `/goal <condition>` | Start continuous execution (default cap 10 iterations; `/goal status\|pause\|resume\|stop` to control; `JCC_GOAL_VALIDATE_CMD` for an objective validation command) |
+| `/status` | `/status` | Status overview (provider/model, permission mode, session, context usage; goal progress when active) |
+| `/usage` | `/usage` | Session usage & cost (measured/estimated split; costs need `JCC_PRICE_*_PER_MTOK`) |
+| `/mode` | `/mode [mode]` | Permission mode: `default` / `acceptEdits` (edits auto-approved, Bash still asks) / `sandbox` (read-only + workspace writes) |
+| `/plan` | `/plan` | Enter/exit plan mode (read-only exploration) |
+| `/theme` | `/theme [plain\|default]` | Switch theme, persisted to settings.json (TUI only) |
+| `/init` | `/init` | Create `.jcc/settings.json` + `.mcp.json` templates |
+| `ToolSearch` | `ToolSearch <keyword>` | Search tool capabilities (by name/description) |
+
+### Permissions
+
+**Interactive four-way decision**:
+| Key | Meaning |
+|---|---|
+| `y` | Allow once |
+| `s` | Allow for this session (same command + main-arg combo) |
+| `p` | Allow permanently (Bash only, written to project settings) |
+| `n` | Deny |
+
+**Rule layering**:
+```
+~/.jcc/settings.json          # global
+<project>/.jcc/settings.json  # project-level (lists merged, deny wins)
+```
+
+**Rule format**:
+```json
+{
+  "deny": ["Bash(rm -rf *)"],
+  "allow": ["Bash(git commit*)", "Bash(npm test*)"]
+}
+```
+
+**Skip permissions**: `--dangerously-skip-permissions` (CI / trusted environments only!)
+
+### Model switching
+
+```bash
+# At startup
+java -jar target/jcc.jar --model gpt-4o-mini
+
+# In-session
+you> /model claude-sonnet-4-6
+you> /model gpt-4o-mini
+
+# Current model + token usage
+you> /model
+```
+
+After switching, the current token usage percentage is shown so you can gauge
+context-window pressure.
+
+---
+
+## Core features
+
+### 10 built-in tools
+
+| Tool | Description | Key params |
+|---|---|---|
+| `Bash` | Run shell commands | `command` (req), `timeout` (default 120s, max 600s) |
+| `Read` | Read file / list dir | `file_path` (req), `offset`, `limit` |
+| `Edit` | Exact string replacement in file | `file_path`, `old_string`, `new_string` |
+| `Write` | Create/overwrite file | `file_path`, `content` |
+| `Glob` | Find files by pattern | `pattern` (req), `path` |
+| `Grep` | Regex search file contents | `pattern` (req), `path`, `max_results` |
+| `RepoMap` | Repository structure map | (none) |
+| `memory` | Long-term memory read/write | `action` (read/append), `scope` (project/global), `content` |
+| `task` | Dispatch read-only sub-agent subtask | `prompt` (req), `subagent` (role name, default `explore`) |
+| `ToolSearch` | Search tool capabilities | `query` (req) |
+
+`memory` and `ToolSearch` come from the built-in registry; `task` is registered
+once the provider is ready.
+
+**Parallel execution**: multiple read-only tools in one turn run concurrently on
+virtual threads, write tools stay serial, results are filled back in original order.
+
+### Extension mechanisms
+
+Three file conventions; global dir `~/.jclaudecode/`, project dir
+`<project>/.jclaudecode/` (**project overrides global on name clash**):
+
+| Capability | Path | Effect |
+|---|---|---|
+| Skills | `skills/<name>/SKILL.md` | frontmatter carries `name`/`description`; catalog injected into the system prompt, body Read on demand by the model |
+| Custom commands | `commands/<name>.md` | body is the prompt template; typing `/<name> [args]` expands it into a user message |
+| Sub-agent roles | `agents/<name>.md` | frontmatter carries `description`, body is the role's extra instructions; selected via the `task` tool's `subagent` param |
+
+Sub-agent role example:
+
+```markdown
+---
+description: Strict code reviewer — only points out problems, never praises
+---
+You are a strict code reviewer. List problems one by one (file:line + reason +
+suggestion); mark uncertain ones as "to confirm". No praise, no code changes.
+```
+
+```bash
+# The model can then dispatch:
+#   task(subagent="reviewer", prompt="review PermissionGate for bypass risks")
+```
+
+Parsing is fault-tolerant: missing dirs / broken files are skipped, never fatal.
+Custom roles **change prompts, not capabilities** — sub-agent toolsets are
+always statically restricted to read-only Read/Glob/Grep/RepoMap; a role file
+cannot escalate privileges.
+
+### MCP integration
+
+jClaudeCode supports full MCP (Model Context Protocol) integration:
+
+```json
+// .mcp.json
+{
+  "mcpServers": {
+    "github": {
+      "command": "npx",
+      "args": ["@modelcontextprotocol/server-github"]
+    },
+    "filesystem": {
+      "url": "http://localhost:8080/mcp",
+      "headers": {"Authorization": "Bearer xxx"}
+    }
+  }
+}
+```
+
+**OAuth**: protected endpoints returning 401 trigger the OAuth authorization
+flow — localhost callback captures the code, exchanges tokens, attaches Bearer
+headers; refresh_token is used for silent refresh. PKCE + `state` CSRF
+validation on the authorize/callback pair.
+
+**Transports**:
+- **stdio**: process stdin/stdout
+- **Streamable HTTP** (new): POST SSE stream, mid-stream notifications tolerated
+- **HTTP+SSE** (legacy): auto-downgraded on probe
+
+**MCP features**:
+- ✅ Tools — tool calls (auto-wrapped as local tools)
+- ✅ Resources — resource reads (wrapped as read-only tools)
+- ✅ Prompts — prompt consumption (wrapped as tools)
+
+**Config**: `.mcp.json` at project root; `/init` generates the template.
+
+### Session management
+
+**Auto persistence**: every message is written to JSONL first:
+```
+~/.jcc/projects/<project>/<session>.jsonl
+```
+
+**Resume**:
+```bash
+java -jar target/jcc.jar --resume <session-id-or-path>
+```
+
+Output: `[resumed] path: N messages (M compactions), session age: D days`
+
+**Auto segment hint**: when the transcript exceeds the threshold
+(`JCC_SESSION_MAX_LINES`, default 500), it prompts for `/compact`.
+
+**Stale session hint**: sessions older than `JCC_SESSION_OLD_DAYS` (default 30)
+prompt `/compact` or a fresh session on resume.
+
+### Auto compaction
+
+When the context window is exceeded, compaction triggers automatically
+(micro-compaction → full LLM summary):
+
+```
+[compacted] 1234 → 567 tokens (54% saved)
+  before: implemented MCP HTTP transport and SSE downgrade...
+  after:  project has full MCP transport (both legacy and new HTTP modes)...
+```
+
+Manual trigger: `/compact`
+
+### Fullscreen TUI
+
+Default on real tty:
+- **Keys**: ↑↓/PgUp/PgDn scroll, Ctrl+L redraw, ESC quit
+- **Permission prompts**: approval panel pops up on tool calls
+- **Goal progress**: persistent status segment in the header line
+  (`goal:PURSUING 3/10`) while a goal is active
+- **Theme**: `/theme` switches palette, persisted to `.jcc/settings.json`
+- **Fallback**: `JCC_TUI=0` or non-tty auto-falls back to block CLI
+
+---
+
+## Configuration reference
+
+### Environment variables
+
+| Variable | Description | Default |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | Anthropic API key | (required) |
+| `OPENAI_API_KEY` | OpenAI API key | (required when provider=openai) |
+| `OPENAI_BASE_URL` | OpenAI-compatible endpoint URL | — |
+| `ANTHROPIC_BASE_URL` | Custom Anthropic endpoint (relay/proxy gateway; host root / with /v1/ / full /messages all accepted) | official `https://api.anthropic.com/v1/messages` |
+| `OPENAI_MODEL` | OpenAI model name | — |
+| `JCC_PROVIDER` | Provider: `anthropic` / `openai` | `anthropic` |
+| `JCC_MODEL` | Default model name | `claude-sonnet-4-6` |
+| `JCC_CONTEXT_LIMIT` | Context window token limit | 200000 |
+| `JCC_AUTO_COMPACT_BUFFER` | Compaction safety margin (tokens) | 20000 |
+| `JCC_BASH_DEFAULT_TIMEOUT_MS` | Bash default timeout | 120000 |
+| `JCC_BASH_MAX_TIMEOUT_MS` | Bash timeout ceiling | 600000 |
+| `JCC_HTTP_PROXY` / `JCC_HTTPS_PROXY` | Outbound proxy (also honors `http_proxy`/`HTTPS_PROXY`) | unset (JVM default) |
+| `JCC_NO_PROXY` | Proxy bypass list (comma-separated; `host`/`.domain`/`*`) | unset |
+| `JCC_API_CONNECT_TIMEOUT_MS` | LLM connect timeout | 30000 |
+| `JCC_API_RESPONSE_TIMEOUT_MS` | LLM response-header timeout | 600000 |
+| `JCC_API_IDLE_TIMEOUT_MS` | Max no-data time inside SSE stream (0 = watchdog off) | 120000 |
+| `JCC_MCP_STDIO_TIMEOUT_MS` | MCP stdio per-line read timeout (0 = unlimited) | 120000 |
+| `JCC_PRICE_INPUT_PER_MTOK` / `JCC_PRICE_OUTPUT_PER_MTOK` | Unit price (USD/million tokens) for `/usage` & budget | unset (no money reported) |
+| `JCC_MAX_BUDGET_USD` | Session cost ceiling, stop on exceed (exit code 4) | unset (unlimited) |
+| `JCC_GOAL_VALIDATE_CMD` | Objective validation command for `/goal` (e.g. `mvn test`) | unset (no-op validator) |
+| `JCC_REASONING_EFFORT` | o-series / gpt-5 reasoning effort `minimal\|low\|medium\|high` | unset (not sent) |
+| `JCC_OPENAI_TOKEN_FIELD` | Force output-limit field name (dialect escape hatch) | auto by model |
+| `JCC_OPENAI_INCLUDE_USAGE` | Stream usage reporting: official endpoint on by default, self-hosted gateways need `1` | official only |
+| `JCC_MAX_DIRECT_TOOLS` | Direct tool-send limit (beyond → ToolSearch) | 50 |
+| `JCC_TUI` | TUI mode: 1=fullscreen / 0=block | 1 |
+| `JCC_ANSI` | ANSI color: 1=on / 0=off | 1 |
+| `JCC_SESSION_OLD_DAYS` | Stale-session age threshold (days) | 30 |
+| `JCC_SESSION_MAX_LINES` | Transcript line threshold (triggers compaction hint) | 500 |
+| `JCC_MCP_GET_STREAM` | MCP GET downstream stream: 1=on / 0=off | 1 |
+
+Full template in [`.env.example`](.env.example).
+
+### Project configuration
+
+**`.jcc/settings.json`**:
+```json
+{
+  "deny": ["Bash(rm -rf *)"],
+  "allow": ["Bash(git commit*)"],
+  "systemAppend": "You may reply in Chinese unless the user specifies English."
+}
+```
+
+**`.mcp.json`**:
+```json
+{
+  "mcpServers": {
+    "github": {
+      "command": "npx",
+      "args": ["@modelcontextprotocol/server-github"]
+    }
+  }
+}
+```
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Success |
+| 1 | Internal error |
+| 2 | Shell misuse |
+| 4 | Budget exceeded (`JCC_MAX_BUDGET_USD`) |
+| 5 | Upstream rate limit / retryable failure after retries exhausted |
+| 126 | Permission denied |
+| 127 | Command not found |
+| 130 | Ctrl+C interrupt |
+| 137 | Force killed |
+| 255 | SSH connect failure / code out of range |
+
+---
+
+## Architecture overview
+
+```
+┌─────────────────────────────────────────────┐
+│  Main.java → Cli.java                       │
+│  (entry → CLI parse → REPL/headless/resume) │
+├─────────────────────────────────────────────┤
+│  AgentLoop                                   │
+│  (main loop: LLM call → tool exec → gate)   │
+│  + parallel exec (read-only concurrent /    │
+│    writes serial)                           │
+│  + auto compaction (micro → full LLM)       │
+├─────────────────────────────────────────────┤
+│  ChatProvider ← Anthropic / OpenAI adapter  │
+│  (LLM abstraction + WithRetry)              │
+├─────────────────────────────────────────────┤
+│  10 Tools: Bash/Read/Edit/Write/Glob/Grep/  │
+│  RepoMap/memory/task/ToolSearch + MCP wrap  │
+├─────────────────────────────────────────────┤
+│  MCP: McpClient + Transport (stdio/HTTP)    │
+│  (handshake + tools/resources/prompts)      │
+│  + OAuth (PKCE + state)                     │
+├─────────────────────────────────────────────┤
+│  Session: JSONL persistence + atomic writes │
+│  + rewind (anchor-based rewrite)            │
+├─────────────────────────────────────────────┤
+│  TUI: Fullscreen (JLine3) / BlockUI         │
+└─────────────────────────────────────────────┘
+```
+
+Zero third-party runtime dependencies at the LLM layer (JDK HttpClient);
+JLine3 is the only dependency, and only on the interactive/TUI path.
+
+Layered details, data flow and key invariants: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+---
+
+## Documentation map
+
+| Doc | Description |
+|---|---|
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Architecture: layering, data flow, concurrency model, invariants |
+| [docs/srs.md](docs/srs.md) | SRS (functional + non-functional requirements) |
+| [docs/design/](docs/design/) | ADR design decisions (001-012) |
+| [docs/notes/](docs/notes/) | Study & iteration notes (01-361, one per iteration round) |
+| [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md) | Complete per-iteration log (the canonical history) |
+
+---
+
+## Roadmap
+
+- **v0.5 (current)**: ✅ fullscreen TUI ✅ GraalVM native build ✅ MCP HTTP transport ✅ MCP resources/prompts ✅ plan mode ✅ parallel tools ✅ error auto-retry ✅ mid-run steering ✅ /rewind ✅ /goal continuous execution ✅ task sub-agents (serial/parallel/custom roles) ✅ skills & custom commands ✅ long-term memory ✅ model discovery ✅ OAuth state CSRF ✅ headless 3 formats + --continue + --json-schema ✅ --serve HTTP SSE
+- **Next**: TUI polish (model panel, goal progress deepening) / packaging & signing / MCP push consumption (server-initiated requests) / dogfooding pass on restored API account
+
+---
+
+## License
+
+Follows the original repo template license; see file headers and repository settings.
+
+

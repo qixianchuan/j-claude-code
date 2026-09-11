@@ -1,10 +1,10 @@
 # jClaudeCode 软件需求规格说明书(SRS)
 
-> 版本:v0.67(文档质量重构:SRS 状态行改覆盖制+README 分组 · 2026-09-11)
-> 状态:v0.4 进行中 —— 423 轮迭代 · 611 测试全绿(2 skipped) · 341 份笔记(编号至 361) · 版本 **0.5.0**(pom=VERSION=dist,sha256 校验链 OK) · GraalVM 原生 jcc.exe(57.4MB,热启 47-70ms)
+> 版本:v0.68(README.en 从 v0.1 骨架重写追平 v0.5+中文基准 6 处陈旧修复 · 2026-09-11)
+> 状态:v0.4 进行中 —— 424 轮迭代 · 611 测试全绿(2 skipped) · 342 份笔记(编号至 362) · 版本 **0.5.0**(pom=VERSION=dist,sha256 校验链 OK) · GraalVM 原生 jcc.exe(57.4MB,热启 47-70ms)
 > 能力面(截至 0.5.0):REPL + 全屏 TUI 双前端 · AgentLoop 自主循环(思考→工具→结果) · 运行中插话 steer · /rewind 回退 · /goal 持续执行(REPL/TUI 进度呈现) · task 子代理(串行/并行/自定义角色) · Skills 与自定义命令 · memory 长期记忆 · /models 模型发现 · /models /goal /rewind 命令面 · --serve 无头 HTTP SSE · 无头三格式(--continue/--json-schema) · OAuth(PKCE+state CSRF) · MCP(stdio/HTTP) · HTTP 代理 · 分层超时+SSE 看门狗 · 用量/预算熔断 · 权限模式(acceptEdits/sandbox) · Bash 安全加固 · 内置工具 10 个
 > 质量面:外部 review P0/P1 全量核销 · 并发回归锁定(UiStateConcurrencyTest) · 触发式收官扫描(代码提交≥2 或涉接线/并发) · release 双路径演练零缺口(jar+native)
-> 历史:逐轮明细见[工程记录节奏表](工程记录-迭代过程.md)(337 行,↔notes/321~361 一一对应);本状态行为**覆盖制**(2026-09-11 重构,notes/360)——只反映当前态,不再追加历史段
+> 历史:逐轮明细见[工程记录节奏表](工程记录-迭代过程.md)(↔notes/321~362 一一对应);本状态行为**覆盖制**(2026-09-11 重构,notes/361)——只反映当前态,不再追加历史段
 > 依据:docs/notes/01~12、claurst spec 01/03/06、官方 docs、桌面 PDF 97页、opencode V2 compaction 源码
 > 约束:文档中每个性能数字、参数名、错误路径均有学习依据可追溯
 

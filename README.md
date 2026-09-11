@@ -7,7 +7,7 @@
 用纯 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态**:v0.5 · 0.5.0 · 423 轮 · 611 测试全绿 · 341 份笔记 · **交互**:REPL + 全屏 TUI · steer 插话 · /rewind /goal /models /status · Skills/自定义命令 · memory 记忆 · task 子代理(串行/并行/自定义角色) · **协议**:无头三格式(text/json/stream-json)+ --continue + --json-schema · --serve HTTP SSE · MCP(stdio/HTTP) · OAuth(PKCE+state) · **健壮性**:HTTP 代理 · 分层超时+SSE 看门狗 · 用量/预算熔断 · 权限模式(acceptEdits/sandbox) · Bash 安全加固 · **质量**:外部 review P0/P1 全量核销 · 原生 exe 57.4MB(热启 47-70ms) · 逐轮明细见[工程记录](docs/工程记录-迭代过程.md)
+> **项目状态**:v0.5 · 0.5.0 · 424 轮 · 611 测试全绿 · 342 份笔记 · **交互**:REPL + 全屏 TUI · steer 插话 · /rewind /goal /models /status · Skills/自定义命令 · memory 记忆 · task 子代理(串行/并行/自定义角色) · **协议**:无头三格式(text/json/stream-json)+ --continue + --json-schema · --serve HTTP SSE · MCP(stdio/HTTP) · OAuth(PKCE+state) · **健壮性**:HTTP 代理 · 分层超时+SSE 看门狗 · 用量/预算熔断 · 权限模式(acceptEdits/sandbox) · Bash 安全加固 · **质量**:外部 review P0/P1 全量核销 · 原生 exe 57.4MB(热启 47-70ms) · 逐轮明细见[工程记录](docs/工程记录-迭代过程.md)
 > 这是一个**文档先行、学习驱动**的项目:需求见 [SRS](docs/srs.md),设计决策见 [ADR](docs/design/),
 > 输入来源见[学习笔记](docs/notes/),详见[工程记录](docs/工程记录-迭代过程.md)。
 
@@ -120,7 +120,7 @@ cd j-claude-code
 # 构建 JAR(约 2.3MB)
 mvn -q -DskipTests package
 
-# 运行测试(mvn test,当前 400+ 用例)
+# 运行测试(mvn test,当前 611 用例,2 skipped)
 mvn test
 ```
 
@@ -455,6 +455,8 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 | 0 | 成功 |
 | 1 | 内部错误 |
 | 2 | shell 误用 |
+| 4 | 预算超限(`JCC_MAX_BUDGET_USD`) |
+| 5 | 上游限流/重试耗尽 |
 | 126 | 权限不足 |
 | 127 | 命令未找到 |
 | 130 | Ctrl+C 中断 |
@@ -478,8 +480,8 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 │  ChatProvider ← Anthropic / OpenAI Adapter   │
 │  (LLM 接口抽象 + WithRetry 重试)              │
 ├─────────────────────────────────────────────┤
-│  8 Tools: Bash/Read/Edit/Write/Glob/Grep/    │
-│  RepoMap/ToolSearch + MCP 包装工具            │
+│  10 Tools: Bash/Read/Edit/Write/Glob/Grep/   │
+│  RepoMap/memory/task/ToolSearch + MCP 包装    │
 ├─────────────────────────────────────────────┤
 │  MCP: McpClient + Transport(stdio/HTTP/SSE) │
 │  (握手 + tools/resources/prompts 消费)        │
@@ -501,16 +503,16 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 架构总览:分层、数据流、并发模型、不变量 |
 | [docs/srs.md](docs/srs.md) | SRS 需求规格说明书(功能需求 + 非功能需求) |
 | [docs/开发指南.md](docs/开发指南.md) | 开发者手册:构建/测试/扩展教程 |
-| [docs/design/](docs/design/) | ADR 设计决策记录(001-011) |
-| [docs/notes/](docs/notes/) | 学习笔记(01-144) |
+| [docs/design/](docs/design/) | ADR 设计决策记录(001-012) |
+| [docs/notes/](docs/notes/) | 学习笔记(01-361,每轮迭代一份) |
 | [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md) | 迭代过程完整记录 |
 
 ---
 
 ## 路线图
 
-- **v0.4(当前)**: ✅ 全屏 TUI ✅ GraalVM 原生构建 ✅ MCP HTTP 传输 ✅ MCP resources/prompts ✅ 旧 HTTP+SSE 兼容 ✅ plan mode ✅ 并行工具执行 ✅ 错误自动重试 ✅ 测试接缝(llm 68%/cli 52%) ✅ CJK 估算 ✅ GET 下行长连 ✅ /init 脚手架 ✅ MCP 资源/提示词消费 ✅ 会话 meta cwd 校验 ✅ 可配置阈值
-- **后续**: TUI 打磨 / MCP OAuth / 打包签名 / MCP 推送消费(server 主动 requests)
+- **v0.5(当前)**: ✅ 全屏 TUI ✅ GraalVM 原生构建 ✅ MCP HTTP 传输 ✅ MCP resources/prompts ✅ plan mode ✅ 并行工具执行 ✅ 错误自动重试 ✅ 运行中插话 steer ✅ /rewind 回退 ✅ /goal 持续执行 ✅ task 子代理(串行/并行/自定义角色) ✅ Skills/自定义命令 ✅ 长期记忆 ✅ 模型发现 ✅ OAuth state CSRF ✅ 无头三格式+--continue+--json-schema ✅ --serve HTTP SSE
+- **后续**: TUI 打磨(模型面板/goal 进度深化) / 打包签名 / MCP 推送消费(server 主动 requests) / 充值后 dogfooding 全链路补验
 
 ---
 
