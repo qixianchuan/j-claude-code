@@ -610,6 +610,7 @@ public final class Fullscreen implements AutoCloseable {
                     ChatProvider next = Providers.fromEnv(name);
                     loop = newLoop(next);
                     state.model = next.info().model();
+                    onModelSwitched(); // notes/350(轮25):goalRunner 持旧模型 loop,置空待重建
                     state.notice = "已切换模型: " + next.info().displayName();
                 } catch (RuntimeException e) {
                     state.notice = "切换失败: " + e.getMessage();
@@ -688,17 +689,40 @@ public final class Fullscreen implements AutoCloseable {
     /** 惰性创建的 GoalRunner(notes/348,轮23):/goal 接线;REPL 与 TUI 同一实现。 */
     private dev.jclaudecode.cli.GoalRunner goalRunner;
 
-    /** 惰性创建 GoalRunner(notes/348,轮23):与 REPL 同口径(JCC_GOAL_VALIDATE_CMD 决定验证器)。 */
+    /**
+     * 惰性创建 GoalRunner(notes/348,轮23):与 REPL 同口径(JCC_GOAL_VALIDATE_CMD 决定验证器)。
+     * <p>notes/350(轮25 修复):loop 字段仅在实际跑任务/模型切换时赋值,首个任务前为 null——
+     * 此前直接捕获会 NPE;现在 null 时现建 goal 专用 loop。/model 切换经
+     * {@link #onModelSwitched()} 同步重建,保证 goal 跟随当前模型。</p>
+     */
     private dev.jclaudecode.cli.GoalRunner ensureGoalRunner() {
         if (goalRunner == null) {
             String validateCmd = System.getenv("JCC_GOAL_VALIDATE_CMD");
-            goalRunner = new dev.jclaudecode.cli.GoalRunner(loop, tools,
+            AgentLoop goalLoop = loop != null ? loop : newLoop(provider);
+            goalRunner = new dev.jclaudecode.cli.GoalRunner(goalLoop, tools,
                     validateCmd != null && !validateCmd.isBlank()
                             ? new dev.jclaudecode.tool.TestsPassValidator(validateCmd, cwd)
                             : dev.jclaudecode.tool.GoalValidator.noop(),
-                    delta -> appendAssistant(delta));
+                    this::appendGoalLine);
         }
         return goalRunner;
+    }
+
+    /**
+     * goal 输出通道(notes/350,轮25 修复):此前复用 appendAssistant,但 currentAssistant
+     * 仅在 startWorker 时设置,goal 从不创建 block → 输出被静默丢弃。改为独立落块,
+     * 不依赖 worker 生命周期。
+     */
+    private void appendGoalLine(String text) {
+        synchronized (state) {
+            state.appendBlock(UiState.Block.of("goal", Tui.GREEN, text));
+        }
+        dirty.set(true);
+    }
+
+    /** /model 切换后的同步点(notes/350,轮25):goalRunner 已创建时重建,避免持旧模型 loop。 */
+    private void onModelSwitched() {
+        goalRunner = null; // 下次 /goal 重新 ensure(取新 loop)
     }
 
     /**
