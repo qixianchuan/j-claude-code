@@ -960,6 +960,10 @@ public final class Cli {
                 if (input.equals("/status")) {
                     // 状态一览(notes/193 D1,round 251):对齐官方 /status 最小集
                     printStatus(provider, session, gate, planFeatures, out);
+                    // goal 进度(notes/354,轮29):目标模式进行中时补一行(与 TUI header 常驻段同源 progressTag)
+                    if (goalRunner.active()) {
+                        out.println("  goal: " + goalRunner.statusLine());
+                    }
                     continue;
                 }
                 if (planFeatures && input.equals("/plan")) {
