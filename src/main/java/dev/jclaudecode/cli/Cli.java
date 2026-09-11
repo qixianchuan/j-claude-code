@@ -119,8 +119,8 @@ public final class Cli {
     static final String FORMAT_JSON = "json";
     static final String FORMAT_STREAM_JSON = "stream-json";
 
-    /** 版本号单一来源:与 pom.xml <version> 同步(0.4.0,pom 0.4.0 单一版本源纪律)。 */
-    static final String VERSION = "0.4.0";
+    /** 版本号单一来源:与 pom.xml <version> 同步(0.5.0,notes/358 版本推进轮)。 */
+    static final String VERSION = "0.5.0";
 
     /**
      * 纯函数参数解析(notes/33 D3):无 IO、无 System.err,全部结果放进 {@link CliConfig}。
