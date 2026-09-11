@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.util.List;
 
 /**
  * Write 工具(FR-13 / ADR-003):新建/覆盖文件。
@@ -75,6 +76,9 @@ public final class WriteTool implements Tool {
             Files.createDirectories(parent);
         }
         boolean existed = Files.exists(target);
+        // 落盘前快照(notes/367,阶段十 G56):覆盖场景快照原内容;/restore 依据它回滚。
+        // 新建场景(existed=false)无可快照,record 内部跳过——新建文件不在恢复范围
+        ctx.checkpoints().record(WriteTool.NAME, List.of(target));
         Files.writeString(target, content, StandardCharsets.UTF_8);
 
         // 必须取写后的 mtime:写入已经改变了它,登记写前的值会让随后的 Edit 误判"被外部修改过"

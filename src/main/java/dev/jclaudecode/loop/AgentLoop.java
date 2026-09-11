@@ -11,6 +11,7 @@ import dev.jclaudecode.model.Role;
 import dev.jclaudecode.session.Session;
 import dev.jclaudecode.tool.SettingsManager;
 import dev.jclaudecode.tool.PermissionGate;
+import dev.jclaudecode.tool.ReadTool;
 import dev.jclaudecode.tool.Tool;
 import dev.jclaudecode.tool.ToolContext;
 import dev.jclaudecode.tool.ToolSpec;
@@ -23,7 +24,9 @@ import java.nio.file.Path;
 import dev.jclaudecode.llm.WithRetry;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -129,6 +132,24 @@ public final class AgentLoop {
     private final int compactKeepTokens;
     private final int compactSummaryMaxTokens;
     private final dev.jclaudecode.tool.FileStateCache fileState = new dev.jclaudecode.tool.FileStateCache();
+    /**
+     * 文件检查点(notes/367,阶段十 G56):Edit/Write 落盘前快照,供 /restore 回滚。
+     * 以 cwd 为根落盘,与 /model 重建 loop 无关(重建后历史检查点仍可恢复)。
+     */
+    private final dev.jclaudecode.tool.Checkpoints checkpoints;
+    /**
+     * 会话级"已注入约定目录"集合(notes/366,阶段十 G55):Read 触达子目录时,
+     * 该目录链上的 JCC.md 注入一次即登记,防止同一约定反复进上下文。
+     */
+    private final Set<Path> injectedConventions = new HashSet<>();
+    /** 运行期动态追加的 system 段(子目录约定注入的落点);并发由 {@code #dynamicLock} 保护。 */
+    private final StringBuilder dynamicSystem = new StringBuilder();
+    private final Object dynamicLock = new Object();
+
+    /** 文件检查点存取(供 {@code /restore} 命令;cwd 根,跨 /model 重建持续)。 */
+    public dev.jclaudecode.tool.Checkpoints checkpoints() {
+        return checkpoints;
+    }
 
     /**
      * 插话注入消息的前缀(notes/321):向模型标识这是运行中的用户补充,自带表意,不改 system prompt。
@@ -335,6 +356,7 @@ public final class AgentLoop {
         this.session = session;
         this.cwd = cwd.toAbsolutePath().normalize();
         this.systemPrompt = systemPrompt == null ? SystemPrompts.DEFAULT : systemPrompt;
+        this.checkpoints = new dev.jclaudecode.tool.Checkpoints(this.cwd);
         this.maxTokens = maxTokens > 0 ? maxTokens : DEFAULT_MAX_TOKENS;
         this.maxTurns = maxTurns > 0 ? maxTurns : DEFAULT_MAX_TURNS;
         this.observer = observer == null ? ToolObserver.noop() : observer;
@@ -657,12 +679,18 @@ public final class AgentLoop {
                             return false;
                         }
                         return approver.choose(tool.spec(), toolInput) != Approver.PermissionChoice.DENY;
-                    });
+                    },
+                    checkpoints);
             // 耗时统计(notes/54 D1):invoke 前后 nanoTime 差值
             lastToolDurationMs = 0;
             long t0 = System.nanoTime();
             ToolResult result = tool.invoke(toolContext, toolUse.input());
             lastToolDurationMs = (System.nanoTime() - t0) / 1_000_000;
+            // 子目录约定按需注入(notes/366,阶段十 G55):Read 触达子目录文件时,
+            // 把该目录链上尚未注入的 JCC.md 追加进 system 动态段(成功路径才触发)
+            if (ReadTool.NAME.equals(toolUse.name())) {
+                discoverConventions(toolUse.input());
+            }
             observer.onToolEnd(toolUse.name(), toolUse.id(), true, preview(result.content()));
             // 带耗时结束回调(notes/190 D2,round 248):格式化现算,无共享状态
             observer.onToolEndDuration(toolUse.name(), toolUse.id(), true,
@@ -689,6 +717,38 @@ public final class AgentLoop {
             return ContentBlock.ToolResult.error(toolUse.id(),
                     "工具执行内部错误: " + e.getClass().getSimpleName()
                             + (e.getMessage() == null ? "" : ": " + e.getMessage()));
+        }
+    }
+
+    /**
+     * 子目录约定发现(notes/366,阶段十 G55):Read 成功触达 cwd 内文件时,
+     * 把其目录链上尚未注入的 JCC.md 追加进 system 动态段。
+     *
+     * <p>线程安全:并行批里多个 Read 同时命中同一目录链时,seen 集合与动态段的更新
+     * 都在同一把锁内完成——同一约定只注入一次;注入失败(读文件 IO 异常)被
+     * {@code ProjectContext} 内部吞掉并给出占位说明,不影响工具结果。
+     *
+     * @param input Read 工具的入参(取 file_path)
+     */
+    private void discoverConventions(com.fasterxml.jackson.databind.JsonNode input) {
+        String raw = input.path("file_path").asText("");
+        if (raw.isBlank()) {
+            return;
+        }
+        try {
+            Path touched = dev.jclaudecode.tool.PathSafety.resolve(cwd, raw);
+            String section = dev.jclaudecode.cli.ProjectContext.subdirectorySection(
+                    cwd, touched, injectedConventions);
+            if (section != null) {
+                synchronized (dynamicLock) {
+                    if (dynamicSystem.length() > 0) {
+                        dynamicSystem.append("\n\n");
+                    }
+                    dynamicSystem.append(section);
+                }
+            }
+        } catch (dev.jclaudecode.tool.ToolException | RuntimeException e) {
+            // 约定发现是锦上添花:路径解析失败等任何异常都不影响工具结果本身
         }
     }
 
@@ -832,15 +892,24 @@ public final class AgentLoop {
      * <p>摘要放在 system 最前面而不是塞进消息历史:摘要是对"已被丢弃的历史"的说明,
      * 混进对话会破坏 user/assistant 交替,也会在下一轮压缩时被重复总结。
      *
+     * <p>动态段(notes/366,阶段十 G55):运行中发现的子目录 JCC.md 约定追加在末尾——
+     * 约定是"对后续工作的要求",放尾部离工具调用最近;空动态段时输出与改造前
+     * <u>逐字一致</u>(不破坏既有测试与缓存前缀)。
+     *
      * @return 本次请求使用的完整 system 文本
      */
     private String resolveSystem() {
         String summaryBlock = session.systemSummary();
+        String dynamic;
+        synchronized (dynamicLock) {
+            dynamic = dynamicSystem.toString();
+        }
         if (summaryBlock == null) {
-            return systemPrompt;
+            return dynamic.isEmpty() ? systemPrompt : systemPrompt + "\n\n" + dynamic;
         }
         return "以下是早期对话被压缩后的上下文摘要,供参考(详细内容已不在上下文中):\n\n"
-                + summaryBlock + "\n\n------------------------------\n\n" + systemPrompt;
+                + summaryBlock + "\n\n------------------------------\n\n" + systemPrompt
+                + (dynamic.isEmpty() ? "" : "\n\n" + dynamic);
     }
 
     /**

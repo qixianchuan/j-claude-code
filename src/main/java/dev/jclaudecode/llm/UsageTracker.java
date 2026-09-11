@@ -21,8 +21,18 @@ import java.util.Map;
  *   <li>{@code JCC_PRICE_INPUT_PER_MTOK} / {@code JCC_PRICE_OUTPUT_PER_MTOK} —— 单价(美元/百万 token)</li>
  *   <li>{@code JCC_MAX_BUDGET_USD} —— 本会话成本上限,超限即停;未配置则不限制</li>
  * </ul>
+ *
+ * <p><b>缓存计费(notes/364,阶段十 G53)</b>:Anthropic 的缓存 token 与输入 token
+ * 互不包含,且计费分档——命中 0.1×、写入 1.25× 输入价。这两个<b>乘数</b>是官方公布的
+ * 稳定比率(区别于会过期的价目表),以常量写死;单价本身仍走可配置的
+ * {@code JCC_PRICE_INPUT_PER_MTOK}。OpenAI 不回缓存字段,该项自然为 0。</p>
  */
 public final class UsageTracker {
+
+    /** 缓存命中的计费乘数(Anthropic 官方:0.1× 输入价)。 */
+    public static final double CACHE_READ_MULTIPLIER = 0.1;
+    /** 缓存写入的计费乘数(Anthropic 官方:1.25× 输入价)。 */
+    public static final double CACHE_CREATION_MULTIPLIER = 1.25;
 
     /** 进程共享实例:/model 切换会重建 loop,累计不能跟着归零。 */
     private static final UsageTracker SHARED = new UsageTracker();
@@ -40,6 +50,8 @@ public final class UsageTracker {
     private long measuredOutput;
     private long estimatedInput;
     private long estimatedOutput;
+    private long measuredCacheRead;
+    private long measuredCacheCreation;
     private int measuredTurns;
     private int estimatedTurns;
 
@@ -54,13 +66,19 @@ public final class UsageTracker {
         this.budgetUsd = price(env, "JCC_MAX_BUDGET_USD");
     }
 
-    /** 记一次供应商实测用量。 */
+    /** 记一次供应商实测用量(含缓存 token,若供应商回报)。 */
     public synchronized void addMeasured(Usage usage) {
         if (usage == null || !usage.isKnown()) {
             return;
         }
         measuredInput += usage.inputTokens();
         measuredOutput += usage.outputTokens();
+        if (usage.cacheReadTokens() >= 0) {
+            measuredCacheRead += usage.cacheReadTokens();
+        }
+        if (usage.cacheCreationTokens() >= 0) {
+            measuredCacheCreation += usage.cacheCreationTokens();
+        }
         measuredTurns++;
     }
 
@@ -94,6 +112,16 @@ public final class UsageTracker {
         return estimatedTurns;
     }
 
+    /** 累计缓存命中 token(0.1× 计费);供应商未回缓存字段时为 0。 */
+    public synchronized long cacheRead() {
+        return measuredCacheRead;
+    }
+
+    /** 累计缓存写入 token(1.25× 计费);供应商未回缓存字段时为 0。 */
+    public synchronized long cacheCreation() {
+        return measuredCacheCreation;
+    }
+
     /** 价格是否已配置(两档都配才算)。未配置时金额与预算判定都不可用。 */
     public boolean pricingConfigured() {
         return priceInputPerMTok >= 0 && priceOutputPerMTok >= 0;
@@ -108,13 +136,16 @@ public final class UsageTracker {
         return budgetUsd;
     }
 
-    /** 估算成本(USD);未配置价格时返回 -1。 */
+    /** 估算成本(USD);未配置价格时返回 -1。缓存命中/写入按官方乘数分档计(notes/364)。 */
     public synchronized double costUsd() {
         if (!pricingConfigured()) {
             return -1;
         }
-        return (totalInput() / 1_000_000.0) * priceInputPerMTok
+        double base = (totalInput() / 1_000_000.0) * priceInputPerMTok
                 + (totalOutput() / 1_000_000.0) * priceOutputPerMTok;
+        double cache = (measuredCacheRead / 1_000_000.0) * priceInputPerMTok * CACHE_READ_MULTIPLIER
+                + (measuredCacheCreation / 1_000_000.0) * priceInputPerMTok * CACHE_CREATION_MULTIPLIER;
+        return base + cache;
     }
 
     /**
@@ -141,6 +172,12 @@ public final class UsageTracker {
         }
         sb.append(')');
         sb.append('\n');
+        if (measuredCacheRead > 0 || measuredCacheCreation > 0) {
+            sb.append("缓存: 命中 ").append(measuredCacheRead).append(" tok(0.1×)/ 写入 ")
+                    .append(measuredCacheCreation).append(" tok(1.25×)")
+                    .append(" — 开启方式 JCC_PROMPT_CACHE=1");
+            sb.append('\n');
+        }
         if (pricingConfigured()) {
             sb.append("成本: 约 $").append(String.format(Locale.ROOT, "%.4f", costUsd()));
             if (budgetConfigured()) {

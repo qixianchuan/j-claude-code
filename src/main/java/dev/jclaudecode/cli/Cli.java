@@ -443,6 +443,12 @@ public final class Cli {
         String append = dev.jclaudecode.tool.SettingsManager.loadSystemAppend(cwd).systemAppend();
         String prompt = SystemPrompts.build(override, append, cwd.toString(),
                 System.getProperty("os.name", ""));
+        // 项目约定注入(notes/366,阶段十 G55):全局+项目根 JCC.md 启动即加载;
+        // 子目录级按需(Read 触达时由 AgentLoop 注入),这里只做启动段
+        String conventions = ProjectContext.bootSection(cwd);
+        if (conventions != null) {
+            prompt += "\n\n" + conventions;
+        }
         // 技能清单注入(notes/325,轮5):有已安装技能时附清单段(渐进式披露,正文按需 Read)
         String skillSection = Skills.skillSection(cwd);
         if (skillSection != null) {
@@ -863,6 +869,29 @@ public final class Cli {
                                 : "[已回退 " + turns + " 轮,删除 " + removed + " 条消息]");
                     } catch (IOException e) {
                         out.println("[回退失败] " + e.getMessage());
+                    }
+                    continue;
+                }
+                if (input.equals("/restore") || input.startsWith("/restore ")) {
+                    // /restore(notes/367,阶段十 G56):把文件回滚到某次 Edit/Write 之前;
+                    // 与 /rewind 正交——/rewind 回会话消息,/restore 回文件内容
+                    String arg = input.equals("/restore") ? "" : input.substring("/restore ".length()).strip();
+                    if (arg.isEmpty()) {
+                        out.println(loop.checkpoints().list());
+                        continue;
+                    }
+                    int seq;
+                    try {
+                        seq = Integer.parseInt(arg);
+                    } catch (NumberFormatException e) {
+                        out.println("[用法] /restore(列出检查点)或 /restore <编号>");
+                        continue;
+                    }
+                    try {
+                        out.println(loop.checkpoints().restore(seq));
+                    } catch (IllegalArgumentException | dev.jclaudecode.tool.ToolException
+                            | IOException e) {
+                        out.println("[恢复失败] " + e.getMessage());
                     }
                     continue;
                 }
@@ -1319,6 +1348,7 @@ public final class Cli {
         out.println("  /compact 手动压缩上下文(摘要+token统计,防溢出上下文窗口)");
         out.println("  /clear   清空会话上下文并重置转写文件(不可逆,压缩点丢弃)");
         out.println("  /rewind [N] 回退最近 N 轮用户输入及其全部产物(默认 1,不可逆)");
+        out.println("  /restore [编号] 文件检查点回滚(无参列出;Edit/Write 前自动快照,与 /rewind 正交)");
         out.println("  /models [模型名] 从端点拉取可用模型列表/切换(等效 /model)");
         out.println("  /goal <条件> 开启持续执行(迭代上限内反复推进);/goal status|pause|resume|stop 控制");
         out.println("  /status  状态一览(provider/model、权限模式、会话、上下文占用)");
@@ -1364,6 +1394,7 @@ public final class Cli {
         out.println("  JCC_MAX_BUDGET_USD           本会话成本上限,超限即停(headless 退出码 4);未配则不限制");
         out.println("  JCC_OPENAI_INCLUDE_USAGE     流式 usage 上报:官方端点默认开,自建网关需设 1(=0 关闭)");
         out.println("  JCC_REASONING_EFFORT         o 系列/gpt-5 推理强度 minimal|low|medium|high(默认不发送)");
+        out.println("  JCC_PROMPT_CACHE             Anthropic 提示词缓存断点:1=开启(默认关;官方端点建议开)");
         out.println("  JCC_OPENAI_TOKEN_FIELD       强制输出上限字段名 max_tokens|max_completion_tokens(方言逃生口)");
         out.println("  退出码补充:-p 模式下 4=超 JCC_MAX_BUDGET_USD,5=--json-schema 校验不通过");
         out.println("  JCC_MCP_GET_STREAM     MCP GET 下行流:1=开启(默认) / 0=关闭(纯 POST 模式)");

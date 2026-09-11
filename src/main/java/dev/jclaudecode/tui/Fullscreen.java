@@ -670,6 +670,31 @@ public final class Fullscreen implements AutoCloseable {
             dirty.set(true);
             return true;
         }
+        if (text.equals("/restore") || text.startsWith("/restore ")) {
+            // /restore(notes/367,阶段十 G56):文件检查点回滚,与 /rewind 正交(会话 vs 文件);
+            // notice 是单行通道:清单只给首行+计数,恢复结果压成一行(换行→分号)
+            String arg = text.equals("/restore") ? "" : text.substring("/restore ".length()).strip();
+            if (arg.isEmpty()) {
+                String listing = loop.checkpoints().list();
+                String[] lines = listing.split("\n");
+                state.notice = lines.length == 1
+                        ? listing
+                        : lines[0] + "(共 " + (lines.length - 2) + " 项;恢复: /restore <编号>)";
+                dirty.set(true);
+                return true;
+            }
+            try {
+                int seq = Integer.parseInt(arg);
+                state.notice = loop.checkpoints().restore(seq).replace("\n", "; ");
+            } catch (NumberFormatException e) {
+                state.notice = "用法: /restore(列出检查点)或 /restore <编号>";
+            } catch (IllegalArgumentException | dev.jclaudecode.tool.ToolException
+                    | java.io.IOException e) {
+                state.notice = "恢复失败: " + e.getMessage();
+            }
+            dirty.set(true);
+            return true;
+        }
         if (text.equals("/status")) {
             // 状态一览(notes/200 D1/D2,round 263):与 CLI /status 共用 statusLines 单一口径;
             // notice 是单行提示 → 逐行以 " ; " 连接;主题取运行期 palette(比 env 准);
@@ -753,7 +778,8 @@ public final class Fullscreen implements AutoCloseable {
      */
     static String helpNotice() {
         return "命令: /quit 退出 /help 本索引 /model 切换模型 /models 模型列表 /compact 压缩上下文"
-                + " /clear 清空会话 /rewind [N] 回退轮次 /goal <条件> 持续执行(status|pause|resume|stop)"
+                + " /clear 清空会话 /rewind [N] 回退轮次 /restore [编号] 文件回滚"
+                + " /goal <条件> 持续执行(status|pause|resume|stop)"
                 + " /theme 切主题 /plan 规划模式 /status 状态一览 — 运行中直接输入即插话;详情见 README 命令表";
     }
 

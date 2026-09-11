@@ -10,6 +10,8 @@ import java.nio.file.Path;
  * - fileState:会话级"已读文件"状态(read-before-write)
  * - askPermission:工具内主动请求权限回调(v0.2 预留;v0.1 传 null,
  *   loop 外部 PermissionGate 统一判断)
+ * - checkpoints:文件检查点(notes/367,阶段十 G56)——写工具落盘前快照,
+ *   供 /restore 回滚;直接构造上下文的测试默认拿空实现,不产生磁盘副作用
  *
  * 设计取舍:
  * - 做成 record(不可变)而非可变上下文对象:一次工具调用期间上下文不该被工具改写,
@@ -20,7 +22,19 @@ import java.nio.file.Path;
  *
  * 协作:由 loop 持有并在每次工具调用时传入;{@link Tool#invoke} 是唯一消费方。
  */
-public record ToolContext(Path cwd, FileStateCache fileState, PermissionAsker askPermission) {
+public record ToolContext(Path cwd, FileStateCache fileState, PermissionAsker askPermission,
+                          Checkpoints checkpoints) {
+
+    /**
+     * 三参兼容构造器(既有调用方零改动):检查点取空实现。
+     *
+     * @param cwd           工作目录
+     * @param fileState     会话级文件状态缓存
+     * @param askPermission 工具内权限询问回调
+     */
+    public ToolContext(Path cwd, FileStateCache fileState, PermissionAsker askPermission) {
+        this(cwd, fileState, askPermission, Checkpoints.noop());
+    }
 
     /**
      * 无权限回调的上下文(headless / 批处理的常态)。

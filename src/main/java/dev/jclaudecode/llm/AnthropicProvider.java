@@ -63,6 +63,8 @@ public final class AnthropicProvider implements ChatProvider {
     private final String apiKey;
     private final String model;
     private final HttpClient http;
+    /** 提示词缓存断点开关(notes/364):JCC_PROMPT_CACHE=1 时为 true,默认关。 */
+    private final boolean promptCache;
     /** 请求端点(notes/33 D1):生产默认 {@code API_URL},测试注入本地 HttpServer 地址。 */
     private final URI endpoint;
 
@@ -106,10 +108,38 @@ public final class AnthropicProvider implements ChatProvider {
      * @param model  模型名;null 或空白时回退 {@link #DEFAULT_MODEL}
      */
     AnthropicProvider(URI url, HttpClient client, String apiKey, String model) {
+        this(url, client, apiKey, model, promptCacheEnabled(System.getenv()));
+    }
+
+    /**
+     * 全参构造器(notes/364,阶段十 G53):缓存开关可注入,同包测试可显式开关而不依赖环境。
+     *
+     * @param url         请求端点
+     * @param client      注入的 HttpClient
+     * @param apiKey      API key(可为空,服务器侧校验)
+     * @param model       模型名;null 或空白时回退 {@link #DEFAULT_MODEL}
+     * @param promptCache 是否挂提示词缓存断点(生产路径由 {@link #promptCacheEnabled} 从环境读取)
+     */
+    AnthropicProvider(URI url, HttpClient client, String apiKey, String model, boolean promptCache) {
         this.endpoint = url;
         this.apiKey = apiKey;
         this.model = model == null || model.isBlank() ? DEFAULT_MODEL : model;
         this.http = client;
+        this.promptCache = promptCache;
+    }
+
+    /**
+     * 提示词缓存开关(notes/364):{@code JCC_PROMPT_CACHE=1} 开启,其余(含未设置)关闭。
+     *
+     * <p>为什么默认关:缓存断点是"多发的字段",严格网关可能因未知字段直接 400
+     * (与 notes/337 的 {@code stream_options} 同一先例)——不能把既有可用配置搞挂;
+     * 官方端点建议显式开启。
+     *
+     * @param env 环境变量表(测试可注入)
+     * @return 是否启用缓存断点
+     */
+    static boolean promptCacheEnabled(Map<String, String> env) {
+        return "1".equals(env.get("JCC_PROMPT_CACHE"));
     }
 
     /**
@@ -199,13 +229,31 @@ public final class AnthropicProvider implements ChatProvider {
         body.put("max_tokens", request.maxTokens());
         body.put("stream", true);
         if (request.system() != null && !request.system().isBlank()) {
-            body.put("system", request.system());
+            if (promptCache) {
+                // 提示词缓存断点①(notes/364):system 由字符串升级为单块数组并挂 cache_control——
+                // 官方协议允许两种形态,网关按数组解析是标准行为
+                ObjectNode sysBlock = NODES.objectNode();
+                sysBlock.put("type", "text");
+                sysBlock.put("text", request.system());
+                sysBlock.set("cache_control", cacheControl());
+                body.set("system", NODES.arrayNode().add(sysBlock));
+            } else {
+                body.put("system", request.system());
+            }
         }
         // Jackson 2.16+ 弃用 ObjectNode#put(String, JsonNode),语义等价替代为 set(...)
-        body.set("messages", toApiMessages(request.messages()));
+        ArrayNode apiMessages = toApiMessages(request.messages());
+        body.set("messages", apiMessages);
         ArrayNode tools = toAnthropicTools(request.tools());
         if (tools.size() > 0) {
+            if (promptCache) {
+                // 断点②:最后一个 tool 定义——工具 schema 在会话内恒定,是前缀的一部分
+                ((ObjectNode) tools.get(tools.size() - 1)).set("cache_control", cacheControl());
+            }
             body.set("tools", tools);
+        }
+        if (promptCache) {
+            markLastMessageBlock(apiMessages);
         }
 
         HttpRequest httpRequest = HttpRequest.newBuilder()
@@ -274,6 +322,35 @@ public final class AnthropicProvider implements ChatProvider {
         return array;
     }
 
+    /** cache_control 断点值(notes/364):ephemeral 是当前唯一类型,5 分钟 TTL 由服务端语义决定。 */
+    private static ObjectNode cacheControl() {
+        return NODES.objectNode().put("type", "ephemeral");
+    }
+
+    /**
+     * 提示词缓存断点③(notes/364):最后一条消息的最后一个内容块挂 cache_control——
+     * 让"截至本轮的对话历史"成为可命中前缀;下一轮历史变长,新增部分走本轮断点之后的增量。
+     *
+     * <p>防御式处理:content 不是数组、为空、末块不是对象时静默跳过——
+     * 缓存是优化,不能因为结构断言失败把请求搞挂。
+     *
+     * @param messages 已装配的消息数组(直接在其上打断点)
+     */
+    private static void markLastMessageBlock(ArrayNode messages) {
+        if (messages.isEmpty()) {
+            return;
+        }
+        JsonNode last = messages.get(messages.size() - 1);
+        JsonNode content = last.path("content");
+        if (!content.isArray() || content.isEmpty()) {
+            return;
+        }
+        JsonNode lastBlock = content.get(content.size() - 1);
+        if (lastBlock.isObject()) {
+            ((ObjectNode) lastBlock).set("cache_control", cacheControl());
+        }
+    }
+
     /**
      * 逐行消费 SSE:仅依赖 data: 里的 JSON type 字段,不依赖 event: 行名。
      *
@@ -298,6 +375,9 @@ public final class AnthropicProvider implements ChatProvider {
         // usage 里(增量式,需累加)。仍是局部变量,理由同上面的 SSE error:避免跨调用残留。
         int usageInput = -1;
         int usageOutput = -1;
+        // 缓存 token(notes/364):message_start 与 message_delta 都可能携带;与 input 互不包含
+        int usageCacheRead = -1;
+        int usageCacheCreation = -1;
 
         String line;
         while ((line = reader.readLine()) != null) {
@@ -330,6 +410,12 @@ public final class AnthropicProvider implements ChatProvider {
                     if (startUsage.has("input_tokens")) {
                         usageInput = startUsage.path("input_tokens").asInt(usageInput);
                     }
+                    if (startUsage.has("cache_read_input_tokens")) {
+                        usageCacheRead = startUsage.path("cache_read_input_tokens").asInt(usageCacheRead);
+                    }
+                    if (startUsage.has("cache_creation_input_tokens")) {
+                        usageCacheCreation = startUsage.path("cache_creation_input_tokens").asInt(usageCacheCreation);
+                    }
                 }
                 case "error" -> {
                     // SSE error 帧携带结构化错误信息(notes/32 D4):
@@ -353,6 +439,12 @@ public final class AnthropicProvider implements ChatProvider {
                     }
                     if (deltaUsage.has("input_tokens")) {
                         usageInput = deltaUsage.path("input_tokens").asInt(usageInput);
+                    }
+                    if (deltaUsage.has("cache_read_input_tokens")) {
+                        usageCacheRead = deltaUsage.path("cache_read_input_tokens").asInt(usageCacheRead);
+                    }
+                    if (deltaUsage.has("cache_creation_input_tokens")) {
+                        usageCacheCreation = deltaUsage.path("cache_creation_input_tokens").asInt(usageCacheCreation);
                     }
                 }
                 case "content_block_start" -> {
@@ -398,7 +490,8 @@ public final class AnthropicProvider implements ChatProvider {
             throw new SseStreamException(sseErrorType, sseErrorMessage);
         }
 
-        AssistantTurn turn = new AssistantTurn(blocks, stopReason, new Usage(usageInput, usageOutput));
+        AssistantTurn turn = new AssistantTurn(blocks, stopReason,
+                new Usage(usageInput, usageOutput, usageCacheRead, usageCacheCreation));
         if (listener != null) {
             listener.onTurnFinished(turn);
         }

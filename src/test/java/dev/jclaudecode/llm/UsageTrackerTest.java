@@ -89,4 +89,33 @@ class UsageTrackerTest {
                 "缺一侧就不能把总账算成偏低的数字");
         assertEquals(new Usage(11, 22), new Usage(10, 20).plus(new Usage(1, 2)));
     }
+
+    @Test
+    void cacheTokensAreAccumulatedAndShown() {
+        UsageTracker t = tracker();
+        t.addMeasured(new Usage(100, 50, 2_000_000, 1_000_000));
+        assertEquals(2_000_000, t.cacheRead());
+        assertEquals(1_000_000, t.cacheCreation());
+        assertTrue(t.summary().contains("缓存"), "缓存命中必须外显");
+        assertTrue(t.summary().contains("0.1×"));
+        assertTrue(t.summary().contains("1.25×"));
+    }
+
+    @Test
+    void cacheCostUsesOfficialMultipliers() {
+        // $3 / 百万输入:命中 1M = $0.3(0.1×),写入 1M = $3.75(1.25×)
+        UsageTracker t = tracker("JCC_PRICE_INPUT_PER_MTOK", "3", "JCC_PRICE_OUTPUT_PER_MTOK", "15");
+        t.addMeasured(new Usage(0, 0, 1_000_000, 1_000_000));
+        assertEquals(0.3 + 3.75, t.costUsd(), 1e-9,
+                "缓存计费必须按官方乘数分档,不能混进全价输入");
+    }
+
+    @Test
+    void openAiStyleUsageWithoutCacheFieldsKeepsCostUnchanged() {
+        UsageTracker t = tracker("JCC_PRICE_INPUT_PER_MTOK", "3", "JCC_PRICE_OUTPUT_PER_MTOK", "15");
+        t.addMeasured(new Usage(1_000_000, 100_000));
+        double without = t.costUsd();
+        t.addMeasured(new Usage(1_000_000, 100_000)); // 两参数构造器:缓存未知
+        assertEquals(2 * without, t.costUsd(), 1e-9, "未知缓存不得按 0 参与求和后改变已有口径");
+    }
 }

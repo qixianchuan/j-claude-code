@@ -7,7 +7,7 @@
 用纯 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态**:v0.5 · 0.5.0 · 424 轮 · 611 测试全绿 · 342 份笔记 · **交互**:REPL + 全屏 TUI · steer 插话 · /rewind /goal /models /status · Skills/自定义命令 · memory 记忆 · task 子代理(串行/并行/自定义角色) · **协议**:无头三格式(text/json/stream-json)+ --continue + --json-schema · --serve HTTP SSE · MCP(stdio/HTTP) · OAuth(PKCE+state) · **健壮性**:HTTP 代理 · 分层超时+SSE 看门狗 · 用量/预算熔断 · 权限模式(acceptEdits/sandbox) · Bash 安全加固 · **质量**:外部 review P0/P1 全量核销 · 原生 exe 57.4MB(热启 47-70ms) · 逐轮明细见[工程记录](docs/工程记录-迭代过程.md)
+> **项目状态**:v0.5 · 0.5.0 · 430 轮 · 639 测试全绿 · 347 份笔记 · **交互**:REPL + 全屏 TUI · steer 插话 · /rewind /restore /goal /models /status · Skills/自定义命令 · memory 记忆 · JCC.md 分层约定 · task 子代理(串行/并行/自定义角色) · **协议**:无头三格式(text/json/stream-json)+ --continue + --json-schema · --serve HTTP SSE · MCP(stdio/HTTP) · OAuth(PKCE+state) · **健壮性**:HTTP 代理 · 分层超时+SSE 看门狗 · 用量/预算熔断+提示词缓存(JCC_PROMPT_CACHE) · 文件检查点 /restore · 权限模式(acceptEdits/sandbox) · Bash 安全加固 · **质量**:外部 review P0/P1 全量核销 · 原生 exe 57.4MB(热启 47-70ms) · **阶段十进行中**:对标吸收段一落地(缓存/约定/检查点),hooks 等排期见[工程记录](docs/工程记录-迭代过程.md)
 > 这是一个**文档先行、学习驱动**的项目:需求见 [SRS](docs/srs.md),设计决策见 [ADR](docs/design/),
 > 输入来源见[学习笔记](docs/notes/),详见[工程记录](docs/工程记录-迭代过程.md)。
 
@@ -204,10 +204,11 @@ java -jar target/jcc.jar -p "任务描述" --model gpt-4o-mini
 | `/compact` | `/compact` | 手动压缩上下文(摘要+token 统计) |
 | `/clear` | `/clear` | 清空会话上下文并重置转写文件(不可逆,压缩点丢弃) |
 | `/rewind` | `/rewind [N]` | 回退最近 N 轮用户输入及其全部产物(默认 1;不可逆;tool_use/tool_result 链整体回退) |
+| `/restore` | `/restore` / `/restore <编号>` | 文件检查点回滚:无参列出检查点,带编号把文件恢复到该次 Edit/Write 之前(与 /rewind 正交:一个回会话、一个回文件;Write 新建的文件保守保留;仅覆盖 Edit/Write,Bash 写盘不在快照范围) |
+| `/usage` | `/usage` | 本会话用量与成本(实测/估算分列;缓存命中/写入分档外显;成本需配 `JCC_PRICE_*_PER_MTOK`) |
 | `/models` | `/models` / `/models <模型名>` | 从端点拉取可用模型列表 / 切换(等效 `/model <模型名>`) |
 | `/goal` | `/goal <条件>` | 开启持续执行(默认上限 10 轮;`/goal status\|pause\|resume\|stop` 控制;`JCC_GOAL_VALIDATE_CMD` 配置客观验证命令) |
 | `/status` | `/status` | 状态一览(provider/model、权限模式、会话、上下文占用) |
-| `/usage` | `/usage` | 本会话用量与成本(实测/估算分列;成本需配 `JCC_PRICE_*_PER_MTOK`) |
 | `/mode` | `/mode [模式]` | 权限模式:`default` / `acceptEdits`(编辑免确认,Bash 仍问) / `sandbox`(只读+工作区内写) |
 | `/plan` | `/plan` | 进入/退出 plan 模式(只读探索) |
 | `/theme` | `/theme [plain\|default]` | 切换主题并持久化到 settings.json(重启保持;仅 TUI) |
@@ -289,6 +290,17 @@ java -jar target/jcc.jar --model gpt-4o-mini
 | 技能 | `skills/<名>/SKILL.md` | frontmatter 写 `name`/`description`;清单注入系统提示词,正文由模型按需 Read |
 | 自定义命令 | `commands/<名>.md` | 正文即提示词模板;输入 `/<名> [args]` 展开为用户消息 |
 | 子代理角色 | `agents/<名>.md` | frontmatter 写 `description`,正文即该角色的追加指令;经 `task` 工具的 `subagent` 参数选用 |
+
+**项目约定文件 JCC.md**(notes/366,分层常驻约定,与 memory/skills 互补):
+
+| 层 | 路径 | 加载时机 |
+|---|---|---|
+| 全局 | `~/.jclaudecode/JCC.md` | 会话启动即注入(个人偏好,跨项目) |
+| 项目根 | `<项目>/JCC.md` | 会话启动即注入(团队约定,随仓库走) |
+| 子目录 | `<项目>/<子目录>/JCC.md` | **按需**:模型 Read 该目录下文件时注入,一次会话只注入一次 |
+
+单文件截断 4000 字符(超限标注并指路 Read 全文);冲突时项目级覆盖全局级。
+与 memory 的分工:JCC.md 是**声明式**约定("这个项目怎么干活"),memory 是模型**主动**读写的沉淀。
 
 子代理角色示例:
 
@@ -412,6 +424,7 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 | `JCC_API_IDLE_TIMEOUT_MS` | SSE 流内最长无数据时间(0=关闭看门狗) | 120000 |
 | `JCC_MCP_STDIO_TIMEOUT_MS` | MCP stdio 读一行超时(0=不限) | 120000 |
 | `JCC_PRICE_INPUT_PER_MTOK` / `JCC_PRICE_OUTPUT_PER_MTOK` | 单价(美元/百万 token),用于 `/usage` 与预算 | 未设置(不报金额) |
+| `JCC_PROMPT_CACHE` | Anthropic 提示词缓存断点(system+tools+对话末块三断点;缓存命中 0.1×/写入 1.25× 计费,见 `/usage`) | 未设置(关闭;官方端点建议设 1) |
 | `JCC_MAX_BUDGET_USD` | 本会话成本上限,超限即停(退出码 4) | 未设置(不限制) |
 | `JCC_REASONING_EFFORT` | o 系列/gpt-5 推理强度 `minimal\|low\|medium\|high` | 未设置(不发送) |
 | `JCC_OPENAI_TOKEN_FIELD` | 强制输出上限字段名(方言逃生口) | 按模型自动判定 |

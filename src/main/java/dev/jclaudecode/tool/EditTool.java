@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -125,6 +126,9 @@ public final class EditTool implements Tool {
         String updated = replaceAll
                 ? content.replace(oldString, newString)
                 : content.replaceFirst(Pattern.quote(oldString), Matcher.quoteReplacement(newString));
+        // 落盘前快照(notes/367,阶段十 G56):所有校验已过、只差写盘,此刻的内容
+        // 就是"这次修改之前"的状态;/restore 依据它回滚
+        ctx.checkpoints().record(EditTool.NAME, List.of(target));
         Files.writeString(target, updated, StandardCharsets.UTF_8);
 
         // 写后刷新缓存(必须用写后的真实 mtime —— 写入已改变 mtime,若记录写前的旧值,

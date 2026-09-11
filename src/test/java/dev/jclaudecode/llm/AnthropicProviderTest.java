@@ -191,4 +191,84 @@ class AnthropicProviderTest {
         server.removeContext("/messages");
         server.createContext("/messages", h::accept);
     }
+
+    // ---- 提示词缓存(notes/364,阶段十 G53)----
+
+    /** 返回正常 SSE,同时把请求体原样存进框里供断言。 */
+    private void captureBody(java.util.concurrent.atomic.AtomicReference<String> box) throws IOException {
+        sseReroute(ex -> {
+            box.set(new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            sse(ex, 200, "data: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"model\":\"t\"}}\n\n"
+                    + "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+                    + "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\n"
+                    + "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+                    + "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n"
+                    + "data: {\"type\":\"message_stop\"}\n\n");
+        });
+    }
+
+    @Test
+    void promptCacheOffKeepsRequestShapeUnchanged() throws Exception {
+        var box = new java.util.concurrent.atomic.AtomicReference<String>();
+        captureBody(box);
+        AnthropicProvider p = new AnthropicProvider(URI.create(baseUrl),
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build(),
+                "ok-key", "test-model", false);
+        p.stream(new TurnRequest("sys", List.of(dev.jclaudecode.model.Message.userText("hi")),
+                List.of(), 100), null);
+
+        com.fasterxml.jackson.databind.JsonNode body =
+                new com.fasterxml.jackson.databind.ObjectMapper().readTree(box.get());
+        assertTrue(body.path("system").isTextual(), "关缓存时 system 必须保持字符串形态(与改造前逐字一致)");
+        assertTrue(body.path("messages").get(0).path("content").get(0).path("cache_control").isMissingNode());
+    }
+
+    @Test
+    void promptCacheAddsBreakpointsToSystemToolsAndLastMessage() throws Exception {
+        var box = new java.util.concurrent.atomic.AtomicReference<String>();
+        captureBody(box);
+        AnthropicProvider p = new AnthropicProvider(URI.create(baseUrl),
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build(),
+                "ok-key", "test-model", true);
+        var specs = List.of(new dev.jclaudecode.tool.ToolSpec("A", "a",
+                com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode()
+                        .put("type", "object"), true, false),
+                new dev.jclaudecode.tool.ToolSpec("B", "b",
+                        com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode()
+                                .put("type", "object"), true, false));
+        p.stream(new TurnRequest("sys", List.of(dev.jclaudecode.model.Message.userText("hi")),
+                specs, 100), null);
+
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        com.fasterxml.jackson.databind.JsonNode body = mapper.readTree(box.get());
+        // 断点①:system 升级为单块数组并挂 cache_control
+        assertTrue(body.path("system").isArray());
+        assertEquals("ephemeral", body.path("system").get(0).path("cache_control").path("type").asText());
+        // 断点②:最后一个 tool 定义
+        assertEquals("ephemeral", body.path("tools").get(1).path("cache_control").path("type").asText());
+        assertEquals("A", body.path("tools").get(0).path("name").asText(), "断点只挂最后一个 tool");
+        // 断点③:最后一条消息的最后一个内容块
+        com.fasterxml.jackson.databind.JsonNode content = body.path("messages").get(0).path("content");
+        assertEquals("ephemeral", content.get(content.size() - 1).path("cache_control").path("type").asText());
+    }
+
+    @Test
+    void cacheUsageFieldsAreParsed() throws Exception {
+        sseReroute(ex -> sse(ex, 200,
+                "data: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"model\":\"t\","
+                        + "\"usage\":{\"input_tokens\":10,\"cache_read_input_tokens\":500,"
+                        + "\"cache_creation_input_tokens\":100}}}\n\n"
+                + "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+                + "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\n"
+                + "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+                + "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},"
+                + "\"usage\":{\"output_tokens\":7}}\n\n"
+                + "data: {\"type\":\"message_stop\"}\n\n"));
+        var turn = provider("ok-key").stream(req(), null);
+        assertEquals(10, turn.usage().inputTokens());
+        assertEquals(7, turn.usage().outputTokens());
+        assertEquals(500, turn.usage().cacheReadTokens(), "cache_read 必须被解析");
+        assertEquals(100, turn.usage().cacheCreationTokens(), "cache_creation 必须被解析");
+        assertTrue(turn.usage().hasCacheInfo());
+    }
 }
