@@ -7,7 +7,7 @@
 用纯 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态**:v0.4(416 轮 · 611 测试 · 334 份笔记 · GraalVM 原生构建打通(609 轮代码全量 57.4MB exe 冒烟通过) · OAuth state CSRF 防护 · TUI /models+/goal 消化 · 运行中插话 steer · /rewind 会话回退 · task 子代理串行+并行+自定义角色 · Skills/自定义命令 · memory 长期记忆 · /models 模型发现 · /goal 持续执行 · --serve 无头 HTTP SSE · 无头三格式输出+--continue+--json-schema · HTTP 代理 · 分层超时与 SSE 空闲看门狗 · 用量/成本+预算熔断 · 权限模式 acceptEdits/sandbox · 外部 review P0/P1 全量核销)
+> **项目状态**:v0.4(417 轮 · 611 测试 · 335 份笔记 · GraalVM 原生构建打通(609 轮代码全量 57.4MB exe 冒烟通过) · OAuth state CSRF 防护 · TUI /models+/goal 消化 · 运行中插话 steer · /rewind 会话回退 · task 子代理串行+并行+自定义角色 · Skills/自定义命令 · memory 长期记忆 · /models 模型发现 · /goal 持续执行 · --serve 无头 HTTP SSE · 无头三格式输出+--continue+--json-schema · HTTP 代理 · 分层超时与 SSE 空闲看门狗 · 用量/成本+预算熔断 · 权限模式 acceptEdits/sandbox · 外部 review P0/P1 全量核销)
 > 这是一个**文档先行、学习驱动**的项目:需求见 [SRS](docs/srs.md),设计决策见 [ADR](docs/design/),
 > 输入来源见[学习笔记](docs/notes/),详见[工程记录](docs/工程记录-迭代过程.md)。
 
