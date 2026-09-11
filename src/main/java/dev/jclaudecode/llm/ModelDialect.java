@@ -27,7 +27,38 @@ public final class ModelDialect {
     /** 可选的推理强度(仅当模型支持且用户显式配置时才发送)。 */
     public static final Set<String> EFFORT_LEVELS = Set.of("minimal", "low", "medium", "high");
 
+    /**
+     * 会话内覆盖(notes/376,阶段十 G62):{@code /effort} 命令写入,null=无覆盖。
+     * 进程级可变状态与 {@link UsageTracker#shared()} 同一先例:/effort 与 /model 一样
+     * 是"对当前 provider 的会话级调节",跨会话不持久(要持久用环境变量)。
+     */
+    private static volatile String sessionEffort;
+
     private ModelDialect() {
+    }
+
+    /**
+     * 设置会话内推理强度覆盖(仅接受 {@link #EFFORT_LEVELS} 中的取值)。
+     *
+     * @param level 强度;null 清除覆盖(回落环境变量口径)
+     * @throws IllegalArgumentException 取值非法
+     */
+    public static void setSessionEffort(String level) {
+        if (level == null) {
+            sessionEffort = null;
+            return;
+        }
+        String v = level.strip().toLowerCase(Locale.ROOT);
+        if (!EFFORT_LEVELS.contains(v)) {
+            throw new IllegalArgumentException(
+                    "推理强度只能是 minimal / low / medium / high,收到: " + level);
+        }
+        sessionEffort = v;
+    }
+
+    /** @return 会话内覆盖是否生效(供 /effort 展示当前口径)。 */
+    public static String sessionEffort() {
+        return sessionEffort;
     }
 
     /** 该模型是否必须用 {@code max_completion_tokens} 而不是 {@code max_tokens}。 */
@@ -58,9 +89,14 @@ public final class ModelDialect {
     }
 
     /**
-     * 用户配置的推理强度;未配置或取值非法时返回 null(不发送该参数)。
+     * 用户配置的推理强度;优先会话内覆盖({@code /effort}),未覆盖时回落环境变量
+     * {@code JCC_REASONING_EFFORT};取值非法一律返回 null(不发送该参数)。
      */
     public static String reasoningEffort() {
+        String session = sessionEffort;
+        if (session != null) {
+            return session;
+        }
         String raw = System.getenv("JCC_REASONING_EFFORT");
         if (raw == null || raw.isBlank()) {
             return null;

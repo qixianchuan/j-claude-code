@@ -703,6 +703,14 @@ public final class Fullscreen implements AutoCloseable {
             dirty.set(true);
             return true;
         }
+        if (text.equals("/effort") || text.startsWith("/effort ")) {
+            // /effort(notes/376,阶段十 G62):会话内调推理强度;REPL 与 TUI 同一 effortLine
+            String arg = text.equals("/effort") ? "" : text.substring("/effort ".length()).strip();
+            state.notice = dev.jclaudecode.cli.Cli.effortLine(arg,
+                    dev.jclaudecode.llm.ModelDialect::supportsReasoningEffort, provider.info().model());
+            dirty.set(true);
+            return true;
+        }
         if (text.equals("/tasks")) {
             // /tasks(notes/374,阶段十 G59):后台任务首行 + 运行中数量
             String listing = new dev.jclaudecode.tool.BackgroundTasks(cwd).list();
@@ -855,7 +863,7 @@ public final class Fullscreen implements AutoCloseable {
     static String helpNotice() {
         return "命令: /quit 退出 /help 本索引 /model 切换模型 /models 模型列表 /compact 压缩上下文"
                 + " /clear 清空会话 /rewind [N] 回退轮次 /restore [编号] 文件回滚"
-                + " /todo 任务清单 /tasks 后台任务 /export 导出会话"
+                + " /todo 任务清单 /tasks 后台任务 /export 导出会话 /effort 推理强度"
                 + " /goal <条件> 持续执行(status|pause|resume|stop)"
                 + " /theme 切主题 /plan 规划模式 /status 状态一览 — 运行中直接输入即插话;详情见 README 命令表";
     }

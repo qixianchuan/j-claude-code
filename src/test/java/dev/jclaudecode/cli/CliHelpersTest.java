@@ -109,14 +109,15 @@ class CliHelpersTest {
     }
 
     @Test
-    void defaultToolsRegistersNine() {
+    void defaultToolsRegistersTen() {
         var tools = Cli.defaultTools();
         var specs = tools.specs();
         assertNotNull(specs);
-        assertEquals(9, specs.size(), "内置工具应有 9 个:" + specs);
+        assertEquals(10, specs.size(), "内置工具应有 10 个:" + specs);
         assertTrue(specs.stream().anyMatch(s -> s.name().equals("Bash")));
         assertTrue(specs.stream().anyMatch(s -> s.name().equals("ToolSearch")));
         assertTrue(specs.stream().anyMatch(s -> s.name().equals("memory")), "轮6:memory 长期记忆工具");
+        assertTrue(specs.stream().anyMatch(s -> s.name().equals("WebFetch")), "阶段十 G57:网页抓取");
     }
 
     @Test

@@ -1,11 +1,11 @@
 # jClaudeCode 软件需求规格说明书(SRS)
 
-> 版本:v0.71(阶段十段三:Todo 任务清单 / /export+@文件 / Bash 后台任务 · 2026-09-11)
-> 状态:v0.5 进行中 —— 437 轮迭代 · 669 测试全绿(2 skipped) · 352 份笔记(编号至 374) · 版本 **0.5.0**(pom=VERSION=dist) · GraalVM 原生 jcc.exe(57.4MB,热启 47-70ms)
-> 能力面(截至 0.5.0+段三):REPL + 全屏 TUI 双前端 · AgentLoop 自主循环 · steer 插话 · /rewind 回退 · /restore 文件检查点(20 个滚动保留,新建文件保守保留) · 生命周期 hooks(PreToolUse exit 2 可阻断/PostToolUse/Stop;只能加限制不能放行) · **Todo 任务清单(TodoStore+TodoTool 三态,跨轮次防漏步;内置工具 11 个)** · **/export 会话导出(工具输出只留摘要;无损源是 JSONL)** · **@文件引用展开(存在才展开,二进制/未知原样保留,2000 字符上限,REPL/TUI 同一 AtMention)** · **Bash 后台任务(background:true 立即返回任务号+日志,ProcessHandle 判状态,/tasks 双端)** · JCC.md 分层约定 · /goal · task 子代理 · Skills 与自定义命令 · memory · /models · --serve HTTP SSE · 无头三格式(--continue/--json-schema) · OAuth(PKCE+state) · MCP(stdio/HTTP) · HTTP 代理 · 分层超时+SSE 看门狗 · 提示词缓存(JCC_PROMPT_CACHE) · 用量/预算熔断 · 权限模式(acceptEdits/sandbox) · Bash 安全加固
+> 版本:v0.72(阶段十收官:WebFetch / /effort 调档 + 收官盘点 · 2026-09-11)
+> 状态:v0.5 进行中 —— 440 轮迭代 · 681 测试全绿(2 skipped) · 355 份笔记(编号至 377) · 版本 **0.5.0**(pom=VERSION=dist) · GraalVM 原生 jcc.exe(57.4MB,热启 47-70ms)
+> 能力面(截至 0.5.0+阶段十):REPL + 全屏 TUI 双前端 · AgentLoop 自主循环 · steer 插话 · /rewind 回退 · /restore 文件检查点(20 个滚动保留,新建文件保守保留) · 生命周期 hooks(PreToolUse exit 2 可阻断/PostToolUse/Stop;只能加限制不能放行) · Todo 任务清单(三态;内置工具 12 个) · **WebFetch(HTML 粗提取:剥 script/style/标签+实体解码;2MB 体限+输出上限;代理/超时复用基建)** · **/effort 会话内调推理强度(会话覆盖→环境变量;OpenAI reasoning_effort)** · /export 会话导出(工具输出只留摘要) · @文件引用展开(存在才展开) · Bash 后台任务(background:true,/tasks 查看) · JCC.md 分层约定 · /goal · task 子代理 · Skills 与自定义命令 · memory · /models · --serve HTTP SSE · 无头三格式(--continue/--json-schema) · OAuth(PKCE+state) · MCP(stdio/HTTP) · HTTP 代理 · 分层超时+SSE 看门狗 · 提示词缓存(JCC_PROMPT_CACHE) · 用量/预算熔断 · 权限模式(acceptEdits/sandbox) · Bash 安全加固
 > 质量面:外部 review P0/P1 全量核销 · 并发回归锁定(UiStateConcurrencyTest) · 触发式收官扫描 · release 双路径演练零缺口(jar+native)
-> 规划:**阶段十进行中**(段一 G53/G55/G56 + 段二 G54 + 段三 G58/G61/G59 已落地;剩 G57 WebFetch、G62 /effort 与 R440 盘点;UserPromptSubmit 与 G60 worktree/双模型在候选池)
-> 历史:逐轮明细见[工程记录节奏表](工程记录-迭代过程.md)(↔notes/321~374 一一对应);本状态行为**覆盖制**(notes/361)——只反映当前态,不再追加历史段
+> 规划:**阶段十收官**(对标六家,G53~G62 落地 9/10;收官盘点 notes/377:候选池=G60 worktree/Anthropic thinking/UserPromptSubmit hook/命名 profile;dist 0.5.0 版本推进待用户拍板)
+> 历史:逐轮明细见[工程记录节奏表](工程记录-迭代过程.md)(↔notes/321~377 一一对应);本状态行为**覆盖制**(notes/361)——只反映当前态,不再追加历史段
 > 依据:docs/notes/01~12、claurst spec 01/03/06、官方 docs、桌面 PDF 97页、opencode V2 compaction 源码
 > 约束:文档中每个性能数字、参数名、错误路径均有学习依据可追溯
 

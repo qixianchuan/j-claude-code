@@ -29,6 +29,7 @@ import dev.jclaudecode.tool.TaskTool;
 import dev.jclaudecode.tool.ToolRegistry;
 import dev.jclaudecode.tool.ToolSearchTool;
 import dev.jclaudecode.tool.ToolSpec;
+import dev.jclaudecode.tool.WebFetchTool;
 import dev.jclaudecode.tool.WriteTool;
 import dev.jclaudecode.tui.Tui;
 
@@ -392,7 +393,7 @@ public final class Cli {
         return interactive(provider, tools, gate, session, cwd, bypass, planAtStartup, systemPrompt);
     }
 
-    /** 注册全套默认工具(FR-10~17 + FR-18 ToolSearch)。 */
+    /** 注册全套默认工具(FR-10~17 + FR-18 ToolSearch;G57 WebFetch,notes/375)。 */
     static ToolRegistry defaultTools() {
         ToolRegistry tools = new ToolRegistry();
         tools.register(new BashTool());
@@ -403,6 +404,7 @@ public final class Cli {
         tools.register(new GrepTool());
         tools.register(new RepoMapTool());
         tools.register(new MemoryTool());
+        tools.register(new WebFetchTool());
         tools.register(new ToolSearchTool(tools)); // 检索全部注册工具(内置+MCP,FR-18/notes/30)
         return tools;
     }
@@ -477,18 +479,40 @@ public final class Cli {
     }
 
     /**
-     * 会话导出为 Markdown(notes/373,阶段十 G61):给归档/复盘用,不是给模型。
+     * /effort 的执行与展示(notes/376,阶段十 G62):无参显示当前口径,off 清除覆盖,
+     * 合法级别设置会话覆盖。纯逻辑抽成静态方法便于直测;支持性判定经函数式参数注入。
      *
-     * <p>渲染口径:用户消息逐字,助手消息取文本块,工具调用/结果各一行摘要——
-     * 工具输出的价值在"发生过什么",全文会让导出文件膨胀到没法读;
-     * 要完整原始记录看会话 JSONL 本身(这才是无损源)。
-     *
-     * @param session  会话
-     * @param cwd      项目目录(默认导出名的落点)
-     * @param fileName 指定文件名;null 用默认 {@code jcc-export-<会话id>.md}
-     * @return 实际写出的路径
-     * @throws IOException 写文件失败
+     * @param arg             命令参数(""=查看,off=清除,否则为级别)
+     * @param supportsChecker 模型是否支持 reasoning_effort(注入避免测试依赖真实模型名)
+     * @param model           当前模型名(仅用于展示)
+     * @return 面向用户的文案
      */
+    public static String effortLine(String arg, java.util.function.Predicate<String> supportsChecker,
+            String model) {
+        boolean supported = supportsChecker.test(model);
+        if (arg.isEmpty()) {
+            String session = dev.jclaudecode.llm.ModelDialect.sessionEffort();
+            String env = System.getenv("JCC_REASONING_EFFORT");
+            String current = session != null ? "会话覆盖 " + session
+                    : env != null && !env.isBlank() ? "环境变量 " + env.strip() : "未设置(不发送)";
+            return "推理强度: " + current + ";模型 " + model
+                    + (supported ? " 支持 reasoning_effort" : " 不支持该参数(仅 o 系/gpt-5 支持)")
+                    + "。调整: /effort <minimal|low|medium|high>,清除: /effort off";
+        }
+        if ("off".equalsIgnoreCase(arg)) {
+            dev.jclaudecode.llm.ModelDialect.setSessionEffort(null);
+            return "已清除会话推理强度覆盖" + (supported ? "(回落环境变量口径)" : "");
+        }
+        try {
+            dev.jclaudecode.llm.ModelDialect.setSessionEffort(arg);
+        } catch (IllegalArgumentException e) {
+            return e.getMessage();
+        }
+        return "已设置会话推理强度: " + arg.strip().toLowerCase(java.util.Locale.ROOT)
+                + (supported ? "(对模型 " + model + " 生效)"
+                : "(注意: 模型 " + model + " 不支持 reasoning_effort,该设置暂不生效)");
+    }
+
     /**
      * 会话导出为 Markdown(notes/373,阶段十 G61):给归档/复盘用,不是给模型。
      *
@@ -969,6 +993,14 @@ public final class Cli {
                     out.println(new dev.jclaudecode.tool.TodoStore(cwd).render());
                     continue;
                 }
+                if (input.equals("/effort") || input.startsWith("/effort ")) {
+                    // /effort(notes/376,阶段十 G62):会话内调推理强度(OpenAI o 系/gpt-5 的
+                    // reasoning_effort;Anthropic thinking 预算留候选池)。无参=查看当前口径
+                    String arg = input.equals("/effort") ? "" : input.substring("/effort ".length()).strip();
+                    out.println(effortLine(arg, dev.jclaudecode.llm.ModelDialect::supportsReasoningEffort,
+                            provider.info().model()));
+                    continue;
+                }
                 if (input.equals("/tasks")) {
                     // /tasks(notes/374,阶段十 G59):查看后台 Bash 任务(新→旧,含运行状态与日志路径)
                     out.println(new dev.jclaudecode.tool.BackgroundTasks(cwd).list());
@@ -1445,6 +1477,7 @@ public final class Cli {
         out.println("  /todo    查看任务清单(维护由模型经 Todo 工具负责)");
         out.println("  /tasks   查看后台 Bash 任务(状态与日志路径)");
         out.println("  /export [文件名]  会话导出为 Markdown(默认 jcc-export-<会话id>.md)");
+        out.println("  /effort [级别]    会话内调推理强度 minimal|low|medium|high(OpenAI o 系/gpt-5);off 清除;无参查看");
         out.println("  输入里的 @路径 会展开为文件引用块(存在才展开;超 2000 字符截断并指路 Read)");
         out.println("  /models [模型名] 从端点拉取可用模型列表/切换(等效 /model)");
         out.println("  /goal <条件> 开启持续执行(迭代上限内反复推进);/goal status|pause|resume|stop 控制");
