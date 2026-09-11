@@ -104,4 +104,48 @@ class SettingsManagerTest {
         assertEquals("你可以用中文回复,除非用户指定英文。",
                 ps.systemAppend(), "模板 camelCase systemAppend 应被读取(notes/187 D1)");
     }
+
+    @Test
+    void loadHooksMergesBothLayers() throws Exception {
+        Path global = dir.resolve("global.json");
+        Path project = dir.resolve("project.json");
+        Files.writeString(global,
+                "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\",\"command\":\"global-guard\"}],"
+                        + "\"Stop\":[{\"command\":\"global-stop\"}]}}");
+        Files.writeString(project,
+                "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Read\",\"command\":\"project-guard\"}]}}");
+
+        SettingsManager.HooksSettings hooks = SettingsManager.loadHooks(global, project);
+
+        assertEquals(2, hooks.preToolUse().size(), "两层规则累加,先全局后项目");
+        assertEquals("global-guard", hooks.preToolUse().get(0).command());
+        assertEquals("project-guard", hooks.preToolUse().get(1).command());
+        assertEquals(1, hooks.stop().size());
+        assertEquals(0, hooks.postToolUse().size());
+    }
+
+    @Test
+    void loadHooksSkipsBrokenLayerAndCommandlessRules() throws Exception {
+        Path global = dir.resolve("broken.json");
+        Files.writeString(global, "{\"hooks\": NOT-JSON");
+        Path project = dir.resolve("project.json");
+        Files.writeString(project,
+                "{\"hooks\":{\"PreToolUse\":["
+                        + "{\"matcher\":\"Read\"},"                     // 缺 command → 跳过
+                        + "{\"matcher\":\"Write\",\"command\":\"ok\"}]}}");
+
+        SettingsManager.HooksSettings hooks = SettingsManager.loadHooks(global, project);
+
+        assertEquals(1, hooks.preToolUse().size(), "坏层只跳过该层;缺 command 的规则被过滤");
+        assertEquals("ok", hooks.preToolUse().get(0).command());
+    }
+
+    @Test
+    void loadHooksWithNoFilesIsEmptyNotNull() {
+        SettingsManager.HooksSettings hooks = SettingsManager.loadHooks(
+                dir.resolve("missing-global.json"), dir.resolve("missing-project.json"));
+        assertEquals(0, hooks.preToolUse().size());
+        assertEquals(0, hooks.postToolUse().size());
+        assertEquals(0, hooks.stop().size());
+    }
 }

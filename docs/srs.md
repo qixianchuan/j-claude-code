@@ -1,11 +1,11 @@
 # jClaudeCode 软件需求规格说明书(SRS)
 
-> 版本:v0.69(阶段十段一:提示词缓存 / JCC.md 约定文件 / 文件检查点 · 2026-09-11)
-> 状态:v0.5 进行中 —— 430 轮迭代 · 639 测试全绿(2 skipped) · 347 份笔记(编号至 368) · 版本 **0.5.0**(pom=VERSION=dist) · GraalVM 原生 jcc.exe(57.4MB,热启 47-70ms)
-> 能力面(截至 0.5.0+段一):REPL + 全屏 TUI 双前端 · AgentLoop 自主循环 · steer 插话 · /rewind 回退 · **/restore 文件检查点(Edit/Write 落盘前快照,20 个滚动保留,新建文件保守保留)** · **JCC.md 分层约定文件(全局+项目根启动注入,子目录 Read 触达按需注入,单文件 4000 字符截断)** · /goal(REPL/TUI 进度) · task 子代理 · Skills 与自定义命令 · memory · /models · --serve HTTP SSE · 无头三格式(--continue/--json-schema) · OAuth(PKCE+state) · MCP(stdio/HTTP) · HTTP 代理 · 分层超时+SSE 看门狗 · **提示词缓存(JCC_PROMPT_CACHE:system+末位 tool+对话末块三断点;Usage 缓存字段与 0.1×/1.25× 分档计费)** · 用量/预算熔断 · 权限模式(acceptEdits/sandbox) · Bash 安全加固 · 内置工具 10 个
+> 版本:v0.70(阶段十段二:生命周期 hooks · 2026-09-11)
+> 状态:v0.5 进行中 —— 434 轮迭代 · 651 测试全绿(2 skipped) · 349 份笔记(编号至 371) · 版本 **0.5.0**(pom=VERSION=dist) · GraalVM 原生 jcc.exe(57.4MB,热启 47-70ms)
+> 能力面(截至 0.5.0+段二):REPL + 全屏 TUI 双前端 · AgentLoop 自主循环 · steer 插话 · /rewind 回退 · /restore 文件检查点(Edit/Write 落盘前快照,20 个滚动保留,新建文件保守保留) · **生命周期 hooks(PreToolUse exit 2 可阻断——置于权限裁决之后只能加限制不能放行/PostToolUse/Stop;settings.json 两层配置,stdin JSON 事件,平台 shell 执行,JCC_HOOK_TIMEOUT_MS 强制超时)** · JCC.md 分层约定文件(全局+项目根启动注入,子目录 Read 触达按需注入,单文件 4000 字符截断) · /goal(REPL/TUI 进度) · task 子代理 · Skills 与自定义命令 · memory · /models · --serve HTTP SSE · 无头三格式(--continue/--json-schema) · OAuth(PKCE+state) · MCP(stdio/HTTP) · HTTP 代理 · 分层超时+SSE 看门狗 · 提示词缓存(JCC_PROMPT_CACHE 三断点;0.1×/1.25× 分档计费) · 用量/预算熔断 · 权限模式(acceptEdits/sandbox) · Bash 安全加固 · 内置工具 10 个
 > 质量面:外部 review P0/P1 全量核销 · 并发回归锁定(UiStateConcurrencyTest) · 触发式收官扫描 · release 双路径演练零缺口(jar+native)
-> 规划:**阶段十进行中**(notes/363 横向对标六家;段一 G53/G55/G56 已落地,段二 hooks(G54)与段三能力面(Todo/WebFetch/Bash 后台等 G57~G62)按 plan 阶段十排期)
-> 历史:逐轮明细见[工程记录节奏表](工程记录-迭代过程.md)(↔notes/321~368 一一对应);本状态行为**覆盖制**(notes/361)——只反映当前态,不再追加历史段
+> 规划:**阶段十进行中**(段一 G53/G55/G56 + 段二 G54 已落地;段三 Todo/WebFetch/Bash 后台等 G57~G62 按 plan 阶段十排期;UserPromptSubmit 事件裁剪入候选池)
+> 历史:逐轮明细见[工程记录节奏表](工程记录-迭代过程.md)(↔notes/321~371 一一对应);本状态行为**覆盖制**(notes/361)——只反映当前态,不再追加历史段
 > 依据:docs/notes/01~12、claurst spec 01/03/06、官方 docs、桌面 PDF 97页、opencode V2 compaction 源码
 > 约束:文档中每个性能数字、参数名、错误路径均有学习依据可追溯
 

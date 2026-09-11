@@ -1,0 +1,251 @@
+package dev.jclaudecode.tool;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
+
+/**
+ * 生命周期 hooks 执行器(notes/370,阶段十 G54;学自 Claude Code hooks 与 Codex hooks):
+ * 配置在 settings.json 的 shell 命令,在 agent 生命周期检查点必然触发——模型可能忘,
+ * 配置了就不会漏("每次编辑后跑 lint"这类确定性自动化的唯一可靠挂点)。
+ *
+ * <p><b>事件集(v1)</b>:PreToolUse(可阻断)/ PostToolUse / Stop,全部在 AgentLoop
+ * 一处接入,REPL/TUI/headless 三形态行为一致。UserPromptSubmit 因会分裂 UI 口径而
+ * 裁剪(候选池,notes/369 §2)。
+ *
+ * <p><b>契约</b>:事件上下文以 JSON 从 stdin 注入;**exit 2 = 阻断**(stderr 为理由),
+ * exit 0 = 放行,其它非零 = 警告放行——hook 自身出错不能卡死 agent 工作。
+ *
+ * <p><b>安全性质(刻意)</b>:hooks 只能**加限制**,永远不能**放行**——调用方把
+ * PreToolUse 放在权限裁决之后,被提示注入的 hook 不可能变成权限门的后门。
+ *
+ * <p><b>尽力而为</b>:hook 启动失败/超时/崩溃一律警告+继续,绝不炸主循环
+ * (与 invokeTool 的 RuntimeException 兜底同纪律,notes/340)。
+ */
+public final class Hooks {
+
+    /** 单条 hook 的执行结果;exitCode -1 表示未执行(启动失败/超时)。 */
+    public record Result(int exitCode, String stdout, String stderr) {
+    }
+
+    /** PreToolUse 的阻断裁决;null 表示放行。 */
+    public record Block(String reason) {
+    }
+
+    /**
+     * 进程启动接缝(测试注入):生产实现走平台 shell,测试用 lambda 捕获命令与 stdin。
+     * 与 {@link ToolContext.PermissionAsker} 同款函数式接缝模式。
+     */
+    @FunctionalInterface
+    public interface ProcessStarter {
+        Result start(String command, String stdinJson);
+    }
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+    /** hook 超时默认值:lint 类命令秒级足够;更慢的请显式调 JCC_HOOK_TIMEOUT_MS。 */
+    static final long DEFAULT_TIMEOUT_MS = 10_000;
+
+    private final SettingsManager.HooksSettings rules;
+    private final Path cwd;
+    private final ProcessStarter starter;
+
+    /** 测试接缝:规则与进程启动可注入(超时属于生产实现细节,由 load 的 lambda 携带)。 */
+    Hooks(SettingsManager.HooksSettings rules, Path cwd, ProcessStarter starter) {
+        this.rules = rules;
+        this.cwd = cwd;
+        this.starter = starter;
+    }
+
+    /**
+     * 从 settings.json 加载(全局+项目两层),进程接缝取生产实现。
+     *
+     * @param cwd 项目工作目录(hook 的 cwd 与 stdin.cwd 都取它)
+     */
+    public static Hooks load(Path cwd) {
+        long timeout = readTimeout(System.getenv());
+        return new Hooks(SettingsManager.loadHooks(cwd), cwd,
+                (command, stdin) -> runShell(command, stdin, cwd, timeout));
+    }
+
+    /** 读超时配置;非法/<=0 回退默认(无超时的 hook 会永久挂死 agent,不给这个选项)。 */
+    static long readTimeout(Map<String, String> env) {
+        String raw = env.get("JCC_HOOK_TIMEOUT_MS");
+        if (raw == null || raw.isBlank()) {
+            return DEFAULT_TIMEOUT_MS;
+        }
+        try {
+            long v = Long.parseLong(raw.strip());
+            return v > 0 ? v : DEFAULT_TIMEOUT_MS;
+        } catch (NumberFormatException e) {
+            return DEFAULT_TIMEOUT_MS;
+        }
+    }
+
+    /**
+     * PreToolUse:匹配的工具执行前触发;任一匹配的 hook 以 exit 2 退出即阻断。
+     *
+     * <p>阻断理由取该 hook 的 stderr(调用方转成 is_error tool_result 回给模型,
+     * 模型才知道"为什么这次不让做"以及怎么改)。
+     *
+     * @param tool  工具名
+     * @param input 工具入参(原样进 stdin JSON)
+     * @return 阻断裁决;null = 放行
+     */
+    public Block preToolUse(String tool, JsonNode input) {
+        for (SettingsManager.HookRule rule : rules.preToolUse()) {
+            if (!matches(rule, tool)) {
+                continue;
+            }
+            Result r = starter.start(rule.command(), eventJson("PreToolUse", tool, input));
+            if (r.exitCode() == 2) {
+                return new Block(firstLine(r.stderr()));
+            }
+            if (r.exitCode() != 0) {
+                warn(rule, r, "不阻断");
+            }
+        }
+        return null;
+    }
+
+    /**
+     * PostToolUse:工具执行后触发(无论成败);结果只影响 stderr 告警,不反悔工具结果。
+     *
+     * @param tool    工具名
+     * @param id      tool_use id(供脚本关联)
+     * @param success 工具是否成功
+     * @param preview 结果预览(截断后注入 stdin,供 lint 类脚本判断改了什么)
+     */
+    public void postToolUse(String tool, String id, boolean success, String preview) {
+        for (SettingsManager.HookRule rule : rules.postToolUse()) {
+            if (!matches(rule, tool)) {
+                continue;
+            }
+            Result r = starter.start(rule.command(),
+                    eventJson("PostToolUse", tool, MAPPER.createObjectNode()
+                            .put("toolUseId", id)
+                            .put("success", success)
+                            .put("preview", preview)));
+            if (r.exitCode() != 0) {
+                warn(rule, r, "已忽略");
+            }
+        }
+    }
+
+    /**
+     * Stop:一轮对话收口时触发(预算熔断/轮次用尽/正常结束都会触发;
+     * 异常路径不触发——异常已经是需要人看的信号,不再叠加 hook 噪音)。
+     *
+     * @param stopReason 本轮停因(end_turn / max_turns / budget_exceeded / …)
+     */
+    public void stop(String stopReason) {
+        for (SettingsManager.HookRule rule : rules.stop()) {
+            if (!matches(rule, "")) {
+                continue;
+            }
+            Result r = starter.start(rule.command(),
+                    eventJson("Stop", "", MAPPER.createObjectNode().put("stopReason", stopReason)));
+            if (r.exitCode() != 0) {
+                warn(rule, r, "已忽略");
+            }
+        }
+    }
+
+    /** matcher 空白 = 匹配全部;否则按正则全串匹配工具名(Stop 事件无工具名,恒按全部处理)。 */
+    private boolean matches(SettingsManager.HookRule rule, String tool) {
+        if (rule.matcher() == null || rule.matcher().isBlank()) {
+            return true;
+        }
+        try {
+            return Pattern.compile(rule.matcher()).matcher(tool).matches();
+        } catch (RuntimeException e) {
+            System.err.println("[警告] hook matcher 不是合法正则,已按不匹配处理: "
+                    + rule.matcher() + " (" + e.getMessage() + ")");
+            return false;
+        }
+    }
+
+    /** 事件 stdin 载荷(最小集:event/tool/input/cwd/timestamp)。 */
+    private String eventJson(String event, String tool, JsonNode payload) {
+        ObjectNode node = MAPPER.createObjectNode();
+        node.put("event", event);
+        node.put("tool", tool);
+        node.set("input", payload == null ? MAPPER.nullNode() : payload);
+        node.put("cwd", cwd == null ? "" : cwd.toString());
+        node.put("timestamp", Instant.now().toString());
+        return node.toString();
+    }
+
+    /** 非零退出的统一告警(阻断是正常语义,不打日志);短输出直接进日志便于排障。 */
+    private static void warn(SettingsManager.HookRule rule, Result r, String consequence) {
+        String detail = (r.stderr() == null ? "" : r.stderr()).strip();
+        if (detail.isEmpty()) {
+            detail = (r.stdout() == null ? "" : r.stdout()).strip();
+        }
+        System.err.println("[警告] hook 退出码 " + r.exitCode() + "(" + consequence + "): "
+                + rule.command() + (detail.isEmpty() ? "" : " — " + firstLine(detail)));
+    }
+
+    private static String firstLine(String text) {
+        if (text == null || text.isBlank()) {
+            return "(无输出)";
+        }
+        String line = text.strip().split("\n", 2)[0].strip();
+        return line.length() > 300 ? line.substring(0, 300) + "…" : line;
+    }
+
+    /**
+     * 生产进程实现:平台 shell + stdin 注 JSON + 超时强杀。
+     *
+     * <p>stdout/stderr 必须并发排空再 waitFor:缓冲区写满会卡死子进程,
+     * 这是 ProcessBuilder 的经典死锁(与 BashTool 的双流排空同一坑)。
+     * 用虚拟线程排空——廉价且随主线程生命周期。
+     */
+    private static Result runShell(String command, String stdinJson, Path cwd, long timeoutMs) {
+        try {
+            Process p = ShellRunner.newProcess(command, cwd).start();
+            p.getOutputStream().write(stdinJson.getBytes(StandardCharsets.UTF_8));
+            p.getOutputStream().close();
+            StringBuilder out = new StringBuilder();
+            StringBuilder err = new StringBuilder();
+            Thread outDrain = Thread.ofVirtual().start(() -> drain(p.getInputStream(), out));
+            Thread errDrain = Thread.ofVirtual().start(() -> drain(p.getErrorStream(), err));
+            boolean finished = p.waitFor(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+            if (!finished) {
+                p.destroyForcibly();
+                outDrain.join(1000);
+                errDrain.join(1000);
+                return new Result(-1, out.toString(), "hook 超时(" + timeoutMs
+                        + "ms,可用 JCC_HOOK_TIMEOUT_MS 调整),已强杀");
+            }
+            outDrain.join(1000);
+            errDrain.join(1000);
+            return new Result(p.exitValue(), out.toString(), err.toString());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new Result(-1, "", "hook 等待被中断");
+        } catch (IOException e) {
+            return new Result(-1, "", "hook 启动失败: " + e.getMessage());
+        }
+    }
+
+    /** 排空一条流到 StringBuilder;读失败按 EOF 处理(结果已拿到的部分仍有效)。 */
+    private static void drain(java.io.InputStream in, StringBuilder sink) {
+        try (in) {
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) >= 0) {
+                sink.append(new String(buf, 0, n, ShellRunner.outputCharset()));
+            }
+        } catch (IOException ignored) {
+            // 流断了就算了:已经读到的部分够用
+        }
+    }
+}

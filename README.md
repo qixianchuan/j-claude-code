@@ -7,7 +7,7 @@
 用纯 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态**:v0.5 · 0.5.0 · 430 轮 · 639 测试全绿 · 347 份笔记 · **交互**:REPL + 全屏 TUI · steer 插话 · /rewind /restore /goal /models /status · Skills/自定义命令 · memory 记忆 · JCC.md 分层约定 · task 子代理(串行/并行/自定义角色) · **协议**:无头三格式(text/json/stream-json)+ --continue + --json-schema · --serve HTTP SSE · MCP(stdio/HTTP) · OAuth(PKCE+state) · **健壮性**:HTTP 代理 · 分层超时+SSE 看门狗 · 用量/预算熔断+提示词缓存(JCC_PROMPT_CACHE) · 文件检查点 /restore · 权限模式(acceptEdits/sandbox) · Bash 安全加固 · **质量**:外部 review P0/P1 全量核销 · 原生 exe 57.4MB(热启 47-70ms) · **阶段十进行中**:对标吸收段一落地(缓存/约定/检查点),hooks 等排期见[工程记录](docs/工程记录-迭代过程.md)
+> **项目状态**:v0.5 · 0.5.0 · 434 轮 · 651 测试全绿 · 349 份笔记 · **交互**:REPL + 全屏 TUI · steer 插话 · /rewind /restore /goal /models /status · Skills/自定义命令 · memory 记忆 · JCC.md 分层约定 · 生命周期 hooks(PreToolUse 阻断/PostToolUse/Stop) · task 子代理(串行/并行/自定义角色) · **协议**:无头三格式(text/json/stream-json)+ --continue + --json-schema · --serve HTTP SSE · MCP(stdio/HTTP) · OAuth(PKCE+state) · **健壮性**:HTTP 代理 · 分层超时+SSE 看门狗 · 用量/预算熔断+提示词缓存(JCC_PROMPT_CACHE) · 文件检查点 /restore · 权限模式(acceptEdits/sandbox) · Bash 安全加固 · **质量**:外部 review P0/P1 全量核销 · 原生 exe 57.4MB(热启 47-70ms) · **阶段十进行中**:段一+段二落地(缓存/约定/检查点/hooks),段三排期见[工程记录](docs/工程记录-迭代过程.md)
 > 这是一个**文档先行、学习驱动**的项目:需求见 [SRS](docs/srs.md),设计决策见 [ADR](docs/design/),
 > 输入来源见[学习笔记](docs/notes/),详见[工程记录](docs/工程记录-迭代过程.md)。
 
@@ -320,6 +320,35 @@ description: 严格的代码审查员,只挑错不夸奖
 解析容错:目录缺失/文件损坏一律跳过,不影响启动。自定义角色**只改提示词不改能力**——
 子代理的工具集始终静态限定为只读的 Read/Glob/Grep/RepoMap,角色文件无法扩权。
 
+### Hooks 自动化
+
+生命周期 hooks(notes/370):配置在 settings.json(`~/.jcc/` 全局 + `<项目>/.jcc/` 项目,两层都执行)的
+shell 命令,在 agent 生命周期检查点**必然**触发——模型可能忘,配置了就不会漏。
+事件上下文以 JSON 从 stdin 注入(`event/tool/input/cwd`);`JCC_HOOK_TIMEOUT_MS` 控制单条超时(默认 10s)。
+
+| 事件 | 时机 | 裁决语义 |
+|---|---|---|
+| `PreToolUse` | 工具执行前(权限裁决之后) | **exit 2 = 阻断**(stderr 一行作为理由回给模型);其它退出码 = 警告放行 |
+| `PostToolUse` | 工具执行后(无论成败) | 退出码无裁决语义,非零仅告警 |
+| `Stop` | 一轮对话收口(含 max_turns/预算熔断) | 同上 |
+
+配置示例:
+
+```json
+{
+  "hooks": {
+    "PreToolUse":  [{ "matcher": "Read", "command": "node guard.js" }],
+    "PostToolUse": [{ "matcher": "Edit|Write", "command": "npm run lint" }],
+    "Stop":        [{ "matcher": "", "command": "echo 记得跑测试" }]
+  }
+}
+```
+
+三条典型配方:**加限制**(PreToolUse 校验后 exit 2,如禁读 .env)/ **做副作用**(PostToolUse
+自动 lint)/ **收口提醒**(Stop 提醒跑测试)。两条硬边界:hooks **只能加限制**——排在权限裁决
+之后,永远不能放行权限门该拦的操作;PostToolUse **不能反悔**已落盘的工具结果。
+matcher 为正则全串匹配工具名,空串匹配全部;hook 崩溃/超时只告警,绝不炸主循环。
+
 ### MCP 集成
 
 jClaudeCode 支持完整的 MCP (Model Context Protocol) 集成:
@@ -425,6 +454,7 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 | `JCC_MCP_STDIO_TIMEOUT_MS` | MCP stdio 读一行超时(0=不限) | 120000 |
 | `JCC_PRICE_INPUT_PER_MTOK` / `JCC_PRICE_OUTPUT_PER_MTOK` | 单价(美元/百万 token),用于 `/usage` 与预算 | 未设置(不报金额) |
 | `JCC_PROMPT_CACHE` | Anthropic 提示词缓存断点(system+tools+对话末块三断点;缓存命中 0.1×/写入 1.25× 计费,见 `/usage`) | 未设置(关闭;官方端点建议设 1) |
+| `JCC_HOOK_TIMEOUT_MS` | 单条生命周期 hook 的超时(超时强杀按非零处理) | 10000 |
 | `JCC_MAX_BUDGET_USD` | 本会话成本上限,超限即停(退出码 4) | 未设置(不限制) |
 | `JCC_REASONING_EFFORT` | o 系列/gpt-5 推理强度 `minimal\|low\|medium\|high` | 未设置(不发送) |
 | `JCC_OPENAI_TOKEN_FIELD` | 强制输出上限字段名(方言逃生口) | 按模型自动判定 |

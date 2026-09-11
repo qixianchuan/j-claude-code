@@ -69,6 +69,30 @@ public final class SettingsManager {
     }
 
     /**
+     * 单条 hook 规则(notes/370,阶段十 G54)。
+     *
+     * @param matcher 工具名匹配的正则({@code matches()} 全串匹配);空白 = 匹配全部
+     * @param command hook 命令(经平台 shell 执行,cwd 为项目根;事件 JSON 从 stdin 注入)
+     */
+    public record HookRule(String matcher, String command) {
+    }
+
+    /**
+     * 合并后的 hooks 配置(全局+项目两层,先全局后项目)。
+     *
+     * @param preToolUse  工具执行前触发;exit 2 可阻断
+     * @param postToolUse 工具执行后触发(无论成败)
+     * @param stop        一轮对话结束时触发
+     */
+    public record HooksSettings(List<HookRule> preToolUse, List<HookRule> postToolUse, List<HookRule> stop) {
+
+        /** @return 三组空列表构成的空设置(非 null,便于调用方无条件使用) */
+        public static HooksSettings empty() {
+            return new HooksSettings(new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+        }
+    }
+
+    /**
      * @return 全局设置文件路径 {@code ~/.jcc/settings.json}
      */
     public static Path globalSettingsFile() {
@@ -105,6 +129,83 @@ public final class SettingsManager {
         String global = readAppend(globalSettingsFile(), "全局设置");
         String project = readAppend(projectSettingsFile(cwd), "项目设置");
         return new PromptSettings(project != null ? project : global);
+    }
+
+    /**
+     * 加载并合并 两层 hooks 配置(notes/370,阶段十 G54):列表累加,先全局后项目——
+     * 两层都会执行(与 permissions 的"合并去重"不同,hooks 是动作不是裁决,重复配置
+     * 意味着用户想要两次执行)。
+     *
+     * @param cwd 工作目录
+     * @return 合并后的 hooks;文件缺失时为空配置(绝不是 null)
+     */
+    public static HooksSettings loadHooks(Path cwd) {
+        return loadHooks(globalSettingsFile(), projectSettingsFile(cwd));
+    }
+
+    /**
+     * 显式指定两个文件的 hooks 加载(测试接缝,不动真实的 ~/.jcc)。
+     *
+     * @param globalFile  全局设置文件
+     * @param projectFile 项目设置文件
+     * @return 合并后的 hooks
+     */
+    static HooksSettings loadHooks(Path globalFile, Path projectFile) {
+        HooksSettings merged = HooksSettings.empty();
+        appendHookLayer(merged, readHooksFile(globalFile, "全局设置"));
+        appendHookLayer(merged, readHooksFile(projectFile, "项目设置"));
+        return merged;
+    }
+
+    /** 把一层的 hooks 累加到合并结果上。 */
+    private static void appendHookLayer(HooksSettings merged, HooksSettings layer) {
+        merged.preToolUse().addAll(layer.preToolUse());
+        merged.postToolUse().addAll(layer.postToolUse());
+        merged.stop().addAll(layer.stop());
+    }
+
+    /**
+     * 读取单层设置文件的 hooks 段;任何异常都降级为"这一层不存在",只打警告。
+     *
+     * <p>schema:{@code {"hooks":{"PreToolUse":[{"matcher":"Bash","command":"..."}]}}};
+     * 事件键名按 Claude Code 口径(帕斯卡),command 缺失/空白的规则跳过——
+     * 一条不能执行的规则比没有规则更误导。
+     *
+     * @param file  设置文件
+     * @param label 层名,用于警告文案
+     * @return 该层的 hooks;文件不存在或解析失败时为空配置
+     */
+    private static HooksSettings readHooksFile(Path file, String label) {
+        HooksSettings result = HooksSettings.empty();
+        if (!Files.isRegularFile(file)) {
+            return result;
+        }
+        try {
+            JsonNode root = MAPPER.readTree(Files.readString(file, StandardCharsets.UTF_8));
+            JsonNode hooks = root.path("hooks");
+            readHookRules(hooks.path("PreToolUse"), result.preToolUse());
+            readHookRules(hooks.path("PostToolUse"), result.postToolUse());
+            readHookRules(hooks.path("Stop"), result.stop());
+        } catch (IOException e) {
+            System.err.println("[警告] " + label + "解析失败,已跳过该层: " + file + " (" + e.getMessage() + ")");
+        }
+        return result;
+    }
+
+    /** 只收带非空 command 的对象规则;matcher 缺失/空白视为匹配全部。 */
+    private static void readHookRules(JsonNode node, List<HookRule> target) {
+        if (node.isArray()) {
+            for (JsonNode rule : node) {
+                if (rule.isObject()) {
+                    String command = rule.path("command").asText("");
+                    if (command.isBlank()) {
+                        continue;
+                    }
+                    String matcher = rule.path("matcher").asText("");
+                    target.add(new HookRule(matcher, command));
+                }
+            }
+        }
     }
 
     /**

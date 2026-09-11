@@ -138,6 +138,11 @@ public final class AgentLoop {
      */
     private final dev.jclaudecode.tool.Checkpoints checkpoints;
     /**
+     * 生命周期 hooks(notes/370,阶段十 G54):PreToolUse 可阻断/PostToolUse/Stop。
+     * 从 settings.json 两层加载;崩溃/超时只警告不炸主循环。
+     */
+    private final dev.jclaudecode.tool.Hooks hooks;
+    /**
      * 会话级"已注入约定目录"集合(notes/366,阶段十 G55):Read 触达子目录时,
      * 该目录链上的 JCC.md 注入一次即登记,防止同一约定反复进上下文。
      */
@@ -357,6 +362,7 @@ public final class AgentLoop {
         this.cwd = cwd.toAbsolutePath().normalize();
         this.systemPrompt = systemPrompt == null ? SystemPrompts.DEFAULT : systemPrompt;
         this.checkpoints = new dev.jclaudecode.tool.Checkpoints(this.cwd);
+        this.hooks = dev.jclaudecode.tool.Hooks.load(this.cwd);
         this.maxTokens = maxTokens > 0 ? maxTokens : DEFAULT_MAX_TOKENS;
         this.maxTurns = maxTurns > 0 ? maxTurns : DEFAULT_MAX_TURNS;
         this.observer = observer == null ? ToolObserver.noop() : observer;
@@ -470,13 +476,13 @@ public final class AgentLoop {
                 backfillOrphanToolResults(turn,
                         "已达本会话成本上限(JCC_MAX_BUDGET_USD=" + usageTracker.budgetUsd()
                                 + " USD),该工具调用未执行。可调高上限或开新会话继续。");
-                return new TurnResult(
+                return finishTurn(new TurnResult(
                         "已达本会话成本上限(JCC_MAX_BUDGET_USD=" + usageTracker.budgetUsd()
                                 + " USD,当前约 $" + String.format(java.util.Locale.ROOT, "%.4f",
                                 usageTracker.costUsd()) + ")。"
                                 + "可调高上限后 --resume 继续,或开新会话。/usage 查看明细。",
                         toolTurns, "budget_exceeded",
-                        TokenEstimator.statusText(session.messages(), contextLimit));
+                        TokenEstimator.statusText(session.messages(), contextLimit)));
             }
 
             if (!turn.wantsToolUse() || turn.toolUses().isEmpty()) {
@@ -495,7 +501,7 @@ public final class AgentLoop {
                 // token 估算显示(notes/09)
                 String tokenStatus = TokenEstimator.statusText(session.messages(), contextLimit);
                 String text = textOf(turn.blocks());
-                return new TurnResult(text, toolTurns, turn.stopReason(), tokenStatus);
+                return finishTurn(new TurnResult(text, toolTurns, turn.stopReason(), tokenStatus));
             }
             if (toolTurns >= maxTurns) {
                 // max_turns 孤立 tool_use 修复(notes/32 D5):
@@ -509,9 +515,9 @@ public final class AgentLoop {
                                     + " 轮)。可继续发消息继续对话,或用 /compact 压缩上下文后重试(notes/164 D1)。"));
                 }
                 session.add(new Message(Role.USER, toolResults));
-                return new TurnResult(
+                return finishTurn(new TurnResult(
                         "已达工具轮次上限(max_turns=" + maxTurns + ",本轮工具未执行)。可继续发消息继续对话,或用 /compact 压缩上下文后重试。",
-                        toolTurns, "max_turns", TokenEstimator.statusText(session.messages(), contextLimit));
+                        toolTurns, "max_turns", TokenEstimator.statusText(session.messages(), contextLimit)));
             }
             toolTurns++;
 
@@ -667,6 +673,19 @@ public final class AgentLoop {
     private ContentBlock invokeTool(ContentBlock.ToolUse toolUse) {
         Tool tool = tools.get(toolUse.name());
         observer.onToolStart(toolUse.name(), toolUse.input());
+        // PreToolUse hook(notes/370,阶段十 G54):权限裁决之后的最后一道闸——
+        // hook 只能加限制(阻断),永远不能放行,被注入的 hook 不可能变成权限门的后门
+        dev.jclaudecode.tool.Hooks.Block block = hooks.preToolUse(toolUse.name(), toolUse.input());
+        if (block != null) {
+            String reason = block.reason();
+            observer.onToolEnd(toolUse.name(), toolUse.id(), false, "被 PreToolUse hook 阻断: " + reason);
+            return ContentBlock.ToolResult.error(toolUse.id(),
+                    "被 PreToolUse hook 阻断: " + reason
+                            + "(hooks 配置于 settings.json 的 hooks.PreToolUse)");
+        }
+        // PostToolUse 的成败与预览用局部状态收集,finally 统一触发(覆盖全部出口)
+        boolean success = false;
+        String outcome = "执行被中断";
         try {
             ToolContext toolContext = new ToolContext(cwd, fileState,
                     (toolName, toolInput, reason) -> {
@@ -695,18 +714,23 @@ public final class AgentLoop {
             // 带耗时结束回调(notes/190 D2,round 248):格式化现算,无共享状态
             observer.onToolEndDuration(toolUse.name(), toolUse.id(), true,
                     preview(result.content()), formatDuration(System.nanoTime() - t0));
+            success = true;
+            outcome = preview(result.content());
             return ContentBlock.ToolResult.ok(toolUse.id(), result.content());
         } catch (InterruptedException e) {
             // 并行批/Ctrl+C:恢复中断标记,以 is_error 回模型,不中断整批(notes/31 D3)
             Thread.currentThread().interrupt();
             observer.onToolEnd(toolUse.name(), toolUse.id(), false, "执行被中断");
+            outcome = "执行被中断";
             return ContentBlock.ToolResult.error(toolUse.id(), "工具执行被中断。");
         } catch (ToolException e) {
             observer.onToolEnd(toolUse.name(), toolUse.id(), false, e.getMessage());
+            outcome = e.getMessage();
             return ContentBlock.ToolResult.error(toolUse.id(), e.getMessage());
         } catch (IOException e) {
             observer.onToolEnd(toolUse.name(), toolUse.id(), false, e.getMessage());
-            return ContentBlock.ToolResult.error(toolUse.id(), "工具执行出错: " + e.getMessage());
+            outcome = "工具执行出错: " + e.getMessage();
+            return ContentBlock.ToolResult.error(toolUse.id(), outcome);
         } catch (RuntimeException e) {
             // 未检查异常兜底(round 400,外部 review P2):工具是自己写的,但 MCP 包装工具、
             // 子代理工具都可能抛 NPE/IllegalState 这类运行时异常。此前它们会直接穿透
@@ -714,10 +738,38 @@ public final class AgentLoop {
             // 于是下一次请求必 400 且不可重试——正是 notes/336 修的那类"会话永久卡死"。
             // 这里与 IOException 同口径转成 is_error 结果回给模型,让循环继续而不是崩掉。
             observer.onToolEnd(toolUse.name(), toolUse.id(), false, e.getMessage());
-            return ContentBlock.ToolResult.error(toolUse.id(),
-                    "工具执行内部错误: " + e.getClass().getSimpleName()
-                            + (e.getMessage() == null ? "" : ": " + e.getMessage()));
+            outcome = "工具执行内部错误: " + e.getClass().getSimpleName()
+                    + (e.getMessage() == null ? "" : ": " + e.getMessage());
+            return ContentBlock.ToolResult.error(toolUse.id(), outcome);
+        } finally {
+            // PostToolUse hook(notes/370,阶段十 G54):无论成败都触发;其失败只告警,
+            // 不反悔工具结果(hooks 只能加限制,PostToolUse 天然没有放行语义)
+            try {
+                hooks.postToolUse(toolUse.name(), toolUse.id(), success, outcome);
+            } catch (RuntimeException ignore) {
+                // hook 执行器已自兜底;这里的防御是防止任何残余异常穿透炸回合
+            }
         }
+    }
+
+    /**
+     * Stop hook 出口(notes/370,阶段十 G54):runOnce 的三个正常出口(正常结束/
+     * max_turns/预算熔断)统一经过这里触发 Stop 事件。异常路径不经过——
+     * 异常本身已是需要人看的信号,不再叠加 hook 输出。
+     *
+     * <p>hook 自身的失败在 {@code Hooks} 内部已降级为警告;这里的 catch 是最后一道
+     * 防御,保证 Stop 事件在任何情况下都不改变本轮结果。
+     *
+     * @param result 本轮结果
+     * @return 原样返回的结果
+     */
+    private TurnResult finishTurn(TurnResult result) {
+        try {
+            hooks.stop(result.stopReason());
+        } catch (RuntimeException ignore) {
+            // Stop hook 不改变本轮结果
+        }
+        return result;
     }
 
     /**
