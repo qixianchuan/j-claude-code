@@ -1,0 +1,174 @@
+package dev.jclaudecode.tool;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * 后台任务登记簿(notes/374,阶段十 G59;学自 Claude Code 的 run_in_background):
+ * 长命令(测试/构建)不再堵死一轮对话——BashTool 以 {@code background:true} 启动后
+ * 立即返回任务号,输出落盘到任务目录,模型稍后可 Read 日志,用户可用 /tasks 查看。
+ *
+ * <p><b>生命周期刻意简化(v1)</b>:登记簿只记"启动过什么、进程还活着吗",
+ * <u>不</u>捕获退出码——后台进程的退出码要等 wait 才有,而等待违背后台的本意;
+ * 成败由日志内容判断(命令自己的输出/错误都在日志里)。
+ *
+ * <p><b>留存上限</b>:只保留最近 {@link #MAX_KEEP} 个任务目录,防 .jclaudecode 膨胀。
+ */
+public final class BackgroundTasks {
+
+    /** 最多保留的任务目录数。 */
+    public static final int MAX_KEEP = 50;
+    private static final String ROOT = ".jclaudecode";
+    private static final String DIR_NAME = "tasks";
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private final Path root;
+    private final Path cwd;
+
+    /** @param cwd 项目工作目录 */
+    public BackgroundTasks(Path cwd) {
+        this.cwd = cwd.toAbsolutePath().normalize();
+        this.root = this.cwd.resolve(ROOT).resolve(DIR_NAME);
+    }
+
+    /**
+     * 启动一个后台命令:输出合并重定向到任务日志,立即返回。
+     *
+     * <p>后台任务不受 timeout 约束——它本来就是"长时间运行"的出路;
+     * 停止靠进程自然结束或用户手工处理(任务号与 pid 都在 /tasks 里)。
+     *
+     * @param command 命令串(经平台 shell 执行)
+     * @return 面向模型的说明(任务号+日志路径+查看方式);启动失败返回可读错误
+     */
+    public String start(String command) {
+        try {
+            int seq = nextSeq();
+            Path dir = root.resolve(String.format(Locale.ROOT, "%04d", seq));
+            Files.createDirectories(dir);
+            Path log = dir.resolve("output.log");
+            ProcessBuilder pb = ShellRunner.newProcess(command, cwd);
+            pb.redirectOutput(ProcessBuilder.Redirect.to(log.toFile()));
+            pb.redirectErrorStream(true); // stdout/stderr 合一:后台日志读一份就够
+            Process process = pb.start();
+            process.getOutputStream().close(); // 不喂 stdin:后台命令不该等输入
+
+            ObjectNode meta = MAPPER.createObjectNode();
+            meta.put("id", seq);
+            meta.put("command", command);
+            meta.put("pid", process.pid());
+            meta.put("startedAt", Instant.now().toString());
+            Files.writeString(dir.resolve("meta.json"),
+                    MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(meta),
+                    StandardCharsets.UTF_8, StandardOpenOption.CREATE);
+            prune();
+            return "已在后台启动任务 #" + seq + "(pid " + process.pid() + "): " + command
+                    + "\n日志: " + log + "\n查看进度: Read 该日志,或请用户执行 /tasks。"
+                    + "后台任务不受 timeout 约束,结束与否以日志/进程状态为准。";
+        } catch (IOException e) {
+            return "后台启动失败: " + e.getMessage() + "(可改用前台执行重试)";
+        }
+    }
+
+    /**
+     * 任务清单(供 /tasks;新→旧)。
+     *
+     * @return 人类可读清单;无任务时给出提示
+     */
+    public synchronized String list() {
+        List<Path> dirs = taskDirs();
+        if (dirs.isEmpty()) {
+            return "(暂无后台任务;Bash 工具传 background:true 可把长命令放后台)";
+        }
+        StringBuilder sb = new StringBuilder("后台任务(新→旧):");
+        for (Path dir : dirs) {
+            ObjectNode meta = readMeta(dir);
+            if (meta == null) {
+                continue;
+            }
+            int id = meta.path("id").asInt();
+            boolean alive = ProcessHandle.of(meta.path("pid").asLong())
+                    .map(ProcessHandle::isAlive).orElse(false);
+            sb.append('\n').append("  #").append(id)
+                    .append(alive ? " [运行中]" : " [已结束]")
+                    .append("  ").append(firstLine(meta.path("command").asText("?")))
+                    .append("\n      日志: ").append(dir.resolve("output.log"));
+        }
+        return sb.toString();
+    }
+
+    private static String firstLine(String s) {
+        String line = s.split("\n", 2)[0];
+        return line.length() > 120 ? line.substring(0, 120) + "…" : line;
+    }
+
+    private List<Path> taskDirs() {
+        List<Path> dirs = new ArrayList<>();
+        if (!Files.isDirectory(root)) {
+            return dirs;
+        }
+        try (var stream = Files.list(root)) {
+            stream.filter(Files::isDirectory)
+                    .filter(d -> d.getFileName().toString().matches("\\d{4}"))
+                    .sorted(Comparator.reverseOrder())
+                    .forEach(dirs::add);
+        } catch (IOException e) {
+            // 列不出来按空处理
+        }
+        return dirs;
+    }
+
+    private int nextSeq() throws IOException {
+        int max = 0;
+        for (Path dir : taskDirs()) {
+            try {
+                max = Math.max(max, Integer.parseInt(dir.getFileName().toString()));
+            } catch (NumberFormatException ignored) {
+                // 非数字目录名跳过
+            }
+        }
+        return max + 1;
+    }
+
+    private void prune() throws IOException {
+        List<Path> dirs = taskDirs(); // 新→旧
+        for (int i = MAX_KEEP; i < dirs.size(); i++) {
+            deleteRecursively(dirs.get(i));
+        }
+    }
+
+    private ObjectNode readMeta(Path dir) {
+        Path meta = dir.resolve("meta.json");
+        if (!Files.isRegularFile(meta)) {
+            return null;
+        }
+        try {
+            return (ObjectNode) MAPPER.readTree(meta.toFile());
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private static void deleteRecursively(Path dir) throws IOException {
+        try (var stream = Files.walk(dir)) {
+            stream.sorted(Comparator.reverseOrder()).forEach(p -> {
+                try {
+                    Files.delete(p);
+                } catch (IOException ignored) {
+                    // 单项删不掉就留下
+                }
+            });
+        }
+    }
+}

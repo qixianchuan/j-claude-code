@@ -82,13 +82,18 @@ public final class BashTool implements Tool {
         ObjectNode description = properties.putObject("description");
         description.put("type", "string");
         description.put("description", "这条命令在做什么(给人看的说明)");
+        ObjectNode background = properties.putObject("background");
+        background.put("type", "boolean");
+        background.put("description", "true = 后台执行:立即返回任务号与日志路径,不受 timeout 约束;"
+                + "适用于长时间运行的测试/构建/服务。稍后 Read 日志查看进度。");
 
         ObjectNode parameters = JsonNodeFactory.instance.objectNode();
         parameters.put("type", "object");
         parameters.set("properties", properties);
         parameters.putArray("required").add("command");
         return new ToolSpec(NAME,
-                "在 shell 中执行命令(工作目录:项目根)。输出包含 stdout/stderr 与退出码;超时或输出过大会被截断标注。",
+                "在 shell 中执行命令(工作目录:项目根)。输出包含 stdout/stderr 与退出码;超时或输出过大会被截断标注;"
+                        + "长命令传 background:true 转后台,立即返回任务号与日志路径。",
                 parameters, false, false);
     }
 
@@ -118,6 +123,11 @@ public final class BashTool implements Tool {
         String command = input.path("command").asText("");
         if (command.isBlank()) {
             throw new ToolException("command 不能为空。");
+        }
+        // 后台模式(notes/374,阶段十 G59):长命令立即返回任务号+日志路径,
+        // 不受 timeout 约束;成败由日志判断(登记簿不捕获后台进程的退出码)
+        if (input.path("background").asBoolean(false)) {
+            return ToolResult.of(new BackgroundTasks(ctx.cwd()).start(command));
         }
         // description 验证(notes/60 D1/D2):超长截断;空值用 command 首行替代
         String description = input.path("description").asText("").strip();

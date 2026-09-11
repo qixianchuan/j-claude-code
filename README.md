@@ -7,7 +7,7 @@
 用纯 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态**:v0.5 · 0.5.0 · 434 轮 · 651 测试全绿 · 349 份笔记 · **交互**:REPL + 全屏 TUI · steer 插话 · /rewind /restore /goal /models /status · Skills/自定义命令 · memory 记忆 · JCC.md 分层约定 · 生命周期 hooks(PreToolUse 阻断/PostToolUse/Stop) · task 子代理(串行/并行/自定义角色) · **协议**:无头三格式(text/json/stream-json)+ --continue + --json-schema · --serve HTTP SSE · MCP(stdio/HTTP) · OAuth(PKCE+state) · **健壮性**:HTTP 代理 · 分层超时+SSE 看门狗 · 用量/预算熔断+提示词缓存(JCC_PROMPT_CACHE) · 文件检查点 /restore · 权限模式(acceptEdits/sandbox) · Bash 安全加固 · **质量**:外部 review P0/P1 全量核销 · 原生 exe 57.4MB(热启 47-70ms) · **阶段十进行中**:段一+段二落地(缓存/约定/检查点/hooks),段三排期见[工程记录](docs/工程记录-迭代过程.md)
+> **项目状态**:v0.5 · 0.5.0 · 437 轮 · 669 测试全绿 · 352 份笔记 · **交互**:REPL + 全屏 TUI · steer 插话 · /rewind /restore /todo /tasks /export /goal /models /status · 输入 @文件 引用展开 · Skills/自定义命令 · memory 记忆 · JCC.md 分层约定 · 生命周期 hooks(PreToolUse 阻断/PostToolUse/Stop) · task 子代理(串行/并行/自定义角色) · **协议**:无头三格式(text/json/stream-json)+ --continue + --json-schema · --serve HTTP SSE · MCP(stdio/HTTP) · OAuth(PKCE+state) · **健壮性**:HTTP 代理 · 分层超时+SSE 看门狗 · 用量/预算熔断+提示词缓存(JCC_PROMPT_CACHE) · 文件检查点 /restore · Bash 后台任务 · 权限模式(acceptEdits/sandbox) · Bash 安全加固 · **质量**:外部 review P0/P1 全量核销 · 原生 exe 57.4MB(热启 47-70ms) · **阶段十进行中**:段一/二/三落地(缓存/约定/检查点/hooks/Todo/export+@文件/Bash 后台),剩 WebFetch//effort 与收官盘点(排期见[工程记录](docs/工程记录-迭代过程.md))
 > 这是一个**文档先行、学习驱动**的项目:需求见 [SRS](docs/srs.md),设计决策见 [ADR](docs/design/),
 > 输入来源见[学习笔记](docs/notes/),详见[工程记录](docs/工程记录-迭代过程.md)。
 
@@ -205,6 +205,9 @@ java -jar target/jcc.jar -p "任务描述" --model gpt-4o-mini
 | `/clear` | `/clear` | 清空会话上下文并重置转写文件(不可逆,压缩点丢弃) |
 | `/rewind` | `/rewind [N]` | 回退最近 N 轮用户输入及其全部产物(默认 1;不可逆;tool_use/tool_result 链整体回退) |
 | `/restore` | `/restore` / `/restore <编号>` | 文件检查点回滚:无参列出检查点,带编号把文件恢复到该次 Edit/Write 之前(与 /rewind 正交:一个回会话、一个回文件;Write 新建的文件保守保留;仅覆盖 Edit/Write,Bash 写盘不在快照范围) |
+| `/todo` | `/todo` | 查看任务清单(维护由模型经 Todo 工具负责;三态 pending/in_progress/completed) |
+| `/tasks` | `/tasks` | 查看后台 Bash 任务(运行状态与日志路径;新→旧) |
+| `/export` | `/export [文件名]` | 会话导出为 Markdown(默认 `jcc-export-<会话id>.md`;工具输出只留摘要) |
 | `/usage` | `/usage` | 本会话用量与成本(实测/估算分列;缓存命中/写入分档外显;成本需配 `JCC_PRICE_*_PER_MTOK`) |
 | `/models` | `/models` / `/models <模型名>` | 从端点拉取可用模型列表 / 切换(等效 `/model <模型名>`) |
 | `/goal` | `/goal <条件>` | 开启持续执行(默认上限 10 轮;`/goal status\|pause\|resume\|stop` 控制;`JCC_GOAL_VALIDATE_CMD` 配置客观验证命令) |
@@ -262,11 +265,11 @@ java -jar target/jcc.jar --model gpt-4o-mini
 
 ## 核心功能
 
-### 10 个内置工具
+### 11 个内置工具
 
 | 工具 | 说明 | 关键参数 |
 |---|---|---|
-| `Bash` | 执行 shell 命令 | `command`(必需), `timeout`(默认 120s, 上限 600s) |
+| `Bash` | 执行 shell 命令 | `command`(必需), `timeout`(默认 120s, 上限 600s), `background`(true=后台:立即返回任务号+日志路径,不受 timeout 约束) |
 | `Read` | 读文件/列目录 | `file_path`(必需), `offset`, `limit` |
 | `Edit` | 精确替换文件内容 | `file_path`, `old_string`, `new_string` |
 | `Write` | 新建/覆盖文件 | `file_path`, `content` |
@@ -274,10 +277,12 @@ java -jar target/jcc.jar --model gpt-4o-mini
 | `Grep` | 正则搜索文件内容 | `pattern`(必需), `path`, `max_results` |
 | `RepoMap` | 仓库结构图 | (无参数) |
 | `memory` | 长期记忆读写 | `action`(read/append), `scope`(project/global), `content` |
+| `Todo` | 任务清单维护(add/update/list/remove;三态 pending/in_progress/completed) | `action`(必需), `text`, `id`, `status` |
 | `task` | 派发只读子代理子任务 | `prompt`(必需), `subagent`(角色名,默认 `explore`) |
 | `ToolSearch` | 搜索工具能力 | `query`(必需) |
 
-`memory` 与 `ToolSearch` 由内置注册表提供;`task` 在 provider 就绪后按需注册。
+`memory` 与 `ToolSearch` 由内置注册表提供;`task` 在 provider 就绪后、`Todo` 在 registry 建好后按需注册。
+后台任务输出落 `.jclaudecode/tasks/<编号>/output.log`,用户用 `/tasks` 查看状态与日志路径。
 
 **并行执行**:单轮多个只读工具自动虚拟线程并发,写工具串行,结果按原顺序回填。
 

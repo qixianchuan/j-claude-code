@@ -467,6 +467,8 @@ public final class Fullscreen implements AutoCloseable {
         // 命中以展开正文作为用户消息;未命中原样走模型对话(与 REPL 同口径)
         String expanded = dev.jclaudecode.cli.Skills.expandCommand(text, cwd);
         String effective = expanded != null ? expanded : text;
+        // @文件引用展开(notes/373,阶段十 G61):与 REPL 同一 AtMention,不造第二口径
+        effective = dev.jclaudecode.cli.AtMention.expand(cwd, effective);
         // TUI 输入落历史(notes/284 G51,round 348):与 REPL 同口径,跨会话连续性;
         // history 字段由构造器保证非 null(null → disabled 零操作)
         history.append(text);
@@ -695,6 +697,35 @@ public final class Fullscreen implements AutoCloseable {
             dirty.set(true);
             return true;
         }
+        if (text.equals("/todo")) {
+            // /todo(notes/372,阶段十 G58):单行清单(≤3 条全显,更多给计数)
+            state.notice = todoNotice(new dev.jclaudecode.tool.TodoStore(cwd));
+            dirty.set(true);
+            return true;
+        }
+        if (text.equals("/tasks")) {
+            // /tasks(notes/374,阶段十 G59):后台任务首行 + 运行中数量
+            String listing = new dev.jclaudecode.tool.BackgroundTasks(cwd).list();
+            String[] lines = listing.split("\n");
+            long running = java.util.Arrays.stream(lines).filter(l -> l.contains("[运行中]")).count();
+            state.notice = lines.length == 1 ? listing
+                    : lines[0] + "(运行中 " + running + ";详情: /tasks 需 REPL 或 Read 任务日志)";
+            dirty.set(true);
+            return true;
+        }
+        if (text.equals("/export") || text.startsWith("/export ")) {
+            // /export(notes/373,阶段十 G61):默认名导出,notice 报路径
+            String arg = text.equals("/export") ? "" : text.substring("/export ".length()).strip();
+            try {
+                Path exported = dev.jclaudecode.cli.Cli.exportMarkdown(
+                        session, cwd, arg.isEmpty() ? null : arg);
+                state.notice = "已导出: " + exported;
+            } catch (java.io.IOException e) {
+                state.notice = "导出失败: " + e.getMessage();
+            }
+            dirty.set(true);
+            return true;
+        }
         if (text.equals("/status")) {
             // 状态一览(notes/200 D1/D2,round 263):与 CLI /status 共用 statusLines 单一口径;
             // notice 是单行提示 → 逐行以 " ; " 连接;主题取运行期 palette(比 env 准);
@@ -715,6 +746,51 @@ public final class Fullscreen implements AutoCloseable {
             return "(端点未返回任何模型)";
         }
         return "可用模型(" + ids.size() + "): " + String.join(", ", ids) + " — /models <名> 切换";
+    }
+
+    /**
+     * /todo 的 notice 文本(notes/372,阶段十 G58):notice 是单行通道——
+     * ≤3 条逐条压缩显示,更多给计数;空清单给指引。
+     */
+    static String todoNotice(dev.jclaudecode.tool.TodoStore store) {
+        java.util.List<dev.jclaudecode.tool.TodoStore.Todo> todos;
+        try {
+            todos = store.list();
+        } catch (java.io.IOException e) {
+            return "任务清单读取失败: " + e.getMessage();
+        }
+        if (todos.isEmpty()) {
+            return "(任务清单为空;模型可用 Todo 工具拆条目)";
+        }
+        StringBuilder sb = new StringBuilder();
+        int shown = 0;
+        for (var t : todos) {
+            if (shown == 3) {
+                sb.append(" …(共 ").append(todos.size()).append(" 项)");
+                break;
+            }
+            if (shown > 0) {
+                sb.append("; ");
+            }
+            sb.append("#").append(t.id());
+            sb.append(switch (t.status()) {
+                case PENDING -> "[ ] ";
+                case IN_PROGRESS -> "[~] ";
+                case COMPLETED -> "[x] ";
+            }).append(shortText(t.text()));
+            shown++;
+        }
+        if (todos.size() <= 3) {
+            long done = todos.stream()
+                    .filter(t -> t.status() == dev.jclaudecode.tool.TodoStore.Status.COMPLETED).count();
+            sb.append(" (").append(done).append('/').append(todos.size()).append(" 完成)");
+        }
+        return sb.toString();
+    }
+
+    private static String shortText(String text) {
+        String line = text.replace("\n", " ").strip();
+        return line.length() > 40 ? line.substring(0, 40) + "…" : line;
     }
 
     /** 惰性创建的 GoalRunner(notes/348,轮23):/goal 接线;REPL 与 TUI 同一实现。 */
@@ -779,6 +855,7 @@ public final class Fullscreen implements AutoCloseable {
     static String helpNotice() {
         return "命令: /quit 退出 /help 本索引 /model 切换模型 /models 模型列表 /compact 压缩上下文"
                 + " /clear 清空会话 /rewind [N] 回退轮次 /restore [编号] 文件回滚"
+                + " /todo 任务清单 /tasks 后台任务 /export 导出会话"
                 + " /goal <条件> 持续执行(status|pause|resume|stop)"
                 + " /theme 切主题 /plan 规划模式 /status 状态一览 — 运行中直接输入即插话;详情见 README 命令表";
     }

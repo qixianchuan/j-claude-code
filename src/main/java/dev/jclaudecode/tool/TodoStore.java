@@ -1,0 +1,173 @@
+package dev.jclaudecode.tool;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 任务清单存储(notes/372,阶段十 G58;学自 Claude Code 的任务清单工具):
+ * 长任务的进度外置成结构化清单,模型跨轮次可见、可更新——防"做着做着忘了还有一步"。
+ *
+ * <p><b>存储</b>:单个 JSON 文件 {@code <cwd>/.jclaudecode/todos.json}(数组),
+ * 项目级共享;与 checkpoints 同目录家族,gitignore 由用户决定(清单里可能有任务描述)。
+ *
+ * <p><b>状态机</b>:pending → in_progress → completed;不做 blocked 等富状态
+ * ——三态够表达"待做/在做/做完",多的状态模型反而不会用。
+ *
+ * <p><b>并发</b>:TodoTool 是写工具,AgentLoop 串行执行;但 TUI 的 /todo 查询
+ * 与工具执行可能并发,故方法级 synchronized(文件小,锁开销可忽略)。
+ */
+public final class TodoStore {
+
+    /** 任务的三态。 */
+    public enum Status {
+        PENDING("pending"), IN_PROGRESS("in_progress"), COMPLETED("completed");
+
+        public final String wire;
+
+        Status(String wire) {
+            this.wire = wire;
+        }
+
+        static Status of(String raw) {
+            for (Status s : values()) {
+                if (s.wire.equals(raw)) {
+                    return s;
+                }
+            }
+            return null;
+        }
+    }
+
+    /** 单条任务。 */
+    public record Todo(int id, String text, Status status) {
+    }
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final String FILE_NAME = "todos.json";
+    /** 单条任务文本上限:清单是给模型扫一眼的,一条任务不该是一篇作文。 */
+    public static final int MAX_TEXT_CHARS = 500;
+    /** 清单容量上限:超过就该拆任务/清完成项,而不是无限堆积。 */
+    public static final int MAX_ITEMS = 50;
+
+    private final Path file;
+
+    /** @param cwd 项目工作目录 */
+    public TodoStore(Path cwd) {
+        this.file = cwd.toAbsolutePath().normalize()
+                .resolve(".jclaudecode").resolve(FILE_NAME);
+    }
+
+    /** 新增任务(置 pending);返回分配的 id。文本超限截断。 */
+    public synchronized int add(String text) throws IOException {
+        List<Todo> todos = readAll();
+        int id = todos.stream().mapToInt(Todo::id).max().orElse(0) + 1;
+        todos.add(new Todo(id, clip(text), Status.PENDING));
+        writeAll(todos);
+        return id;
+    }
+
+    /** 更新状态/文本;任一参数为 null 表示不修改该字段。找不到 id 返回 false。 */
+    public synchronized boolean update(int id, Status status, String text) throws IOException {
+        List<Todo> todos = readAll();
+        for (int i = 0; i < todos.size(); i++) {
+            Todo t = todos.get(i);
+            if (t.id() == id) {
+                todos.set(i, new Todo(id,
+                        text == null ? t.text() : clip(text),
+                        status == null ? t.status() : status));
+                writeAll(todos);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 删除任务;返回是否删除了条目。 */
+    public synchronized boolean remove(int id) throws IOException {
+        List<Todo> todos = readAll();
+        boolean removed = todos.removeIf(t -> t.id() == id);
+        if (removed) {
+            writeAll(todos);
+        }
+        return removed;
+    }
+
+    /** 全量清单(按 id 升序)。 */
+    public synchronized List<Todo> list() throws IOException {
+        return readAll();
+    }
+
+    /** 人类可读清单(供 /todo 与工具结果);空清单给出提示文案。 */
+    public synchronized String render() throws IOException {
+        List<Todo> todos = readAll();
+        if (todos.isEmpty()) {
+            return "(任务清单为空;模型可用 Todo 工具把长任务拆成条目)";
+        }
+        StringBuilder sb = new StringBuilder("任务清单:");
+        for (Todo t : todos) {
+            sb.append('\n').append("  #").append(t.id()).append(' ')
+                    .append(mark(t.status())).append(' ').append(t.text());
+        }
+        long done = todos.stream().filter(t -> t.status() == Status.COMPLETED).count();
+        sb.append('\n').append("共 ").append(todos.size()).append(" 项,已完成 ").append(done);
+        return sb.toString();
+    }
+
+    private static String mark(Status status) {
+        return switch (status) {
+            case PENDING -> "[ ]";
+            case IN_PROGRESS -> "[~]";
+            case COMPLETED -> "[x]";
+        };
+    }
+
+    private static String clip(String text) {
+        String stripped = text == null ? "" : text.strip();
+        return stripped.length() <= MAX_TEXT_CHARS ? stripped
+                : stripped.substring(0, MAX_TEXT_CHARS) + "…";
+    }
+
+    private List<Todo> readAll() {
+        if (!Files.isRegularFile(file)) {
+            return new ArrayList<>();
+        }
+        try {
+            JsonNode root = MAPPER.readTree(Files.readString(file, StandardCharsets.UTF_8));
+            List<Todo> result = new ArrayList<>();
+            if (root.isArray()) {
+                for (JsonNode node : root) {
+                    Status status = Status.of(node.path("status").asText(""));
+                    if (status != null && node.path("text").isTextual()) {
+                        result.add(new Todo(node.path("id").asInt(), node.path("text").asText(), status));
+                    }
+                }
+            }
+            return result;
+        } catch (IOException e) {
+            System.err.println("[警告] 任务清单解析失败,按空清单继续: " + file + " (" + e.getMessage() + ")");
+            return new ArrayList<>();
+        }
+    }
+
+    private void writeAll(List<Todo> todos) throws IOException {
+        Files.createDirectories(file.getParent());
+        ArrayNode array = MAPPER.createArrayNode();
+        for (Todo t : todos) {
+            ObjectNode node = array.addObject();
+            node.put("id", t.id());
+            node.put("text", t.text());
+            node.put("status", t.status().wire);
+        }
+        Files.writeString(file, MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(array),
+                StandardCharsets.UTF_8);
+    }
+}

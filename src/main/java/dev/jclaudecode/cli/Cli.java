@@ -295,6 +295,9 @@ public final class Cli {
             }
         }
         ToolRegistry tools = defaultTools();
+        // Todo 工具(notes/372,阶段十 G58):需要 cwd 定位清单文件,在 registry 建好后补注册
+        // (与 task 同款"provider/cwd 就绪后注册"模式);工具总数 defaultTools 9 + task + todo
+        tools.register(new dev.jclaudecode.tool.TodoTool(new dev.jclaudecode.tool.TodoStore(cwd)));
         PermissionGate gate = PermissionGate.defaults();
         gate.setBypassAll(bypass);
         // 分层组装一次,贯穿 resume/headless/interactive(ADR-011;每轮动态段由 AgentLoop 组装时已含启动时 cwd/os/date)
@@ -471,6 +474,72 @@ public final class Cli {
             prompt += gitInfo;
         }
         return prompt;
+    }
+
+    /**
+     * 会话导出为 Markdown(notes/373,阶段十 G61):给归档/复盘用,不是给模型。
+     *
+     * <p>渲染口径:用户消息逐字,助手消息取文本块,工具调用/结果各一行摘要——
+     * 工具输出的价值在"发生过什么",全文会让导出文件膨胀到没法读;
+     * 要完整原始记录看会话 JSONL 本身(这才是无损源)。
+     *
+     * @param session  会话
+     * @param cwd      项目目录(默认导出名的落点)
+     * @param fileName 指定文件名;null 用默认 {@code jcc-export-<会话id>.md}
+     * @return 实际写出的路径
+     * @throws IOException 写文件失败
+     */
+    /**
+     * 会话导出为 Markdown(notes/373,阶段十 G61):给归档/复盘用,不是给模型。
+     *
+     * <p>渲染口径:用户消息逐字,助手消息取文本块,工具调用/结果各一行摘要——
+     * 工具输出的价值在"发生过什么",全文会让导出文件膨胀到没法读;
+     * 要完整原始记录看会话 JSONL 本身(这才是无损源)。
+     *
+     * @param session  会话
+     * @param cwd      项目目录(默认导出名的落点)
+     * @param fileName 指定文件名;null 用默认 {@code jcc-export-<会话id>.md}
+     * @return 实际写出的路径
+     * @throws IOException 写文件失败
+     */
+    public static Path exportMarkdown(Session session, Path cwd, String fileName) throws IOException {
+        StringBuilder sb = new StringBuilder();
+        sb.append("# jcc 会话导出\n\n")
+                .append("- 会话: ").append(session.sessionId()).append('\n')
+                .append("- 导出时间: ").append(java.time.LocalDateTime.now()).append('\n')
+                .append("- 消息数: ").append(session.messages().size()).append("\n\n");
+        for (dev.jclaudecode.model.Message message : session.messages()) {
+            sb.append("---\n\n");
+            switch (message.role()) {
+                case USER -> sb.append("## 用户\n\n");
+                case ASSISTANT -> sb.append("## 助手\n\n");
+                default -> sb.append("## ").append(message.role().apiName()).append("\n\n");
+            }
+            for (var block : message.content()) {
+                if (block instanceof dev.jclaudecode.model.ContentBlock.Text text) {
+                    sb.append(text.text()).append("\n\n");
+                } else if (block instanceof dev.jclaudecode.model.ContentBlock.ToolUse use) {
+                    sb.append("> **[工具调用] ").append(use.name()).append("**").append("\n\n");
+                } else if (block instanceof dev.jclaudecode.model.ContentBlock.ToolResult result) {
+                    sb.append("> [工具结果").append(result.isError() ? "(is_error)" : "").append("] ")
+                            .append(previewForExport(result.content())).append("\n\n");
+                } else if (block instanceof dev.jclaudecode.model.ContentBlock.Thinking thinking) {
+                    sb.append("> [思考] ").append(previewForExport(thinking.thinking())).append("\n\n");
+                }
+            }
+        }
+        String name = fileName == null || fileName.isBlank()
+                ? "jcc-export-" + session.sessionId() + ".md" : fileName;
+        Path target = cwd.toAbsolutePath().normalize().resolve(name);
+        Files.createDirectories(target.getParent());
+        Files.writeString(target, sb.toString(), StandardCharsets.UTF_8);
+        return target;
+    }
+
+    /** 导出用的单行摘要:换行折叠,超 200 字符截断。 */
+    private static String previewForExport(String content) {
+        String line = (content == null ? "" : content).replace("\r", "").replace("\n", " ").strip();
+        return line.length() > 200 ? line.substring(0, 200) + "…" : line;
     }
 
     /**
@@ -895,6 +964,27 @@ public final class Cli {
                     }
                     continue;
                 }
+                if (input.equals("/todo")) {
+                    // /todo(notes/372,阶段十 G58):查看任务清单(维护由模型经 Todo 工具负责)
+                    out.println(new dev.jclaudecode.tool.TodoStore(cwd).render());
+                    continue;
+                }
+                if (input.equals("/tasks")) {
+                    // /tasks(notes/374,阶段十 G59):查看后台 Bash 任务(新→旧,含运行状态与日志路径)
+                    out.println(new dev.jclaudecode.tool.BackgroundTasks(cwd).list());
+                    continue;
+                }
+                if (input.equals("/export") || input.startsWith("/export ")) {
+                    // /export(notes/373,阶段十 G61):会话导出为 Markdown(给归档/复盘,不是给模型)
+                    String arg = input.equals("/export") ? "" : input.substring("/export ".length()).strip();
+                    try {
+                        Path exported = exportMarkdown(session, cwd, arg.isEmpty() ? null : arg);
+                        out.println("已导出: " + exported + "(" + Files.size(exported) + " 字节)");
+                    } catch (IOException e) {
+                        out.println("[导出失败] " + e.getMessage());
+                    }
+                    continue;
+                }
                 if (input.equals("/models") || input.startsWith("/models ")) {
                     // 模型发现(notes/327,轮7,学自 soloncode-ref ModelSpecService"远程拉取+失败不影响主流程"):
                     // 无参=从端点拉可用模型列表;有参=转 /model <id> 复用既有切换链路(meta/loop/task 跟随)
@@ -1008,6 +1098,9 @@ public final class Cli {
                 // 命中则以展开后的正文作为用户消息发送;未命中原样走模型对话(不误吞斜杠输入)
                 String expanded = Skills.expandCommand(input, cwd);
                 String effective = expanded != null ? expanded : input;
+                // @文件引用展开(notes/373,阶段十 G61):存在的文件就地注入引用块,
+                // 无命中时逐字不变(防误伤邮箱等 @ 字样)
+                effective = AtMention.expand(cwd, effective);
                 out.println(Tui.userHeader(ansi));
                 out.println(effective);
                 out.println(Tui.assistantHeader(ansi));
@@ -1349,6 +1442,10 @@ public final class Cli {
         out.println("  /clear   清空会话上下文并重置转写文件(不可逆,压缩点丢弃)");
         out.println("  /rewind [N] 回退最近 N 轮用户输入及其全部产物(默认 1,不可逆)");
         out.println("  /restore [编号] 文件检查点回滚(无参列出;Edit/Write 前自动快照,与 /rewind 正交)");
+        out.println("  /todo    查看任务清单(维护由模型经 Todo 工具负责)");
+        out.println("  /tasks   查看后台 Bash 任务(状态与日志路径)");
+        out.println("  /export [文件名]  会话导出为 Markdown(默认 jcc-export-<会话id>.md)");
+        out.println("  输入里的 @路径 会展开为文件引用块(存在才展开;超 2000 字符截断并指路 Read)");
         out.println("  /models [模型名] 从端点拉取可用模型列表/切换(等效 /model)");
         out.println("  /goal <条件> 开启持续执行(迭代上限内反复推进);/goal status|pause|resume|stop 控制");
         out.println("  /status  状态一览(provider/model、权限模式、会话、上下文占用)");
