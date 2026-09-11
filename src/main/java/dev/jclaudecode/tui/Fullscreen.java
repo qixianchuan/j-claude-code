@@ -589,6 +589,8 @@ public final class Fullscreen implements AutoCloseable {
                     } finally {
                         synchronized (state) {
                             state.busy = false;
+                            // 进度段同步(notes/351,轮26):终态时 progressTag 为空 → 状态栏清位
+                            state.goalStatus = runner.progressTag();
                         }
                         dirty.set(true);
                     }
@@ -597,6 +599,10 @@ public final class Fullscreen implements AutoCloseable {
                 driver.start();
             } else {
                 runner.handle(text);
+                // 快路径(status/pause/stop)同步(notes/351,轮26):pause/stop 后状态栏即时反映
+                synchronized (state) {
+                    state.goalStatus = runner.progressTag();
+                }
             }
             dirty.set(true);
             return true;
@@ -711,11 +717,12 @@ public final class Fullscreen implements AutoCloseable {
     /**
      * goal 输出通道(notes/350,轮25 修复):此前复用 appendAssistant,但 currentAssistant
      * 仅在 startWorker 时设置,goal 从不创建 block → 输出被静默丢弃。改为独立落块,
-     * 不依赖 worker 生命周期。
+     * 不依赖 worker 生命周期。notes/351(轮26):同步刷新状态栏常驻进度段。
      */
     private void appendGoalLine(String text) {
         synchronized (state) {
             state.appendBlock(UiState.Block.of("goal", Tui.GREEN, text));
+            state.goalStatus = goalRunner == null ? "" : goalRunner.progressTag();
         }
         dirty.set(true);
     }

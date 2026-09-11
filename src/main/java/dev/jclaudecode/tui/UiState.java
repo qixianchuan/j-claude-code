@@ -107,6 +107,7 @@ public final class UiState {
     public int compactionCount; // 压缩次数(notes/55 D1):worker 每轮更新
     public String notice = ""; // 一次性提示(如 /compact 结果),渲染后清空
     public String permissionText = ""; // 权限询问提示(SP2b):渲染在输入行上方,应答后清空
+    public String goalStatus = ""; // goal 进度常驻段(notes/351,轮26):如 "goal:PURSUING 3/10",空=无目标
 
     /**
      * 追加一条工具面板事件(倒序保留最近 50 条)。

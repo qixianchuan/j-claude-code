@@ -172,8 +172,10 @@ public final class Layout {
     public static Frame compose(int height, int width, UiState state, boolean ansi, Palette palette) {
         List<String> rows = new ArrayList<>(height);
         // 状态栏(首行)
+        // goal 进度常驻段(notes/351,轮26):目标模式进行中时首行显示 第N/M 轮,空=不占位
+        String goalSeg = state.goalStatus == null || state.goalStatus.isBlank() ? "" : " | [" + state.goalStatus + "]";
         String header = "jcc | " + model(state.model) + (state.tokenStatus.isBlank() ? "" : " | " + state.tokenStatus)
-                + " | " + state.session + (state.busy ? " | ⏳ 运行中" : "");
+                + " | " + state.session + (state.busy ? " | ⏳ 运行中" : "") + goalSeg;
         rows.add(truncate(emit(ansi, palette.dim(), header), width));
 
         // 工具面板(SP2b:Tab 折叠;折叠或空时不占行)

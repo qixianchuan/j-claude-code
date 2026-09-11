@@ -37,6 +37,19 @@ class LayoutTest {
     }
 
     @Test
+    void statusBarShowsGoalProgressWhenPresent() {
+        // notes/351(轮26):goalStatus 非空时状态栏追加 [goal:...] 常驻段;空时不占位
+        UiState s = state();
+        Layout.Frame without = Layout.compose(8, 80, s, false);
+        assertFalse(without.rows().get(0).contains("goal:"), "无目标时状态栏不应含 goal 段");
+
+        s.goalStatus = "goal:PURSUING 3/10";
+        Layout.Frame with = Layout.compose(8, 80, s, false);
+        assertTrue(with.rows().get(0).contains("[goal:PURSUING 3/10]"),
+                "目标模式中状态栏应含进度段: " + with.rows().get(0));
+    }
+
+    @Test
     void composeCapsWidth() {
         UiState s = state();
         s.input = "x".repeat(50);

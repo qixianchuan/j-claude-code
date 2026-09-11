@@ -57,6 +57,17 @@ public final class GoalRunner {
     }
 
     /**
+     * 紧凑进度串(notes/351,轮26):TUI 状态栏常驻段用,如 {@code goal:PURSUING 3/10};
+     * 无目标返回空串(状态栏不占位)。
+     */
+    public String progressTag() {
+        if (goal == null) {
+            return "";
+        }
+        return "goal:" + goal.status() + " " + goal.iterations() + "/" + goal.maxIterations();
+    }
+
+    /**
      * /goal 命令入口。
      *
      * @param arg 子命令:<条件> 开启 | status | pause | resume | stop
