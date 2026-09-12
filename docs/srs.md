@@ -1,11 +1,11 @@
 # jClaudeCode 软件需求规格说明书(SRS)
 
-> 版本:v0.72(阶段十收官:WebFetch / /effort 调档 + 收官盘点 · 2026-09-11)
-> 状态:v0.5 进行中 —— 440 轮迭代 · 681 测试全绿(2 skipped) · 355 份笔记(编号至 377) · 版本 **0.5.0**(pom=VERSION=dist) · GraalVM 原生 jcc.exe(57.4MB,热启 47-70ms)
-> 能力面(截至 0.5.0+阶段十):REPL + 全屏 TUI 双前端 · AgentLoop 自主循环 · steer 插话 · /rewind 回退 · /restore 文件检查点(20 个滚动保留,新建文件保守保留) · 生命周期 hooks(PreToolUse exit 2 可阻断/PostToolUse/Stop;只能加限制不能放行) · Todo 任务清单(三态;内置工具 12 个) · **WebFetch(HTML 粗提取:剥 script/style/标签+实体解码;2MB 体限+输出上限;代理/超时复用基建)** · **/effort 会话内调推理强度(会话覆盖→环境变量;OpenAI reasoning_effort)** · /export 会话导出(工具输出只留摘要) · @文件引用展开(存在才展开) · Bash 后台任务(background:true,/tasks 查看) · JCC.md 分层约定 · /goal · task 子代理 · Skills 与自定义命令 · memory · /models · --serve HTTP SSE · 无头三格式(--continue/--json-schema) · OAuth(PKCE+state) · MCP(stdio/HTTP) · HTTP 代理 · 分层超时+SSE 看门狗 · 提示词缓存(JCC_PROMPT_CACHE) · 用量/预算熔断 · 权限模式(acceptEdits/sandbox) · Bash 安全加固
-> 质量面:外部 review P0/P1 全量核销 · 并发回归锁定(UiStateConcurrencyTest) · 触发式收官扫描 · release 双路径演练零缺口(jar+native)
-> 规划:**阶段十收官**(对标六家,G53~G62 落地 9/10;收官盘点 notes/377:候选池=G60 worktree/Anthropic thinking/UserPromptSubmit hook/命名 profile;dist 0.5.0 版本推进待用户拍板)
-> 历史:逐轮明细见[工程记录节奏表](工程记录-迭代过程.md)(↔notes/321~377 一一对应);本状态行为**覆盖制**(notes/361)——只反映当前态,不再追加历史段
+> 版本:v0.74(阶段十一段二:可观测与命令面 —— /doctor 自检 / 命令占位符 / UserPromptSubmit hook / /compact 指示 / /diff · 2026-09-12)
+> 状态:v0.5 进行中 —— 447 轮迭代 · 740 测试全绿(2 skipped) · 362 份笔记(编号至 384) · 版本 **0.5.0**(pom=VERSION=dist) · GraalVM 原生 jcc.exe(57.4MB,热启 47-70ms)
+> 能力面(截至 0.5.0+段二):REPL + 全屏 TUI 双前端(**命令面一致**,notes/380 拉平:逻辑收敛为 Cli 静态纯函数,两端只差呈现) · AgentLoop 自主循环 · steer 插话 · /rewind 回退 · /restore 文件检查点 · 生命周期 hooks(PreToolUse exit 2 可阻断/PostToolUse/Stop) · **配置根统一(notes/379)**:`JCC_HOME` 贯通全部根(设置/会话/历史/约定),配置与扩展在 `.jclaudecode/`、程序数据在 `.jcc/`,旧项目 `.jcc/settings.json` 双读单写兼容 · **`JCC_MODEL` 落实**(优先级 `--model` > `JCC_MODEL` > 各家 `*_MODEL`) · **会话目录键 = 可读前缀 + SHA-256 前 16 位**(notes/380,修非 ASCII 路径碰撞;旧目录只读不迁) · Todo 清单 · /export 会话导出 + @文件引用 · Bash 后台任务 + /tasks · WebFetch(HTML 粗提取) · /effort 推理强度(OpenAI 侧) · JCC.md 分层约定(全局+项目根启动注入、子目录按需) · task 子代理 · Skills/自定义命令/自定义角色 · memory · /models 模型发现 · --serve HTTP SSE · 无头三格式(--continue/--json-schema) · OAuth(PKCE+state) · MCP(stdio/HTTP,tools+resources+prompts) · HTTP 代理 · 分层超时+SSE 看门狗 · 提示词缓存(JCC_PROMPT_CACHE) · 用量/预算熔断 · 权限模式(acceptEdits/sandbox) · Bash 安全加固 · 内置工具 12 个 · **/doctor 环境自检**(notes/381:模型来源/密钥掩码/配置根与旧布局/设置与 hooks 各层/扩展清单/MCP/会话/代理;`/doctor net` 才出网) · **命令占位符 `$ARGUMENTS`/`$1..$9`**(notes/382:无占位符时行为逐字不变) · **UserPromptSubmit hook**(notes/382:exit 2 拒绝本次输入、stdout 作附加上下文、不参与 matcher) · **`/compact <指示>`**(notes/383:指示追加、不替换摘要模板) · **`/diff` 会话变更预览**(notes/384:基线=最早检查点快照,零依赖 LCS,与 /restore 同源反向)
+> 质量面:外部 review P0/P1 全量核销 · 并发回归锁定(UiStateConcurrencyTest) · 触发式收官扫描 · release 双路径演练零缺口(jar+native) · **缺陷修复配反向断言**(先证明缺陷存在、再证明修复生效)
+> 规划:**阶段十一进行中**(notes/378 缺陷台账:段一 G63~G67 已核销,段二 G68~G72 已落地;剩段三 G73 图片输入、G75 Anthropic thinking 预算;段四 R450 版本推进 0.6.0 + native 重建;候选池:G60 worktree、statusline/output-styles、MCP 通知消费、剪贴板图片)
+> 历史:逐轮明细见[工程记录节奏表](工程记录-迭代过程.md)(↔notes/321~384 一一对应);本状态行为**覆盖制**(notes/361)——只反映当前态,不再追加历史段
 > 依据:docs/notes/01~12、claurst spec 01/03/06、官方 docs、桌面 PDF 97页、opencode V2 compaction 源码
 > 约束:文档中每个性能数字、参数名、错误路径均有学习依据可追溯
 

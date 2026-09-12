@@ -37,9 +37,9 @@ class InitCommandTest {
     @Test
     void createsSettingsAndMcpFiles() throws Exception {
         Cli.handleInitCommand(cwd, ps);
-        Path settingsPath = cwd.resolve(".jcc/settings.json");
+        Path settingsPath = cwd.resolve(".jclaudecode/settings.json");
         Path mcpPath = cwd.resolve(".mcp.json");
-        assertTrue(Files.exists(settingsPath), "应创建 settings.json");
+        assertTrue(Files.exists(settingsPath), "应创建 settings.json(notes/379 起项目配置根为 .jclaudecode)");
         assertTrue(Files.exists(mcpPath), "应创建 .mcp.json");
         // 验证 JSON 合法性
         assertDoesNotThrow(() -> new com.fasterxml.jackson.databind.ObjectMapper().readTree(Files.readString(settingsPath)));
@@ -52,6 +52,8 @@ class InitCommandTest {
         assertTrue(settingsText.contains("你可以用中文回复"), "systemAppend 示例应有中文示例值: " + settingsText);
         // R226(notes/178 D1):模板应含 MCP OAuth 认证示例
         assertTrue(settingsText.contains("_mcpAuth"), "模板应含 _mcpAuth 示例(notes/178 D1): " + settingsText);
+        // notes/379 D3:hooks 示例随模板一起给出,否则用户不知道有 hooks 这回事
+        assertTrue(settingsText.contains("PreToolUse"), "模板应含 hooks 示例(notes/379): " + settingsText);
     }
 
     @Test
@@ -65,9 +67,30 @@ class InitCommandTest {
     }
 
     @Test
-    void createsJccDirectoryIfMissing() {
-        assertFalse(Files.exists(cwd.resolve(".jcc")), "初始无 .jcc 目录");
+    void createsAssetSkeletonUnderJclaudecode() {
+        // notes/379 G65:此前只建 .jcc/,而技能/命令/角色读 .jclaudecode/——
+        // 用户按提示放文件会放错地方。现在建的必须是真正会被读取的位置。
+        assertFalse(Files.exists(cwd.resolve(".jclaudecode")), "初始无 .jclaudecode 目录");
         Cli.handleInitCommand(cwd, ps);
-        assertTrue(Files.isDirectory(cwd.resolve(".jcc")), "应自动创建 .jcc 目录");
+        Path asset = cwd.resolve(".jclaudecode");
+        assertTrue(Files.isDirectory(asset), "应自动创建 .jclaudecode 目录");
+        for (String sub : new String[]{"skills", "commands", "agents"}) {
+            assertTrue(Files.isDirectory(asset.resolve(sub)),
+                    "应创建 " + sub + "/ 骨架(用户可直接往里放文件)");
+        }
+    }
+
+    @Test
+    void hintsLegacyProjectLayoutWithoutMigrating() throws Exception {
+        // 旧项目已有 .jcc/settings.json → /init 应提示但不搬数据(取舍原则 2:兼容优先)
+        Path legacy = cwd.resolve(".jcc");
+        Files.createDirectories(legacy);
+        Files.writeString(legacy.resolve("settings.json"), "{}", StandardCharsets.UTF_8);
+
+        Cli.handleInitCommand(cwd, ps);
+
+        assertTrue(output().contains("旧设置") || output().contains("检测到"),
+                "应提示检测到旧布局: " + output());
+        assertTrue(Files.exists(legacy.resolve("settings.json")), "不得删除/搬走旧文件");
     }
 }

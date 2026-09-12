@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -111,5 +112,33 @@ class SkillsTest {
         // 未闭合 frontmatter:name 回退目录名,全文(含 --- 行)视为正文
         Skills.Definition broken = loaded.stream().filter(d -> d.name().equals("broken")).findFirst().orElseThrow();
         assertTrue(broken.body().contains("name: broken"));
+    }
+
+    // ---------- 自定义命令占位符(notes/382,阶段十一 G69) ----------
+
+    @Test
+    void substituteReplacesArgumentsAndPositional() {
+        String template = "审查 $1 的 $2 实现,附加说明:$ARGUMENTS";
+        assertEquals("审查 AgentLoop 的 diff 实现,附加说明:AgentLoop diff",
+                Skills.substitute(template, "AgentLoop diff"));
+    }
+
+    @Test
+    void substituteFillsMissingPositionalWithEmpty() {
+        // 缺位替换为空串(而不是留下 $2 字面量——那会把占位符原样漏给模型)
+        assertEquals("只给了 a 和 :", Skills.substitute("只给了 $1 和 $2:$3", "a"));
+    }
+
+    @Test
+    void substituteDoesNotReprocessDollarSignsInsideArguments() {
+        // 替换顺序:$1..$9 先、$ARGUMENTS 后。反过来的话,参数里的 "$1" 会被二次替换改烂。
+        assertEquals("echo $1", Skills.substitute("$ARGUMENTS", "echo $1"));
+    }
+
+    @Test
+    void hasPlaceholderDistinguishesPlainDollar() {
+        assertTrue(Skills.hasPlaceholder("$ARGUMENTS"));
+        assertTrue(Skills.hasPlaceholder("看 $2"));
+        assertFalse(Skills.hasPlaceholder("价格 5$ 或 $(pwd)"), "普通 $ 不该走替换分支");
     }
 }

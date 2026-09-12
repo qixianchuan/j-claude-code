@@ -180,7 +180,7 @@ class AgentRolesTest {
         TestProvider provider = new TestProvider(false);
         provider.mainReply = "审查结论:发现 1 处问题";
         SubAgents sub = new SubAgents(() -> provider, () -> null,
-                PermissionGate.defaults(), proj, proj.resolve(".jcc"));
+                PermissionGate.defaults(), proj, proj.resolve(".jclaudecode"));
 
         String summary = sub.run("reviewer", "看看 PermissionGate 有没有绕过的可能");
 
@@ -197,7 +197,7 @@ class AgentRolesTest {
         Path proj = dir.resolve("proj");
         TestProvider provider = new TestProvider(false);
         SubAgents sub = new SubAgents(() -> provider, () -> null,
-                PermissionGate.defaults(), proj, proj.resolve(".jcc"));
+                PermissionGate.defaults(), proj, proj.resolve(".jclaudecode"));
 
         sub.run("explore", "找一下入口");
 
@@ -210,7 +210,7 @@ class AgentRolesTest {
     void subAgentRunUnknownRoleListsAvailable() {
         Path proj = dir.resolve("proj");
         SubAgents sub = new SubAgents(() -> new TestProvider(false), () -> null,
-                PermissionGate.defaults(), proj, proj.resolve(".jcc"));
+                PermissionGate.defaults(), proj, proj.resolve(".jclaudecode"));
 
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
                 () -> sub.run("hacker", "任务"));

@@ -31,7 +31,7 @@ public final class InputHistory {
 
     /** 默认历史文件:~/.jcc/history。 */
     public static InputHistory defaultHistory() {
-        return new InputHistory(Path.of(System.getProperty("user.home"), ".jcc", "history"));
+        return new InputHistory(dev.jclaudecode.JccPaths.globalHistoryFile());
     }
 
     /** 零操作实例:headless/测试路径(12 参 runRepl 旧签名)不落任何文件。 */

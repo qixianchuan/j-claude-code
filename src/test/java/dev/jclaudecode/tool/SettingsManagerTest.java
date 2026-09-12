@@ -52,7 +52,7 @@ class SettingsManagerTest {
         SettingsManager.saveProjectAllow(cwd, "Bash(npm run test)");
 
         SettingsManager.PermissionSettings merged = SettingsManager.load(
-                dir.resolve("no-global.json"), cwd.resolve(".jcc").resolve("settings.json"));
+                dir.resolve("no-global.json"), cwd.resolve(".jclaudecode").resolve("settings.json"));
 
         assertEquals(2, merged.allow().size());
         assertTrue(merged.allow().contains("Bash(npm run build)"));
@@ -62,13 +62,13 @@ class SettingsManagerTest {
     @Test
     void saveProjectAllowRebuildsBrokenFile() throws Exception {
         Path cwd = dir.resolve("repo");
-        Files.createDirectories(cwd.resolve(".jcc"));
-        Files.writeString(cwd.resolve(".jcc").resolve("settings.json"), "{bad");
+        Files.createDirectories(cwd.resolve(".jclaudecode"));
+        Files.writeString(cwd.resolve(".jclaudecode").resolve("settings.json"), "{bad");
 
         SettingsManager.saveProjectAllow(cwd, "Bash(echo x)");
 
         SettingsManager.PermissionSettings merged = SettingsManager.load(
-                dir.resolve("no-global.json"), cwd.resolve(".jcc").resolve("settings.json"));
+                dir.resolve("no-global.json"), cwd.resolve(".jclaudecode").resolve("settings.json"));
         assertEquals(1, merged.allow().size());
     }
 

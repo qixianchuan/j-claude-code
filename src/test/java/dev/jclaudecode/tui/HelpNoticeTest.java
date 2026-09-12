@@ -34,7 +34,11 @@ class HelpNoticeTest {
         // REPL 专属行不应出现:ToolSearch 在 TUI 无意义(工具经面板可见,notes/255 D2)
         String help = Fullscreen.helpNotice();
         assertFalse(help.contains("ToolSearch"), "TUI 索引不应含 REPL 专属 ToolSearch 行: " + help);
-        assertFalse(help.contains("/init"), "TUI 索引不应含 /init(plan §5:TUI 不做): " + help);
+        // notes/380 G67 起口径变更:此前 TUI 刻意不做 /init,导致同一产品两个前端两套能力,
+        // 用户切换前端后找不到命令。现改为命令面拉平(REPL/TUI 双向补齐),故 /init 应出现。
+        assertTrue(help.contains("/init"), "命令面拉平后 TUI 应有 /init(notes/380): " + help);
+        assertTrue(help.contains("/usage") && help.contains("/mode") && help.contains("/history"),
+                "命令面拉平后 TUI 应有 /usage /mode /history: " + help);
     }
 
     @Test

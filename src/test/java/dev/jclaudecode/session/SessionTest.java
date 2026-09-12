@@ -174,11 +174,10 @@ class SessionTest {
             Path b = Session.create(Path.of("D:/测试")).transcriptFile().getParent();
             created[0] = a;
             created[1] = b;
-            // 已知缺陷:路径净化把非 [A-Za-z0-9_.-] 一律替换成 _,中文目录名退化为等长下划线,
-            // 于是 D:/项目 与 D:/测试 碰撞到同一个转写目录(不同项目的会话会互相串)。
-            // 这里固化当前(错误)行为,待修复后该断言应翻转为 assertNotEquals。
-            assertEquals(a, b, "已知缺陷:不同的非 ASCII 目录净化后碰撞为同一目录");
-            // 对照:ASCII 可区分的目录仍映射到不同目录
+            // notes/380 已修复该缺陷:会话目录键 = 可读前缀 + 绝对路径 SHA-256 前 16 位。
+            // 本用例原先固化的是"缺陷期行为"(断言两者相等),修复后按当时的约定翻转为 assertNotEquals。
+            assertNotEquals(a, b, "不同的非 ASCII 目录必须映射到不同转写目录(notes/380 修复)");
+            // 对照:ASCII 可区分的目录同样映射到不同目录
             Path c = Session.create(Path.of("D:/alpha")).transcriptFile().getParent();
             Path d = Session.create(Path.of("D:/beta")).transcriptFile().getParent();
             created[2] = c;

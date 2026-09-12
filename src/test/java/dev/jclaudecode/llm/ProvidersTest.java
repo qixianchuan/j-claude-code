@@ -3,6 +3,7 @@ package dev.jclaudecode.llm;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
  * Providers 工厂测试(ADR-002)。
@@ -28,5 +29,30 @@ class ProvidersTest {
                 AnthropicProvider.create("sk-test", null).info().id());
         assertEquals("openai-compatible",
                 OpenAICompatProvider.create("sk-test", null, null).info().id());
+    }
+
+    /**
+     * notes/379 G64:{@code JCC_MODEL} 此前只写在 {@code --help} 里、源码从不读取——
+     * "文档承诺但没实现"属硬伤。本轮落实为中立默认模型名,优先级低于 {@code --model} 旗标、
+     * 高于各家 {@code *_MODEL}。这里守护优先级本身(纯函数,不依赖环境变量)。
+     */
+    @Test
+    void modelResolutionPrefersCliFlagThenNeutralEnv() {
+        assertEquals("cli-model", Providers.resolveModel("cli-model", "jcc-model"),
+                "--model 旗标优先于 JCC_MODEL");
+        assertEquals("jcc-model", Providers.resolveModel(null, "jcc-model"),
+                "无旗标时用 JCC_MODEL");
+        assertEquals("jcc-model", Providers.resolveModel("  ", "jcc-model"),
+                "空白旗标按未设置处理");
+        assertEquals("cli-model", Providers.resolveModel(" cli-model ", null),
+                "旗标两侧空白应被 strip");
+    }
+
+    @Test
+    void modelResolutionReturnsNullWhenNothingConfigured() {
+        assertNull(Providers.resolveModel(null, null),
+                "两者都没有时返回 null——交给各家读自己的 *_MODEL 与内置默认");
+        assertNull(Providers.resolveModel(" ", "\t"),
+                "空白一律按未设置,不得把空白当模型名发出去");
     }
 }

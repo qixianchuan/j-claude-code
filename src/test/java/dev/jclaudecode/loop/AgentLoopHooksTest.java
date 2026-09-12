@@ -60,8 +60,9 @@ class AgentLoopHooksTest {
     @Test
     void preToolUseHookBlocksToolAndLoopContinues(@TempDir Path dir) throws Exception {
         Files.writeString(dir.resolve("secret.txt"), "sensitive");
-        // 真实项目配置:Read 工具被 hook 阻断;命令 "exit 2" 在 PowerShell 与 sh 下同语义
-        Path settings = dir.resolve(".jcc").resolve("settings.json");
+        // 真实项目配置(notes/379 起项目配置根是 .jclaudecode):Read 工具被 hook 阻断;
+        // 命令 "exit 2" 在 PowerShell 与 sh 下同语义
+        Path settings = dir.resolve(".jclaudecode").resolve("settings.json");
         Files.createDirectories(settings.getParent());
         Files.writeString(settings, """
                 {"hooks": {"PreToolUse": [{"matcher": "Read", "command": "exit 2"}]}}

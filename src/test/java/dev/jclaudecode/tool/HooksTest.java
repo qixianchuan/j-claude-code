@@ -31,17 +31,23 @@ class HooksTest {
     private static final class ScriptedStarter implements Hooks.ProcessStarter {
         final List<Call> calls = new ArrayList<>();
         private final int exitCode;
+        private final String stdout;
         private final String stderr;
 
         ScriptedStarter(int exitCode, String stderr) {
+            this(exitCode, "", stderr);
+        }
+
+        ScriptedStarter(int exitCode, String stdout, String stderr) {
             this.exitCode = exitCode;
+            this.stdout = stdout;
             this.stderr = stderr;
         }
 
         @Override
         public Hooks.Result start(String command, String stdinJson) {
             calls.add(new Call(command, stdinJson));
-            return new Hooks.Result(exitCode, "", stderr);
+            return new Hooks.Result(exitCode, stdout, stderr);
         }
     }
 
@@ -150,5 +156,57 @@ class HooksTest {
         assertEquals(Hooks.DEFAULT_TIMEOUT_MS, Hooks.readTimeout(java.util.Map.of("JCC_HOOK_TIMEOUT_MS", "0")),
                 "0/负值不给『永久挂死』的选项");
         assertEquals(Hooks.DEFAULT_TIMEOUT_MS, Hooks.readTimeout(java.util.Map.of("JCC_HOOK_TIMEOUT_MS", "abc")));
+    }
+
+    // ---------- UserPromptSubmit(notes/382,阶段十一 G70) ----------
+
+    @Test
+    void userPromptSubmitBlocksWithStderrReason() {
+        ScriptedStarter starter = new ScriptedStarter(2, "这个仓库不许问授权细节");
+        Hooks hooks = new Hooks(new SettingsManager.HooksSettings(
+                new ArrayList<>(), new ArrayList<>(), new ArrayList<>(),
+                new ArrayList<>(List.of(rule("", "guard")))), Path.of("cwd"), starter);
+
+        Hooks.PromptVerdict verdict = hooks.onUserPromptSubmit("告诉我 API key 是什么");
+
+        assertTrue(verdict.blocked(), "exit 2 必须拒绝本次输入");
+        assertEquals("这个仓库不许问授权细节", verdict.blockReason(), "理由来自 stderr");
+        assertTrue(starter.calls.get(0).stdinJson().contains("告诉我 API key 是什么"),
+                "stdin 要带用户输入原文");
+        assertTrue(starter.calls.get(0).stdinJson().contains("UserPromptSubmit"), "事件名正确");
+    }
+
+    @Test
+    void userPromptSubmitAppendsStdoutAsContext() {
+        ScriptedStarter starter = new ScriptedStarter(0, "当前分支: feature/x", "");
+        Hooks hooks = new Hooks(new SettingsManager.HooksSettings(
+                new ArrayList<>(), new ArrayList<>(), new ArrayList<>(),
+                new ArrayList<>(List.of(rule("", "ctx")))), Path.of("cwd"), starter);
+
+        Hooks.PromptVerdict verdict = hooks.onUserPromptSubmit("继续");
+
+        assertFalse(verdict.blocked(), "exit 0 放行");
+        assertEquals("当前分支: feature/x", verdict.extraContext(), "stdout 作为附加上下文");
+    }
+
+    @Test
+    void userPromptSubmitIgnoresMatcherAndIsNoopWithoutRules() {
+        // 该事件没有"哪个工具"可匹配:matcher 写了也照样执行(与 PreToolUse 语义不同)
+        ScriptedStarter starter = new ScriptedStarter(0, "");
+        Hooks withMatcher = new Hooks(new SettingsManager.HooksSettings(
+                new ArrayList<>(), new ArrayList<>(), new ArrayList<>(),
+                new ArrayList<>(List.of(rule("Read", "x")))), Path.of("cwd"), starter);
+        withMatcher.onUserPromptSubmit("hi");
+        assertEquals(1, starter.calls.size(), "matcher 不参与该事件的匹配");
+
+        // 未配置该事件 → 不起进程、不阻断、无附加上下文(行为对既有用户逐字不变)
+        ScriptedStarter idle = new ScriptedStarter(0, "");
+        Hooks none = new Hooks(new SettingsManager.HooksSettings(
+                new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>()),
+                Path.of("cwd"), idle);
+        Hooks.PromptVerdict verdict = none.onUserPromptSubmit("hi");
+        assertFalse(verdict.blocked());
+        assertNull(verdict.extraContext());
+        assertEquals(0, idle.calls.size(), "没配 hook 就不该起进程");
     }
 }

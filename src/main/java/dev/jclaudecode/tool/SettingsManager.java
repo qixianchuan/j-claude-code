@@ -82,29 +82,46 @@ public final class SettingsManager {
      *
      * @param preToolUse  工具执行前触发;exit 2 可阻断
      * @param postToolUse 工具执行后触发(无论成败)
-     * @param stop        一轮对话结束时触发
+     * @param stop            一轮对话结束时触发
+     * @param userPromptSubmit 用户输入进入模型前触发(notes/382,阶段十一 G70):
+     *                         exit 2 拒绝本次输入,stdout 作为附加上下文;
+     *                         没有"哪个工具"可匹配,故不参与 matcher,所有规则都执行
      */
-    public record HooksSettings(List<HookRule> preToolUse, List<HookRule> postToolUse, List<HookRule> stop) {
+    public record HooksSettings(List<HookRule> preToolUse, List<HookRule> postToolUse, List<HookRule> stop,
+                                List<HookRule> userPromptSubmit) {
 
-        /** @return 三组空列表构成的空设置(非 null,便于调用方无条件使用) */
+        /**
+         * 三事件构造(notes/382 前既有形态)。保留它不是为了兼容旧代码,
+         * 而是承认"只想配前三个事件"是常见写法——让调用方不必为第四个事件
+         * 写一串 {@code new ArrayList<>()} 噪声。{@code userPromptSubmit} 默认为空。
+         */
+        public HooksSettings(List<HookRule> preToolUse, List<HookRule> postToolUse, List<HookRule> stop) {
+            this(preToolUse, postToolUse, stop, new ArrayList<>());
+        }
+
+        /** @return 四组空列表构成的空设置(非 null,便于调用方无条件使用) */
         public static HooksSettings empty() {
-            return new HooksSettings(new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+            return new HooksSettings(new ArrayList<>(), new ArrayList<>(), new ArrayList<>(),
+                    new ArrayList<>());
         }
     }
 
     /**
-     * @return 全局设置文件路径 {@code ~/.jcc/settings.json}
+     * 全局设置文件的<b>写入</b>位置(notes/379):{@code <JCC_HOME|user.home>/.jclaudecode/settings.json}。
+     * 旧位置 {@code .jcc/settings.json} 仍兼容读,见 {@link dev.jclaudecode.JccPaths#globalSettingsForRead()}。
      */
     public static Path globalSettingsFile() {
-        return Path.of(System.getProperty("user.home"), ".jcc", "settings.json");
+        return dev.jclaudecode.JccPaths.globalSettingsFile();
     }
 
     /**
+     * 项目设置文件的<b>写入</b>位置(notes/379):{@code <cwd>/.jclaudecode/settings.json}。
+     * 旧位置 {@code <cwd>/.jcc/settings.json} 仍兼容读(双读单写,不搬用户数据)。
+     *
      * @param cwd 工作目录
-     * @return 项目设置文件路径 {@code <cwd>/.jcc/settings.json}
      */
     public static Path projectSettingsFile(Path cwd) {
-        return cwd.toAbsolutePath().normalize().resolve(".jcc").resolve("settings.json");
+        return dev.jclaudecode.JccPaths.projectSettingsFile(cwd);
     }
 
     /**
@@ -114,7 +131,8 @@ public final class SettingsManager {
      * @return 合并后的规则;文件缺失时为空规则集(绝不是 null)
      */
     public static PermissionSettings load(Path cwd) {
-        return load(globalSettingsFile(), projectSettingsFile(cwd));
+        return load(dev.jclaudecode.JccPaths.globalSettingsForRead(),
+                dev.jclaudecode.JccPaths.projectSettingsForRead(cwd));
     }
 
     /**
@@ -126,8 +144,8 @@ public final class SettingsManager {
      * @return 提示词设置;{@code systemAppend()} 为 null 表示没有追加
      */
     public static PromptSettings loadSystemAppend(Path cwd) {
-        String global = readAppend(globalSettingsFile(), "全局设置");
-        String project = readAppend(projectSettingsFile(cwd), "项目设置");
+        String global = readAppend(dev.jclaudecode.JccPaths.globalSettingsForRead(), "全局设置");
+        String project = readAppend(dev.jclaudecode.JccPaths.projectSettingsForRead(cwd), "项目设置");
         return new PromptSettings(project != null ? project : global);
     }
 
@@ -140,7 +158,8 @@ public final class SettingsManager {
      * @return 合并后的 hooks;文件缺失时为空配置(绝不是 null)
      */
     public static HooksSettings loadHooks(Path cwd) {
-        return loadHooks(globalSettingsFile(), projectSettingsFile(cwd));
+        return loadHooks(dev.jclaudecode.JccPaths.globalSettingsForRead(),
+                dev.jclaudecode.JccPaths.projectSettingsForRead(cwd));
     }
 
     /**
@@ -186,6 +205,7 @@ public final class SettingsManager {
             readHookRules(hooks.path("PreToolUse"), result.preToolUse());
             readHookRules(hooks.path("PostToolUse"), result.postToolUse());
             readHookRules(hooks.path("Stop"), result.stop());
+            readHookRules(hooks.path("UserPromptSubmit"), result.userPromptSubmit());
         } catch (IOException e) {
             System.err.println("[警告] " + label + "解析失败,已跳过该层: " + file + " (" + e.getMessage() + ")");
         }

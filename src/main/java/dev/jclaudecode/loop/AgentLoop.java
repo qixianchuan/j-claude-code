@@ -839,10 +839,21 @@ public final class AgentLoop {
      * @throws InterruptedException 总结模型调用期间线程被中断(尊重用户中断,不上吞)
      */
     public CompactStats fullCompactNow() throws InterruptedException {
+        return fullCompactNow(null);
+    }
+
+    /**
+     * 带自定义指示的压缩(notes/383,阶段十一 G71):{@code /compact <指示>} 透传到这里,
+     * 指示只影响本次摘要的侧重,不改变压缩的边界与保留策略。
+     *
+     * @param extraInstruction 额外要求;null/空白 = 与旧行为逐字一致
+     */
+    public CompactStats fullCompactNow(String extraInstruction) throws InterruptedException {
         // 压缩前估算(notes/44 D1):全量消息;记录压缩前摘要首行(notes/80 D2)
         int beforeTokens = TokenEstimator.estimate(session.messages());
         String beforeSummary = preview(session.systemSummary());
-        var result = AutoCompactor.compact(session, provider, compactKeepTokens, compactSummaryMaxTokens);
+        var result = AutoCompactor.compact(session, provider, compactKeepTokens, compactSummaryMaxTokens,
+                extraInstruction);
         if (result.isEmpty()) {
             return null;
         }

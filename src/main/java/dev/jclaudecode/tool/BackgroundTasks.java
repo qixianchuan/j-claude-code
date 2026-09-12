@@ -30,7 +30,7 @@ public final class BackgroundTasks {
 
     /** 最多保留的任务目录数。 */
     public static final int MAX_KEEP = 50;
-    private static final String ROOT = ".jclaudecode";
+    /** 后台任务目录名(落在项目配置根 {@code <cwd>/.jclaudecode/} 之下,口径见 notes/379)。 */
     private static final String DIR_NAME = "tasks";
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -40,7 +40,7 @@ public final class BackgroundTasks {
     /** @param cwd 项目工作目录 */
     public BackgroundTasks(Path cwd) {
         this.cwd = cwd.toAbsolutePath().normalize();
-        this.root = this.cwd.resolve(ROOT).resolve(DIR_NAME);
+        this.root = dev.jclaudecode.JccPaths.projectAssetDir(this.cwd).resolve(DIR_NAME);
     }
 
     /**

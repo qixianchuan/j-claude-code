@@ -469,6 +469,18 @@ public final class Fullscreen implements AutoCloseable {
         String effective = expanded != null ? expanded : text;
         // @文件引用展开(notes/373,阶段十 G61):与 REPL 同一 AtMention,不造第二口径
         effective = dev.jclaudecode.cli.AtMention.expand(cwd, effective);
+        // UserPromptSubmit hook(notes/382,阶段十一 G70):与 REPL 同口径同一实现;
+        // 拒绝时只提示理由、不再起 worker(输入没进模型,不产生任何会话记录)
+        dev.jclaudecode.tool.Hooks.PromptVerdict verdict =
+                dev.jclaudecode.tool.Hooks.load(cwd).onUserPromptSubmit(effective);
+        if (verdict.blocked()) {
+            state.notice = "已被 UserPromptSubmit hook 拒绝: " + verdict.blockReason();
+            dirty.set(true);
+            return;
+        }
+        if (verdict.extraContext() != null) {
+            effective = effective + "\n\n" + verdict.extraContext();
+        }
         // TUI 输入落历史(notes/284 G51,round 348):与 REPL 同口径,跨会话连续性;
         // history 字段由构造器保证非 null(null → disabled 零操作)
         history.append(text);
@@ -493,6 +505,73 @@ public final class Fullscreen implements AutoCloseable {
             running.set(false);
             return true;
         }
+        if (text.equals("/diff") || text.startsWith("/diff ")) {
+            // 会话变更预览(notes/384,阶段十一 G72):与 REPL 同一 ChangeDiff;
+            // notice 是单行通道,故只给计数摘要(明细到 REPL /diff 看)
+            state.notice = dev.jclaudecode.tool.ChangeDiff.summary(cwd, loop.checkpoints());
+            dirty.set(true);
+            return true;
+        }
+        if (text.equals("/usage")) {
+            // 用量(notes/380 双端拉平):单行摘要,与 REPL /usage 同源(同一 UsageTracker)
+            state.notice = dev.jclaudecode.cli.Cli.usageNotice(loop.usageTracker());
+            dirty.set(true);
+            return true;
+        }
+        if (text.equals("/history")) {
+            // 输入历史(notes/380 双端拉平):REPL 一直是多行回看,TUI 只给单行摘要
+            state.notice = dev.jclaudecode.cli.Cli.historyNotice(history);
+            dirty.set(true);
+            return true;
+        }
+        if (text.equals("/mode") || text.startsWith("/mode ")) {
+            // 权限模式(notes/380 双端拉平):与 REPL 共用 applyMode,单一来源
+            String arg = text.equals("/mode") ? null : text.substring("/mode ".length()).strip();
+            state.notice = dev.jclaudecode.cli.Cli.applyMode(gate, arg);
+            dirty.set(true);
+            return true;
+        }
+        if (text.equals("/init")) {
+            // 初始化脚手架(notes/380 双端拉平):复用 REPL 同一实现,输出收集成单行 notice
+            java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+            dev.jclaudecode.cli.Cli.handleInitCommand(cwd,
+                    new java.io.PrintStream(buf, true, java.nio.charset.StandardCharsets.UTF_8));
+            String all = buf.toString(java.nio.charset.StandardCharsets.UTF_8).strip();
+            state.notice = all.isEmpty()
+                    ? "[/init] 无输出"
+                    : "[" + all.replace("\n", "; ") + "]";
+            dirty.set(true);
+            return true;
+        }
+        if (text.equals("/doctor") || text.startsWith("/doctor ")) {
+            // 环境自检(notes/381,阶段十一 G68):静态项即时出;`/doctor net` 要出网 →
+            // 起后台线程(与 /models 同款),不阻塞渲染循环
+            String sub = text.length() > "/doctor".length()
+                    ? text.substring("/doctor".length()).strip() : "";
+            java.util.List<dev.jclaudecode.cli.Doctor.Item> items = dev.jclaudecode.cli.Cli.doctorItems(
+                    cwd, provider, dev.jclaudecode.cli.Cli.connectedMcpServers(tools));
+            state.notice = dev.jclaudecode.cli.Cli.doctorNotice(items);
+            dirty.set(true);
+            if (sub.equals("net")) {
+                Thread probe = new Thread(() -> {
+                    java.util.List<dev.jclaudecode.cli.Doctor.Item> all =
+                            new java.util.ArrayList<>(items);
+                    all.add(dev.jclaudecode.cli.Doctor.connectivity(
+                            dev.jclaudecode.cli.Cli.baseUrlForProvider(),
+                            dev.jclaudecode.cli.Cli.apiKeyForProvider(),
+                            dev.jclaudecode.cli.Cli.isAnthropicProvider()));
+                    synchronized (state) {
+                        state.notice = dev.jclaudecode.cli.Cli.doctorNotice(all);
+                    }
+                    dirty.set(true);
+                }, "jcc-tui-doctor");
+                probe.setDaemon(true);
+                probe.start();
+            } else if (!sub.isEmpty()) {
+                state.notice = "用法: /doctor(静态自检)/doctor net(追加端点连通性)";
+            }
+            return true;
+        }
         if (text.equals("/help")) {
             // 命令索引(notes/255/256,round 319):notice 是单行通道(Layout 渲染为输入行替换),
             // 不搬 REPL 多行 /help;语义源收敛到 helpNotice 纯函数
@@ -502,7 +581,10 @@ public final class Fullscreen implements AutoCloseable {
         }
         if (text.equals("/compact") || text.startsWith("/compact ")) {
             try {
-                var stats = loop.fullCompactNow();
+                // 自定义指示(notes/383,阶段十一 G71):TUI 此前收了参数却丢弃,现与 REPL 同口径透传
+                String compactHint = text.equals("/compact") ? null
+                        : text.substring("/compact ".length()).strip();
+                var stats = loop.fullCompactNow(compactHint);
                 state.notice = stats == null ? "(无需压缩或压缩失败)"
                         : "(已压缩: " + stats.beforeTokens() + "→" + stats.afterTokens() + " token)";
             } catch (InterruptedException e) {
@@ -522,10 +604,10 @@ public final class Fullscreen implements AutoCloseable {
             if (next != null) {
                 palette = next;
                 state.notice = "已切换为 " + themeName(next) + " 主题";
-                // 主题持久化(notes/296 D1,round 360):写 settings.json theme 字段,fail-soft
-                String saved = persistTheme(themeName(next));
-                if (saved != null) {
-                    state.notice += "、" + saved;
+                // 主题持久化(notes/296 D1,round 360;notes/380 起实现迁到 Cli.persistTheme,
+                // 与 REPL 的 /theme 共用同一份 read-modify-write,不再各写一套)
+                if (dev.jclaudecode.cli.Cli.persistTheme(cwd, themeName(next))) {
+                    state.notice += "、已保存到 settings.json";
                 }
             } else if (arg == null || arg.isEmpty()) {
                 state.notice = "当前主题: " + themeName(palette) + "(/theme plain|default 切换)";
@@ -865,7 +947,9 @@ public final class Fullscreen implements AutoCloseable {
                 + " /clear 清空会话 /rewind [N] 回退轮次 /restore [编号] 文件回滚"
                 + " /todo 任务清单 /tasks 后台任务 /export 导出会话 /effort 推理强度"
                 + " /goal <条件> 持续执行(status|pause|resume|stop)"
-                + " /theme 切主题 /plan 规划模式 /status 状态一览 — 运行中直接输入即插话;详情见 README 命令表";
+                + " /theme 切主题 /plan 规划模式 /status 状态一览"
+                + " /usage 用量 /mode 权限模式 /history 输入历史 /init 初始化骨架 /doctor 环境自检 /diff 会话变更"
+                + " — 运行中直接输入即插话;详情见 README 命令表";
     }
 
     /**
@@ -891,38 +975,8 @@ public final class Fullscreen implements AutoCloseable {
      * @param palette 当前主题(非 null)
      * @return "plain" 或 "default"
      */
-    static String themeName(Palette palette) {
+    public static String themeName(Palette palette) {
         return palette.toolColor().isEmpty() ? "plain" : "default";
-    }
-
-    /**
-     * 主题持久化(notes/296 D1,round 360):把主题名写进 {@code <cwd>/.jcc/settings.json}
-     * 的 {@code theme} 字段(read-modify-write,保留既有字段)。fail-soft:任何 IO/JSON
-     * 失败返回 {@code null}(切换本身已生效,仅不落盘);成功返回提示后缀("已保存到 settings.json")。
-     *
-     * @param name 主题名(plain/default)
-     * @return 成功时的提示后缀;失败返回 null
-     */
-    private String persistTheme(String name) {
-        Path settingsFile = cwd.resolve(".jcc").resolve("settings.json");
-        try {
-            com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
-            com.fasterxml.jackson.databind.node.ObjectNode root;
-            if (java.nio.file.Files.isRegularFile(settingsFile)) {
-                com.fasterxml.jackson.databind.JsonNode parsed = mapper.readTree(settingsFile.toFile());
-                root = parsed != null && parsed.isObject()
-                        ? (com.fasterxml.jackson.databind.node.ObjectNode) parsed
-                        : mapper.createObjectNode();
-            } else {
-                java.nio.file.Files.createDirectories(settingsFile.getParent());
-                root = mapper.createObjectNode();
-            }
-            root.put("theme", name);
-            mapper.writerWithDefaultPrettyPrinter().writeValue(settingsFile.toFile(), root);
-            return "已保存到 settings.json";
-        } catch (Exception e) {
-            return null;
-        }
     }
 
     /**

@@ -47,7 +47,7 @@ public final class ProjectContext {
      * @return 组合好的约定段;两层都不存在时返回 null(调用方跳过注入,与 Skills 同口径)
      */
     public static String bootSection(Path cwd) {
-        return bootSection(cwd, Path.of(System.getProperty("user.home"), GLOBAL_DIR));
+        return bootSection(cwd, dev.jclaudecode.JccPaths.globalAssetDir());
     }
 
     /**

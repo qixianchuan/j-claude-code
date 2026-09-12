@@ -247,6 +247,22 @@ public final class AutoCompactor {
     public static Optional<FullCompactionResult> compact(
             Session session, ChatProvider provider, int keepTokens, int summaryMaxTokens)
             throws InterruptedException {
+        return compact(session, provider, keepTokens, summaryMaxTokens, null);
+    }
+
+    /**
+     * 带自定义指示的全量压缩(notes/383,阶段十一 G71)。
+     *
+     * <p>用户可以在压缩时提要求("保留所有 API 契约细节""把未完成 TODO 列全"),
+     * 指示会被追加到摘要 prompt 末尾——刻意做成"追加"而不是"替换模板":
+     * 压缩产物要继续当 system 前置段使用,格式约束不能被用户随手写的一句话破坏。
+     *
+     * @param extraInstruction 额外要求;null/空白表示无(行为与旧版逐字一致)
+     */
+    public static Optional<FullCompactionResult> compact(
+            Session session, ChatProvider provider, int keepTokens, int summaryMaxTokens,
+            String extraInstruction)
+            throws InterruptedException {
         List<Message> messages = session.messages();
         int boundary = findBoundary(messages, keepTokens);
         if (boundary <= 0) {
@@ -257,6 +273,10 @@ public final class AutoCompactor {
             return Optional.empty();
         }
         String prompt = buildSummaryPrompt(head, session.systemSummary());
+        if (extraInstruction != null && !extraInstruction.isBlank()) {
+            prompt = prompt + "\n\n用户本次压缩的额外要求(在不破坏上述摘要格式的前提下优先满足):\n"
+                    + extraInstruction.strip();
+        }
         String summary;
         try {
             summary = summarize(provider, prompt, summaryMaxTokens);

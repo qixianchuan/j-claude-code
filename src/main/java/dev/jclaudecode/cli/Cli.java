@@ -871,6 +871,8 @@ public final class Cli {
             throws IOException, InterruptedException {
         AgentLoop loop = newLoop(provider, tools, gate, approver, session, cwd, observer, systemPrompt);
         List<McpClient> mcpClients = connectMcp(cwd, tools);
+        // UserPromptSubmit hook(notes/382,阶段十一 G70):输入进模型前的最后一道闸
+        dev.jclaudecode.tool.Hooks promptHooks = dev.jclaudecode.tool.Hooks.load(cwd);
         // Goal 持续执行(notes/328,轮8):验证命令来自 JCC_GOAL_VALIDATE_CMD(用户显式配置,
         // 模型不可注入);未配置时用 noop 验证器(模型自证完成)
         String validateCmd = System.getenv("JCC_GOAL_VALIDATE_CMD");
@@ -904,6 +906,11 @@ public final class Cli {
                     continue;
                 }
                 history.append(input);
+                if (input.equals("/help")) {
+                    // 命令索引(notes/380,双端拉平):TUI 一直有 /help,REPL 此前只能靠启动 --help
+                    help(out);
+                    continue;
+                }
                 if (input.equals("/history")) {
                     // 输入历史回看(notes/281 G50,round 344):最近 20 条,时间正序
                     var recent = history.recent(dev.jclaudecode.cli.InputHistory.DEFAULT_RECENT);
@@ -986,6 +993,16 @@ public final class Cli {
                             | IOException e) {
                         out.println("[恢复失败] " + e.getMessage());
                     }
+                    continue;
+                }
+                if (input.equals("/diff") || input.startsWith("/diff ")) {
+                    // 会话视角变更预览(notes/384,阶段十一 G72):数据源=检查点基线快照,只读;
+                    // 与 git diff 的分工写在 ChangeDiff 类注释里(这里回答"这段会话改了什么")
+                    String diffTarget = input.equals("/diff") ? ""
+                            : input.substring("/diff ".length()).strip();
+                    out.println(diffTarget.isEmpty()
+                            ? dev.jclaudecode.tool.ChangeDiff.render(cwd, loop.checkpoints())
+                            : dev.jclaudecode.tool.ChangeDiff.renderFile(cwd, loop.checkpoints(), diffTarget));
                     continue;
                 }
                 if (input.equals("/todo")) {
@@ -1075,9 +1092,12 @@ public final class Cli {
                     }
                     continue;
                 }
-                if (input.equals("/compact")) {
+                if (input.equals("/compact") || input.startsWith("/compact ")) {
                     // 手动全量压缩(FR-31,v0.2);成功后输出前后 token 统计(notes/44 D3)
-                    var stats = loop.fullCompactNow();
+                    // 自定义指示(notes/383,阶段十一 G71):/compact <要求> 让摘要侧重用户关心的事
+                    String compactHint = input.equals("/compact") ? null
+                            : input.substring("/compact ".length()).strip();
+                    var stats = loop.fullCompactNow(compactHint);
                     if (stats == null) {
                         out.println("[无需压缩或压缩失败,继续对话]");
                     } else {
@@ -1097,6 +1117,25 @@ public final class Cli {
                     handleInitCommand(cwd, out);
                     continue;
                 }
+                if (input.equals("/theme") || input.startsWith("/theme ")) {
+                    // 主题设置(notes/380,双端拉平):TUI 端切配色并即时重绘;REPL(区块模式)端
+                    // 没有调色板可换,但同样能读/写项目 settings.json——让用户在哪一端都能设好主题
+                    String arg = input.equals("/theme") ? null : input.substring("/theme ".length()).strip();
+                    if (arg == null || arg.isBlank()) {
+                        String current = dev.jclaudecode.tui.Fullscreen.themeName(
+                                dev.jclaudecode.tui.Palette.from(
+                                        dev.jclaudecode.JccPaths.projectSettingsForRead(cwd)));
+                        out.println("当前主题: " + current + "(可选 plain | default;TUI 内切换即时生效)");
+                    } else if (normalizeTheme(arg) == null) {
+                        out.println("[未知主题] " + arg + "(支持: plain | default)");
+                    } else {
+                        String name = normalizeTheme(arg);
+                        out.println("[已设置主题 " + name + "]"
+                                + (persistTheme(cwd, name) ? " 已保存到 settings.json"
+                                : " 保存失败(仅本进程有效)"));
+                    }
+                    continue;
+                }
                 if (input.equals("/usage")) {
                     // 用量与成本(notes/337):累计口径见 UsageTracker(实测/估算分列)
                     out.println(loop.usageTracker().summary());
@@ -1106,6 +1145,22 @@ public final class Cli {
                     // 权限模式(notes/338):default / acceptEdits / sandbox
                     out.println(applyMode(gate,
                             input.equals("/mode") ? null : input.substring("/mode ".length()).strip()));
+                    continue;
+                }
+                if (input.equals("/doctor") || input.startsWith("/doctor ")) {
+                    // 环境自检(notes/381,阶段十一 G68):静态项不出网;`/doctor net` 才显式
+                    // 追加一次模型列表拉取作为连通性验证——是否出网由用户决定,不偷偷联网
+                    var items = doctorItems(cwd, provider, connectedMcpServers(tools));
+                    String sub = input.length() > "/doctor".length()
+                            ? input.substring("/doctor".length()).strip() : "";
+                    if (sub.equals("net")) {
+                        items.add(Doctor.connectivity(baseUrlForProvider(), apiKeyForProvider(),
+                                isAnthropicProvider()));
+                    } else if (!sub.isEmpty()) {
+                        out.println("用法: /doctor(静态自检)/doctor net(追加端点连通性检查)");
+                        continue;
+                    }
+                    out.println(Doctor.render(items));
                     continue;
                 }
                 if (input.equals("/status")) {
@@ -1133,6 +1188,16 @@ public final class Cli {
                 // @文件引用展开(notes/373,阶段十 G61):存在的文件就地注入引用块,
                 // 无命中时逐字不变(防误伤邮箱等 @ 字样)
                 effective = AtMention.expand(cwd, effective);
+                // UserPromptSubmit hook(notes/382):exit 2 拒绝本次输入(理由给用户看),
+                // stdout 作为附加上下文拼在输入之后;两侧都不改变"没配 hook 时逐字不变"
+                var verdict = promptHooks.onUserPromptSubmit(effective);
+                if (verdict.blocked()) {
+                    out.println("[已被 UserPromptSubmit hook 拒绝] " + verdict.blockReason());
+                    continue;
+                }
+                if (verdict.extraContext() != null) {
+                    effective = effective + "\n\n" + verdict.extraContext();
+                }
                 out.println(Tui.userHeader(ansi));
                 out.println(effective);
                 out.println(Tui.assistantHeader(ansi));
@@ -1162,18 +1227,36 @@ public final class Cli {
     }
 
     /**
-     * /init 初始化脚手架(FR-09 / round 35 / notes/36):
-     * 创建项目级 .jcc/settings.json + .mcp.json 默认模板;
-     * 文件已存在→提示跳过(不覆盖);目录不存在时自动创建。
+     * /init 初始化脚手架(FR-09 / round 35 / notes/36;布局口径 notes/379 起调整):
+     * 创建项目配置根 {@code .jclaudecode/} 骨架——settings.json + skills/ commands/ agents/
+     * 三个空目录(用户往里放东西时不必先猜目录名),外加 {@code .mcp.json};
+     * 已存在的文件/目录一律跳过(不覆盖)。
+     *
+     * <p>与旧版的差别:此前只建 {@code .jcc/settings.json},而技能/命令/角色却读
+     * {@code .jclaudecode/}——首次初始化后用户按提示放文件会放错地方。现在建的全是
+     * 真正会被读取的位置;若检测到旧 {@code .jcc/settings.json} 会提示一次(不搬数据)。
      */
-    static void handleInitCommand(Path cwd, PrintStream out) {
-        Path jccDir = cwd.resolve(".jcc");
-        Path settingsPath = jccDir.resolve("settings.json");
+    public static void handleInitCommand(Path cwd, PrintStream out) {
+        Path assetDir = dev.jclaudecode.JccPaths.projectAssetDir(cwd);
+        Path settingsPath = dev.jclaudecode.JccPaths.projectSettingsFile(cwd);
         Path mcpPath = cwd.resolve(".mcp.json");
+        // 旧布局判定必须在创建新 settings.json **之前**取——否则本方法自己刚写出的新文件
+        // 会把"只存在于旧位置"这个事实掩盖掉(第一版实现就踩了这个顺序坑,被测试抓到)
+        boolean legacyLayout = dev.jclaudecode.JccPaths.usesLegacyProjectLayout(cwd);
 
-        // .jcc/settings.json
+        // .jclaudecode/ 目录骨架
         try {
-            Files.createDirectories(jccDir);
+            Files.createDirectories(assetDir);
+            for (String sub : new String[]{"skills", "commands", "agents"}) {
+                Files.createDirectories(assetDir.resolve(sub));
+            }
+            out.println("[/init] 已就绪 " + assetDir + "/ (skills/ commands/ agents/)");
+        } catch (IOException e) {
+            out.println("[/init 失败] 创建 .jclaudecode 目录: " + e.getMessage());
+        }
+
+        // .jclaudecode/settings.json
+        try {
             if (Files.exists(settingsPath)) {
                 out.println("[/init] " + settingsPath + " 已存在,跳过");
             } else {
@@ -1184,7 +1267,8 @@ public final class Cli {
                         + "  \"_example\": {\n"
                         + "    \"deny\": [\"Bash(rm -rf *)\", \"Bash(/^git push .*/ )\"],\n"
                         + "    \"allow\": [\"Bash(git commit*)\", \"Bash(npm test*)\"],\n"
-                        + "    \"systemAppend\": \"你可以用中文回复,除非用户指定英文。\"\n"
+                        + "    \"systemAppend\": \"你可以用中文回复,除非用户指定英文。\",\n"
+                        + "    \"hooks\": {\"PreToolUse\": [{\"matcher\": \"Read\", \"command\": \"echo 拦截理由 1>&2; exit 2\"}]}\n"
                         + "  },\n"
                         + "  \"_mcpAuth\": \"MCP OAuth 认证见 .mcp.json 的 headers Authorization(或 401 自动授权流,notes/174)\"\n"
                         + "}\n";
@@ -1193,6 +1277,12 @@ public final class Cli {
             }
         } catch (IOException e) {
             out.println("[/init 失败] 创建 settings.json: " + e.getMessage());
+        }
+
+        // 旧布局提示(不自动迁移:搬配置属于用户决定,notes/379 取舍原则 2)
+        if (legacyLayout) {
+            out.println("[/init] 检测到旧设置 " + dev.jclaudecode.JccPaths.legacyProjectSettingsFile(cwd)
+                    + ",仍会被读取;建议把内容合并到 " + settingsPath + " 后删除旧文件");
         }
 
         // .mcp.json
@@ -1368,6 +1458,163 @@ public final class Cli {
      * 不做 account/connectivity(jcc 无对应概念,notes/192 §1)。
      */
     /**
+     * 环境自检条目(notes/381,阶段十一 G68):{@code /doctor} 的**静态**部分(不出网)。
+     * 纯组装、不打印——REPL 渲染多行、TUI 压成单行,两端消费的是同一份事实。
+     *
+     * @param cwd          项目目录
+     * @param provider     当前 provider(取 info 与生效模型名)
+     * @param mcpConnected 已连接的 MCP server 数
+     */
+    public static java.util.List<Doctor.Item> doctorItems(Path cwd, ChatProvider provider, int mcpConnected) {
+        java.util.List<Doctor.Item> items = new java.util.ArrayList<>();
+        var info = provider.info();
+        boolean anthropic = isAnthropicProvider();
+        String providerModel = System.getenv(anthropic ? "ANTHROPIC_MODEL" : "OPENAI_MODEL");
+        items.add(Doctor.providerCheck(info, dev.jclaudecode.llm.Providers.sourceOf(
+                info.model(), System.getenv("JCC_MODEL"), providerModel)));
+        String keyName = Doctor.requiredKeyName(info.id());
+        items.add(Doctor.keyCheck(info.id(), keyName == null ? null : System.getenv(keyName)));
+        java.util.Map<String, String> env = System.getenv();
+        String home = env.get("JCC_HOME");
+        items.add(Doctor.layoutCheck(cwd, env, home != null && !home.isBlank()));
+        items.add(Doctor.settingsCheck(cwd));
+        items.add(Doctor.hooksCheck(cwd));
+        items.add(Doctor.extensionCheck(cwd));
+        items.add(Doctor.mcpCheck(cwd, mcpConnected));
+        items.add(Doctor.sessionsCheck(cwd));
+        items.add(Doctor.proxyCheck(env));
+        return items;
+    }
+
+    /**
+     * 已连接的 MCP server 数(notes/381,{@code /doctor} 用):按注册表里
+     * {@code mcp__<server>__<tool>} 的前缀去重计数。
+     *
+     * <p>为什么不直接用 client 列表:全屏 TUI 不持有 {@code mcpClients}(只有 REPL 有),
+     * 而工具名是 TUI 唯一可观测的证据。两端走同一实现,才不会对
+     * "MCP 到底连了几个"给出两个答案——这正是 notes/380 的拉平纪律。
+     */
+    public static int connectedMcpServers(ToolRegistry tools) {
+        java.util.Set<String> servers = new java.util.HashSet<>();
+        for (ToolSpec spec : tools.specs()) {
+            String name = spec.name();
+            if (name.startsWith("mcp__")) {
+                int end = name.indexOf("__", "mcp__".length());
+                servers.add(end > 0 ? name.substring(0, end) : name);
+            }
+        }
+        return servers.size();
+    }
+
+    /** 当前 provider 的端点(notes/381 /doctor 连通性用;与 Provider 内部读法同源)。 */
+    public static String baseUrlForProvider() {
+        return isAnthropicProvider() ? System.getenv("ANTHROPIC_BASE_URL") : System.getenv("OPENAI_BASE_URL");
+    }
+
+    /** 当前 provider 的密钥。 */
+    public static String apiKeyForProvider() {
+        return isAnthropicProvider() ? System.getenv("ANTHROPIC_API_KEY") : System.getenv("OPENAI_API_KEY");
+    }
+
+    /** 把自检结果压成单行(TUI 的 notice 只容一行:计数 + 非正常项摘要)。 */
+    public static String doctorNotice(java.util.List<Doctor.Item> items) {
+        int bad = Doctor.count(items, Doctor.Status.FAIL);
+        int warn = Doctor.count(items, Doctor.Status.WARN);
+        StringBuilder sb = new StringBuilder("自检: ")
+                .append(bad == 0 && warn == 0 ? "全部正常" : bad + " 异常 / " + warn + " 需注意");
+        for (Doctor.Item item : items) {
+            if (item.status() != Doctor.Status.OK) {
+                sb.append(" · ").append(item.name()).append(' ')
+                        .append(item.status().mark()).append(' ').append(clip(item.detail(), 40));
+            }
+        }
+        if (bad == 0 && warn == 0) {
+            sb.append(" — 详情: REPL /doctor");
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 双端命令面拉平(notes/380,阶段十一 G67):以下纯函数是 REPL 与 TUI 的<b>唯一</b>实现,
+     * 两个前端各自只负责"把结果塞进多行输出 / 塞进单行 notice"——与 {@link #applyMode}
+     * 同款"单一来源"纪律,避免同一命令在两个前端长出两套行为。
+     */
+
+    /** /usage 的单行摘要(TUI 的 notice 是单行通道;多行全文仍走 {@code UsageTracker#summary})。 */
+    public static String usageNotice(dev.jclaudecode.llm.UsageTracker tracker) {
+        StringBuilder sb = new StringBuilder()
+                .append("用量: 输入 ").append(tracker.totalInput())
+                .append(" / 输出 ").append(tracker.totalOutput())
+                .append(" token(共 ").append(tracker.turns()).append(" 轮)");
+        if (tracker.cacheRead() > 0 || tracker.cacheCreation() > 0) {
+            sb.append(" · 缓存命中 ").append(tracker.cacheRead())
+                    .append(" / 写入 ").append(tracker.cacheCreation());
+        }
+        double cost = tracker.costUsd();
+        sb.append(cost >= 0
+                ? String.format(java.util.Locale.ROOT, " · 约 $%.4f", cost)
+                : " · 未配单价(JCC_PRICE_*_PER_MTOK)");
+        return sb.toString();
+    }
+
+    /** /history 的单行摘要(末 5 条,逐条截断——notice 只容一行)。 */
+    public static String historyNotice(dev.jclaudecode.cli.InputHistory history) {
+        var recent = history.recent(dev.jclaudecode.cli.InputHistory.DEFAULT_RECENT);
+        if (recent.isEmpty()) {
+            return "(暂无历史记录)";
+        }
+        int from = Math.max(0, recent.size() - 5);
+        StringBuilder sb = new StringBuilder("最近 " + recent.size() + " 条(末 5):");
+        for (int i = from; i < recent.size(); i++) {
+            sb.append(" [").append(i + 1).append("] ").append(clip(recent.get(i), 24));
+        }
+        return sb.toString();
+    }
+
+    /** 单行化并截断(notice/单行通道用)。 */
+    private static String clip(String text, int max) {
+        String one = text.replace('\n', ' ').replace('\r', ' ').strip();
+        return one.length() <= max ? one : one.substring(0, max) + "…";
+    }
+
+    /** /theme 参数校验:合法返回小写主题名,非法/空返回 null。 */
+    static String normalizeTheme(String arg) {
+        if (arg == null || arg.isBlank()) {
+            return null;
+        }
+        String name = arg.strip().toLowerCase(java.util.Locale.ROOT);
+        return name.equals("plain") || name.equals("default") ? name : null;
+    }
+
+    /**
+     * 把主题写进项目 settings.json(notes/380:从 {@code Fullscreen} 迁出,REPL/TUI 同一实现)。
+     * read-modify-write 保留既有字段;fail-soft:任何 IO/JSON 失败返回 false
+     * (主题切换本身仍在本进程生效,只是没落盘)。
+     */
+    public static boolean persistTheme(Path cwd, String name) {
+        Path settingsFile = dev.jclaudecode.JccPaths.projectSettingsFile(cwd);
+        try {
+            com.fasterxml.jackson.databind.ObjectMapper mapper =
+                    new com.fasterxml.jackson.databind.ObjectMapper();
+            com.fasterxml.jackson.databind.node.ObjectNode root;
+            if (Files.isRegularFile(settingsFile)) {
+                com.fasterxml.jackson.databind.JsonNode parsed = mapper.readTree(settingsFile.toFile());
+                root = parsed != null && parsed.isObject()
+                        ? (com.fasterxml.jackson.databind.node.ObjectNode) parsed
+                        : mapper.createObjectNode();
+            } else {
+                Files.createDirectories(settingsFile.getParent());
+                root = mapper.createObjectNode();
+            }
+            root.put("theme", name);
+            mapper.writerWithDefaultPrettyPrinter().writeValue(settingsFile.toFile(), root);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
      * 切换权限模式(notes/338,学自 soloncode-ref 的 plan/acceptEdits/sandbox 档位)。
      *
      * <p><b>为什么模式与 plan 互斥</b>:两者都能表达"更严/更松",同时打开会出现
@@ -1377,7 +1624,7 @@ public final class Cli {
      * @param arg  模式名;null/空表示只查询当前模式
      * @return 给用户看的提示文案
      */
-    static String applyMode(PermissionGate gate, String arg) {
+    public static String applyMode(PermissionGate gate, String arg) {
         String usage = "可用: default(默认) / acceptEdits(编辑免确认,Bash 仍问) / sandbox(只读+工作区内写)";
         if (arg == null || arg.isBlank()) {
             return "当前权限模式: " + gate.modeName() + "。" + usage;
@@ -1474,6 +1721,7 @@ public final class Cli {
         out.println("  /clear   清空会话上下文并重置转写文件(不可逆,压缩点丢弃)");
         out.println("  /rewind [N] 回退最近 N 轮用户输入及其全部产物(默认 1,不可逆)");
         out.println("  /restore [编号] 文件检查点回滚(无参列出;Edit/Write 前自动快照,与 /rewind 正交)");
+        out.println("  /diff [路径]  本会话改了哪些文件/改成什么样(基线=该文件最早的检查点快照;只读)");
         out.println("  /todo    查看任务清单(维护由模型经 Todo 工具负责)");
         out.println("  /tasks   查看后台 Bash 任务(状态与日志路径)");
         out.println("  /export [文件名]  会话导出为 Markdown(默认 jcc-export-<会话id>.md)");
@@ -1482,12 +1730,14 @@ public final class Cli {
         out.println("  /models [模型名] 从端点拉取可用模型列表/切换(等效 /model)");
         out.println("  /goal <条件> 开启持续执行(迭代上限内反复推进);/goal status|pause|resume|stop 控制");
         out.println("  /status  状态一览(provider/model、权限模式、会话、上下文占用)");
+        out.println("  /doctor  环境自检(配置根/模型来源/密钥掩码/设置与 hooks 各层/扩展清单/MCP/会话);/doctor net 追加端点连通性");
         out.println("  /usage   本会话用量与成本(实测/估算分列;成本需配 JCC_PRICE_*_PER_MTOK)");
         out.println("  /mode [模式] 查看/切换权限模式: default | acceptEdits(编辑免确认) | sandbox(只读+区内写)");
-        out.println("  /history 最近输入历史(持久化 ~/.jcc/history,交互模式可用)");
+        out.println("  /history 最近输入历史(持久化在 <JCC_HOME|家目录>/.jcc/history)");
         out.println("  /plan 进入/退出 plan 模式(只读探索,不修改文件)");
-        out.println("  /theme   仅全屏 TUI 可用(TUI 内 /theme [plain|default] 切换并持久化到 settings.json,重启保持)");
-        out.println("  /init 创建项目 .jcc/settings.json + .mcp.json 模板(首次使用)");
+        out.println("  /theme [plain|default] 查看/设置 TUI 主题并持久化到项目 settings.json(REPL 设置,TUI 即时生效)");
+        out.println("  /init 创建项目 .jclaudecode/ 骨架(settings.json + skills/ commands/ agents/)+ .mcp.json");
+        out.println("  /help 本帮助(与 --help 同源;TUI 内 /help 给单行命令索引)");
         out.println("  ToolSearch <关键词> 搜索已注册工具(按名称或描述子串匹配,大小写不敏感)");
         out.println("    示例: ToolSearch search  →  匹配名称或描述含 \"search\" 的工具");
         out.println();
@@ -1506,7 +1756,9 @@ public final class Cli {
         out.println("  ANTHROPIC_API_KEY      必填(API 密钥)");
         out.println("  OPENAI_API_KEY / OPENAI_BASE_URL / OPENAI_MODEL   OpenAI 兼容端点配置(provider=openai 时)");
         out.println("  JCC_PROVIDER           供应商选择:anthropic(默认) / openai");
-        out.println("  JCC_MODEL              默认模型名(默认 claude-sonnet-4-6)");
+        out.println("  JCC_MODEL              中立默认模型名(优先于各家 *_MODEL;--model 再覆盖它)");
+        out.println("  JCC_HOME               配置/数据根(默认 user.home):<JCC_HOME>/.jclaudecode 放配置与扩展,");
+        out.println("                          <JCC_HOME>/.jcc 放会话转写与输入历史");
         out.println("  JCC_CONTEXT_LIMIT      上下文上限 token(默认 200000)");
         out.println("  JCC_AUTO_COMPACT_BUFFER 压缩安全垫 token(默认 20000)");
         out.println("  JCC_TUI                界面模式:1=全屏 TUI(默认) / 0=区块 CLI");

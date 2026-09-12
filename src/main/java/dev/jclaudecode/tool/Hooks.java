@@ -159,6 +159,56 @@ public final class Hooks {
     }
 
     /** matcher 空白 = 匹配全部;否则按正则全串匹配工具名(Stop 事件无工具名,恒按全部处理)。 */
+    /** UserPromptSubmit 的裁决:拒绝本次输入 / 补充上下文 / 放行。 */
+    public record PromptVerdict(String blockReason, String extraContext) {
+
+        /** 是否拒绝本次输入。 */
+        public boolean blocked() {
+            return blockReason != null;
+        }
+    }
+
+    /**
+     * UserPromptSubmit(notes/382,阶段十一 G70):用户输入进入模型之前触发,本仓第 4 个事件。
+     *
+     * <p><b>语义(对齐 Claude Code)</b>:
+     * <ul>
+     *   <li>exit 2 → <b>拒绝</b>本次输入,stderr 首行作为理由给用户看(不发给模型);</li>
+     *   <li>exit 0 且 stdout 非空 → stdout 作为<b>附加上下文</b>拼在用户输入之后;</li>
+     *   <li>其它非零退出 → 告警后放行(与 PreToolUse 同口径)。</li>
+     * </ul>
+     *
+     * <p><b>为什么 stdout 是"追加"而不是"替换"</b>:替换语义下,一个只打印一行提示的脚本
+     * 会把用户的原话整段吞掉;追加是安全的方向(最坏是多一段噪声)。
+     * 需要"改写输入"的场景请用 exit 2 拒绝并说明理由,让用户自己改——
+     * 这也是 Claude Code 的选择,偏离原计划里的"stdout 替换"表述,已在 notes/382 记录。
+     *
+     * @param prompt 用户输入(已完成自定义命令展开与 @文件展开)
+     * @return 裁决;永不为 null(无 hook 时即"放行且无补充")
+     */
+    public PromptVerdict onUserPromptSubmit(String prompt) {
+        StringBuilder extra = new StringBuilder();
+        for (SettingsManager.HookRule rule : rules.userPromptSubmit()) {
+            Result r = starter.start(rule.command(),
+                    eventJson("UserPromptSubmit", "", MAPPER.createObjectNode().put("prompt", prompt)));
+            if (r.exitCode() == 2) {
+                return new PromptVerdict(firstLine(r.stderr()), null);
+            }
+            if (r.exitCode() != 0) {
+                warn(rule, r, "不阻断");
+                continue;
+            }
+            String out = (r.stdout() == null ? "" : r.stdout()).strip();
+            if (!out.isEmpty()) {
+                if (extra.length() > 0) {
+                    extra.append('\n');
+                }
+                extra.append(out);
+            }
+        }
+        return new PromptVerdict(null, extra.length() == 0 ? null : extra.toString());
+    }
+
     private boolean matches(SettingsManager.HookRule rule, String tool) {
         if (rule.matcher() == null || rule.matcher().isBlank()) {
             return true;

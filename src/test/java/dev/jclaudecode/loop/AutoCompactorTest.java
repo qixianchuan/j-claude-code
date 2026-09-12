@@ -168,4 +168,47 @@ class AutoCompactorTest {
         assertEquals(0, session.compactions().size(), "不应写入压缩点");
         assertEquals(5, session.messages().size(), "会话保持原样,不丢消息");
     }
+
+    @Test
+    void compactCarriesExtraInstructionIntoSummaryPrompt(@TempDir Path dir) throws Exception {
+        TestProvider provider = new TestProvider(false);
+        Session session = Session.open(dir.resolve("s.jsonl"));
+        for (int i = 0; i < 5; i++) {
+            session.add(Message.userText("早期历史消息,内容较长,用来抬高 token 估算。" + "x".repeat(200) + i));
+        }
+
+        var result = AutoCompactor.compact(session, provider, 50, 4096, "保留所有 API 契约细节");
+
+        assertTrue(result.isPresent(), "有可压缩内容时应压缩成功");
+        StringBuilder promptText = new StringBuilder();
+        provider.lastSummaryRequest.messages().forEach(m -> m.content().forEach(b -> {
+            if (b instanceof dev.jclaudecode.model.ContentBlock.Text t) {
+                promptText.append(t.text()).append('\n');
+            }
+        }));
+        assertTrue(promptText.toString().contains("保留所有 API 契约细节"),
+                "自定义指示必须进摘要 prompt:" + promptText);
+    }
+
+    @Test
+    void compactWithoutInstructionKeepsPromptShape(@TempDir Path dir) throws Exception {
+        // 反向断言:不传指示时,摘要 prompt 里不该出现"额外要求"这段(否则等于默认改了行为)
+        TestProvider provider = new TestProvider(false);
+        Session session = Session.open(dir.resolve("s2.jsonl"));
+        for (int i = 0; i < 5; i++) {
+            session.add(Message.userText("早期历史消息,内容较长,用来抬高 token 估算。" + "y".repeat(200) + i));
+        }
+
+        AutoCompactor.compact(session, provider, 50, 4096);
+
+        StringBuilder promptText = new StringBuilder();
+        provider.lastSummaryRequest.messages().forEach(m -> m.content().forEach(b -> {
+            if (b instanceof dev.jclaudecode.model.ContentBlock.Text t) {
+                promptText.append(t.text()).append('\n');
+            }
+        }));
+        assertTrue(promptText.toString().contains("创建一份新摘要"), "基本摘要模板仍在");
+        assertFalse(promptText.toString().contains("额外要求"),
+                "无指示时不得出现额外要求段:" + promptText);
+    }
 }

@@ -7,7 +7,7 @@
 用纯 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态**:v0.5 · 0.5.0 · 440 轮 · 681 测试全绿 · 355 份笔记 · **交互**:REPL + 全屏 TUI · steer 插话 · /rewind /restore /todo /tasks /export /effort /goal /models /status · 输入 @文件 引用展开 · Skills/自定义命令 · memory 记忆 · JCC.md 分层约定 · 生命周期 hooks(PreToolUse 阻断/PostToolUse/Stop) · task 子代理(串行/并行/自定义角色) · **协议**:无头三格式(text/json/stream-json)+ --continue + --json-schema · --serve HTTP SSE · MCP(stdio/HTTP) · OAuth(PKCE+state) · **健壮性**:HTTP 代理 · 分层超时+SSE 看门狗 · 用量/预算熔断+提示词缓存(JCC_PROMPT_CACHE) · 文件检查点 /restore · Bash 后台任务 · WebFetch · 权限模式(acceptEdits/sandbox) · Bash 安全加固 · **质量**:外部 review P0/P1 全量核销 · 原生 exe 57.4MB(热启 47-70ms) · **阶段十收官**:对标六家吸收 9/10(G60 worktree 留候选池;收官盘点 notes/377;逐轮明细见[工程记录](docs/工程记录-迭代过程.md))
+> **项目状态**:v0.5 · 0.5.0 · 447 轮 · 740 测试全绿 · 362 份笔记 · **交互**:REPL + 全屏 TUI · steer 插话 · **双端命令面一致(notes/380)** · /rewind /restore /todo /tasks /export /effort /goal /models /status /usage /mode /history /init /theme /help · 输入 @文件 引用展开 · Skills/自定义命令 · memory 记忆 · JCC.md 分层约定 · 生命周期 hooks(PreToolUse 阻断/PostToolUse/Stop) · task 子代理(串行/并行/自定义角色) · **协议**:无头三格式(text/json/stream-json)+ --continue + --json-schema · --serve HTTP SSE · MCP(stdio/HTTP) · OAuth(PKCE+state) · **健壮性**:HTTP 代理 · 分层超时+SSE 看门狗 · 用量/预算熔断+提示词缓存(JCC_PROMPT_CACHE) · 文件检查点 /restore · Bash 后台任务 · WebFetch · 权限模式(acceptEdits/sandbox) · Bash 安全加固 · **质量**:外部 review P0/P1 全量核销 · 原生 exe 57.4MB(热启 47-70ms) · **阶段十收官**(对标吸收 9/10)+ **阶段十一进行中**:段一自身一致性核销 + 段二可观测与命令面(/doctor 自检 / 命令占位符 `$ARGUMENTS` / UserPromptSubmit hook / `/compact <指示>` / `/diff` 会话变更预览,notes/378~384;逐轮明细见[工程记录](docs/工程记录-迭代过程.md))
 > 这是一个**文档先行、学习驱动**的项目:需求见 [SRS](docs/srs.md),设计决策见 [ADR](docs/design/),
 > 输入来源见[学习笔记](docs/notes/),详见[工程记录](docs/工程记录-迭代过程.md)。
 
@@ -201,7 +201,7 @@ java -jar target/jcc.jar -p "任务描述" --model gpt-4o-mini
 | `/exit` | `/exit` | 退出交互模式 |
 | `/model` | `/model` | 查看当前模型、token 用量、可用模型列表 |
 | `/model` | `/model <模型名>` | 切换模型(会话与历史保留) |
-| `/compact` | `/compact` | 手动压缩上下文(摘要+token 统计) |
+| `/compact` | `/compact [指示]` | 手动压缩上下文(摘要+token 统计);可带指示如 `/compact 保留所有 API 契约细节`,指示追加到摘要要求里、不替换模板 |
 | `/clear` | `/clear` | 清空会话上下文并重置转写文件(不可逆,压缩点丢弃) |
 | `/rewind` | `/rewind [N]` | 回退最近 N 轮用户输入及其全部产物(默认 1;不可逆;tool_use/tool_result 链整体回退) |
 | `/restore` | `/restore` / `/restore <编号>` | 文件检查点回滚:无参列出检查点,带编号把文件恢复到该次 Edit/Write 之前(与 /rewind 正交:一个回会话、一个回文件;Write 新建的文件保守保留;仅覆盖 Edit/Write,Bash 写盘不在快照范围) |
@@ -215,10 +215,18 @@ java -jar target/jcc.jar -p "任务描述" --model gpt-4o-mini
 | `/status` | `/status` | 状态一览(provider/model、权限模式、会话、上下文占用) |
 | `/mode` | `/mode [模式]` | 权限模式:`default` / `acceptEdits`(编辑免确认,Bash 仍问) / `sandbox`(只读+工作区内写) |
 | `/plan` | `/plan` | 进入/退出 plan 模式(只读探索) |
-| `/theme` | `/theme [plain\|default]` | 切换主题并持久化到 settings.json(重启保持;仅 TUI) |
-| `/init` | `/init` | 创建 `.jcc/settings.json` + `.mcp.json` 模板 |
+| `/theme` | `/theme [plain\|default]` | 查看/设置 TUI 主题并持久化到项目 `settings.json`(重启保持;REPL 也可设置,设置后 TUI 即时生效) |
+| `/init` | `/init` | 创建项目 `.jclaudecode/` 骨架(`settings.json` + `skills/` `commands/` `agents/`)+ `.mcp.json` |
+| `/history` | `/history` | 最近输入历史(持久化 `<JCC_HOME\|家目录>/.jcc/history`) |
+| `/doctor` | `/doctor` / `/doctor net` | 环境自检:模型来源、密钥(**只显前 4 位+长度**)、配置根与旧布局、设置与 hooks 各层、扩展清单、MCP、会话、代理;`net` 追加端点连通性(默认不出网) |
+| `/diff` | `/diff` / `/diff <路径>` | 本会话改了哪些文件/改成什么样(基线=该文件最早的检查点快照;只读;与 `/restore` 同一数据源、方向相反) |
+| `/help` | `/help` | 命令索引(REPL 打印全文;TUI 给单行索引) |
 | `ToolSearch` | `ToolSearch <关键词>` | 搜索工具能力(按名称/描述匹配) |
 | `ToolSearch` | `ToolSearch search` | 示例:搜索含 "search" 的工具 |
+
+REPL 与全屏 TUI **命令面一致**(notes/380 起拉平,此前 `/usage` `/mode` `/init` `/history` 只有 REPL、
+`/help` `/theme` 只有 TUI):上表命令两端皆可用,差异只在呈现——REPL 输出多行、TUI 压成单行 notice。
+逻辑收敛在 `Cli` 的静态纯函数里,不存在两份实现(改一处两端同时生效)。
 
 ### 权限管理
 
@@ -232,9 +240,14 @@ java -jar target/jcc.jar -p "任务描述" --model gpt-4o-mini
 
 **权限规则**(分层配置):
 ```
-~/.jcc/settings.json          # 全局
-<项目>/.jcc/settings.json     # 项目级(列表合并,deny 优先)
+<JCC_HOME|家目录>/.jclaudecode/settings.json   # 全局
+<项目>/.jclaudecode/settings.json              # 项目级(列表合并,deny 优先)
 ```
+
+**目录口径(notes/379 起)**:配置与扩展在 `.jclaudecode/`(全局 `<JCC_HOME|家目录>/.jclaudecode/`,
+项目 `<项目>/.jclaudecode/`),程序内部数据(会话转写、输入历史)在 `<JCC_HOME|家目录>/.jcc/`。
+**双读单写**:读时新位置优先、回退旧 `~/.jcc/settings.json` 与 `<项目>/.jcc/settings.json`,
+写入永远落 `.jclaudecode/`——老项目升级后规则照旧生效,程序也不会替用户搬文件(仅 `/doctor` 提示)。
 
 **规则格式**:
 ```json
@@ -290,12 +303,12 @@ java -jar target/jcc.jar --model gpt-4o-mini
 
 ### 扩展机制
 
-三层文件约定,全局目录 `~/.jclaudecode/`,项目级目录 `<项目>/.jclaudecode/`(**同名项目级覆盖全局**):
+三层文件约定,全局目录 `<JCC_HOME|家目录>/.jclaudecode/`,项目级目录 `<项目>/.jclaudecode/`(**同名项目级覆盖全局**):
 
 | 能力 | 路径 | 效果 |
 |---|---|---|
 | 技能 | `skills/<名>/SKILL.md` | frontmatter 写 `name`/`description`;清单注入系统提示词,正文由模型按需 Read |
-| 自定义命令 | `commands/<名>.md` | 正文即提示词模板;输入 `/<名> [args]` 展开为用户消息 |
+| 自定义命令 | `commands/<名>.md` | 正文即提示词模板;输入 `/<名> [args]` 展开为用户消息。正文含 `$ARGUMENTS`(全部参数)或 `$1..$9`(按空白分词的第 n 个)时做替换;**不含占位符时行为与旧版逐字一致**(参数仍拼在正文尾部) |
 | 子代理角色 | `agents/<名>.md` | frontmatter 写 `description`,正文即该角色的追加指令;经 `task` 工具的 `subagent` 参数选用 |
 
 **项目约定文件 JCC.md**(notes/366,分层常驻约定,与 memory/skills 互补):
@@ -329,7 +342,7 @@ description: 严格的代码审查员,只挑错不夸奖
 
 ### Hooks 自动化
 
-生命周期 hooks(notes/370):配置在 settings.json(`~/.jcc/` 全局 + `<项目>/.jcc/` 项目,两层都执行)的
+生命周期 hooks(notes/370,notes/382 起四个事件):配置在 settings.json(`<JCC_HOME|家目录>/.jclaudecode/` 全局 + `<项目>/.jclaudecode/` 项目,两层都执行)的
 shell 命令,在 agent 生命周期检查点**必然**触发——模型可能忘,配置了就不会漏。
 事件上下文以 JSON 从 stdin 注入(`event/tool/input/cwd`);`JCC_HOOK_TIMEOUT_MS` 控制单条超时(默认 10s)。
 
@@ -394,8 +407,12 @@ jClaudeCode 支持完整的 MCP (Model Context Protocol) 集成:
 
 **自动持久化**:每条消息先落盘 JSONL:
 ```
-~/.jcc/projects/<项目>/<会话>.jsonl
+<JCC_HOME|家目录>/.jcc/projects/<项目键>/<会话>.jsonl
 ```
+**项目键 = 可读前缀 + 绝对路径 SHA-256 前 16 位**(notes/380),例 `D:/项目/甲` →
+`D_____-8a3bfb34f9e9b1a1`。旧规则把非 ASCII 字符逐字符替换成下划线,会让
+`D:/项目/甲` 与 `D:/项目/乙` 落到同一目录(会话互相污染、`--resume` 可能恢复错会话);
+新键带哈希尾缀后不再碰撞。**旧目录只读不迁**:升级后历史会话仍能被 `--continue`/`--resume` 找到。
 
 **恢复会话**:
 ```bash
@@ -431,7 +448,7 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 真机 tty 下默认全屏 TUI:
 - **快捷键**:↑↓/PgUp/PgDn 滚动, Ctrl+L 重绘, ESC 退出
 - **权限弹窗**:工具调用时弹出审批界面
-- **主题切换**:`/theme` 切换配色,持久化到 `.jcc/settings.json`(重启保持)
+- **主题切换**:`/theme [plain|default]` 切换配色,持久化到 `<项目>/.jclaudecode/settings.json`(重启保持;REPL 里也可执行,设置后 TUI 生效)
 - **降级**:`JCC_TUI=0` 或非 tty 自动回退区块 CLI
 
 ---
@@ -448,7 +465,8 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 | `ANTHROPIC_BASE_URL` | Anthropic 自定义端点(中转/代理网关;兼容主机根/含 /v1/完整 /messages 三种写法) | 官方 `https://api.anthropic.com/v1/messages` |
 | `OPENAI_MODEL` | OpenAI 模型名 | — |
 | `JCC_PROVIDER` | 供应商: `anthropic` / `openai` | `anthropic` |
-| `JCC_MODEL` | 默认模型名 | `claude-sonnet-4-6` |
+| `JCC_MODEL` | 中立默认模型名(优先于各家 `*_MODEL`;`--model` 再覆盖它) | (各家内置默认) |
+| `JCC_HOME` | 配置与数据根(默认 `user.home`):`<JCC_HOME>/.jclaudecode` 放配置与扩展,`<JCC_HOME>/.jcc` 放会话与历史 | `user.home` |
 | `JCC_CONTEXT_LIMIT` | 上下文上限 token | 200000 |
 | `JCC_AUTO_COMPACT_BUFFER` | 压缩安全垫 token | 20000 |
 | `JCC_BASH_DEFAULT_TIMEOUT_MS` | Bash 默认超时 | 120000 |

@@ -62,7 +62,7 @@ public final class Skills {
     static List<Definition> loadCommandsWithHome(Path cwd, Path globalHome) {
         Map<String, Definition> merged = new LinkedHashMap<>();
         mergeSkills(merged, loadCommandDir(globalHome.resolve("commands")));
-        mergeSkills(merged, loadCommandDir(cwd.resolve(".jclaudecode").resolve("commands")));
+        mergeSkills(merged, loadCommandDir(dev.jclaudecode.JccPaths.projectAssetDir(cwd).resolve("commands")));
         List<Definition> list = new ArrayList<>(merged.values());
         list.sort(Comparator.comparing(Definition::name));
         return list;
@@ -189,7 +189,7 @@ public final class Skills {
         return expandFor(input, loadCommands(cwd));
     }
 
-    /** 展开核心:在给定命令列表中查 name,args 追加在尾部。 */
+    /** 展开核心:在给定命令列表中查 name;正文含占位符时替换,否则维持"正文 + 参数"旧行为。 */
     private static String expandFor(String input, List<Definition> commands) {
         if (input == null || !input.startsWith("/") || input.length() < 2) {
             return null;
@@ -199,11 +199,56 @@ public final class Skills {
         String args = space < 0 ? "" : input.substring(space + 1).strip();
         for (Definition d : commands) {
             if (d.name().equals(name)) {
-                return args.isEmpty() ? d.body().strip()
-                        : d.body().strip() + "\n\n" + args;
+                String body = d.body().strip();
+                if (body.indexOf('$') >= 0 && hasPlaceholder(body)) {
+                    return substitute(body, args);
+                }
+                return args.isEmpty() ? body : body + "\n\n" + args;
             }
         }
         return null;
+    }
+
+    /** 正文是否真含受支持的占位符(避免为 "$5" 这类普通文本走替换分支)。 */
+    static boolean hasPlaceholder(String body) {
+        if (body.contains("$ARGUMENTS")) {
+            return true;
+        }
+        for (int i = 1; i <= 9; i++) {
+            if (body.contains("$" + i)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 占位符替换(notes/382,阶段十一 G69)。
+     *
+     * <p>{@code $ARGUMENTS} = 全部参数原样;{@code $1..$9} = 按空白分词后的第 n 个
+     * (缺位替换为空串,不保留字面量——否则 {$2} 这种写法会把参数原样漏给模型)。
+     *
+     * <p><b>替换顺序是有意为之</b>:先 $1..$9,最后 $ARGUMENTS。反过来的话,
+     * 用户参数里出现的 "$1" 字面量会被二次替换,把参数内容改烂。
+     *
+     * <p><b>为什么只在正文确实含占位符时才替换</b>:旧行为是"正文 + 空行 + 参数",
+     * 若对所有模板一律走分词替换,既有命令模板的语义会静默改变(少了那段参数尾巴)。
+     * 没有占位符 = 用户没要求新语义,就逐字保持旧行为。
+     *
+     * @param template 命令正文(已 strip)
+     * @param args     {@code /<名>} 之后的参数原文
+     */
+    static String substitute(String template, String args) {
+        String[] parts = args.isBlank() ? new String[0] : args.strip().split("\\s+");
+        String out = template;
+        for (int i = 1; i <= 9; i++) {
+            if (i <= parts.length) {
+                out = out.replace("$" + i, parts[i - 1]);
+            } else {
+                out = out.replace("$" + i, "");
+            }
+        }
+        return out.replace("$ARGUMENTS", args);
     }
 
     /**

@@ -62,8 +62,7 @@ public final class TodoStore {
 
     /** @param cwd 项目工作目录 */
     public TodoStore(Path cwd) {
-        this.file = cwd.toAbsolutePath().normalize()
-                .resolve(".jclaudecode").resolve(FILE_NAME);
+        this.file = dev.jclaudecode.JccPaths.projectAssetDir(cwd).resolve(FILE_NAME);
     }
 
     /** 新增任务(置 pending);返回分配的 id。文本超限截断。 */

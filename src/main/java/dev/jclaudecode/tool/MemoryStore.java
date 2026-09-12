@@ -21,12 +21,15 @@ public final class MemoryStore {
     private MemoryStore() {
     }
 
-    /** 记忆文件路径:scope=global → {@code <home>/MEMORY.md};project → {@code <cwd>/.jclaudecode/MEMORY.md}。 */
+    /**
+     * 记忆文件路径:scope=global → {@code <JCC_HOME|user.home>/.jclaudecode/MEMORY.md};
+     * project → {@code <cwd>/.jclaudecode/MEMORY.md}(路径口径见 notes/379)。
+     */
     public static Path fileFor(String scope, Path cwd) {
         if ("global".equals(scope)) {
-            return dev.jclaudecode.cli.Skills.homeDir().resolve("MEMORY.md");
+            return dev.jclaudecode.JccPaths.globalAssetDir().resolve("MEMORY.md");
         }
-        return cwd.resolve(".jclaudecode").resolve("MEMORY.md");
+        return dev.jclaudecode.JccPaths.projectAssetDir(cwd).resolve("MEMORY.md");
     }
 
     /** 读取记忆全文;文件不存在返回 null。IO 失败同样返回 null(记忆不可用不致命)。 */

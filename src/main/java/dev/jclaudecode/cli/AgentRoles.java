@@ -62,7 +62,7 @@ public final class AgentRoles {
         // 内置 explore:仅当没有任何同名自定义文件时存在(自定义可整体替换 explore 的提示词)
         merged.put(BUILTIN, new Role(BUILTIN, BUILTIN_DESCRIPTION, null, ""));
         merge(merged, loadDir(globalHome.resolve("agents")));
-        merge(merged, loadDir(cwd.resolve(".jclaudecode").resolve("agents")));
+        merge(merged, loadDir(dev.jclaudecode.JccPaths.projectAssetDir(cwd).resolve("agents")));
         List<Role> list = new ArrayList<>(merged.values());
         list.sort(Comparator.comparing(Role::name));
         return list;

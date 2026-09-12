@@ -54,6 +54,26 @@ public final class ProxySettings {
     }
 
     /**
+     * 生效代理的可读摘要(notes/381,供 {@code /doctor}):走与 {@link #fromEnvMap}
+     * <b>同一条</b>回退链(JCC_* 优先,兼容通用小写/大写名),只做展示、不改行为——
+     * 刻意不在这里重写一遍 firstNonBlank 顺序,避免"诊断说的"与"实际用的"不一致。
+     *
+     * @param env 环境变量表(生产传 {@code System.getenv()})
+     * @return 形如 {@code https=http://p:8080 http=- no_proxy=*.corp};三者都未设置返回 null
+     */
+    public static String describe(Map<String, String> env) {
+        String https = firstNonBlank(env, "JCC_HTTPS_PROXY", "https_proxy", "HTTPS_PROXY");
+        String http = firstNonBlank(env, "JCC_HTTP_PROXY", "http_proxy", "HTTP_PROXY");
+        String noProxy = firstNonBlank(env, "JCC_NO_PROXY", "no_proxy", "NO_PROXY");
+        if (https == null && http == null && noProxy == null) {
+            return null;
+        }
+        return "https=" + (https == null ? "-" : https)
+                + " http=" + (http == null ? "-" : http)
+                + " no_proxy=" + (noProxy == null ? "-" : noProxy);
+    }
+
+    /**
      * 解析 {@code host:port} 或 {@code scheme://[user:pass@]host:port};
      * 空/非法返回 null(表示"该协议未配置代理")。
      */

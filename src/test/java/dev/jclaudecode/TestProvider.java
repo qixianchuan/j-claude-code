@@ -20,6 +20,8 @@ public class TestProvider implements ChatProvider {
     public String mainReply = "处理完成。";
     public String summaryReply = "## Objective\n- 用户目标\n## Work State\n### Completed\n- 已完成若干工作";
     public TurnRequest lastMainRequest;
+    /** 最近一次"总结"请求(notes/383 起可断言摘要 prompt 内容;此前只计数,不留请求体)。 */
+    public TurnRequest lastSummaryRequest;
     public int mainCalls;
     public int summaryCalls;
 
@@ -36,6 +38,7 @@ public class TestProvider implements ChatProvider {
     public AssistantTurn stream(TurnRequest request, ChatProvider.Listener listener) throws IOException {
         if (request.tools().isEmpty()) {
             summaryCalls++;
+            lastSummaryRequest = request;
             if (summaryFails) {
                 throw new IOException("模拟总结模型调用失败");
             }

@@ -11,8 +11,11 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * 文件检查点(notes/367,阶段十 G56;学自 Gemini CLI 的 checkpointing 与 /restore):
@@ -54,7 +57,7 @@ public final class Checkpoints {
      */
     public Checkpoints(Path cwd) {
         this.cwd = cwd == null ? null : cwd.toAbsolutePath().normalize();
-        this.root = cwd == null ? null : this.cwd.resolve(ROOT).resolve(DIR_NAME);
+        this.root = cwd == null ? null : dev.jclaudecode.JccPaths.projectAssetDir(cwd).resolve(DIR_NAME);
     }
 
     private boolean isNoop() {
@@ -109,6 +112,45 @@ public final class Checkpoints {
             System.err.println("[警告] 文件检查点创建失败(不影响本次写入,但该步无法 /restore): " + e);
             return -1;
         }
+    }
+
+    /** 一个被改过文件在本会话的对照基线。 */
+    public record Baseline(String relativePath, Path snapshotFile, boolean snapshotAvailable) {
+    }
+
+    /**
+     * 收集本会话被 Edit/Write 改过的文件及其**最早**基线快照(notes/384,{@code /diff} 的数据源)。
+     *
+     * <p><b>为什么取"最早"而不是"最新"</b>:{@code /diff} 要回答"这段会话把文件改成了什么样",
+     * 基线必须尽量接近会话开始前的状态,所以按检查点从旧到新扫描、每个文件只认第一次出现。
+     *
+     * <p><b>已知近似</b>:检查点是滚动保留(20 个),文件若被改过很多次,能拿到的最早快照
+     * 可能已经不是真正的会话前状态。这一限制由 {@code /diff} 的输出如实标注,不在本类隐藏。
+     *
+     * @return 相对路径 → 基线,按首次出现顺序排列
+     */
+    public synchronized Map<String, Baseline> sessionBaselines() {
+        Map<String, Baseline> baselines = new LinkedHashMap<>();
+        if (isNoop()) {
+            return baselines;
+        }
+        List<Path> dirs = listCheckpointDirs();
+        Collections.reverse(dirs); // 新→旧 反转为 旧→新:先入表者即最早快照
+        for (Path dir : dirs) {
+            ObjectNode manifest = readManifest(dir);
+            if (manifest == null) {
+                continue;
+            }
+            for (JsonNode entry : manifest.path("entries")) {
+                String rel = entry.path("path").asText("");
+                if (rel.isEmpty() || baselines.containsKey(rel)) {
+                    continue; // 已有更早的基线,不覆盖
+                }
+                Path blob = dir.resolve(entry.path("blob").asText(""));
+                baselines.put(rel, new Baseline(rel, blob, Files.isRegularFile(blob)));
+            }
+        }
+        return baselines;
     }
 
     /**

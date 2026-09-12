@@ -72,7 +72,7 @@ import java.util.UUID;
 public final class Session {
 
     /** 数据根目录 {@code ~/.jcc}(其下 {@code projects/<项目>/<sessionId>.jsonl} 存放转写)。 */
-    public static final Path ROOT = Path.of(System.getProperty("user.home"), ".jcc");
+    public static final Path ROOT = dev.jclaudecode.JccPaths.globalDataDir();
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -213,15 +213,66 @@ public final class Session {
     }
 
     /**
-     * 推导转写文件路径:{@code ~/.jcc/projects/<cwd-safe>/<sessionId>.jsonl}。
+     * 推导转写文件路径:{@code ~/.jcc/projects/<cwd-key>/<sessionId>.jsonl}。
      *
      * @param sessionId 会话 id(UUID 字符串)
      * @param cwd       当前工作目录
-     * @return 转写文件路径;注意非 ASCII 目录会碰撞,详见类注释"已知缺陷"
+     * @return 转写文件路径(总落在新键目录;旧键目录只会被兼容读,见类注释)
      */
     private static Path transcriptPathFor(String sessionId, Path cwd) {
-        String safe = cwd.toAbsolutePath().normalize().toString().replaceAll("[^A-Za-z0-9_.\\-]", "_");
-        return ROOT.resolve("projects").resolve(safe).resolve(sessionId + ".jsonl");
+        return ROOT.resolve("projects").resolve(projectKey(cwd)).resolve(sessionId + ".jsonl");
+    }
+
+    /**
+     * 项目键(notes/380):可读 ASCII 前缀 + {@code -} + 绝对路径 SHA-256 前 16 位。
+     *
+     * <p>保留可读前缀是为了让人在 {@code ~/.jcc/projects/} 里能认出是哪个项目;
+     * 哈希尾缀是为了让"仅非 ASCII 部分不同"的路径不再碰撞。前缀截尾 40 字符
+     * 只为控制目录名长度,不影响唯一性(唯一性由哈希尾缀保证)。
+     */
+    public static String projectKey(Path cwd) {
+        String abs = cwd.toAbsolutePath().normalize().toString();
+        String readable = abs.replaceAll("[^A-Za-z0-9_.\\-]", "_");
+        if (readable.length() > 40) {
+            readable = readable.substring(readable.length() - 40);
+        }
+        return readable + "-" + sha256Hex(abs).substring(0, 16);
+    }
+
+    /** 旧项目键(逐字符净化):非 ASCII 会碰撞。仅用于兼容读既有会话目录。 */
+    static String legacyProjectKey(Path cwd) {
+        return cwd.toAbsolutePath().normalize().toString().replaceAll("[^A-Za-z0-9_.\\-]", "_");
+    }
+
+    private static String sha256Hex(String text) {
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(text.getBytes(StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(digest);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            // 任何合规 JVM 都有 SHA-256;真出现就是环境问题,明确抛出而不是静默降级
+            throw new IllegalStateException("当前 JVM 不支持 SHA-256", e);
+        }
+    }
+
+    /**
+     * 读取本项目会话时要看的目录:新键目录在前;旧键目录与它不同且确实存在时追加在后。
+     * 新目录不存在也返回(调用方遍历时会自然得到空结果)。
+     */
+    static List<Path> projectDirsFor(Path cwd) {
+        return projectDirsFor(cwd, ROOT.resolve("projects"));
+    }
+
+    /** 测试接缝:projects 根可注入,测试不必碰真实 {@code ~/.jcc}。 */
+    static List<Path> projectDirsFor(Path cwd, Path projectsRoot) {
+        List<Path> dirs = new ArrayList<>();
+        Path current = projectsRoot.resolve(projectKey(cwd));
+        dirs.add(current);
+        Path legacy = projectsRoot.resolve(legacyProjectKey(cwd));
+        if (!legacy.equals(current) && Files.isDirectory(legacy)) {
+            dirs.add(legacy);
+        }
+        return dirs;
     }
 
     /**
@@ -424,25 +475,34 @@ public final class Session {
      * 以保持比较器的自反性(返回任意非零值可能让某些排序算法抛
      * {@code IllegalArgumentException: Comparison method violates its general contract})。
      *
-     * @param cwd 当前工作目录;用于推导项目目录(同样的净化规则与已知碰撞缺陷)
+     * @param cwd 当前工作目录;用于推导项目目录(新键目录 + 旧键目录兼容读)
      * @return {@code .jsonl} 文件路径列表,按最后修改时间降序;无会话时为空列表
      * @throws IOException 项目目录存在但无法列出(如无读权限)
      */
     public static List<Path> listSessions(Path cwd) throws IOException {
-        String safe = cwd.toAbsolutePath().normalize().toString().replaceAll("[^A-Za-z0-9_.\\-]", "_");
-        Path projectDir = ROOT.resolve("projects").resolve(safe);
-        if (!Files.isDirectory(projectDir)) {
-            return List.of();
+        return listSessions(cwd, ROOT.resolve("projects"));
+    }
+
+    /** 测试接缝:projects 根可注入(生产路径 {@link #listSessions(Path)})。 */
+    static List<Path> listSessions(Path cwd, Path projectsRoot) throws IOException {
+        List<Path> all = new ArrayList<>();
+        for (Path dir : projectDirsFor(cwd, projectsRoot)) {
+            if (!Files.isDirectory(dir)) {
+                continue;
+            }
+            try (var stream = Files.list(dir)) {
+                stream.filter(p -> p.toString().endsWith(".jsonl")).forEach(all::add);
+            }
         }
-        try (var stream = Files.list(projectDir)) {
-            return stream
-                    .filter(p -> p.toString().endsWith(".jsonl"))
-                    .sorted((a, b) -> {
-                        try { return Long.compare(Files.getLastModifiedTime(b).toMillis(), Files.getLastModifiedTime(a).toMillis()); }
-                        catch (IOException e) { return 0; }
-                    })
-                    .toList();
-        }
+        all.sort((a, b) -> {
+            try {
+                return Long.compare(Files.getLastModifiedTime(b).toMillis(),
+                        Files.getLastModifiedTime(a).toMillis());
+            } catch (IOException e) {
+                return 0;
+            }
+        });
+        return all;
     }
 
     /**
