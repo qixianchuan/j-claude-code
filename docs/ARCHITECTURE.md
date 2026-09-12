@@ -40,7 +40,7 @@ jClaudeCode 是用 Java 复刻 Claude Code 的终端 AI 编码 Agent。三条贯
        │                             │
 ┌──────▼──────────────┐   ┌──────────▼─────────────────────────┐
 │  模型层 llm/         │   │  工具层 tool/                        │
-│  ChatProvider 接口   │   │  Tool 接口 + 8 个内置工具             │
+│  ChatProvider 接口   │   │  Tool 接口 + 13 个内置工具            │
 │  ├ AnthropicProvider │   │  ├ PermissionGate   权限裁决         │
 │  └ OpenAICompat      │   │  ├ SettingsManager  分层规则文件      │
 │      Provider        │   │  ├ PathSafety       越界防护         │
@@ -62,7 +62,7 @@ jClaudeCode 是用 Java 复刻 Claude Code 的终端 AI 编码 Agent。三条贯
 | `dev.jclaudecode` | 进程入口 | `Main`（参数透传、退出码）、`Cli`（REPL / headless / resume） |
 | `loop` | Agent 循环编排 | `AgentLoop`、`AutoCompactor`、`MicroCompactor`、`TokenEstimator`、`SystemPrompts` |
 | `llm` | 模型供应商抽象 | `ChatProvider`、`AnthropicProvider`、`OpenAICompatProvider`、`WithRetry` |
-| `tool` | 工具框架 + 内置工具 | `Tool`、`ToolRegistry`、`PermissionGate`、`PathSafety`、8 个内置工具 |
+| `tool` | 工具框架 + 内置工具 | `Tool`、`ToolRegistry`、`PermissionGate`、`PathSafety`、13 个内置工具 |
 | `mcp` | MCP 客户端 | `McpClient`、`JsonRpcClient`、`Transport`、`HttpTransport`、`StdioTransport` |
 | `model` | 中立消息模型 | `Message`、`ContentBlock`、`Role` |
 | `session` | 会话持久化 | `Session`（JSONL 追加 + compaction 记录） |

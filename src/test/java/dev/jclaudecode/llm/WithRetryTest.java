@@ -20,6 +20,20 @@ import static org.junit.jupiter.api.Assertions.*;
 class WithRetryTest {
 
     @Test
+    void retryableExceptionsAreRecognizedByType() {
+        // R454(G81):判定按异常类型驱动——Windows/本地化 Locale 的报错文案不可依赖
+        long delay = WithRetry.shouldRetryNetwork(new java.net.SocketTimeoutException("any-locale-text"), 1);
+        assertTrue(delay >= 0, "SocketTimeoutException 应重试(不依赖文案)");
+        assertTrue(WithRetry.shouldRetryNetwork(new java.net.ConnectException("refused"), 1) >= 0,
+                "ConnectException 应重试");
+        assertTrue(WithRetry.shouldRetryNetwork(new java.net.SocketException("reset"), 1) >= 0,
+                "SocketException 应重试");
+        assertEquals(-1L, WithRetry.shouldRetryNetwork(
+                new java.io.IOException("完全无关的本地化文案"), 1),
+                "无关 IOException 且文案不匹配 → 不重试");
+    }
+
+    @Test
     void rateLimit429Retries() {
         IOException e = new HttpStatusException(429, java.util.Map.of("retry-after", "500"), "rate limited");
         long d1 = WithRetry.shouldRetry(e, 0);

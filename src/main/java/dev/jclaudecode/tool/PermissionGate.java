@@ -480,11 +480,13 @@ public final class PermissionGate {
         if (rule == null || rule.isBlank()) {
             return false;
         }
+        // R453(G80):工具名大小写不敏感——bash(...)/Bash(...)/BASH(...) 同义,
+        // 用户手写 settings.json 时拼写随意不应让规则失效。
         int paren = rule.indexOf('(');
         if (paren < 0) {
-            return rule.strip().equals(toolName);
+            return rule.strip().equalsIgnoreCase(toolName);
         }
-        if (!rule.substring(0, paren).strip().equals(toolName)) {
+        if (!rule.substring(0, paren).strip().equalsIgnoreCase(toolName)) {
             return false;
         }
         if (primaryValue == null) {
@@ -501,18 +503,26 @@ public final class PermissionGate {
         // 正则规则(notes/43 D1):spec 以 / 开头且以 / 结尾且长度>2(至少一个字符夹在 // 中间)
         // → 对主值做正则匹配。空正则(//)不启用(否则空 pattern 匹配一切,notes/43 测试暴露)。
         // 非法正则编译失败 → 不匹配(同缺右括号防护,不崩,notes/43 D2)。
+        // R453(G80):spec 大小写语义按工具分——deny 是压倒一切的安全底线,而 Windows
+        // shell(PowerShell/cmd)命令名不区分大小写,`Bash(Remove-Item *)` 挡不住
+        // `remove-item` 等于没有;非 Bash 工具(Read/Edit/...)的值是文件路径,
+        // 在 Linux 上大小写有语义,误放开路径规则比让规则失效更危险 → 保持敏感。
+        boolean bash = toolName.equalsIgnoreCase("Bash");
         if (spec.startsWith("/") && spec.endsWith("/") && spec.length() > 2) {
             String regex = spec.substring(1, spec.length() - 1);
             try {
-                return java.util.regex.Pattern.compile(regex).matcher(primaryValue).find();
+                int flags = bash ? java.util.regex.Pattern.CASE_INSENSITIVE : 0;
+                return java.util.regex.Pattern.compile(regex, flags).matcher(primaryValue).find();
             } catch (java.util.regex.PatternSyntaxException e) {
                 return false;
             }
         }
         if (spec.endsWith("*")) {
             String prefix = spec.substring(0, spec.length() - 1);
-            return primaryValue.startsWith(prefix);
+            return bash
+                    ? primaryValue.regionMatches(true, 0, prefix, 0, prefix.length())
+                    : primaryValue.startsWith(prefix);
         }
-        return primaryValue.equals(spec);
+        return bash ? primaryValue.equalsIgnoreCase(spec) : primaryValue.equals(spec);
     }
 }

@@ -93,8 +93,20 @@ public final class WithRetry {
         return -1;
     }
 
-    /** 网络层兜底:超时/连接重置 → 重试。 */
-    private static long shouldRetryNetwork(IOException error, int attempt) {
+    /**
+     * 网络层兜底:超时/连接类异常 → 重试。
+     * R454(G81):判定改按异常类型驱动——{@link java.net.SocketTimeoutException}/
+     * {@link java.net.ConnectException}/{@link java.net.SocketException} 是确定性的
+     * 网络层可重试信号;此前纯靠 {@code getMessage()} 文案匹配,Windows/JDK 与本地化
+     * Locale 的报错文案(如 "Connection timed out: no further information"、中文 JDK)
+     * 都可能不命中,导致该重试的网络抖动直接失败。文案匹配降为未知 IOException 的兜底。
+     */
+    static long shouldRetryNetwork(IOException error, int attempt) {
+        if (error instanceof java.net.SocketTimeoutException
+                || error instanceof java.net.ConnectException
+                || error instanceof java.net.SocketException) {
+            return computeDelay(attempt);
+        }
         String msg = error.getMessage() == null ? "" : error.getMessage();
         if (msg.contains("timed out") || msg.contains("Connection reset")
                 || msg.contains("connection error") || msg.contains("EPIPE")) {

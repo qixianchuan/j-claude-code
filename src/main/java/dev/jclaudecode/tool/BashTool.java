@@ -43,6 +43,48 @@ public final class BashTool implements Tool {
         return Math.max(max, def); // 有效上限 = max(MAX, DEFAULT)(notes/29 官方)
     }
 
+    /** R452:Windows 判定(taskkill /T 是 Windows 内核级进程树终止,POSIX 用 ProcessHandle 级联)。 */
+    static final boolean IS_WINDOWS =
+            System.getProperty("os.name", "").toLowerCase().contains("win");
+
+    /**
+     * R452(G79):级联终止整棵进程树。此前只 {@code destroy} 直接子进程(sh/powershell 包装层),
+     * 命令再 spawn 的孙进程({@code npm run dev}、{@code mvn test}、后台服务)不会被波及——
+     * 它们持有管道写端、占用端口与文件锁,是"超时后环境变脏"的根源(代码注释自认的缺陷)。
+     *
+     * <p>策略:Windows 走 {@code taskkill /PID <pid> /T /F}(内核级树杀,一次到位);
+     * 其余平台自底向上 {@code descendants().forEach(destroy)} 再杀本人;两级兜底后仍存活
+     * 的(被保护进程)维持既有语义:exitCode 记 -1 并在输出里如实标注。
+     */
+    private static void killProcessTree(Process process) {
+        if (IS_WINDOWS) {
+            try {
+                new ProcessBuilder("taskkill", "/PID", String.valueOf(process.pid()), "/T", "/F")
+                        .redirectErrorStream(true)
+                        .start()
+                        .waitFor(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (Exception e) {
+                // taskkill 不可用/失败不致命,继续走 JVM 兜底
+            }
+        } else {
+            process.descendants().forEach(ProcessHandle::destroy);
+        }
+        process.destroy();
+        try {
+            if (!process.waitFor(2, TimeUnit.SECONDS)) {
+                process.descendants().forEach(ProcessHandle::destroyForcibly);
+                process.destroyForcibly();
+                process.waitFor(5, TimeUnit.SECONDS);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            process.descendants().forEach(ProcessHandle::destroyForcibly);
+            process.destroyForcibly();
+        }
+    }
+
     /**
      * 读取环境变量的数值配置;缺失、空白、非数字或非正数一律回退默认值 —— 环境变量是
      * 用户手改的外部输入,不能让它把工具变成不可用状态。
@@ -175,12 +217,9 @@ public final class BashTool implements Tool {
         boolean timedOut = false;
         if (!finished) {
             timedOut = true;
-            // 清理加固(notes/29 D3):先温和 destroy,短暂等待,再强杀兜底
-            process.destroy();
-            if (!process.waitFor(2, TimeUnit.SECONDS)) {
-                process.destroyForcibly();
-                process.waitFor(5, TimeUnit.SECONDS);
-            }
+            // 清理加固(notes/29 D3 → R452 升级):级联终止整棵进程树,
+            // 不再只杀 sh/powershell 包装层(孙进程此前会残留占端口/占锁)
+            killProcessTree(process);
         }
         // 耗时统计(notes/82 D2):capture end time for output
         long endMs = System.currentTimeMillis();

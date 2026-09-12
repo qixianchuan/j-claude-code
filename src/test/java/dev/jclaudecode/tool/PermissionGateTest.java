@@ -122,6 +122,30 @@ class PermissionGateTest {
     }
 
     @Test
+    void bashSpecsMatchCaseInsensitivelyOthersStaySensitive() {
+        // R453(G80):deny 是压倒一切的安全底线,而 PowerShell 命令名不区分大小写——
+        // `Bash(Remove-Item *)` 挡不住 `remove-item` 等于没有。Bash 的 spec 与工具名
+        // 均大小写不敏感;非 Bash 工具(文件路径)保持大小写敏感(Linux 有语义)。
+        assertTrue(PermissionGate.matchRule("Bash(Remove-Item *)", "Bash", "remove-item -path foo"),
+                "Bash prefix 规则应跨大小写匹配");
+        assertTrue(PermissionGate.matchRule("Bash(rm -rf /)", "Bash", "RM -RF /"),
+                "Bash exact 规则应跨大小写匹配");
+        assertTrue(PermissionGate.matchRule("Bash(/^git push /)", "Bash", "GIT PUSH origin master"),
+                "Bash 正则规则应跨大小写匹配");
+        assertTrue(PermissionGate.matchRule("bash(echo hi)", "Bash", "ECHO HI"),
+                "小写工具名应等价 Bash");
+        assertTrue(PermissionGate.matchRule("BASH", "Bash", null) || false,
+                "裸工具名规则大小写不敏感");
+        // 非 Bash:路径大小写敏感(Linux 语义),工具名仍不敏感
+        assertTrue(PermissionGate.matchRule("read(./README.MD)", "Read", "./README.MD"),
+                "工具名跨大小写,路径敏感匹配仍成立");
+        assertFalse(PermissionGate.matchRule("Read(./README.MD)", "Read", "./readme.md"),
+                "非 Bash 的路径规则应保持大小写敏感");
+        // 对照:敏感路径的正向匹配不受影响
+        assertTrue(PermissionGate.matchRule("Read(./README.MD)", "Read", "./README.MD"));
+    }
+
+    @Test
     void matchRuleForms() {
         assertTrue(PermissionGate.matchRule("Read", "Read", "a"));
         assertFalse(PermissionGate.matchRule("Read", "Grep", "a"));

@@ -7,7 +7,7 @@
 用纯 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态**:v0.6 · 0.6.0 · 450 轮 · 760 测试全绿 · 366 份笔记 · **交互**:REPL + 全屏 TUI · steer 插话 · **双端命令面一致(notes/380)** · /rewind /restore /todo /tasks /export /effort /goal /models /status /usage /mode /history /init /theme /help · 输入 @文件 引用展开 + **图片附件**(`@shot.png` / `@img:路径`) · Skills/自定义命令 · memory 记忆 · JCC.md 分层约定 · 生命周期 hooks(PreToolUse 阻断/PostToolUse/Stop) · task 子代理(串行/并行/自定义角色) · **协议**:无头三格式(text/json/stream-json)+ --continue + --json-schema · --serve HTTP SSE · MCP(stdio/HTTP) · OAuth(PKCE+state) · **健壮性**:HTTP 代理 · 分层超时+SSE 看门狗 · 用量/预算熔断+提示词缓存(JCC_PROMPT_CACHE) · 文件检查点 /restore · Bash 后台任务 · WebFetch · 权限模式(acceptEdits/sandbox) · Bash 安全加固 · **质量**:外部 review P0/P1 全量核销 · 原生 exe 57.4MB(热启 47-70ms) · **阶段十收官**(对标吸收 9/10)+ **阶段十一收官**(自身一致性核销 / `/doctor` / 命令占位符 / UserPromptSubmit hook / `/compact <指示>` / `/diff` / **图片输入** / Anthropic thinking,notes/378~387;native exe 重建待真实终端执行 `scripts/release.sh native`;逐轮明细见[工程记录](docs/工程记录-迭代过程.md))
+> **项目状态**:v0.6 · 0.6.0 · 455 轮 · 768 测试全绿 · 371 份笔记 · **交互**:REPL + 全屏 TUI · steer 插话 · **双端命令面一致(notes/380)** · /rewind /restore /todo /tasks /export /effort /goal /models /status /usage /mode /history /init /theme /help · 输入 @文件 引用展开 + **图片附件**(`@shot.png` / `@img:路径`) · Skills/自定义命令 · memory 记忆 · JCC.md 分层约定 · 生命周期 hooks(PreToolUse 阻断/PostToolUse/Stop) · task 子代理(串行/并行/自定义角色) · **协议**:无头三格式(text/json/stream-json)+ --continue + --json-schema · --serve HTTP SSE · MCP(stdio/HTTP) · OAuth(PKCE+state) · **健壮性**:HTTP 代理 · 分层超时+SSE 看门狗 · 用量/预算熔断+提示词缓存(JCC_PROMPT_CACHE) · 文件检查点 /restore · Bash 后台任务 · WebFetch · 权限模式(acceptEdits/sandbox) · Bash 安全加固 · **质量**:外部 review P0/P1 全量核销 · 原生 exe 57.4MB(热启 47-70ms) · **阶段十收官**(对标吸收 9/10)+ **阶段十一收官**(notes/378~387)+ **阶段十二段一**(沉默缺陷核销:配置不再静默失效 / Bash 进程树级联终止 / deny 大小写不敏感 / 重试按异常类型 / 文档统一,notes/388~392);native exe 重建待真实终端执行 `scripts/release.sh native`;逐轮明细见[工程记录](docs/工程记录-迭代过程.md))
 > 这是一个**文档先行、学习驱动**的项目:需求见 [SRS](docs/srs.md),设计决策见 [ADR](docs/design/),
 > 输入来源见[学习笔记](docs/notes/),详见[工程记录](docs/工程记录-迭代过程.md)。
 
@@ -24,7 +24,7 @@
   - [权限管理](#权限管理)
   - [模型切换](#模型切换)
 - [核心功能](#核心功能)
-  - [10 个内置工具](#10-个内置工具)
+  - [13 个内置工具](#13-个内置工具)
   - [扩展机制](#扩展机制)
   - [MCP 集成](#mcp-集成)
   - [会话管理](#会话管理)
@@ -279,7 +279,7 @@ java -jar target/jcc.jar --model gpt-4o-mini
 
 ## 核心功能
 
-### 12 个内置工具
+### 13 个内置工具
 
 | 工具 | 说明 | 关键参数 |
 |---|---|---|
@@ -294,6 +294,7 @@ java -jar target/jcc.jar --model gpt-4o-mini
 | `Todo` | 任务清单维护(add/update/list/remove;三态 pending/in_progress/completed) | `action`(必需), `text`, `id`, `status` |
 | `WebFetch` | 抓取网页转纯文本(剥脚本/样式/标签;出网默认需确认) | `url`(必需), `maxChars`(默认 20000,上限 100000) |
 | `task` | 派发只读子代理子任务 | `prompt`(必需), `subagent`(角色名,默认 `explore`) |
+| `Goal` | /goal 持续执行的检查工具(注册于 goal 模式激活时,每轮核对退出条件) | `status`(必需: status/pause/resume/stop) |
 | `ToolSearch` | 搜索工具能力 | `query`(必需) |
 
 `memory` 与 `ToolSearch` 由内置注册表提供;`task` 在 provider 就绪后、`Todo` 在 registry 建好后按需注册。

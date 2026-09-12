@@ -176,11 +176,12 @@ public final class SettingsManager {
         return merged;
     }
 
-    /** 把一层的 hooks 累加到合并结果上。 */
+    /** 把一层的 hooks 累加到合并结果上(R451 修复:此前漏搬 userPromptSubmit,两层合并后 UPS 规则被静默丢弃)。 */
     private static void appendHookLayer(HooksSettings merged, HooksSettings layer) {
         merged.preToolUse().addAll(layer.preToolUse());
         merged.postToolUse().addAll(layer.postToolUse());
         merged.stop().addAll(layer.stop());
+        merged.userPromptSubmit().addAll(layer.userPromptSubmit());
     }
 
     /**
@@ -201,29 +202,41 @@ public final class SettingsManager {
         }
         try {
             JsonNode root = MAPPER.readTree(Files.readString(file, StandardCharsets.UTF_8));
+            warnUnknownTopLevelKeys(root, label);
             JsonNode hooks = root.path("hooks");
-            readHookRules(hooks.path("PreToolUse"), result.preToolUse());
-            readHookRules(hooks.path("PostToolUse"), result.postToolUse());
-            readHookRules(hooks.path("Stop"), result.stop());
-            readHookRules(hooks.path("UserPromptSubmit"), result.userPromptSubmit());
+            readHookRules(hooks.path("PreToolUse"), "PreToolUse", result.preToolUse());
+            readHookRules(hooks.path("PostToolUse"), "PostToolUse", result.postToolUse());
+            readHookRules(hooks.path("Stop"), "Stop", result.stop());
+            readHookRules(hooks.path("UserPromptSubmit"), "UserPromptSubmit", result.userPromptSubmit());
         } catch (IOException e) {
             System.err.println("[警告] " + label + "解析失败,已跳过该层: " + file + " (" + e.getMessage() + ")");
         }
         return result;
     }
 
-    /** 只收带非空 command 的对象规则;matcher 缺失/空白视为匹配全部。 */
-    private static void readHookRules(JsonNode node, List<HookRule> target) {
-        if (node.isArray()) {
-            for (JsonNode rule : node) {
-                if (rule.isObject()) {
-                    String command = rule.path("command").asText("");
-                    if (command.isBlank()) {
-                        continue;
-                    }
-                    String matcher = rule.path("matcher").asText("");
-                    target.add(new HookRule(matcher, command));
+    /** 只收带非空 command 的对象规则;matcher 缺失/空白视为匹配全部。R451:类型错误不再静默。 */
+    private static void readHookRules(JsonNode node, String keyName, List<HookRule> target) {
+        if (node.isMissingNode() || node.isNull()) {
+            return;
+        }
+        if (!node.isArray()) {
+            System.err.println("[警告] settings hooks 的 " + keyName + " 应为数组,实际是 "
+                    + node.getNodeType() + ",整段被忽略(钩子未生效)");
+            return;
+        }
+        for (JsonNode rule : node) {
+            if (rule.isObject()) {
+                String command = rule.path("command").asText("");
+                if (command.isBlank()) {
+                    System.err.println("[警告] settings hooks 的 " + keyName
+                            + " 存在缺 command 的规则,该条被跳过(一条不能执行的规则比没有更误导)");
+                    continue;
                 }
+                String matcher = rule.path("matcher").asText("");
+                target.add(new HookRule(matcher, command));
+            } else if (!rule.isNull()) {
+                System.err.println("[警告] settings hooks 的 " + keyName + " 存在非对象规则("
+                        + rule.getNodeType() + "),该条被跳过");
             }
         }
     }
@@ -241,6 +254,7 @@ public final class SettingsManager {
         }
         try {
             JsonNode root = MAPPER.readTree(Files.readString(file, StandardCharsets.UTF_8));
+            warnUnknownTopLevelKeys(root, label);
             // 兼容两种键名(notes/187 D2):/init 模板与 R148 示例用 systemAppend(camelCase),
             // 早期蛇形 system_append 也接受;project 层 camelCase 优先
             JsonNode append = root.path("systemAppend");
@@ -333,22 +347,59 @@ public final class SettingsManager {
         }
         try {
             JsonNode root = MAPPER.readTree(Files.readString(file, StandardCharsets.UTF_8));
+            warnUnknownTopLevelKeys(root, label);
             JsonNode permissions = root.path("permissions");
-            readRules(permissions.path("allow"), result.allow());
-            readRules(permissions.path("deny"), result.deny());
+            readRules(permissions.path("allow"), "permissions.allow", result.allow());
+            readRules(permissions.path("deny"), "permissions.deny", result.deny());
         } catch (IOException e) {
             System.err.println("[警告] " + label + "解析失败,已跳过该层: " + file + " (" + e.getMessage() + ")");
         }
         return result;
     }
 
-    /** 只收文本且非空白的规则:JSON 里出现 null / 对象 / 空串不应变成一条永远匹配不了的规则。 */
-    private static void readRules(JsonNode node, List<String> target) {
-        if (node.isArray()) {
-            for (JsonNode rule : node) {
-                if (rule.isTextual() && !rule.asText().isBlank()) {
-                    target.add(rule.asText());
-                }
+    /**
+     * 只收文本且非空白的规则:JSON 里出现 null / 对象 / 空串不应变成一条永远匹配不了的规则。
+     * R451:类型错误不再静默——{@code deny} 写成字符串、数组里混入对象等都会打 stderr 警告
+     * ("规则悄悄不生效"比报错更坑,用户会以为是自己用法错了)。
+     */
+    private static void readRules(JsonNode node, String keyName, List<String> target) {
+        if (node.isMissingNode() || node.isNull()) {
+            return;
+        }
+        if (!node.isArray()) {
+            System.err.println("[警告] settings 的 " + keyName + " 应为数组,实际是 "
+                    + node.getNodeType() + ",整段被忽略(规则未生效)");
+            return;
+        }
+        for (JsonNode rule : node) {
+            if (rule.isTextual() && !rule.asText().isBlank()) {
+                target.add(rule.asText());
+            } else if (!rule.isNull()) {
+                System.err.println("[警告] settings 的 " + keyName + " 第 "
+                        + target.size() + " 条之后存在非文本规则("
+                        + rule.getNodeType() + "),该条被跳过");
+            }
+        }
+    }
+
+    /**
+     * R451:扫描顶层未知键并警告。已知键之外(下划线开头的注释键除外)一律提示,
+     * 防止"写错键名被静默忽略"——权限/钩子配置拼错一个字母等于没配。
+     */
+    private static void warnUnknownTopLevelKeys(JsonNode root, String label) {
+        if (root == null || !root.isObject()) {
+            return;
+        }
+        var fields = root.fieldNames();
+        while (fields.hasNext()) {
+            String name = fields.next();
+            if (name.startsWith("_")) {
+                continue;
+            }
+            switch (name) {
+                case "permissions", "systemAppend", "system_append", "hooks", "theme" -> { }
+                default -> System.err.println("[警告] " + label + "存在未知顶层键 \"" + name
+                        + "\"(已知: permissions/systemAppend/hooks/theme;下划线开头视为注释)");
             }
         }
     }

@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** SettingsManager 测试(notes/13):分层合并、破 JSON 容错、Bash 永久写入。 */
@@ -103,6 +104,73 @@ class SettingsManagerTest {
         SettingsManager.PromptSettings ps = SettingsManager.loadSystemAppend(cwd);
         assertEquals("你可以用中文回复,除非用户指定英文。",
                 ps.systemAppend(), "模板 camelCase systemAppend 应被读取(notes/187 D1)");
+    }
+
+    @Test
+    void loadHooksMergesUserPromptSubmitFromBothLayers() throws Exception {
+        // R451 回归(G76):appendHookLayer 此前漏搬 userPromptSubmit——两层合并后
+        // UPS 规则被静默丢弃,G70 的配置面等于虚设。此测试守修复不回退。
+        Path global = dir.resolve("global.json");
+        Path project = dir.resolve("project.json");
+        Files.writeString(global, "{\"hooks\":{\"UserPromptSubmit\":[{\"command\":\"echo global-ups\"}]}}");
+        Files.writeString(project, "{\"hooks\":{\"UserPromptSubmit\":[{\"command\":\"echo project-ups\"}]}}");
+
+        SettingsManager.HooksSettings hooks = SettingsManager.loadHooks(global, project);
+
+        assertEquals(2, hooks.userPromptSubmit().size(),
+                "两层的 UPS 规则都应进合并结果: " + hooks.userPromptSubmit());
+        assertEquals("echo global-ups", hooks.userPromptSubmit().get(0).command());
+        assertEquals("echo project-ups", hooks.userPromptSubmit().get(1).command());
+    }
+
+    @Test
+    void nonArrayDenyWarnsAndIsSkipped() throws Exception {
+        // R451(G77):deny 写成字符串(而不是数组)时不再静默跳过——警告 + 规则不生效,
+        // "悄悄不生效"比报错更坑,用户会以为是自己用法错了。
+        Path global = dir.resolve("global.json");
+        Files.writeString(global,
+                "{\"permissions\":{\"deny\":\"Bash(git push*)\",\"allow\":[\"Bash(echo hi)\"]}}");
+
+        java.io.ByteArrayOutputStream err = new java.io.ByteArrayOutputStream();
+        java.io.PrintStream oldErr = System.err;
+        System.setErr(new java.io.PrintStream(err, true, java.nio.charset.StandardCharsets.UTF_8));
+        SettingsManager.PermissionSettings merged;
+        try {
+            merged = SettingsManager.load(global, dir.resolve("no-project.json"));
+        } finally {
+            System.setErr(oldErr);
+        }
+
+        assertTrue(merged.deny().isEmpty(), "字符串形式的 deny 不应变成规则: " + merged.deny());
+        assertTrue(merged.allow().contains("Bash(echo hi)"), "同文件里合法的 allow 不受影响");
+        String warnings = err.toString(java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(warnings.contains("permissions.deny"), "应有类型错误警告: " + warnings);
+        assertTrue(warnings.contains("[警告]"), "警告应走 stderr");
+    }
+
+    @Test
+    void unknownTopLevelKeyWarnsButUnderscoreKeysStaySilent() throws Exception {
+        // R451(G77):拼错键名(permissins)被静默忽略等于权限配置白写;非下划线未知键要警告。
+        // 下划线前缀是 /init 模板的注释键约定(G20,notes/187),保持静默不警告。
+        Path global = dir.resolve("global.json");
+        Files.writeString(global,
+                "{\"permissins\":{\"deny\":[]},\"_mcpAuth\":\"注释键\","
+                + "\"permissions\":{\"allow\":[\"Bash(echo ok)\"]}}");
+
+        java.io.ByteArrayOutputStream err = new java.io.ByteArrayOutputStream();
+        java.io.PrintStream oldErr = System.err;
+        System.setErr(new java.io.PrintStream(err, true, java.nio.charset.StandardCharsets.UTF_8));
+        SettingsManager.PermissionSettings merged;
+        try {
+            merged = SettingsManager.load(global, dir.resolve("no-project.json"));
+        } finally {
+            System.setErr(oldErr);
+        }
+
+        assertTrue(merged.allow().contains("Bash(echo ok)"), "正确键不受影响");
+        String warnings = err.toString(java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(warnings.contains("permissins"), "拼错的键名应被警告: " + warnings);
+        assertFalse(warnings.contains("_mcpAuth"), "下划线注释键应保持静默: " + warnings);
     }
 
     @Test

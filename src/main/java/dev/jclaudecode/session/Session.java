@@ -86,8 +86,10 @@ public final class Session {
     private String meta;
 
     private Session(String sessionId, Path transcriptFile) {
+        // R454:顺手清理崩溃残留的 .tmp(惰性,失败静默)
         this.sessionId = sessionId;
         this.transcriptFile = transcriptFile;
+        cleanupStaleTmpFiles();
     }
 
     /**
@@ -468,6 +470,36 @@ public final class Session {
         Files.write(tmp, lines, StandardCharsets.UTF_8,
                 StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
         Files.move(tmp, transcriptFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+    }
+
+    /**
+     * R454(G82):清理本会话目录里崩溃残留的 {@code .tmp} 文件(上次进程在 write 与
+     * ATOMIC_MOVE 之间被杀时留下)。只删"同前缀 + .tmp 后缀"的文件,惰性触发
+     * (构造会话时顺手清理,不引入后台线程);失败静默——残留只是垃圾,清理失败
+     * 不影响会话功能。
+     */
+    private void cleanupStaleTmpFiles() {
+        try {
+            Path dir = transcriptFile.getParent();
+            if (dir == null || !Files.isDirectory(dir)) {
+                return;
+            }
+            String prefix = sessionId + ".jsonl";
+            try (var stream = Files.list(dir)) {
+                stream.filter(p -> {
+                    String name = p.getFileName().toString();
+                    return name.startsWith(prefix) && name.endsWith(".tmp");
+                }).forEach(p -> {
+                    try {
+                        Files.deleteIfExists(p);
+                    } catch (IOException ignored) {
+                        // 清理失败不影响会话
+                    }
+                });
+            }
+        } catch (Exception ignored) {
+            // 惰性清理,失败静默
+        }
     }
 
     /**
