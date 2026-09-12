@@ -301,4 +301,23 @@ class LayoutTest {
         assertTrue(Layout.highlightCacheSize() <= Layout.highlightCacheCapacity(),
                 "缓存必须封顶,避免长会话内存无界");
     }
+
+
+    @Test
+    void multilineInputRendersWithCursorOnCursorLine() {
+        // R458:输入含换行时按多行渲染,光标 ▌ 落在光标所在行;替换光标前的换行计数定行
+        UiState s = state();
+        s.input = "first line\nsecond line";
+        s.cursor = s.input.length(); // 光标在第二行行尾
+        Layout.Frame frame = Layout.compose(12, 60, s, false);
+
+        String last = frame.rows().get(11);
+        assertTrue(last.contains("second line▌"), "末行应含第二行与光标: " + last);
+        assertTrue(frame.rows().get(10).contains("first line"), "倒数第二行应含第一行");
+        // 光标在第一行中间时 ▌ 应跟在第一行
+        s.cursor = 5;
+        Layout.Frame frame2 = Layout.compose(12, 60, s, false);
+        assertTrue(frame2.rows().get(10).contains("first▌"), "光标在第一行时 ▌ 应在第一行: "
+                + frame2.rows().get(10));
+    }
 }

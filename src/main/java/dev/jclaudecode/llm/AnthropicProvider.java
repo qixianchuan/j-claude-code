@@ -396,6 +396,11 @@ public final class AnthropicProvider implements ChatProvider {
 
         String line;
         while ((line = reader.readLine()) != null) {
+            // R456(G84):协作式取消——每帧检查一次,取消时抛 CancellationException,
+            // try-with-resources 关闭响应流;已产增量由 AgentLoop 的跟踪监听器保留
+            if (listener != null && listener.isCancelled()) {
+                throw new java.util.concurrent.CancellationException("用户取消了本轮");
+            }
             if (line.isBlank() || line.startsWith(":")) {
                 continue;
             }

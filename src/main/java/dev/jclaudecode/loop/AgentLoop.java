@@ -456,8 +456,9 @@ public final class AgentLoop {
             // 流式增量跟踪(实测缺陷):provider.stream 失败重试会整体重发请求,
             // 若监听器已把前半段文本推给终端,重试后同段内容会再次流入,造成 UI 重复输出。
             // 因此包装一层计数装饰器,记录"是否已产出过非空增量"。
+            cancelRequested = false;
             DeltaTrackingListener trackedListener =
-                    listener == null ? null : new DeltaTrackingListener(listener);
+                    listener == null ? null : new DeltaTrackingListener(listener, () -> cancelRequested);
             AssistantTurn turn = null;
             IOException lastException = null;
             for (int attempt = 0; attempt < WithRetry.MAX_ATTEMPTS; attempt++) {
@@ -465,6 +466,10 @@ public final class AgentLoop {
                     turn = provider.stream(request, trackedListener);
                     lastException = null;
                     break;
+                } catch (java.util.concurrent.CancellationException cancelled) {
+                    // R456(G84):用户取消——已产出的部分文本保留落盘(纯文本 assistant 合法),
+                    // 停因记 "cancelled";不重试、不视为错误
+                    return finishTurn(finishCancelledTurn(trackedListener, toolTurns));
                 } catch (IOException e) {
                     if (trackedListener != null && trackedListener.streamedAnyDelta) {
                         // 已向终端输出过增量:重试必然导致同段内容重复输出,放弃重试直接抛原异常。
@@ -784,6 +789,29 @@ public final class AgentLoop {
      * @param result 本轮结果
      * @return 原样返回的结果
      */
+    /**
+     * R456(G84):组装"被取消"的回合结果。已产出的部分文本作为纯文本 assistant 消息
+     * 落盘(下一轮请求合法携带);无输出时不落任何消息。停因记 {@code "cancelled"}。
+     * 反向约定:取消**不是错误**——不抛异常、不计失败,与 headless 的 130(中断)语义正交。
+     */
+    private TurnResult finishCancelledTurn(DeltaTrackingListener tracked, int toolTurns) {
+        String partial = tracked == null ? "" : tracked.textSoFar.toString();
+        if (!partial.isBlank()) {
+            try {
+                session.add(Message.assistant(java.util.List.of(new ContentBlock.Text(partial))));
+                partial = partial + "\n\n[已由用户取消,以上为已生成的部分输出]";
+            } catch (IOException ioFailed) {
+                // 部分输出保留失败(落盘 IO 异常):如实告知,不吞
+                partial = partial + "\n\n[已由用户取消;部分输出保留失败: "
+                        + ioFailed.getMessage() + "]";
+            }
+        } else {
+            partial = "已取消(本轮尚未产生输出)。";
+        }
+        return new TurnResult(partial, toolTurns, "cancelled",
+                TokenEstimator.statusText(session.messages(), contextLimit));
+    }
+
     private TurnResult finishTurn(TurnResult result) {
         try {
             hooks.stop(result.stopReason());
@@ -943,19 +971,40 @@ public final class AgentLoop {
      * AgentLoop 的重试判定用它区分"请求还没吐字就失败"(可安全重试)与
      * "流中途断开、终端已有前半段输出"(重试会重复输出,必须放弃)。
      */
+    /**
+     * R456(G84):取消请求标志。由 TUI 的取消键(ESC)在 worker 线程运行中置位,
+     * provider 读循环经 listener.isCancelled() 轮询;runOnce 开头清零。
+     */
+    private volatile boolean cancelRequested;
+
+    /** 请求取消当前正在运行的一轮(R456);不在运行中时调用无副作用(下一轮开头会清零)。 */
+    public void cancelCurrentTurn() {
+        cancelRequested = true;
+    }
+
+    /** 供测试注入的取消检查接缝。 */
+    boolean isCancelRequested() {
+        return cancelRequested;
+    }
+
     private static final class DeltaTrackingListener implements ChatProvider.Listener {
         private final ChatProvider.Listener delegate;
+        private final java.util.function.BooleanSupplier cancelled;
         /** 是否已收到过非空 {@code onTextDelta}。 */
         boolean streamedAnyDelta;
+        /** R456:已收到的文本累积(取消时用于保留部分输出)。 */
+        final StringBuilder textSoFar = new StringBuilder();
 
-        DeltaTrackingListener(ChatProvider.Listener delegate) {
+        DeltaTrackingListener(ChatProvider.Listener delegate, java.util.function.BooleanSupplier cancelled) {
             this.delegate = delegate;
+            this.cancelled = cancelled;
         }
 
         @Override
         public void onTextDelta(String text) {
             if (text != null && !text.isEmpty()) {
                 streamedAnyDelta = true;
+                textSoFar.append(text);
             }
             delegate.onTextDelta(text);
         }
@@ -963,6 +1012,11 @@ public final class AgentLoop {
         @Override
         public void onTurnFinished(AssistantTurn turn) {
             delegate.onTurnFinished(turn);
+        }
+
+        @Override
+        public boolean isCancelled() {
+            return cancelled.getAsBoolean();
         }
     }
 

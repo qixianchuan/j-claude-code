@@ -121,7 +121,7 @@ public final class Cli {
     static final String FORMAT_STREAM_JSON = "stream-json";
 
     /** 版本号单一来源:与 pom.xml <version> 同步(0.5.0,notes/358 版本推进轮)。 */
-    static final String VERSION = "0.6.0";
+    static final String VERSION = "0.7.0";
 
     /**
      * 纯函数参数解析(notes/33 D3):无 IO、无 System.err,全部结果放进 {@link CliConfig}。
@@ -571,10 +571,13 @@ public final class Cli {
                 } else if (block instanceof dev.jclaudecode.model.ContentBlock.Thinking thinking) {
                     sb.append("> [思考] ").append(previewForExport(thinking.thinking())).append("\n\n");
                 } else if (block instanceof dev.jclaudecode.model.ContentBlock.Image image) {
-                    // 导出给人看:base64 没有可读性,只记格式与来源
-                    sb.append("> [图片] ").append(image.mediaType())
-                            .append(image.sourcePath() == null ? "" : " " + image.sourcePath())
-                            .append("\n\n");
+                    // R477:有本地来源的图片导出为 markdown 链接(文件本就在磁盘上,引用不复制);
+                    // 无来源(纯 base64 会话恢复)保持一行说明
+                    if (image.sourcePath() != null && !image.sourcePath().isBlank()) {
+                        sb.append("![图片](").append(image.sourcePath()).append(")\n\n");
+                    } else {
+                        sb.append("> [图片] ").append(image.mediaType()).append("\n\n");
+                    }
                 }
             }
         }
@@ -926,7 +929,21 @@ public final class Cli {
                     out.println();
                     break;
                 }
-                String input = line.strip();
+                // R458:行尾反斜杠续行——REPL 的 readLine 一次一行,粘贴多行会逐行
+                // 立即执行;显式以 \ 结尾表示未完待续,拼接为一条输入(尾 \ 本身不进 prompt)
+                StringBuilder multiline = new StringBuilder(line);
+                while (multiline.toString().endsWith("\\")) {
+                    multiline.setLength(multiline.length() - 1);
+                    out.print("...> ");
+                    out.flush();
+                    String cont = reader.readLine();
+                    if (cont == null) {
+                        multiline.append('\\');
+                        break;
+                    }
+                    multiline.append('\n').append(cont);
+                }
+                String input = multiline.toString().strip();
                 if (input.isEmpty()) {
                     out.println("[请输入任务描述,如 \"看看这个仓库结构\"]");
                     continue;
@@ -1047,6 +1064,27 @@ public final class Cli {
                 if (input.equals("/tasks")) {
                     // /tasks(notes/374,阶段十 G59):查看后台 Bash 任务(新→旧,含运行状态与日志路径)
                     out.println(new dev.jclaudecode.tool.BackgroundTasks(cwd).list());
+                    continue;
+                }
+                if (input.equals("/tasks") || input.startsWith("/tasks ")) {
+                    // R462:无参=列表;kill <n>=终止后台任务
+                    String tasksArg = input.equals("/tasks") ? "" : input.substring("/tasks ".length()).strip();
+                    if (tasksArg.startsWith("kill")) {
+                        String num = tasksArg.substring("kill".length()).strip();
+                        try {
+                            out.println(new dev.jclaudecode.tool.BackgroundTasks(cwd).kill(Integer.parseInt(num)));
+                        } catch (NumberFormatException e) {
+                            out.println("[/tasks] 用法: /tasks kill <编号>");
+                        }
+                        continue;
+                    }
+                    out.println(new dev.jclaudecode.tool.BackgroundTasks(cwd).list());
+                    continue;
+                }
+                if (input.equals("/sessions") || input.startsWith("/sessions ")) {
+                    // R460/461:会话管理(列表/rename/rm/find)
+                    out.println(handleSessions(cwd,
+                            input.equals("/sessions") ? "" : input.substring("/sessions ".length())));
                     continue;
                 }
                 if (input.equals("/export") || input.startsWith("/export ")) {
@@ -1237,6 +1275,15 @@ public final class Cli {
                         text -> out.print(Tui.stripAnsi(text)));
                 out.println();
                 out.println(Tui.sep(ansi));
+                // R463:轮末后台任务完成通知(.notified 标记防重复;fail-soft)
+                try {
+                    String notice = new dev.jclaudecode.tool.BackgroundTasks(cwd).finishedNotice();
+                    if (notice != null) {
+                        out.println("[后台] " + notice.replace("\n", "\n[后台] "));
+                    }
+                } catch (Exception ignored) {
+                    // 通知失败不影响主流程
+                }
                 out.println(Tui.footer(ansi, provider.info().model(), result.tokenStatus(), shortSession(session)));
                 // plan 模式轮末审批(ADR-003 round 25 / notes/25 D4):计划呈现在文本里,
                 // end_turn 后问批准;批准 → 退出 plan 继续执行,否则留在 plan
@@ -1590,7 +1637,103 @@ public final class Cli {
         return sb.toString();
     }
 
-    /** /history 的单行摘要(末 5 条,逐条截断——notice 只容一行)。 */
+    /**
+     * R460/461:/sessions 会话管理(双端共用纯函数)。arg 形态:
+     * 无参=列表(最多 10);{@code rename <id前缀> <名称>};{@code rm <id前缀>}(软删);
+     * {@code find <关键词>}。返回多行文本(REPL 直印;TUI 压缩为单行 notice)。
+     */
+    public static String handleSessions(Path cwd, String arg) {
+        List<Path> sessions;
+        try {
+            sessions = dev.jclaudecode.session.Session.listSessions(cwd);
+        } catch (IOException e) {
+            return "[/sessions] 列表失败: " + e.getMessage();
+        }
+        return handleSessionsFrom(sessions, arg);
+    }
+
+    /** 测试接缝:注入会话文件列表(handleSessions 读取真实根;测试注入 @TempDir 文件)。 */
+    static String handleSessionsFrom(List<Path> sessions, String arg) {
+        String[] parts = arg == null ? new String[0] : arg.strip().split("\\s+", 2);
+        StringBuilder sb = new StringBuilder();
+        if (parts.length == 0 || parts[0].isEmpty()) {
+            if (sessions.isEmpty()) {
+                return "[/sessions] 本项目暂无会话";
+            }
+            sb.append("最近会话(本项目,最多 10,共 ").append(sessions.size()).append("):");
+            sessions.stream().limit(10).forEach(p ->
+                    sb.append("\n  ").append(dev.jclaudecode.session.Session.summaryLine(p)));
+            sb.append("\n子命令: /sessions rename <id前缀> <名称> | /sessions rm <id前缀>(软删) | /sessions find <关键词>");
+            return sb.toString();
+        }
+        switch (parts[0]) {
+            case "rename" -> {
+                String[] rest = parts.length > 1 ? parts[1].split("\\s+", 2) : new String[0];
+                if (rest.length < 2 || rest[0].isBlank() || rest[1].isBlank()) {
+                    return "[/sessions] 用法: /sessions rename <id前缀> <名称>";
+                }
+                try {
+                    dev.jclaudecode.session.Session s =
+                            dev.jclaudecode.session.Session.findByPrefix(sessions, rest[0]);
+                    if (s == null) {
+                        return "[/sessions] id 前缀 \"" + rest[0] + "\" 未唯一命中(先 /sessions 看列表)";
+                    }
+                    s.rename(rest[1].strip());
+                    return "[/sessions] 已重命名为 \"" + rest[1].strip() + "\"";
+                } catch (IOException e) {
+                    return "[/sessions] 重命名失败: " + e.getMessage();
+                }
+            }
+            case "rm" -> {
+                if (parts.length < 2 || parts[1].isBlank()) {
+                    return "[/sessions] 用法: /sessions rm <id前缀>(软删,可用手工去后缀恢复)";
+                }
+                try {
+                    dev.jclaudecode.session.Session s =
+                            dev.jclaudecode.session.Session.findByPrefix(sessions, parts[1]);
+                    if (s == null) {
+                        return "[/sessions] id 前缀 \"" + parts[1] + "\" 未唯一命中";
+                    }
+                    Path moved = s.softDelete();
+                    return "[/sessions] 已软删(恢复=去 .deleted 后缀): " + moved.getFileName();
+                } catch (IOException e) {
+                    return "[/sessions] 删除失败: " + e.getMessage();
+                }
+            }
+            case "find" -> {
+                if (parts.length < 2 || parts[1].isBlank()) {
+                    return "[/sessions] 用法: /sessions find <关键词>";
+                }
+                String needle = parts[1];
+                sb.append("包含 \"").append(needle).append("\" 的会话:");
+                int found = 0;
+                for (Path p : sessions) {
+                    if (found >= 10) {
+                        sb.append("\n  …(仅显示前 10)");
+                        break;
+                    }
+                    try {
+                        if (Files.readString(p, StandardCharsets.UTF_8).contains(needle)) {
+                            sb.append("\n  ").append(
+                                    dev.jclaudecode.session.Session.summaryLine(p));
+                            found++;
+                        }
+                    } catch (IOException ignored) {
+                        // 单文件读失败跳过
+                    }
+                }
+                if (found == 0 && sb.indexOf("\n  ") < 0) {
+                    return "[/sessions] 未找到包含 \"" + needle + "\" 的会话";
+                }
+                return sb.toString();
+            }
+            default -> {
+                return "[/sessions] 未知子命令 \"" + parts[0] + "\"(可用: rename / rm / find,或无参列表)";
+            }
+        }
+    }
+
+    /** /init 初始化脚手架(FR-09 / round 35 / notes/36): */
     public static String historyNotice(dev.jclaudecode.cli.InputHistory history) {
         var recent = history.recent(dev.jclaudecode.cli.InputHistory.DEFAULT_RECENT);
         if (recent.isEmpty()) {

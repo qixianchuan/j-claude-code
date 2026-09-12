@@ -108,6 +108,77 @@ public final class BackgroundTasks {
         return sb.toString();
     }
 
+    /**
+     * R462(G85):终止指定编号的后台任务。级联杀树(R452 口径);任务目录与日志保留
+     * (事后可查死前输出)。
+     *
+     * @return 结果提示(未找到/已终止/已退出)
+     */
+    public synchronized String kill(int seq) {
+        for (Path dir : taskDirs()) {
+            ObjectNode meta = readMeta(dir);
+            if (meta == null || meta.path("id").asInt() != seq) {
+                continue;
+            }
+            long pid = meta.path("pid").asLong(-1);
+            if (pid <= 0) {
+                return "#" + seq + " 无有效 pid(元数据损坏),无法终止";
+            }
+            boolean alive = ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false);
+            if (!alive) {
+                return "#" + seq + " 已结束,无需终止";
+            }
+            BashTool.killProcessTreeByPid(pid);
+            boolean stillAlive = ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false);
+            return stillAlive
+                    ? "#" + seq + " 终止请求已发出,进程可能仍在退出中(稍后 /tasks 确认)"
+                    : "#" + seq + " 已终止(日志保留: " + dir.resolve("output.log") + ")";
+        }
+        return "未找到任务 #" + seq + "(用 /tasks 查看编号)";
+    }
+
+    /**
+     * R463(G85):轮末完成通知——返回"上次查看以来变为已结束"的任务的一行摘要
+     * (用 .notified 标记文件区分"已通知");无新完成任务时返回 null。
+     */
+    public synchronized String finishedNotice() {
+        StringBuilder sb = new StringBuilder();
+        for (Path dir : taskDirs()) {
+            ObjectNode meta = readMeta(dir);
+            if (meta == null) {
+                continue;
+            }
+            Path notified = dir.resolve(".notified");
+            boolean alive = ProcessHandle.of(meta.path("pid").asLong())
+                    .map(ProcessHandle::isAlive).orElse(false);
+            if (alive || Files.exists(notified)) {
+                continue;
+            }
+            try {
+                Files.writeString(notified, "", StandardCharsets.UTF_8);
+            } catch (IOException ignored) {
+                // 标记失败会导致重复通知,可接受
+            }
+            String exit = "";
+            Path log = dir.resolve("output.log");
+            if (Files.isRegularFile(log)) {
+                try {
+                    List<String> lines = Files.readAllLines(log, StandardCharsets.UTF_8);
+                    if (!lines.isEmpty()) {
+                        exit = " 末行: " + firstLine(lines.get(lines.size() - 1));
+                    }
+                } catch (IOException ignored) {
+                    // 读不到日志就不带末行
+                }
+            }
+            sb.append(sb.length() == 0 ? "" : "\n")
+                    .append("后台任务 #").append(meta.path("id").asInt()).append(" 已结束(")
+                    .append(firstLine(meta.path("command").asText("?"))).append(")。")
+                    .append(exit);
+        }
+        return sb.length() == 0 ? null : sb.toString();
+    }
+
     private static String firstLine(String s) {
         String line = s.split("\n", 2)[0];
         return line.length() > 120 ? line.substring(0, 120) + "…" : line;

@@ -252,6 +252,51 @@ public final class PermissionGate {
      * @return {@link Verdict#ALLOWED} 放行 / {@link Verdict#DENIED} 拒绝 / {@link Verdict#ASK} 需询问
      */
     public Verdict check(String toolName, String primaryValue, boolean toolReadOnly, boolean insideCwd) {
+        Verdict verdict = checkInner(toolName, primaryValue, toolReadOnly, insideCwd);
+        writeAudit(toolName, primaryValue, verdict);
+        return verdict;
+    }
+
+    /** R474 测试接缝:非 null 时审计写该文件(默认 null=全局根)。 */
+    volatile java.nio.file.Path auditOverride;
+
+    /** 仅测试用:注入审计文件路径。 */
+    void setAuditFileForTest(java.nio.file.Path path) {
+        this.auditOverride = path;
+    }
+
+    /**
+     * R474(G86):权限裁决审计——每次 check 落一行 JSONL 到 {@code <JCC_HOME>/audit.jsonl}
+     * (time/tool/target/verdict),合规可追溯。{@code JCC_AUDIT=0} 关闭;写失败静默
+     * (审计是可观测性设施,不能反过来影响裁决主流程)。target 截断到 200 字符防日志膨胀。
+     */
+    private void writeAudit(String toolName, String primaryValue, Verdict verdict) {
+        if ("0".equals(System.getenv("JCC_AUDIT"))) {
+            return;
+        }
+        try {
+            java.nio.file.Path auditFile = auditOverride != null ? auditOverride
+                    : dev.jclaudecode.JccPaths.globalAssetDir().resolve("audit.jsonl");
+            java.nio.file.Files.createDirectories(auditFile.getParent());
+            String target = primaryValue == null ? "" : primaryValue;
+            if (target.length() > 200) {
+                target = target.substring(0, 200) + "…";
+            }
+            com.fasterxml.jackson.databind.node.ObjectNode entry =
+                    new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode()
+                            .put("time", java.time.Instant.now().toString())
+                            .put("tool", toolName)
+                            .put("target", target)
+                            .put("verdict", verdict.name());
+            java.nio.file.Files.writeString(auditFile, entry.toString() + System.lineSeparator(),
+                    java.nio.charset.StandardCharsets.UTF_8, java.nio.file.StandardOpenOption.CREATE,
+                    java.nio.file.StandardOpenOption.APPEND);
+        } catch (Exception ignored) {
+            // 审计失败静默
+        }
+    }
+
+    private Verdict checkInner(String toolName, String primaryValue, boolean toolReadOnly, boolean insideCwd) {
         if (matchesAny(denyRules, toolName, primaryValue)) {
             return Verdict.DENIED;
         }

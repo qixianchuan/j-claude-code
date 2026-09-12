@@ -473,6 +473,134 @@ public final class Session {
     }
 
     /**
+     * R460:会话备注名(meta 行的 {@code name} 字段)。未设置返回 {@code null}。
+     */
+    public synchronized String displayName() {
+        if (meta == null) {
+            return null;
+        }
+        try {
+            return MAPPER.readTree(meta).path("name").asText(null);
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    /**
+     * R460:重命名会话(改写 meta 行的 {@code name} 字段并落盘)。
+     *
+     * @throws IOException meta 缺失(未落盘过的会话)或写入失败
+     */
+    public synchronized void rename(String name) throws IOException {
+        if (meta == null) {
+            throw new IOException("会话尚无 meta 行(未落盘),无法命名");
+        }
+        com.fasterxml.jackson.databind.node.ObjectNode node =
+                (com.fasterxml.jackson.databind.node.ObjectNode) MAPPER.readTree(meta);
+        node.put("name", name);
+        meta = node.toString();
+        flushTranscript();
+    }
+
+    /**
+     * R460:软删除——文件改名为 {@code <id>.jsonl.deleted-<时间戳>},不再出现在
+     * listSessions(过滤 {@code .jsonl} 后缀);不做物理删除,恢复=手工去掉后缀。
+     */
+    public synchronized Path softDelete() throws IOException {
+        Path target = transcriptFile.resolveSibling(
+                transcriptFile.getFileName() + ".deleted-" + System.currentTimeMillis());
+        Files.move(transcriptFile, target);
+        return target;
+    }
+
+    /**
+     * R460:按 id 前缀在本项目的会话里查找(唯一命中返回,0 或多个命中返回 null)。
+     */
+    public static Session findByPrefix(Path cwd, String prefix) throws IOException {
+        if (prefix == null || prefix.isBlank()) {
+            return null;
+        }
+        return findByPrefix(listSessions(cwd), prefix);
+    }
+
+    /** R460:列表注入版(测试接缝)。 */
+    public static Session findByPrefix(List<Path> files, String prefix) throws IOException {
+        if (prefix == null || prefix.isBlank()) {
+            return null;
+        }
+        List<Path> hits = new ArrayList<>();
+        for (Path file : files) {
+            if (file.getFileName().toString().startsWith(prefix)) {
+                hits.add(file);
+            }
+        }
+        if (hits.size() != 1) {
+            return null;
+        }
+        return resume(hits.get(0));
+    }
+
+    /**
+     * R460:单行摘要(id 前 8 + 名字或首条用户消息摘要 + 修改时间),供 /sessions 列表。
+     */
+    public static String summaryLine(Path file) {
+        String id = file.getFileName().toString();
+        if (id.endsWith(".jsonl")) {
+            id = id.substring(0, id.length() - ".jsonl".length());
+        }
+        String label;
+        try {
+            Session s = resume(file);
+            label = s.displayName();
+            if (label == null || label.isBlank()) {
+                label = firstUserSnippet(file);
+            }
+        } catch (IOException e) {
+            label = "(读取失败)";
+        }
+        String time;
+        try {
+            time = java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm")
+                    .withZone(java.time.ZoneId.systemDefault())
+                    .format(Files.getLastModifiedTime(file).toInstant());
+        } catch (IOException e) {
+            time = "--";
+        }
+        String shown = label == null || label.isBlank() ? "(无备注)" : label;
+        shown = shown.length() > 40 ? shown.substring(0, 40) + "…" : shown;
+        return id.substring(0, Math.min(8, id.length())) + "  " + time + "  " + shown;
+    }
+
+    /** 首条用户消息的文本摘要(最多读前 60 行,找不到返回 null)。 */
+    private static String firstUserSnippet(Path file) {
+        try (var reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+            String line;
+            int n = 0;
+            while ((line = reader.readLine()) != null && n++ < 60) {
+                if (!line.contains("\"role\":\"user\"")) {
+                    continue;
+                }
+                try {
+                    JsonNode node = MAPPER.readTree(line);
+                    for (JsonNode block : node.path("message").path("content")) {
+                        if ("text".equals(block.path("type").asText(""))) {
+                            String text = block.path("text").asText("").strip();
+                            if (!text.isEmpty()) {
+                                return text;
+                            }
+                        }
+                    }
+                } catch (IOException ignored) {
+                    // 解析失败继续下一行
+                }
+            }
+        } catch (IOException ignored) {
+            // 读取失败返回 null
+        }
+        return null;
+    }
+
+    /**
      * R454(G82):清理本会话目录里崩溃残留的 {@code .tmp} 文件(上次进程在 write 与
      * ATOMIC_MOVE 之间被杀时留下)。只删"同前缀 + .tmp 后缀"的文件,惰性触发
      * (构造会话时顺手清理,不引入后台线程);失败静默——残留只是垃圾,清理失败

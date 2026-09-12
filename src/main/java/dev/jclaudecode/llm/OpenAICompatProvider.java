@@ -364,6 +364,10 @@ public final class OpenAICompatProvider implements ChatProvider {
 
         String line;
         while ((line = reader.readLine()) != null) {
+            // R456(G84):协作式取消,口径与 AnthropicProvider 一致
+            if (listener != null && listener.isCancelled()) {
+                throw new java.util.concurrent.CancellationException("用户取消了本轮");
+            }
             if (!line.startsWith("data:")) {
                 continue;
             }

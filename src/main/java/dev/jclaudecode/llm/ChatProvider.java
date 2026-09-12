@@ -50,5 +50,15 @@ public interface ChatProvider {
          */
         default void onTurnFinished(AssistantTurn turn) {
         }
+
+        /**
+         * R456(G84):取消轮询点。provider 的 SSE 读循环每收到一帧后检查一次,
+         * 返回 true 时停止读取并抛 CancellationException——流式请求是长时间阻塞操作,
+         * 而 java HttpClient 的响应体不响应线程中断,取消只能靠协作式轮询。
+         * 默认 false(不取消),既有实现零改动。
+         */
+        default boolean isCancelled() {
+            return false;
+        }
     }
 }

@@ -86,6 +86,17 @@ public final class BashTool implements Tool {
     }
 
     /**
+     * R462:按 pid 杀进程树(后台任务 /tasks kill 用)。当前进程不可用时静默返回。
+     * Windows 级联(taskkill /T)与 POSIX 级联(descendants 先子后父)口径与上方一致。
+     */
+    public static void killProcessTreeByPid(long pid) {
+        ProcessHandle.of(pid).ifPresent(handle -> {
+            handle.descendants().forEach(ProcessHandle::destroy);
+            handle.destroy();
+        });
+    }
+
+    /**
      * 读取环境变量的数值配置;缺失、空白、非数字或非正数一律回退默认值 —— 环境变量是
      * 用户手改的外部输入,不能让它把工具变成不可用状态。
      *

@@ -9,6 +9,7 @@ import java.io.PipedWriter;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** 全屏键解析测试(ADR-008 §1):字符/Enter/退格/方向/翻页/控制键。 */
 class KeysTest {
@@ -148,5 +149,31 @@ class KeysTest {
     void unknownSs3Swallowed() throws Exception {
         assertEquals(new Keys.Key(Keys.Type.IGNORE, 0), Keys.read(readerWith("\u001BOP")));
         assertEquals(new Keys.Key(Keys.Type.UP, 0), Keys.read(readerWith("\u001BOA")));
+    }
+
+
+    @Test
+    void altEnterIsParsedAsLineBreakKey() throws Exception {
+        Keys.Key key = Keys.read(readerWith("\u001B\r"));
+        assertEquals(Keys.Type.ALT_ENTER, key.type(), "ESC CR 应解析为 Alt+Enter(输入内换行)");
+        Keys.Key altLf = Keys.read(readerWith("\u001B\n"));
+        assertEquals(Keys.Type.ALT_ENTER, altLf.type(), "ESC LF 同样判为 Alt+Enter");
+    }
+
+    @Test
+    void bracketedPasteIsCollectedWithLiteralContent() throws Exception {
+        // 多行 + 类序列字面量一起进 payload;换行不得触发 ENTER
+        Keys.Key key = Keys.read(readerWith("\u001B[200~abc\ndef\u001B[3~ghi\u001B[201~"));
+        assertEquals(Keys.Type.PASTE, key.type());
+        assertEquals("abc\ndef\u001B[3~ghi", key.payload(),
+                "粘贴内容按字面量收集(未匹配的 CSI 序列原样保留)");
+    }
+
+    @Test
+    void unterminatedPasteReturnsCollectedPart() throws Exception {
+        // 终端异常/流中断:返回已收集部分,不无限阻塞
+        Keys.Key key = Keys.read(readerWith("\u001B[200~partial-content"));
+        assertEquals(Keys.Type.PASTE, key.type());
+        assertTrue(key.payload().startsWith("partial-content"), "应返回已收集部分: " + key.payload());
     }
 }

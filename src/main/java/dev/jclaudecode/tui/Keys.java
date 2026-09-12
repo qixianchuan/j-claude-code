@@ -44,15 +44,21 @@ public final class Keys {
      * <p>{@code CHAR} 之外的类型 {@link Key#code()} 恒为 0(无附加信息);
      * {@code CHAR} 的 {@code code()} 是 Unicode 码点(可能 &gt; 0xFFFF,如 emoji)。
      */
-    public enum Type { CHAR, ENTER, BACKSPACE, DELETE, UP, DOWN, PAGE_UP, PAGE_DOWN, LEFT, RIGHT, HOME, END, TAB, CTRL_C, CTRL_L, CTRL_U, ESC, IGNORE }
+    public enum Type { CHAR, ENTER, BACKSPACE, DELETE, UP, DOWN, PAGE_UP, PAGE_DOWN, LEFT, RIGHT, HOME, END, TAB, CTRL_C, CTRL_L, CTRL_U, ESC, IGNORE, ALT_ENTER, PASTE }
 
     /**
      * 一个逻辑键。
      *
      * @param type 键类型
      * @param code 仅 {@link Type#CHAR} 有意义:字符的 Unicode 码点;其余类型为 0
+     * @param payload 仅 {@link Type#PASTE} 有意义:括号粘贴的完整文本(R459;可含换行/emoji)
      */
-    public record Key(Type type, int code) {
+    public record Key(Type type, int code, String payload) {
+
+        /** 两参构造(payload 为 null)——既有调用点零改动。 */
+        public Key(Type type, int code) {
+            this(type, code, null);
+        }
 
         /**
          * 构造字符键。
@@ -99,6 +105,10 @@ public final class Keys {
             if (c2 == -1) {
                 return new Key(Type.ESC, 0);
             }
+            if (c2 == 0x0d || c2 == 0x0a) {
+                // R458:Alt+Enter(部分终端/Windows Terminal 下发送 ESC CR)——输入框内换行
+                return new Key(Type.ALT_ENTER, 0);
+            }
             if (c2 == '[') {
                 int c3 = readRest(reader);
                 if (c3 == -1) {
@@ -118,6 +128,11 @@ public final class Keys {
                         next = readRest(reader);
                     }
                     if (next == '~') {
+                        // R459:bracketed paste 开始序列 ESC[200~——收集到 ESC[201~ 为止,
+                        // 内容(可含换行/emoji/类似序列的字面量)整体作为 PASTE payload
+                        if ("200".equals(params.toString())) {
+                            return collectPaste(reader);
+                        }
                         return switch (params.toString()) {
                             case "1", "7" -> new Key(Type.HOME, 0);
                             case "4", "8" -> new Key(Type.END, 0);
@@ -174,6 +189,42 @@ public final class Keys {
             return new Key(Type.CTRL_U, 0);
         }
         return Key.charKey(c);
+    }
+
+    /**
+     * R459:收集括号粘贴内容直到 ESC[201~。流中断/超时(终端不支持完整包裹)时
+     * 返回已收集部分——宁可丢尾巴也不能无限阻塞读循环。防失控上限 20 万字符。
+     */
+    private static Key collectPaste(NonBlockingReader reader) throws IOException {
+        StringBuilder payload = new StringBuilder();
+        while (payload.length() < 200_000) {
+            int c = reader.read(TIMEOUT_MS);
+            if (c == -1 || c == -2) {
+                break; // EOF/超时:返回已收集部分
+            }
+            if (c == 0x1b) {
+                int a = readRest(reader);
+                if (a == '[') {
+                    int b = readRest(reader), d = readRest(reader),
+                        e = readRest(reader), f = readRest(reader);
+                    if (b == '2' && d == '0' && e == '1' && f == '~') {
+                        break; // 结束序列
+                    }
+                    // 未匹配的 ESC[ 序列原样保留进粘贴内容(字面量语义)
+                    payload.append((char) c).append((char) a);
+                    if (b != -1) { payload.append((char) b); }
+                    if (d != -1) { payload.append((char) d); }
+                    if (e != -1) { payload.append((char) e); }
+                    if (f != -1) { payload.append((char) f); }
+                    continue;
+                }
+                payload.append((char) c);
+                if (a != -1) { payload.append((char) a); }
+                continue;
+            }
+            payload.append((char) c);
+        }
+        return new Key(Type.PASTE, 0, payload.toString());
     }
 
     /**

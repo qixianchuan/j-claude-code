@@ -39,6 +39,20 @@ public final class Checkpoints {
 
     /** 最多保留的检查点个数;超出时从最旧开始清理。 */
     public static final int MAX_KEEP = 20;
+
+    /** R475:生效留存数——{@code JCC_CHECKPOINT_KEEP} 可覆盖(非法/非正回退默认 20)。 */
+    public static int effectiveKeep() {
+        String v = System.getenv("JCC_CHECKPOINT_KEEP");
+        if (v == null || v.isBlank()) {
+            return MAX_KEEP;
+        }
+        try {
+            int parsed = Integer.parseInt(v.strip());
+            return parsed > 0 ? parsed : MAX_KEEP;
+        } catch (NumberFormatException e) {
+            return MAX_KEEP;
+        }
+    }
     /** 检查点根目录名(cwd 相对)。 */
     private static final String ROOT = ".jclaudecode";
     private static final String DIR_NAME = "checkpoints";
@@ -176,6 +190,15 @@ public final class Checkpoints {
                     .append("  ").append(manifest.path("tool").asText("?"))
                     .append("  ").append(manifest.path("timestamp").asText("?"))
                     .append("  ").append(manifest.path("entries").size()).append(" 个文件");
+            // R475:列出前 5 个文件路径——/restore 前可见将影响哪些文件(此前只有计数)
+            int shown = 0;
+            for (JsonNode entry : manifest.path("entries")) {
+                if (shown++ >= 5) {
+                    sb.append("\n      …(共 ").append(manifest.path("entries").size()).append(" 个)");
+                    break;
+                }
+                sb.append("\n      ").append(entry.path("path").asText("?"));
+            }
         }
         sb.append("\n恢复: /restore <编号>");
         return sb.toString();
@@ -250,10 +273,11 @@ public final class Checkpoints {
         return max + 1;
     }
 
-    /** 清理超出 {@link #MAX_KEEP} 的最旧检查点。 */
+    /** 清理超出留存上限(R475:JCC_CHECKPOINT_KEEP 可配)的最旧检查点。 */
     private void prune() throws IOException {
+        int keep = effectiveKeep();
         List<Path> dirs = listCheckpointDirs(); // 新→旧
-        for (int i = MAX_KEEP; i < dirs.size(); i++) {
+        for (int i = keep; i < dirs.size(); i++) {
             deleteRecursively(dirs.get(i));
         }
     }

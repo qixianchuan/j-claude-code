@@ -236,6 +236,10 @@ public final class Fullscreen implements AutoCloseable {
             built.enterRawMode();
             built.puts(InfoCmp.Capability.enter_ca_mode);
             built.puts(InfoCmp.Capability.cursor_invisible);
+            // R459:开启括号粘贴模式——支持的终端(Windows Terminal/iTerm2/kitty 等)
+            // 粘贴时以 ESC[200~...ESC[201~ 包裹,多行/emoji 一次进输入框不触发提交;
+            // 不支持的终端不发该序列,行为与从前完全一致(安全降级)
+            built.writer().print("\u001B[?2004h");
             built.flush();
             this.reader = built.reader();
         }
@@ -335,6 +339,14 @@ public final class Fullscreen implements AutoCloseable {
             case ESC -> {
                 if (!state.busy) {
                     running.set(false);
+                } else {
+                    // R457(G84):运行中 ESC = 请求取消当前轮(协作式——provider 读循环
+                    // 每帧轮询取消标志,流中断后已生成的部分输出保留落盘)。
+                    // Ctrl+C 的退出语义不变,两者分工:ESC 停本轮,Ctrl+C 停程序。
+                    if (loop != null) {
+                        loop.cancelCurrentTurn();
+                    }
+                    state.notice = "(已请求取消当前轮,等待流中断…)";
                 }
             }
             case CTRL_C -> {
@@ -342,6 +354,12 @@ public final class Fullscreen implements AutoCloseable {
                     state.notice = "(运行中,ESC 等待完成或稍后再试)";
                 } else {
                     running.set(false);
+                }
+            }
+            case ALT_ENTER -> insertChar('\n');
+            case PASTE -> {
+                if (key.payload() != null) {
+                    insertText(key.payload());
                 }
             }
             default -> {
@@ -369,6 +387,20 @@ public final class Fullscreen implements AutoCloseable {
             state.cursor = pos + 1;
             dirty.set(true);
         }
+    }
+
+    /**
+     * R459:在光标处插入一段文本(括号粘贴)。不做 BMP 过滤(emoji 应可粘贴),
+     * 换行原样进输入框(bracketed paste 语义:粘贴内容不触发提交)。
+     */
+    private void insertText(String text) {
+        if (state.busy || text == null || text.isEmpty()) {
+            return;
+        }
+        int pos = Math.min(state.cursor, state.input.length());
+        state.input = state.input.substring(0, pos) + text + state.input.substring(pos);
+        state.cursor = pos + text.length();
+        dirty.set(true);
     }
 
     /** 删除光标前一个字符(Backspace);运行中输入为空或光标在行首时无操作。 */
@@ -799,13 +831,35 @@ public final class Fullscreen implements AutoCloseable {
             dirty.set(true);
             return true;
         }
-        if (text.equals("/tasks")) {
+        if (text.equals("/tasks") || text.startsWith("/tasks kill")) {
+            // R462:kill <n> 终止后台任务;无参=列表(既有)
+            if (text.startsWith("/tasks kill")) {
+                String num = text.substring("/tasks kill".length()).strip();
+                try {
+                    state.notice = new dev.jclaudecode.tool.BackgroundTasks(cwd)
+                            .kill(Integer.parseInt(num));
+                } catch (NumberFormatException e) {
+                    state.notice = "[/tasks] 用法: /tasks kill <编号>";
+                }
+                dirty.set(true);
+                return true;
+            }
             // /tasks(notes/374,阶段十 G59):后台任务首行 + 运行中数量
             String listing = new dev.jclaudecode.tool.BackgroundTasks(cwd).list();
             String[] lines = listing.split("\n");
             long running = java.util.Arrays.stream(lines).filter(l -> l.contains("[运行中]")).count();
             state.notice = lines.length == 1 ? listing
                     : lines[0] + "(运行中 " + running + ";详情: /tasks 需 REPL 或 Read 任务日志)";
+            dirty.set(true);
+            return true;
+        }
+        if (text.equals("/sessions") || text.startsWith("/sessions ")) {
+            // R460/461:会话管理;notice 是单行通道,多行结果压成首行+条数(rename/rm/find 是单行反馈,完整显示)
+            String result = dev.jclaudecode.cli.Cli.handleSessions(cwd,
+                    text.equals("/sessions") ? "" : text.substring("/sessions ".length()));
+            String[] lines = result.split("\n");
+            state.notice = lines.length <= 1 ? result
+                    : lines[0].strip() + "(列表需 REPL 或 /sessions rename|rm|find 精确操作)";
             dirty.set(true);
             return true;
         }
@@ -949,7 +1003,7 @@ public final class Fullscreen implements AutoCloseable {
      * @return 含全部 TUI 命令名与 README 指引的单行文本
      */
     static String helpNotice() {
-        return "命令: /quit 退出 /help 本索引 /model 切换模型 /models 模型列表 /compact 压缩上下文"
+        return "命令: /quit 退出 /help 本索引 /model 切换模型 /models 模型列表 /compact 压缩上下文 /ESC 运行中取消当前轮"
                 + " /clear 清空会话 /rewind [N] 回退轮次 /restore [编号] 文件回滚"
                 + " /todo 任务清单 /tasks 后台任务 /export 导出会话 /effort 推理强度"
                 + " /goal <条件> 持续执行(status|pause|resume|stop)"
@@ -1065,6 +1119,15 @@ public final class Fullscreen implements AutoCloseable {
             AgentLoop.TurnResult result;
             try {
                 result = currentLoop.runOnce(text, images, delta -> appendAssistant(delta));
+                // R463:轮末后台任务完成通知(与 REPL 同口径;.notified 标记防重复)
+                try {
+                    String notice = new dev.jclaudecode.tool.BackgroundTasks(cwd).finishedNotice();
+                    if (notice != null) {
+                        appendAssistant("\n[后台] " + notice.replace("\n", "\n[后台] "));
+                    }
+                } catch (Exception ignored) {
+                    // 通知失败不影响主流程
+                }
                 synchronized (state) {
                     state.tokenStatus = result.tokenStatus();
                     // 会话统计(notes/55 D1):每轮结束后从 Session 同步消息数与压缩次数
@@ -1296,6 +1359,7 @@ public final class Fullscreen implements AutoCloseable {
         }
         if (terminal != null) {
             try {
+                terminal.writer().print("\u001B[?2004l");
                 terminal.puts(InfoCmp.Capability.exit_ca_mode);
                 terminal.puts(InfoCmp.Capability.cursor_visible);
                 terminal.flush();

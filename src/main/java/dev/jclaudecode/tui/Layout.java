@@ -243,9 +243,45 @@ public final class Layout {
         String counts = " [msg:" + state.messageCount + " compact:" + state.compactionCount + "]";
         rows.add(truncate(model + tokenInfo + toolTime + counts, width));
 
-        // 不变量:末行固定为输入行,故此处必须恰好 height-1 行。
-        // 面板展开或 height 极小时上面可能超产或不足,统一对齐。
-        int beforeInput = Math.max(0, height - 1);
+        // 输入行(R458:含换行时按多行渲染,光标 ▌ 落在光标所在行)。
+        // 先构建输入行列表,再据此对齐消息区(输入区占 N 行时消息区让出 N-1 行),
+        // 保持 Frame 总行数恒等于 height 的不变量。
+        String inputPrefix = Tui.stripAnsi(state.notice.isEmpty()
+                ? (state.busy ? "(运行中,ENTER 稍候)" : "你> ") : state.notice);
+        java.util.List<String> inputRows = new java.util.ArrayList<>();
+        if (state.notice.isEmpty() && state.input.contains("\n")) {
+            int cursor = Math.max(0, Math.min(state.cursor, state.input.length()));
+            String[] lines = state.input.split("\n", -1);
+            int cursorLine = (int) state.input.substring(0, cursor).chars().filter(c -> c == '\n').count();
+            int consumed = 0;
+            for (int i = 0; i < lines.length; i++) {
+                StringBuilder row = new StringBuilder(i == 0 ? inputPrefix : "  ");
+                String lineText = lines[i];
+                if (i == cursorLine && cursor >= 0) {
+                    int col = Math.max(0, Math.min(cursor - consumed, lineText.length()));
+                    row.append(lineText, 0, col).append('▌');
+                    if (col < lineText.length()) {
+                        row.append(lineText.substring(col));
+                    }
+                } else {
+                    row.append(lineText);
+                }
+                consumed += lineText.length() + 1; // +1:换行符
+                inputRows.add(truncate(row.toString(), width));
+            }
+        } else {
+            StringBuilder inputRow = new StringBuilder(inputPrefix);
+            if (state.notice.isEmpty()) {
+                inputRow.append(state.input);
+                if (state.cursor >= 0 && state.cursor <= state.input.length()) {
+                    inputRow.insert(inputRow.length() - (state.input.length() - state.cursor), "▌");
+                }
+            }
+            inputRows.add(truncate(inputRow.toString(), width));
+        }
+
+        // 对齐消息区:留出输入区行数
+        int beforeInput = Math.max(0, height - inputRows.size());
         if (rows.size() > beforeInput) {
             rows.subList(beforeInput, rows.size()).clear();
         }
@@ -253,7 +289,7 @@ public final class Layout {
             rows.add(truncate("", width));
         }
 
-        // 权限/斜杠提示行(SP2b/SP2c):占用状态栏槽位(输入行上一行),保持总行数=height;权限优先。
+        // 权限/斜杠提示行(SP2b/SP2c):占用输入区上一行的槽位,保持总行数=height;权限优先。
         // 不能再往下多占一行:消息区与状态栏都是保留行,再覆盖就会吞消息。
         String hint = state.permissionText;
         if (hint.isEmpty() && !state.busy && state.input.startsWith("/") && !state.input.equals("/")) {
@@ -263,16 +299,7 @@ public final class Layout {
             rows.set(rows.size() - 1, truncate(emit(ansi, palette.toolColor(), hint), width));
         }
 
-        // 输入行(末行)
-        StringBuilder inputRow = new StringBuilder(Tui.stripAnsi(state.notice.isEmpty()
-                ? (state.busy ? "(运行中,ENTER 稍候)" : "你> ") : state.notice));
-        if (state.notice.isEmpty()) {
-            inputRow.append(state.input);
-            if (state.cursor >= 0 && state.cursor <= state.input.length()) {
-                inputRow.insert(inputRow.length() - (state.input.length() - state.cursor), "▌");
-            }
-        }
-        rows.add(truncate(inputRow.toString(), width));
+        rows.addAll(inputRows);
         return new Frame(rows, 0);
     }
 
