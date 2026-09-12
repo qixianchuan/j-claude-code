@@ -73,10 +73,13 @@ public final class SubAgents implements TaskTool.SubAgentRunner {
                     + "(可用: " + AgentRoles.names(roles) + ")");
         }
         ToolRegistry readOnly = new ToolRegistry();
-        readOnly.register(new ReadTool());
-        readOnly.register(new GlobTool());
-        readOnly.register(new GrepTool());
-        readOnly.register(new RepoMapTool());
+        // R476:角色 frontmatter 的 tools: 白名单——只能从只读四件套**收窄**,不可能扩权
+        AgentRoles.Role role = AgentRoles.resolveRole(roles, subagent);
+        java.util.List<String> allow = role == null ? null : role.allowedTools();
+        registerIfAllowed(readOnly, allow, "Read", new ReadTool());
+        registerIfAllowed(readOnly, allow, "Glob", new GlobTool());
+        registerIfAllowed(readOnly, allow, "Grep", new GrepTool());
+        registerIfAllowed(readOnly, allow, "RepoMap", new RepoMapTool());
 
         Session sub = Session.create(subDir);
         // Session 无需关闭:每次 add 都是原子写盘(tmp+rename),不持有长连接资源
@@ -104,5 +107,17 @@ public final class SubAgents implements TaskTool.SubAgentRunner {
         // 角色前缀拼在提示词头部:内置 explore 前缀为空串,行为与轮3/轮4 完全一致
         AgentLoop.TurnResult result = subLoop.runOnce(rolePrefix + prompt, null);
         return result.finalText();
+    }
+
+    /**
+     * R476:按白名单注册只读工具;allow=null 表示不限。白名单里写了未知工具名只告警不注册
+     * (收窄语义下,写错名字的结果是工具变少而不是变多,安全方向正确)。
+     */
+    private static void registerIfAllowed(ToolRegistry registry, java.util.List<String> allow,
+                                          String name, dev.jclaudecode.tool.Tool tool) {
+        if (allow != null && allow.stream().noneMatch(a -> a.equalsIgnoreCase(name))) {
+            return;
+        }
+        registry.register(tool);
     }
 }

@@ -456,6 +456,10 @@ public final class AnthropicProvider implements ChatProvider {
                     if (deltaUsage.has("output_tokens")) {
                         int add = deltaUsage.path("output_tokens").asInt(0);
                         usageOutput = (usageOutput < 0 ? 0 : usageOutput) + add;
+                        // R466:实时输出用量回调(TUI 状态栏增量显示)
+                        if (listener != null && usageOutput > 0) {
+                            listener.onOutputUsage(usageOutput);
+                        }
                     }
                     if (deltaUsage.has("input_tokens")) {
                         usageInput = deltaUsage.path("input_tokens").asInt(usageInput);

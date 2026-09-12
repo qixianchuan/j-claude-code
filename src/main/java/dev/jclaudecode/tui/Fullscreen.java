@@ -1118,7 +1118,21 @@ public final class Fullscreen implements AutoCloseable {
         worker = new Thread(() -> {
             AgentLoop.TurnResult result;
             try {
-                result = currentLoop.runOnce(text, images, delta -> appendAssistant(delta));
+                result = currentLoop.runOnce(text, images, new ChatProvider.Listener() {
+                    @Override
+                    public void onTextDelta(String text) {
+                        appendAssistant(text);
+                    }
+
+                    @Override
+                    public void onOutputUsage(int outputTokens) {
+                        // R466:流式过程中实时显示输出 token(轮末被 result.tokenStatus 覆盖)
+                        synchronized (state) {
+                            state.tokenStatus = "输出中 · 已生成约 " + outputTokens + " tokens";
+                        }
+                        dirty.set(true);
+                    }
+                });
                 // R463:轮末后台任务完成通知(与 REPL 同口径;.notified 标记防重复)
                 try {
                     String notice = new dev.jclaudecode.tool.BackgroundTasks(cwd).finishedNotice();
@@ -1300,12 +1314,30 @@ public final class Fullscreen implements AutoCloseable {
      * 一个 MCP server 挂掉不应导致整个 TUI 起不来。
      */
     private void connectMcp() {
+        // R470:同名 server 告警——工具名前缀 = serverName,同名前缀会互相覆盖,必须显式提示
+        java.util.Set<String> seenNames = new java.util.HashSet<>();
         for (McpConfig.Server server : McpConfig.loadServers(cwd)) {
+            if (!seenNames.add(server.name())) {
+                System.err.println("[警告] 存在多个同名 MCP server \"" + server.name()
+                        + "\",后注册的会覆盖先注册的工具;请在 .mcp.json 里改名区分");
+            }
             try {
                 McpClient client = McpClient.connect(Transports.forServer(server), server.name());
                 for (McpClient.ToolSpec tool : client.tools()) {
                     tools.register(new McpTool(client, tool));
                 }
+                // R469:server 推送 tools/list_changed → 重拉并替换本 server 的注册
+                client.onToolsChanged(() -> {
+                    try {
+                        client.tools().forEach(t ->
+                                tools.unregister(server.name() + "_" + t.name()));
+                        for (McpClient.ToolSpec tool : client.refreshTools()) {
+                            tools.register(new McpTool(client, tool));
+                        }
+                    } catch (Exception ignored) {
+                        // 刷新失败保留旧注册(drainPush 已打日志)
+                    }
+                });
                 // resources/prompts 包装工具(FR-54 / ADR-010):capability 声明才注册
                 if (client.hasResources()) {
                     tools.register(new McpResourceTool(client));

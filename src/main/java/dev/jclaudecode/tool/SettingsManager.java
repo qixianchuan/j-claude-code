@@ -88,7 +88,8 @@ public final class SettingsManager {
      *                         没有"哪个工具"可匹配,故不参与 matcher,所有规则都执行
      */
     public record HooksSettings(List<HookRule> preToolUse, List<HookRule> postToolUse, List<HookRule> stop,
-                                List<HookRule> userPromptSubmit) {
+                                List<HookRule> userPromptSubmit,
+                                List<HookRule> preCompact, List<HookRule> sessionStart) {
 
         /**
          * 三事件构造(notes/382 前既有形态)。保留它不是为了兼容旧代码,
@@ -96,13 +97,19 @@ public final class SettingsManager {
          * 写一串 {@code new ArrayList<>()} 噪声。{@code userPromptSubmit} 默认为空。
          */
         public HooksSettings(List<HookRule> preToolUse, List<HookRule> postToolUse, List<HookRule> stop) {
-            this(preToolUse, postToolUse, stop, new ArrayList<>());
+            this(preToolUse, postToolUse, stop, new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+        }
+
+        /** R471 兼容:四事件便捷构造(UPS 之后的两个新事件默认空)——既有调用方零改动。 */
+        public HooksSettings(List<HookRule> preToolUse, List<HookRule> postToolUse, List<HookRule> stop,
+                             List<HookRule> userPromptSubmit) {
+            this(preToolUse, postToolUse, stop, userPromptSubmit, new ArrayList<>(), new ArrayList<>());
         }
 
         /** @return 四组空列表构成的空设置(非 null,便于调用方无条件使用) */
         public static HooksSettings empty() {
             return new HooksSettings(new ArrayList<>(), new ArrayList<>(), new ArrayList<>(),
-                    new ArrayList<>());
+                    new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
         }
     }
 
@@ -176,12 +183,14 @@ public final class SettingsManager {
         return merged;
     }
 
-    /** 把一层的 hooks 累加到合并结果上(R451 修复:此前漏搬 userPromptSubmit,两层合并后 UPS 规则被静默丢弃)。 */
+    /** 把一层的 hooks 累加到合并结果上(R451 修复漏搬;R471 起六事件全量合并)。 */
     private static void appendHookLayer(HooksSettings merged, HooksSettings layer) {
         merged.preToolUse().addAll(layer.preToolUse());
         merged.postToolUse().addAll(layer.postToolUse());
         merged.stop().addAll(layer.stop());
         merged.userPromptSubmit().addAll(layer.userPromptSubmit());
+        merged.preCompact().addAll(layer.preCompact());
+        merged.sessionStart().addAll(layer.sessionStart());
     }
 
     /**
@@ -208,6 +217,8 @@ public final class SettingsManager {
             readHookRules(hooks.path("PostToolUse"), "PostToolUse", result.postToolUse());
             readHookRules(hooks.path("Stop"), "Stop", result.stop());
             readHookRules(hooks.path("UserPromptSubmit"), "UserPromptSubmit", result.userPromptSubmit());
+            readHookRules(hooks.path("PreCompact"), "PreCompact", result.preCompact());
+            readHookRules(hooks.path("SessionStart"), "SessionStart", result.sessionStart());
         } catch (IOException e) {
             System.err.println("[警告] " + label + "解析失败,已跳过该层: " + file + " (" + e.getMessage() + ")");
         }

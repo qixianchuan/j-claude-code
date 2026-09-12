@@ -73,6 +73,12 @@ public final class McpTool implements Tool {
             return ToolResult.of(client.callTool(toolName, input));
         } catch (McpProtocolException e) {
             throw new ToolException(e.getMessage());
+        } catch (IOException e) {
+            // R470:传输故障给可读提示——运行期断线按契约视为终止(Transport),
+            // 但"server 已断开"必须让模型看得懂,而不是裸 IOException 炸回合
+            throw new ToolException("MCP server '" + client.serverName()
+                    + "' 连接失败或已断开(" + e.getMessage()
+                    + ")。该 server 的工具在重启会话前不可用;可 /doctor 查看连接状态。");
         }
     }
 }

@@ -363,6 +363,8 @@ public final class AgentLoop {
         this.systemPrompt = systemPrompt == null ? SystemPrompts.DEFAULT : systemPrompt;
         this.checkpoints = new dev.jclaudecode.tool.Checkpoints(this.cwd);
         this.hooks = dev.jclaudecode.tool.Hooks.load(this.cwd);
+        // R471:SessionStart 事件(异步 fire-and-forget,不阻塞启动;无配置时零开销)
+        this.hooks.sessionStart("agent-loop");
         this.maxTokens = maxTokens > 0 ? maxTokens : DEFAULT_MAX_TOKENS;
         this.maxTurns = maxTurns > 0 ? maxTurns : DEFAULT_MAX_TURNS;
         this.observer = observer == null ? ToolObserver.noop() : observer;
@@ -881,6 +883,7 @@ public final class AgentLoop {
         if (!AutoCompactor.needsCompaction(microView, contextLimit, compactBuffer)) {
             return normalizeMessages(microView); // 微压缩视图仅本次请求(notes/11 §5)
         }
+        hooks.preCompact("auto:context-limit");
         fullCompactNow(); // 全量 LLM 压缩;LLM 失败时内部跳过,继续用原消息(notes/12 §1.5)
         return normalizeMessages(session.messages());
     }
@@ -896,6 +899,7 @@ public final class AgentLoop {
      * @throws InterruptedException 总结模型调用期间线程被中断(尊重用户中断,不上吞)
      */
     public CompactStats fullCompactNow() throws InterruptedException {
+        hooks.preCompact("manual");
         return fullCompactNow(null);
     }
 

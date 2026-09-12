@@ -90,6 +90,51 @@ public final class Hooks {
     }
 
     /**
+     * R471:SessionStart 事件(agent 会话启动时,fire-and-forget)——stdout/stderr 不进对话,
+     * 退出码只用于告警;异步执行不阻塞启动。
+     *
+     * @param source 触发来源描述(如 "repl"/"tui"/"headless")
+     */
+    public void sessionStart(String source) {
+        List<SettingsManager.HookRule> hookRules = this.rules.sessionStart();
+        if (hookRules.isEmpty()) {
+            return;
+        }
+        String payload = eventPayload("SessionStart", MAPPER.createObjectNode().put("source", source));
+        Thread worker = new Thread(() -> hookRules.forEach(rule -> {
+            Result r = starter.start(rule.command(), payload);
+            if (r.exitCode() != 0) {
+                warn(rule, r, "SessionStart 钩子非零退出(不影响会话)");
+            }
+        }), "sessionstart-hooks");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    /**
+     * R471:PreCompact 事件(自动/手动压缩前,fire-and-forget)——同步执行
+     * (压缩本身是慢操作,屏障语义可接受)。
+     *
+     * @param reason 压缩原因(如 "auto:context-limit"/"manual")
+     */
+    public void preCompact(String reason) {
+        for (SettingsManager.HookRule rule : this.rules.preCompact()) {
+            Result r = starter.start(rule.command(),
+                    eventPayload("PreCompact", MAPPER.createObjectNode().put("reason", reason)));
+            if (r.exitCode() != 0) {
+                warn(rule, r, "PreCompact 钩子非零退出(不阻断压缩)");
+            }
+        }
+    }
+
+    /** 组事件 stdin JSON:共用形态 {"hook_event_name":..., "cwd":..., <extra>}。 */
+    private String eventPayload(String event, com.fasterxml.jackson.databind.node.ObjectNode extra) {
+        extra.put("hook_event_name", event);
+        extra.put("cwd", cwd.toString());
+        return extra.toString();
+    }
+
+    /**
      * PreToolUse:匹配的工具执行前触发;任一匹配的 hook 以 exit 2 退出即阻断。
      *
      * <p>阻断理由取该 hook 的 stderr(调用方转成 is_error tool_result 回给模型,

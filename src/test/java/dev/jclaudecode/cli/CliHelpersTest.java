@@ -110,14 +110,17 @@ class CliHelpersTest {
 
     @Test
     void defaultToolsRegistersTen() {
+        // R486-487 口径变更:注册 WebSearch(候选池转正)后默认注册工具 10 → 11
+        // (方法名保留不改,历史语义是"默认注册表全量断言")
         var tools = Cli.defaultTools();
         var specs = tools.specs();
         assertNotNull(specs);
-        assertEquals(10, specs.size(), "内置工具应有 10 个:" + specs);
+        assertEquals(11, specs.size(), "内置工具应有 11 个:" + specs);
         assertTrue(specs.stream().anyMatch(s -> s.name().equals("Bash")));
         assertTrue(specs.stream().anyMatch(s -> s.name().equals("ToolSearch")));
         assertTrue(specs.stream().anyMatch(s -> s.name().equals("memory")), "轮6:memory 长期记忆工具");
         assertTrue(specs.stream().anyMatch(s -> s.name().equals("WebFetch")), "阶段十 G57:网页抓取");
+        assertTrue(specs.stream().anyMatch(s -> s.name().equals("WebSearch")), "R486-487:网页搜索");
     }
 
     @Test

@@ -60,5 +60,14 @@ public interface ChatProvider {
         default boolean isCancelled() {
             return false;
         }
+
+        /**
+         * R466:输出 token 用量增量回调(SSE usage 帧到达时触发,一轮可能多次)。
+         * 用于 UI 实时显示"输出中已消耗多少 token";默认空实现,不关心零改动。
+         * 目前仅 Anthropic 方言提供(message_delta 携带增量 usage);OpenAI 兼容流
+         * 的 usage 需要 stream_options 且多数端点不回,暂不提供。
+         */
+        default void onOutputUsage(int outputTokens) {
+        }
     }
 }

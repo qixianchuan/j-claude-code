@@ -30,6 +30,7 @@ import dev.jclaudecode.tool.ToolRegistry;
 import dev.jclaudecode.tool.ToolSearchTool;
 import dev.jclaudecode.tool.ToolSpec;
 import dev.jclaudecode.tool.WebFetchTool;
+import dev.jclaudecode.tool.WebSearchTool;
 import dev.jclaudecode.tool.WriteTool;
 import dev.jclaudecode.tui.Tui;
 
@@ -405,6 +406,8 @@ public final class Cli {
         tools.register(new RepoMapTool());
         tools.register(new MemoryTool());
         tools.register(new WebFetchTool());
+        // R467-468(notes/396):WebSearch——免 key 搜索,端点可配;出网同 WebFetch 口径默认询问
+        tools.register(new WebSearchTool());
         tools.register(new ToolSearchTool(tools)); // 检索全部注册工具(内置+MCP,FR-18/notes/30)
         return tools;
     }
@@ -779,12 +782,30 @@ public final class Cli {
      */
     static List<McpClient> connectMcp(Path cwd, ToolRegistry tools) {
         List<McpClient> clients = new ArrayList<>();
+        // R470:同名 server 告警——工具名前缀 = serverName,同名前缀互相覆盖
+        java.util.Set<String> seenNames = new java.util.HashSet<>();
         for (McpConfig.Server server : McpConfig.loadServers(cwd)) {
+            if (!seenNames.add(server.name())) {
+                System.err.println("[警告] 存在多个同名 MCP server \"" + server.name()
+                        + "\",后注册的会覆盖先注册的工具;请在 .mcp.json 里改名区分");
+            }
             try {
                 McpClient client = McpClient.connect(Transports.forServer(server), server.name());
                 for (McpClient.ToolSpec tool : client.tools()) {
                     tools.register(new McpTool(client, tool));
                 }
+                // R469:server 推送 tools/list_changed → 重拉并替换本 server 的注册
+                client.onToolsChanged(() -> {
+                    try {
+                        client.tools().forEach(t ->
+                                tools.unregister(server.name() + "_" + t.name()));
+                        for (McpClient.ToolSpec tool : client.refreshTools()) {
+                            tools.register(new McpTool(client, tool));
+                        }
+                    } catch (Exception ignored) {
+                        // 刷新失败保留旧注册(drainPush 已打日志)
+                    }
+                });
                 // resources/prompts 包装工具(FR-54 / ADR-010):capability 声明才注册
                 if (client.hasResources()) {
                     tools.register(new McpResourceTool(client));

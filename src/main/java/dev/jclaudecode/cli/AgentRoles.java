@@ -33,8 +33,19 @@ import java.util.stream.Stream;
  */
 public final class AgentRoles {
 
-    /** 一个子代理角色定义:name 即文件名(去扩展,可被 frontmatter 覆盖),body 为追加指令。 */
-    public record Role(String name, String description, Path file, String body) {
+    /**
+     * 一个子代理角色定义:name 即文件名(去扩展,可被 frontmatter 覆盖),body 为追加指令。
+     *
+     * @param allowedTools R476:工具白名单(null=不限;非 null 时只能从只读四件套里
+     *                     <b>收窄</b>——白名单机制不可能扩权,安全边界不变)
+     */
+    public record Role(String name, String description, Path file, String body,
+                       java.util.List<String> allowedTools) {
+
+        /** 四参便捷构造(无白名单)。 */
+        public Role(String name, String description, Path file, String body) {
+            this(name, description, file, body, null);
+        }
     }
 
     /** 内置角色名:无自定义文件时恒可用。 */
@@ -104,6 +115,7 @@ public final class AgentRoles {
         }
         String name = Skills.stripExt(file.getFileName().toString());
         String description = "";
+        java.util.List<String> allowedTools = null;
         String body = content;
         if (content.startsWith("---")) {
             int end = content.indexOf("\n---", 3);
@@ -121,11 +133,19 @@ public final class AgentRoles {
                         name = value;
                     } else if (key.equals("description")) {
                         description = value;
+                    } else if (key.equals("tools")) {
+                        // R476:逗号分隔白名单;未知工具名在 SubAgents 侧按"不注册"处理并告警
+                        allowedTools = new java.util.ArrayList<>();
+                        for (String tn : value.split("[, ]+")) {
+                            if (!tn.isBlank()) {
+                                allowedTools.add(tn.strip());
+                            }
+                        }
                     }
                 }
             }
         }
-        return new Role(name, description, file, body.strip());
+        return new Role(name, description, file, body.strip(), allowedTools);
     }
 
     /**
@@ -138,6 +158,18 @@ public final class AgentRoles {
      * @param subagent  模型传入的 subagent 名
      * @return 角色前缀(可能为空串);未知角色返回 null
      */
+    /**
+     * R476:取角色定义(供 SubAgents 读取 tools 白名单);未知角色返回 null。
+     */
+    public static Role resolveRole(List<Role> roles, String subagent) {
+        for (Role r : roles) {
+            if (r.name().equals(subagent)) {
+                return r;
+            }
+        }
+        return null;
+    }
+
     public static String resolvePrompt(List<Role> roles, String subagent) {
         for (Role r : roles) {
             if (r.name().equals(subagent)) {

@@ -61,7 +61,10 @@ public final class McpClient implements AutoCloseable {
     private final JsonRpcClient rpc;
     private final Transport transport; // round 41/notes/42:轮询推送队列(notes/42 D1)
     private final String serverName;
-    private final List<ToolSpec> tools;
+    /** R469:tools/list_changed 通知后可重拉刷新(此前握手时一次性固化)。 */
+    private volatile List<ToolSpec> tools;
+    /** R470:close 置位;死连接判断依据。 */
+    private volatile boolean closed;
     private final List<ResourceSpec> resources;
     private final List<ResourceTemplateSpec> resourceTemplates;
     private final List<PromptSpec> prompts;
@@ -246,7 +249,7 @@ public final class McpClient implements AutoCloseable {
      * 轮询推送队列(notes/42 D1):从 transport.pollPush() 消费 server 主动推送,
      * notification→日志;request→警告(未来支持响应)。非阻塞,队列空即返回。
      */
-    private void drainPush() {
+    void drainPush() {
         if (transport == null) return;
         String data;
         while ((data = transport.pollPush()) != null) {
@@ -259,12 +262,64 @@ public final class McpClient implements AutoCloseable {
                 } else {
                     // server 主动 notification(无 id)
                     String method = node.path("method").asText("unknown");
+                    // R469:tools/list_changed → 重拉清单并触发上层回调(此前只打日志,清单僵死)
+                    // 方法名按规范带 notifications/ 前缀,做后缀匹配兼容两种写法
+                    if (method.endsWith("tools/list_changed")) {
+                        try {
+                            List<ToolSpec> fresh = refreshTools();
+                            System.err.println("[推送] " + method + ": 工具清单已刷新("
+                                    + fresh.size() + " 个)");
+                            Runnable cb = onToolsChanged;
+                            if (cb != null) {
+                                cb.run();
+                            }
+                        } catch (IOException refreshFailed) {
+                            System.err.println("[推送] 工具清单刷新失败,保留旧清单: "
+                                    + refreshFailed.getMessage());
+                        }
+                        continue;
+                    }
                     System.err.println("[推送] " + method + ": " + node.path("params"));
                 }
             } catch (IOException ignored) {
                 System.err.println("[推送] 无法解析: " + data);
             }
         }
+    }
+
+    /** R469:server 侧工具清单变更回调(上层重建注册表用)。 */
+    private volatile Runnable onToolsChanged;
+
+    /** 注册清单变更回调(每次变更触发一次;在推送消费线程上同步执行,须快速返回)。 */
+    public void onToolsChanged(Runnable callback) {
+        this.onToolsChanged = callback;
+    }
+
+    /**
+     * R469:重拉 {@code tools/list} 并替换本地清单。
+     *
+     * @return 刷新后的工具列表(不可变)
+     * @throws IOException 拉取失败(网络/子进程故障;失败时保留旧清单)
+     */
+    public synchronized List<ToolSpec> refreshTools() throws IOException {
+        JsonNode listResult = rpc.call("tools/list", null);
+        List<ToolSpec> fresh = new ArrayList<>();
+        for (JsonNode tool : listResult.path("tools")) {
+            fresh.add(new ToolSpec(
+                    tool.path("name").asText(),
+                    tool.path("description").asText(""),
+                    tool.path("inputSchema")));
+        }
+        this.tools = List.copyOf(fresh);
+        return this.tools;
+    }
+
+    /**
+     * R470:server 连接是否可用(close 后即为死连接)。
+     * 死连接上的工具调用给模型可读提示而非原始堆栈。
+     */
+    public boolean alive() {
+        return !closed;
     }
 
     /**
@@ -423,6 +478,7 @@ public final class McpClient implements AutoCloseable {
      */
     @Override
     public void close() throws IOException {
+        closed = true;
         rpc.close();
     }
 }
