@@ -409,7 +409,28 @@ public final class AgentLoop {
      */
     public TurnResult runOnce(String userText, ChatProvider.Listener listener)
             throws IOException, InterruptedException {
-        session.add(Message.userText(userText));
+        return runOnce(userText, List.of(), listener);
+    }
+
+    /**
+     * 带图片附件的一轮(notes/385,阶段十一 G73):附件作为 user 消息里的
+     * {@link ContentBlock.Image} 块,与文本一起发出。
+     *
+     * <p><b>范围声明</b>:只支持 user 侧附件。Anthropic 允许 {@code tool_result} 里带图片,
+     * 但 OpenAI 的 {@code role:tool} 消息只能是纯文本——让工具结果带图会造成
+     * "一边有一边没有"的静默差异,违背双 Provider 中立红线,故明确不做。
+     *
+     * @param userText 本轮用户输入文本;会立即写入会话
+     * @param images   图片附件;null 或空列表等价于 {@link #runOnce(String, ChatProvider.Listener)}
+     * @param listener 流式文本增量回调,可为 null
+     * @throws IOException          模型请求失败、网络/协议错误,或会话消息落盘失败
+     * @throws InterruptedException 用户中断;线程中断标记会被保留
+     */
+    public TurnResult runOnce(String userText, List<ContentBlock.Image> images,
+            ChatProvider.Listener listener) throws IOException, InterruptedException {
+        session.add(images == null || images.isEmpty()
+                ? Message.userText(userText)
+                : userMessageWithImages(userText, images));
 
         int toolTurns = 0;
         while (true) {
@@ -770,6 +791,14 @@ public final class AgentLoop {
             // Stop hook 不改变本轮结果
         }
         return result;
+    }
+
+    /** 组装带图片附件的 user 消息:文本在前、图片在后(与两家 content 顺序语义一致)。 */
+    private static Message userMessageWithImages(String userText, List<ContentBlock.Image> images) {
+        List<ContentBlock> blocks = new ArrayList<>();
+        blocks.add(new ContentBlock.Text(userText));
+        blocks.addAll(images);
+        return new Message(Role.USER, blocks);
     }
 
     /**

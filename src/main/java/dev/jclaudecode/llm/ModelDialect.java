@@ -88,6 +88,48 @@ public final class ModelDialect {
         return family.startsWith("gpt-5") || isReasoningSeries(family);
     }
 
+    /** 强度 → Anthropic {@code thinking.budget_tokens} 映射(notes/386,阶段十一 G75)。 */
+    static final java.util.Map<String, Integer> ANTHROPIC_THINKING_BUDGETS = java.util.Map.of(
+            "minimal", 1024, "low", 4096, "medium", 16384, "high", 32768);
+
+    /**
+     * 该模型是否支持 Anthropic 扩展思考(notes/386)。
+     *
+     * <p><b>这是个启发式判断,不是权威能力表</b>:本仓不联网拉模型元数据,
+     * 只能按命名约定判断——Claude 3.7/4 系支持扩展思考,更早的 3-5/3-0 不支持。
+     * 判断可能过时或误判,故留了环境变量逃生口:{@code JCC_ANTHROPIC_THINKING=1}
+     * 强制启用、{@code =0} 强制关闭(以用户判断为准)。
+     */
+    public static boolean supportsAnthropicThinking(String model) {
+        String override = System.getenv("JCC_ANTHROPIC_THINKING");
+        if (override != null && !override.isBlank()) {
+            return override.strip().equals("1") || override.strip().equalsIgnoreCase("true");
+        }
+        String m = family(model);
+        if (!m.contains("claude")) {
+            return false;
+        }
+        // 排除 3-0 / 3-5 与 instant 这类早期不支持扩展思考的型号
+        if (m.contains("3-5") || m.contains("3.5") || m.contains("3-0") || m.contains("instant")) {
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Anthropic 方言的 thinking 预算(notes/386):把会话/环境里的强度映射成 {@code budget_tokens}。
+     *
+     * @param model 当前模型名(用于能力判断)
+     * @return 预算 token 数;未设置强度或模型不支持时返回 null(=不发送 thinking,行为与旧版逐字一致)
+     */
+    public static Integer anthropicThinkingBudget(String model) {
+        String level = reasoningEffort();
+        if (level == null || !supportsAnthropicThinking(model)) {
+            return null;
+        }
+        return ANTHROPIC_THINKING_BUDGETS.get(level);
+    }
+
     /**
      * 用户配置的推理强度;优先会话内覆盖({@code /effort}),未覆盖时回落环境变量
      * {@code JCC_REASONING_EFFORT};取值非法一律返回 null(不发送该参数)。

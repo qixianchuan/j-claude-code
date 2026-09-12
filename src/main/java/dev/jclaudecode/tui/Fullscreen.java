@@ -468,7 +468,13 @@ public final class Fullscreen implements AutoCloseable {
         String expanded = dev.jclaudecode.cli.Skills.expandCommand(text, cwd);
         String effective = expanded != null ? expanded : text;
         // @文件引用展开(notes/373,阶段十 G61):与 REPL 同一 AtMention,不造第二口径
-        effective = dev.jclaudecode.cli.AtMention.expand(cwd, effective);
+        // @文件/@图片展开(notes/385):图片走附件通道,与 REPL 同一实现
+        dev.jclaudecode.cli.AtMention.Expanded mention =
+                dev.jclaudecode.cli.AtMention.expandWithImages(cwd, effective);
+        effective = mention.text();
+        if (!mention.warnings().isEmpty()) {
+            state.notice = String.join("; ", mention.warnings());
+        }
         // UserPromptSubmit hook(notes/382,阶段十一 G70):与 REPL 同口径同一实现;
         // 拒绝时只提示理由、不再起 worker(输入没进模型,不产生任何会话记录)
         dev.jclaudecode.tool.Hooks.PromptVerdict verdict =
@@ -491,7 +497,7 @@ public final class Fullscreen implements AutoCloseable {
         if (hint != null) {
             state.notice = hint;
         }
-        startWorker(effective);
+        startWorker(effective, mention.images());
     }
 
     /**
@@ -789,7 +795,7 @@ public final class Fullscreen implements AutoCloseable {
             // /effort(notes/376,阶段十 G62):会话内调推理强度;REPL 与 TUI 同一 effortLine
             String arg = text.equals("/effort") ? "" : text.substring("/effort ".length()).strip();
             state.notice = dev.jclaudecode.cli.Cli.effortLine(arg,
-                    dev.jclaudecode.llm.ModelDialect::supportsReasoningEffort, provider.info().model());
+                    dev.jclaudecode.cli.Cli::modelSupportsEffort, provider.info().model());
             dirty.set(true);
             return true;
         }
@@ -1023,7 +1029,7 @@ public final class Fullscreen implements AutoCloseable {
      *
      * @param text 用户任务文本(非空)
      */
-    private void startWorker(String text) {
+    private void startWorker(String text, java.util.List<dev.jclaudecode.model.ContentBlock.Image> images) {
         synchronized (state) {
             state.busy = true;
             state.appendBlock(UiState.Block.of("你", Tui.CYAN, text));
@@ -1058,7 +1064,7 @@ public final class Fullscreen implements AutoCloseable {
         worker = new Thread(() -> {
             AgentLoop.TurnResult result;
             try {
-                result = currentLoop.runOnce(text, delta -> appendAssistant(delta));
+                result = currentLoop.runOnce(text, images, delta -> appendAssistant(delta));
                 synchronized (state) {
                     state.tokenStatus = result.tokenStatus();
                     // 会话统计(notes/55 D1):每轮结束后从 Session 同步消息数与压缩次数

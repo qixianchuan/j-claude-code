@@ -44,12 +44,39 @@ public final class TokenEstimator {
      * @param messages 待估算的消息列表
      * @return 估算 token 数(向上取整)
      */
+    /**
+     * 单张图片的折算成本(notes/385)。
+     *
+     * <p><b>为什么不能用 base64 字符数折算</b>:一张 1MB 的截图 base64 后约 140 万字符,
+     * 按本类的字符折算规则会算出"几十万 token"——足以让上下文预算当场爆掉、
+     * 触发毫无必要的压缩。真实成本取决于像素(Anthropic 的经验式是 宽×高/750,
+     * 常见截图约 1000~1600),故这里取一个固定值,宁可粗也不能让估算失真到改变行为。
+     */
+    static final int IMAGE_TOKEN_COST = 1500;
+
     public static int estimate(List<Message> messages) {
         double tokens = 0;
         for (Message m : messages) {
-            tokens += tokensOf(m.toJsonNode().toString());
+            tokens += tokensOfMessage(m);
         }
         return (int) Math.ceil(tokens);
+    }
+
+    /**
+     * 单条消息的折算:图片块不计 base64 长度,按 {@link #IMAGE_TOKEN_COST} 固定成本;
+     * 其余块照旧按 JSON 字符折算(结构性开销也要算进去)。
+     */
+    private static double tokensOfMessage(Message m) {
+        int images = 0;
+        StringBuilder rest = new StringBuilder();
+        for (ContentBlock block : m.content()) {
+            if (block instanceof ContentBlock.Image) {
+                images++;
+            } else {
+                rest.append(block.toJsonNode().toString());
+            }
+        }
+        return tokensOf(rest.toString()) + (double) images * IMAGE_TOKEN_COST;
     }
 
     /**
@@ -59,7 +86,7 @@ public final class TokenEstimator {
      * @return 估算 token 数(向上取整)
      */
     public static int estimateMessage(Message message) {
-        return (int) Math.ceil(tokensOf(message.toJsonNode().toString()));
+        return (int) Math.ceil(tokensOfMessage(message));
     }
 
     /** 按码点分类折算一段文本为 token 数(notes/34 D1)。 */

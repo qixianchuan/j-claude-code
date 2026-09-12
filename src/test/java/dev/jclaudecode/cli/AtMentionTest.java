@@ -3,9 +3,12 @@ package dev.jclaudecode.cli;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import dev.jclaudecode.model.ContentBlock;
+
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -74,5 +77,95 @@ class AtMentionTest {
 
         assertTrue(out.contains("AAA"));
         assertTrue(out.contains("BBB"));
+    }
+
+    // ---------- 图片附件(notes/385,阶段十一 G73) ----------
+
+    private static void writeImage(Path file, int size) throws Exception {
+        Files.write(file, size == 0 ? new byte[]{1, 2, 3} : new byte[size]);
+    }
+
+    @Test
+    void imagePathBecomesAttachmentInsteadOfText() throws Exception {
+        writeImage(dir.resolve("shot.png"), 0);
+
+        AtMention.Expanded out = AtMention.expandWithImages(dir, "看 @shot.png 怎么错了");
+
+        assertEquals(1, out.images().size(), "图片要成为附件");
+        assertEquals("image/png", out.images().get(0).mediaType());
+        assertEquals("shot.png", out.images().get(0).sourcePath());
+        assertFalse(out.text().contains("@shot.png"), "token 应被替换成说明,不再留在文本里");
+        assertTrue(out.text().contains("图片已附加"), out.text());
+        assertTrue(out.text().contains("看 ") && out.text().contains("怎么错了"), "原话保留");
+        assertTrue(out.warnings().isEmpty(), "正常路径不应有告警: " + out.warnings());
+    }
+
+    @Test
+    void explicitImgPrefixWorksForAnyPath() throws Exception {
+        writeImage(dir.resolve("shot.png"), 0);
+
+        AtMention.Expanded out = AtMention.expandWithImages(dir, "看 @img:shot.png");
+
+        assertEquals(1, out.images().size(), "显式 img: 前缀按图片处理");
+    }
+
+    @Test
+    void unsupportedFormatIsRejectedWithReasonAndTokenKept() throws Exception {
+        Files.writeString(dir.resolve("weird.dat"), "x");
+
+        AtMention.Expanded out = AtMention.expandWithImages(dir, "看 @img:weird.dat");
+
+        assertTrue(out.images().isEmpty(), "非白名单格式不附加");
+        assertTrue(out.text().contains("@img:weird.dat"), "被拒时保留原 token: " + out.text());
+        assertEquals(1, out.warnings().size(), String.valueOf(out.warnings()));
+        assertTrue(out.warnings().get(0).contains("不支持的图片格式"), out.warnings().get(0));
+    }
+
+    @Test
+    void oversizeImageIsRejectedWithReason() throws Exception {
+        writeImage(dir.resolve("big.png"), AtMention.MAX_IMAGE_BYTES + 1);
+
+        AtMention.Expanded out = AtMention.expandWithImages(dir, "@big.png");
+
+        assertTrue(out.images().isEmpty(), "超限图片不附加");
+        assertTrue(out.warnings().get(0).contains("5MB 上限"), out.warnings().get(0));
+        assertTrue(out.text().contains("@big.png"), "被拒时保留原 token");
+    }
+
+    @Test
+    void imageCountIsCappedPerMessage() throws Exception {
+        StringBuilder input = new StringBuilder();
+        for (int i = 0; i < AtMention.MAX_IMAGES + 1; i++) {
+            writeImage(dir.resolve("shot" + i + ".png"), 0);
+            input.append("@shot").append(i).append(".png ");
+        }
+
+        AtMention.Expanded out = AtMention.expandWithImages(dir, input.toString());
+
+        assertEquals(AtMention.MAX_IMAGES, out.images().size(), "张数上限生效");
+        assertEquals(1, out.warnings().size(), "超出的那张要有说明: " + out.warnings());
+        assertTrue(out.warnings().get(0).contains("最多"), out.warnings().get(0));
+    }
+
+    @Test
+    void textOnlyExpandNeverClaimsToAttachImages() throws Exception {
+        // 纯文本入口(旧的 expand)没有附件通道:此时若替换成"已附加"就是谎报
+        writeImage(dir.resolve("shot.png"), 0);
+
+        String out = AtMention.expand(dir, "看 @shot.png");
+
+        assertEquals("看 @shot.png", out, "纯文本入口应保持 token 原样");
+    }
+
+    @Test
+    void imagesAndTextMentionsCoexist() throws Exception {
+        writeImage(dir.resolve("shot.png"), 0);
+        Files.writeString(dir.resolve("a.txt"), "AAA");
+
+        AtMention.Expanded out = AtMention.expandWithImages(dir, "@a.txt 与 @shot.png");
+
+        assertEquals(1, out.images().size());
+        assertTrue(out.text().contains("AAA"), "文本引用照旧展开: " + out.text());
+        assertTrue(out.text().contains("图片已附加"), out.text());
     }
 }

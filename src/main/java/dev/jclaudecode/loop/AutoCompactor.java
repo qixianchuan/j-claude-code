@@ -155,6 +155,10 @@ public final class AutoCompactor {
             } else if (block instanceof ContentBlock.ToolResult tr) {
                 if (!sb.isEmpty()) sb.append("\n");
                 sb.append("[Tool result]: ").append(truncate(tr.content()));
+            } else if (block instanceof ContentBlock.Image img) {
+                // 图片只留一行说明:base64 灌进摘要 prompt 既烧钱又挤掉真正要总结的内容
+                if (!sb.isEmpty()) sb.append("\n");
+                sb.append("[User image]: ").append(img.sourcePath() == null ? "(附件)" : img.sourcePath());
             }
         }
         return sb.toString();

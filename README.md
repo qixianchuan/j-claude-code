@@ -7,7 +7,7 @@
 用纯 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态**:v0.5 · 0.5.0 · 447 轮 · 740 测试全绿 · 362 份笔记 · **交互**:REPL + 全屏 TUI · steer 插话 · **双端命令面一致(notes/380)** · /rewind /restore /todo /tasks /export /effort /goal /models /status /usage /mode /history /init /theme /help · 输入 @文件 引用展开 · Skills/自定义命令 · memory 记忆 · JCC.md 分层约定 · 生命周期 hooks(PreToolUse 阻断/PostToolUse/Stop) · task 子代理(串行/并行/自定义角色) · **协议**:无头三格式(text/json/stream-json)+ --continue + --json-schema · --serve HTTP SSE · MCP(stdio/HTTP) · OAuth(PKCE+state) · **健壮性**:HTTP 代理 · 分层超时+SSE 看门狗 · 用量/预算熔断+提示词缓存(JCC_PROMPT_CACHE) · 文件检查点 /restore · Bash 后台任务 · WebFetch · 权限模式(acceptEdits/sandbox) · Bash 安全加固 · **质量**:外部 review P0/P1 全量核销 · 原生 exe 57.4MB(热启 47-70ms) · **阶段十收官**(对标吸收 9/10)+ **阶段十一进行中**:段一自身一致性核销 + 段二可观测与命令面(/doctor 自检 / 命令占位符 `$ARGUMENTS` / UserPromptSubmit hook / `/compact <指示>` / `/diff` 会话变更预览,notes/378~384;逐轮明细见[工程记录](docs/工程记录-迭代过程.md))
+> **项目状态**:v0.6 · 0.6.0 · 450 轮 · 760 测试全绿 · 366 份笔记 · **交互**:REPL + 全屏 TUI · steer 插话 · **双端命令面一致(notes/380)** · /rewind /restore /todo /tasks /export /effort /goal /models /status /usage /mode /history /init /theme /help · 输入 @文件 引用展开 + **图片附件**(`@shot.png` / `@img:路径`) · Skills/自定义命令 · memory 记忆 · JCC.md 分层约定 · 生命周期 hooks(PreToolUse 阻断/PostToolUse/Stop) · task 子代理(串行/并行/自定义角色) · **协议**:无头三格式(text/json/stream-json)+ --continue + --json-schema · --serve HTTP SSE · MCP(stdio/HTTP) · OAuth(PKCE+state) · **健壮性**:HTTP 代理 · 分层超时+SSE 看门狗 · 用量/预算熔断+提示词缓存(JCC_PROMPT_CACHE) · 文件检查点 /restore · Bash 后台任务 · WebFetch · 权限模式(acceptEdits/sandbox) · Bash 安全加固 · **质量**:外部 review P0/P1 全量核销 · 原生 exe 57.4MB(热启 47-70ms) · **阶段十收官**(对标吸收 9/10)+ **阶段十一收官**(自身一致性核销 / `/doctor` / 命令占位符 / UserPromptSubmit hook / `/compact <指示>` / `/diff` / **图片输入** / Anthropic thinking,notes/378~387;native exe 重建待真实终端执行 `scripts/release.sh native`;逐轮明细见[工程记录](docs/工程记录-迭代过程.md))
 > 这是一个**文档先行、学习驱动**的项目:需求见 [SRS](docs/srs.md),设计决策见 [ADR](docs/design/),
 > 输入来源见[学习笔记](docs/notes/),详见[工程记录](docs/工程记录-迭代过程.md)。
 
@@ -208,7 +208,7 @@ java -jar target/jcc.jar -p "任务描述" --model gpt-4o-mini
 | `/todo` | `/todo` | 查看任务清单(维护由模型经 Todo 工具负责;三态 pending/in_progress/completed) |
 | `/tasks` | `/tasks` | 查看后台 Bash 任务(运行状态与日志路径;新→旧) |
 | `/export` | `/export [文件名]` | 会话导出为 Markdown(默认 `jcc-export-<会话id>.md`;工具输出只留摘要) |
-| `/effort` | `/effort [级别]` | 会话内调推理强度 `minimal\|low\|medium\|high`(OpenAI o 系/gpt-5 的 reasoning_effort;`off` 清除;无参查看;Anthropic thinking 预算在候选池) |
+| `/effort` | `/effort [级别]` | 会话内调推理强度 `minimal\|low\|medium\|high`(`off` 清除;无参查看)。按 provider 分方言:OpenAI 发 `reasoning_effort`;Anthropic 发 `thinking.budget_tokens`(1k/4k/16k/32k,`JCC_ANTHROPIC_THINKING=0\|1` 可强制关/开) |
 | `/usage` | `/usage` | 本会话用量与成本(实测/估算分列;缓存命中/写入分档外显;成本需配 `JCC_PRICE_*_PER_MTOK`) |
 | `/models` | `/models` / `/models <模型名>` | 从端点拉取可用模型列表 / 切换(等效 `/model <模型名>`) |
 | `/goal` | `/goal <条件>` | 开启持续执行(默认上限 10 轮;`/goal status\|pause\|resume\|stop` 控制;`JCC_GOAL_VALIDATE_CMD` 配置客观验证命令) |
@@ -481,7 +481,8 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 | `JCC_PROMPT_CACHE` | Anthropic 提示词缓存断点(system+tools+对话末块三断点;缓存命中 0.1×/写入 1.25× 计费,见 `/usage`) | 未设置(关闭;官方端点建议设 1) |
 | `JCC_HOOK_TIMEOUT_MS` | 单条生命周期 hook 的超时(超时强杀按非零处理) | 10000 |
 | `JCC_MAX_BUDGET_USD` | 本会话成本上限,超限即停(退出码 4) | 未设置(不限制) |
-| `JCC_REASONING_EFFORT` | o 系列/gpt-5 推理强度 `minimal\|low\|medium\|high` | 未设置(不发送) |
+| `JCC_REASONING_EFFORT` | 推理强度 `minimal\|low\|medium\|high`(OpenAI → reasoning_effort;Anthropic → thinking 预算) | 未设置(不发送) |
+| `JCC_ANTHROPIC_THINKING` | 强制开/关 Anthropic 扩展思考(覆盖按模型名的启发式判断) | 未设置(按命名判断) |
 | `JCC_OPENAI_TOKEN_FIELD` | 强制输出上限字段名(方言逃生口) | 按模型自动判定 |
 | `JCC_OPENAI_INCLUDE_USAGE` | 流式 usage 上报:官方端点默认开,自建网关需设 `1` | 仅官方端点 |
 | `JCC_MAX_DIRECT_TOOLS` | 工具直发上限(超出用 ToolSearch) | 50 |

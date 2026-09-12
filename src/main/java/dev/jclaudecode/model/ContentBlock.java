@@ -52,7 +52,8 @@ public sealed interface ContentBlock
         permits ContentBlock.Text,
                 ContentBlock.Thinking,
                 ContentBlock.ToolUse,
-                ContentBlock.ToolResult {
+                ContentBlock.ToolResult,
+                ContentBlock.Image {
 
     /**
      * 序列化为 Anthropic Messages API 的 {@code content} 数组成员(JSON 对象)。
@@ -75,6 +76,44 @@ public sealed interface ContentBlock
         @Override
         public JsonNode toJsonNode() {
             return JsonNodeFactory.instance.objectNode().put("type", "text").put("text", text);
+        }
+    }
+
+    /**
+     * 图片块(notes/385,阶段十一 G73):只出现在 <b>user 侧</b>消息里。
+     *
+     * <p><b>为什么只做 user 侧</b>:Anthropic 的 {@code tool_result} 内容里允许带图片块,
+     * 但 OpenAI 的 {@code role:tool} 消息<b>只能</b>是纯文本——若让工具结果携带图片,
+     * 双 Provider 就会出现"一边有一边没有"的静默差异。故本仓明确只支持用户侧附件
+     * (输入里的 {@code @图片} 展开),工具结果图片不做,边界写在 SRS 与 notes/385。
+     *
+     * <p><b>线格式</b>:{@link #toJsonNode()} 输出 Anthropic 的 image 块形态
+     * ({@code {type:image, source:{type:base64, media_type, data}}}),
+     * 与既有内容块一致——持久化用 Anthropic 线格式,OpenAI 侧在 provider 层
+     * 映射成 {@code image_url} 的 data URI。
+     *
+     * <p><b>体积</b>:base64 会让 JSON 膨胀约 4/3。凭证件的解析与限额由
+     * {@code AtMention}(白名单 + 单张上限 + 单消息张数上限)把关,
+     * token 估算则按"每张图固定成本"计(见 {@code TokenEstimator})。
+     *
+     * @param mediaType  MIME 类型(如 {@code image/png})
+     * @param base64Data 图片字节的 base64(不含 data URI 前缀)
+     * @param sourcePath 来源路径(供展示/排障;可为 null)
+     */
+    record Image(String mediaType, String base64Data, String sourcePath) implements ContentBlock {
+
+        @Override
+        public JsonNode toJsonNode() {
+            var node = JsonNodeFactory.instance.objectNode();
+            node.put("type", "image");
+            var source = node.putObject("source");
+            source.put("type", "base64");
+            source.put("media_type", mediaType == null ? "" : mediaType);
+            source.put("data", base64Data == null ? "" : base64Data);
+            if (sourcePath != null && !sourcePath.isBlank()) {
+                node.put("source_path", sourcePath);
+            }
+            return node;
         }
     }
 

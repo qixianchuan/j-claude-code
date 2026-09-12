@@ -203,6 +203,10 @@ public final class Session {
                     case "text" -> blocks.add(new ContentBlock.Text(block.path("text").asText("")));
                     case "tool_use" -> blocks.add(ContentBlock.ToolUse.withInput(
                             block.path("id").asText(), block.path("name").asText(), block.path("input")));
+                    case "image" -> blocks.add(new ContentBlock.Image(
+                            block.path("source").path("media_type").asText(""),
+                            block.path("source").path("data").asText(""),
+                            block.path("source_path").asText(null)));
                     case "tool_result" -> blocks.add(new ContentBlock.ToolResult(
                             block.path("tool_use_id").asText(), block.path("content").asText(""), block.path("is_error").asBoolean(false)));
                 }

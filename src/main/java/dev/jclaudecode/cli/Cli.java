@@ -121,7 +121,7 @@ public final class Cli {
     static final String FORMAT_STREAM_JSON = "stream-json";
 
     /** 版本号单一来源:与 pom.xml <version> 同步(0.5.0,notes/358 版本推进轮)。 */
-    static final String VERSION = "0.5.0";
+    static final String VERSION = "0.6.0";
 
     /**
      * 纯函数参数解析(notes/33 D3):无 IO、无 System.err,全部结果放进 {@link CliConfig}。
@@ -487,6 +487,27 @@ public final class Cli {
      * @param model           当前模型名(仅用于展示)
      * @return 面向用户的文案
      */
+    /**
+     * 当前 provider 是否支持强度参数(notes/386):OpenAI 侧看 {@code reasoning_effort},
+     * Anthropic 侧看扩展思考预算。两端共用 {@code /effort},但"是否生效"必须按方言回答。
+     */
+    public static boolean modelSupportsEffort(String model) {
+        return isAnthropicProvider()
+                ? dev.jclaudecode.llm.ModelDialect.supportsAnthropicThinking(model)
+                : dev.jclaudecode.llm.ModelDialect.supportsReasoningEffort(model);
+    }
+
+    /** 当前方言下"强度如何落地"的一句话说明(notes/386)。 */
+    static String effortDialectNote(String model) {
+        if (isAnthropicProvider()) {
+            Integer budget = dev.jclaudecode.llm.ModelDialect.anthropicThinkingBudget(model);
+            return budget == null
+                    ? "当前模型按命名判断不支持扩展思考(JCC_ANTHROPIC_THINKING=1 可强制)"
+                    : "Anthropic thinking 预算 " + budget + " tok";
+        }
+        return "OpenAI reasoning_effort";
+    }
+
     public static String effortLine(String arg, java.util.function.Predicate<String> supportsChecker,
             String model) {
         boolean supported = supportsChecker.test(model);
@@ -496,7 +517,7 @@ public final class Cli {
             String current = session != null ? "会话覆盖 " + session
                     : env != null && !env.isBlank() ? "环境变量 " + env.strip() : "未设置(不发送)";
             return "推理强度: " + current + ";模型 " + model
-                    + (supported ? " 支持 reasoning_effort" : " 不支持该参数(仅 o 系/gpt-5 支持)")
+                    + (supported ? " " + effortDialectNote(model) : " 当前模型不支持该参数")
                     + "。调整: /effort <minimal|low|medium|high>,清除: /effort off";
         }
         if ("off".equalsIgnoreCase(arg)) {
@@ -509,8 +530,8 @@ public final class Cli {
             return e.getMessage();
         }
         return "已设置会话推理强度: " + arg.strip().toLowerCase(java.util.Locale.ROOT)
-                + (supported ? "(对模型 " + model + " 生效)"
-                : "(注意: 模型 " + model + " 不支持 reasoning_effort,该设置暂不生效)");
+                + (supported ? "(" + effortDialectNote(model) + ",对模型 " + model + " 生效)"
+                : "(注意: 模型 " + model + " 不支持该强度参数,该设置暂不生效)");
     }
 
     /**
@@ -549,6 +570,11 @@ public final class Cli {
                             .append(previewForExport(result.content())).append("\n\n");
                 } else if (block instanceof dev.jclaudecode.model.ContentBlock.Thinking thinking) {
                     sb.append("> [思考] ").append(previewForExport(thinking.thinking())).append("\n\n");
+                } else if (block instanceof dev.jclaudecode.model.ContentBlock.Image image) {
+                    // 导出给人看:base64 没有可读性,只记格式与来源
+                    sb.append("> [图片] ").append(image.mediaType())
+                            .append(image.sourcePath() == null ? "" : " " + image.sourcePath())
+                            .append("\n\n");
                 }
             }
         }
@@ -1014,7 +1040,7 @@ public final class Cli {
                     // /effort(notes/376,阶段十 G62):会话内调推理强度(OpenAI o 系/gpt-5 的
                     // reasoning_effort;Anthropic thinking 预算留候选池)。无参=查看当前口径
                     String arg = input.equals("/effort") ? "" : input.substring("/effort ".length()).strip();
-                    out.println(effortLine(arg, dev.jclaudecode.llm.ModelDialect::supportsReasoningEffort,
+                    out.println(effortLine(arg, Cli::modelSupportsEffort,
                             provider.info().model()));
                     continue;
                 }
@@ -1187,7 +1213,13 @@ public final class Cli {
                 String effective = expanded != null ? expanded : input;
                 // @文件引用展开(notes/373,阶段十 G61):存在的文件就地注入引用块,
                 // 无命中时逐字不变(防误伤邮箱等 @ 字样)
-                effective = AtMention.expand(cwd, effective);
+                // @文件/@图片展开(notes/373 / notes/385):文本引用注入正文,图片走附件通道——
+                // 把截图 base64 灌进文本毫无意义,模型要的是能"看"的图
+                AtMention.Expanded mention = AtMention.expandWithImages(cwd, effective);
+                effective = mention.text();
+                for (String warning : mention.warnings()) {
+                    out.println("[附件] " + warning);
+                }
                 // UserPromptSubmit hook(notes/382):exit 2 拒绝本次输入(理由给用户看),
                 // stdout 作为附加上下文拼在输入之后;两侧都不改变"没配 hook 时逐字不变"
                 var verdict = promptHooks.onUserPromptSubmit(effective);
@@ -1201,7 +1233,8 @@ public final class Cli {
                 out.println(Tui.userHeader(ansi));
                 out.println(effective);
                 out.println(Tui.assistantHeader(ansi));
-                AgentLoop.TurnResult result = loop.runOnce(effective, text -> out.print(Tui.stripAnsi(text)));
+                AgentLoop.TurnResult result = loop.runOnce(effective, mention.images(),
+                        text -> out.print(Tui.stripAnsi(text)));
                 out.println();
                 out.println(Tui.sep(ansi));
                 out.println(Tui.footer(ansi, provider.info().model(), result.tokenStatus(), shortSession(session)));
@@ -1731,6 +1764,7 @@ public final class Cli {
         out.println("  /goal <条件> 开启持续执行(迭代上限内反复推进);/goal status|pause|resume|stop 控制");
         out.println("  /status  状态一览(provider/model、权限模式、会话、上下文占用)");
         out.println("  /doctor  环境自检(配置根/模型来源/密钥掩码/设置与 hooks 各层/扩展清单/MCP/会话);/doctor net 追加端点连通性");
+        out.println("  输入里的 @shot.png 或 @img:路径 会作为图片附件发给模型(白名单 png/jpg/jpeg/gif/webp,单张≤5MB,单条≤4张)");
         out.println("  /usage   本会话用量与成本(实测/估算分列;成本需配 JCC_PRICE_*_PER_MTOK)");
         out.println("  /mode [模式] 查看/切换权限模式: default | acceptEdits(编辑免确认) | sandbox(只读+区内写)");
         out.println("  /history 最近输入历史(持久化在 <JCC_HOME|家目录>/.jcc/history)");
@@ -1775,7 +1809,8 @@ public final class Cli {
         out.println("  JCC_PRICE_INPUT_PER_MTOK / JCC_PRICE_OUTPUT_PER_MTOK   单价(美元/百万 token),用于 /usage 与预算");
         out.println("  JCC_MAX_BUDGET_USD           本会话成本上限,超限即停(headless 退出码 4);未配则不限制");
         out.println("  JCC_OPENAI_INCLUDE_USAGE     流式 usage 上报:官方端点默认开,自建网关需设 1(=0 关闭)");
-        out.println("  JCC_REASONING_EFFORT         o 系列/gpt-5 推理强度 minimal|low|medium|high(默认不发送)");
+        out.println("  JCC_REASONING_EFFORT         推理强度 minimal|low|medium|high(OpenAI→reasoning_effort;Anthropic→thinking 预算)");
+        out.println("  JCC_ANTHROPIC_THINKING       1=强制开 / 0=强制关 Anthropic 扩展思考(覆盖按模型名的启发式判断)");
         out.println("  JCC_PROMPT_CACHE             Anthropic 提示词缓存断点:1=开启(默认关;官方端点建议开)");
         out.println("  JCC_OPENAI_TOKEN_FIELD       强制输出上限字段名 max_tokens|max_completion_tokens(方言逃生口)");
         out.println("  退出码补充:-p 模式下 4=超 JCC_MAX_BUDGET_USD,5=--json-schema 校验不通过");

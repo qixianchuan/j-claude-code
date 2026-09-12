@@ -238,9 +238,12 @@ public final class OpenAICompatProvider implements ChatProvider {
         for (Message message : messages) {
             if (message.role() == Role.USER) {
                 List<ContentBlock> textBlocks = new ArrayList<>();
+                List<ContentBlock.Image> images = new ArrayList<>();
                 for (ContentBlock block : message.content()) {
                     if (block instanceof ContentBlock.Text t) {
                         textBlocks.add(t);
+                    } else if (block instanceof ContentBlock.Image img) {
+                        images.add(img);
                     } else if (block instanceof ContentBlock.ToolResult result) {
                         ObjectNode toolMsg = NODES.objectNode();
                         toolMsg.put("role", "tool");
@@ -249,14 +252,33 @@ public final class OpenAICompatProvider implements ChatProvider {
                         array.add(toolMsg);
                     }
                 }
-                if (!textBlocks.isEmpty()) {
+                if (!textBlocks.isEmpty() || !images.isEmpty()) {
                     StringBuilder text = new StringBuilder();
                     for (ContentBlock block : textBlocks) {
                         text.append(((ContentBlock.Text) block).text());
                     }
                     ObjectNode userMsg = NODES.objectNode();
                     userMsg.put("role", "user");
-                    userMsg.put("content", text.toString());
+                    if (images.isEmpty()) {
+                        // 纯文本:保持历史形态(单字符串),既有请求体逐字不变
+                        userMsg.put("content", text.toString());
+                    } else {
+                        // 带图:content 必须走 parts 数组——OpenAI 的 image_url 只允许出现在
+                        // user 消息里,且与文本混排时必须用数组形态(notes/385)
+                        ArrayNode parts = NODES.arrayNode();
+                        if (text.length() > 0) {
+                            ObjectNode textPart = parts.addObject();
+                            textPart.put("type", "text");
+                            textPart.put("text", text.toString());
+                        }
+                        for (ContentBlock.Image img : images) {
+                            ObjectNode part = parts.addObject();
+                            part.put("type", "image_url");
+                            part.putObject("image_url").put("url",
+                                    "data:" + img.mediaType() + ";base64," + img.base64Data());
+                        }
+                        userMsg.set("content", parts);
+                    }
                     array.add(userMsg);
                 }
             } else { // assistant

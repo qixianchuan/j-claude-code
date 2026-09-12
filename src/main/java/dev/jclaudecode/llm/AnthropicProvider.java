@@ -226,7 +226,22 @@ public final class AnthropicProvider implements ChatProvider {
 
         ObjectNode body = NODES.objectNode();
         body.put("model", model);
-        body.put("max_tokens", request.maxTokens());
+        // 扩展思考(notes/386,阶段十一 G75):/effort 或 JCC_REASONING_EFFORT 设置后,
+        // Anthropic 侧把强度映射成 thinking.budget_tokens(openai 侧走 reasoning_effort,
+        // 两家方言各表一支,由 ModelDialect 分流)
+        Integer thinkingBudget = ModelDialect.anthropicThinkingBudget(model);
+        if (thinkingBudget != null) {
+            // 官方要求 budget_tokens < max_tokens:预算超出时提升上限而不是静默不发,
+            // 否则"设了强度却没生效"会变成又一处静默降级
+            int maxTokens = Math.max(request.maxTokens(), thinkingBudget + 2048);
+            body.put("max_tokens", maxTokens);
+            ObjectNode thinking = NODES.objectNode();
+            thinking.put("type", "enabled");
+            thinking.put("budget_tokens", thinkingBudget);
+            body.set("thinking", thinking);
+        } else {
+            body.put("max_tokens", request.maxTokens());
+        }
         body.put("stream", true);
         if (request.system() != null && !request.system().isBlank()) {
             if (promptCache) {
