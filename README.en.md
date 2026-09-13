@@ -9,7 +9,7 @@ it works inside your local repository and autonomously loops over
 "reason → call tools → observe results" to read code, make precise edits,
 and run commands/tests for you.
 
-> **Status**: v0.5 · 0.5.0 · 423 iterations · 611 tests green · 341 study notes ·
+> **Status**: v0.7 · 0.7.0 · 478 iterations · 866 tests green · 382 study notes ·
 > **Interaction**: REPL + fullscreen TUI · mid-run steering · /rewind /goal /models /status ·
 > skills & custom commands · long-term memory · task sub-agents (serial/parallel/custom roles) ·
 > **Protocol**: headless 3 formats (text/json/stream-json) + --continue + --json-schema ·
