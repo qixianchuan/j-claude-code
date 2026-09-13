@@ -597,15 +597,15 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 | [docs/srs.md](docs/srs.md) | SRS 需求规格说明书(功能需求 + 非功能需求) |
 | [docs/开发指南.md](docs/开发指南.md) | 开发者手册:构建/测试/扩展教程 |
 | [docs/design/](docs/design/) | ADR 设计决策记录(001-012) |
-| [docs/notes/](docs/notes/) | 学习笔记(01-361,每轮迭代一份) |
+| [docs/notes/](docs/notes/) | 学习笔记(01-402,每轮迭代一份) |
 | [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md) | 迭代过程完整记录 |
 
 ---
 
 ## 路线图
 
-- **v0.5(当前)**: ✅ 全屏 TUI ✅ GraalVM 原生构建 ✅ MCP HTTP 传输 ✅ MCP resources/prompts ✅ plan mode ✅ 并行工具执行 ✅ 错误自动重试 ✅ 运行中插话 steer ✅ /rewind 回退 ✅ /goal 持续执行 ✅ task 子代理(串行/并行/自定义角色) ✅ Skills/自定义命令 ✅ 长期记忆 ✅ 模型发现 ✅ OAuth state CSRF ✅ 无头三格式+--continue+--json-schema ✅ --serve HTTP SSE
-- **后续**: TUI 打磨(模型面板/goal 进度深化) / 打包签名 / MCP 推送消费(server 主动 requests) / 充值后 dogfooding 全链路补验
+- **v0.7(当前)**: ✅ 全屏 TUI ✅ GraalVM 原生构建 ✅ MCP(stdio/HTTP,含动态 tools/list_changed) ✅ plan mode ✅ 并行工具执行 ✅ 错误自动重试 ✅ steer 插话 ✅ /rewind 回退 ✅ /goal 持续执行 ✅ task 子代理(串行/并行/自定义角色) ✅ Skills/自定义命令 ✅ 长期记忆 ✅ 模型发现 ✅ 生命周期 hooks(六事件,项目层需 /trust-hooks) ✅ 文件检查点 /restore ✅ 图片输入 ✅ WebSearch/WebFetch ✅ Todo ✅ Bash 后台任务 ✅ 无头三格式 ✅ OAuth state CSRF ✅ 无头三格式+--continue+--json-schema ✅ --serve HTTP SSE
+- **后续**: native exe 待真实终端重建(`scripts/release.sh native`) / 打包签名 / 候选池(worktree 隔离、statusline/output-styles、MCP server→client 响应、剪贴板图片) / dogfooding 全链路补验
 
 ---
 
