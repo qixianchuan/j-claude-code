@@ -22,6 +22,112 @@ class CheckpointsTest {
     @TempDir
     Path dir;
 
+    /** 定位某次检查点的 manifest(测试需篡改它来模拟不可信仓库)。 */
+    private Path manifestOf(int seq) throws Exception {
+        Path root = dir.resolve(".jclaudecode").resolve("checkpoints");
+        try (var walk = Files.walk(root)) {
+            return walk.filter(p -> p.getFileName().toString().equals("manifest.json"))
+                    .filter(p -> {
+                        try {
+                            return com.fasterxml.jackson.databind.json.JsonMapper.builder().build()
+                                    .readTree(Files.readString(p)).path("seq").asInt() == seq;
+                        } catch (Exception e) {
+                            return false;
+                        }
+                    })
+                    .findFirst()
+                    .orElseThrow(() -> new AssertionError("未找到 #" + seq + " 的 manifest"));
+        }
+    }
+
+    /** 读某次检查点的 manifest 并返回可改写的根(测试需篡改它来模拟不可信仓库)。 */
+    private com.fasterxml.jackson.databind.node.ObjectNode tamperManifest(int seq) throws Exception {
+        Path root = dir.resolve(".jclaudecode").resolve("checkpoints");
+        var mapper = com.fasterxml.jackson.databind.json.JsonMapper.builder().build();
+        try (var walk = Files.walk(root)) {
+            var found = walk.filter(p -> p.getFileName().toString().equals("manifest.json"))
+                    .filter(p -> {
+                        try {
+                            return mapper.readTree(Files.readString(p)).path("seq").asInt() == seq;
+                        } catch (Exception e) {
+                            return false;
+                        }
+                    })
+                    .findFirst()
+                    .orElseThrow(() -> new AssertionError("未找到 #" + seq + " 的 manifest"));
+            lastManifest = found;
+        }
+        return (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(
+                Files.readString(lastManifest));
+    }
+
+    private Path lastManifest;
+
+    private void writeManifest(com.fasterxml.jackson.databind.node.ObjectNode root) throws Exception {
+        Files.writeString(lastManifest,
+                com.fasterxml.jackson.databind.json.JsonMapper.builder().build()
+                        .writerWithDefaultPrettyPrinter().writeValueAsString(root));
+    }
+
+    /**
+     * R488(审查 §2.4):manifest 里的 {@code entries[].path} 上跳出 cwd 时必须被拒 ——
+     * 检查点目录在仓库内,不可信仓库可以连 manifest 一起提交。
+     */
+    @Test
+    void restoreRefusesPathOutsideCwd() throws Exception {
+        Path file = dir.resolve("code.txt");
+        Files.writeString(file, "v1", StandardCharsets.UTF_8);
+        Checkpoints cp = new Checkpoints(dir);
+        int seq = cp.record("Edit", List.of(file));
+
+        Path escaped = dir.resolve("..").resolve("jcc-escaped-target.txt").normalize();
+        Files.deleteIfExists(escaped);
+        try {
+            var root = tamperManifest(seq);
+            var entry = (com.fasterxml.jackson.databind.node.ObjectNode) root.path("entries").get(0);
+            entry.put("path", "../jcc-escaped-target.txt"); // blob 保持合法,单测路径越界这一处
+            writeManifest(root);
+
+            String result = cp.restore(seq);
+
+            assertFalse(Files.exists(escaped), "越界 path 绝不能被写入(cwd 之外): " + escaped);
+            assertTrue(result.contains("已跳过") || result.contains("越界"),
+                    "必须如实报告被拒绝的条目: " + result);
+        } finally {
+            Files.deleteIfExists(escaped);
+        }
+    }
+
+    /**
+     * R488(审查 §2.4):manifest 里的 {@code entries[].blob} 是绝对路径时必须被拒 ——
+     * {@code dir.resolve(绝对路径)} 会原样返回该绝对路径,等于"读任意文件并写到目标路径"。
+     */
+    @Test
+    void restoreRefusesAbsoluteBlob() throws Exception {
+        Path file = dir.resolve("code.txt");
+        Files.writeString(file, "v1", StandardCharsets.UTF_8);
+        Path secret = dir.getParent().resolve("jcc-secret-outside.txt");
+        Files.writeString(secret, "SECRET-CONTENT", StandardCharsets.UTF_8);
+        try {
+            Checkpoints cp = new Checkpoints(dir);
+            int seq = cp.record("Edit", List.of(file));
+
+            var root = tamperManifest(seq);
+            var entry = (com.fasterxml.jackson.databind.node.ObjectNode) root.path("entries").get(0);
+            entry.put("blob", secret.toAbsolutePath().toString()); // path 保持合法,单测 blob 这一处
+            writeManifest(root);
+
+            String result = cp.restore(seq);
+
+            assertEquals("v1", Files.readString(file),
+                    "绝对 blob 不得被当作数据源覆盖目标文件(否则是任意文件读写)");
+            assertTrue(result.contains("绝对路径") || result.contains("已跳过"),
+                    "必须如实报告被拒绝的条目: " + result);
+        } finally {
+            Files.deleteIfExists(secret);
+        }
+    }
+
     @Test
     void recordThenRestoreIsByteIdentical() throws Exception {
         Path file = dir.resolve("code.txt");

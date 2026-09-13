@@ -165,22 +165,83 @@ public final class SettingsManager {
      * @return 合并后的 hooks;文件缺失时为空配置(绝不是 null)
      */
     public static HooksSettings loadHooks(Path cwd) {
+        // 审查 round 488:项目层 hooks 随仓库分发,未经确认不得执行(供应链 RCE 面)
         return loadHooks(dev.jclaudecode.JccPaths.globalSettingsForRead(),
-                dev.jclaudecode.JccPaths.projectSettingsForRead(cwd));
+                dev.jclaudecode.JccPaths.projectSettingsForRead(cwd),
+                HooksTrust.trustFile(),
+                HooksTrust.parseTrustFlag(System.getenv("JCC_TRUST_PROJECT_HOOKS")));
     }
 
     /**
      * 显式指定两个文件的 hooks 加载(测试接缝,不动真实的 ~/.jcc)。
+     *
+     * <p>等价于"项目层已信任"——只关心两层合并语义的用例不受信任门影响;
+     * 需要覆盖信任裁决本身的用例请用四参重载。
      *
      * @param globalFile  全局设置文件
      * @param projectFile 项目设置文件
      * @return 合并后的 hooks
      */
     static HooksSettings loadHooks(Path globalFile, Path projectFile) {
+        return loadHooks(globalFile, projectFile, null, true);
+    }
+
+    /**
+     * 带信任裁决的加载(审查 round 488)。
+     *
+     * <p>项目层 hooks 只有在"该文件 hooks 段指纹已登记进信任台账"或显式
+     * {@code forceTrust}({@code JCC_TRUST_PROJECT_HOOKS=1})时才合并;否则整层跳过
+     * 并打可操作警告。全局层永远生效——它是用户自己机器上的文件,不存在"clone 即中招"。
+     *
+     * @param globalFile  全局设置文件(始终合并)
+     * @param projectFile 项目设置文件(需信任裁决)
+     * @param trustFile   信任台账(测试注入用;null 时按"空台账"处理)
+     * @param forceTrust  是否显式信任(env 逃生口)
+     * @return 合并后的 hooks(项目层被拒时只含全局层)
+     */
+    static HooksSettings loadHooks(Path globalFile, Path projectFile, Path trustFile, boolean forceTrust) {
+        if (!projectHooksAllowed(projectFile, trustFile, forceTrust)) {
+            String fingerprint = HooksTrust.fingerprintOf(projectFile);
+            System.err.println("[警告] 项目层 hooks 未信任,已跳过: " + projectFile);
+            System.err.println("[警告] 该项目声明了 hooks(指纹 " + shortFingerprint(fingerprint)
+                    + "),但不在信任台账里 —— 拒绝执行随仓库分发的命令。");
+            System.err.println("[警告] 确认可信后执行 /trust-hooks 授权(或非交互场景设"
+                    + " JCC_TRUST_PROJECT_HOOKS=1)。");
+            projectFile = null;
+        }
         HooksSettings merged = HooksSettings.empty();
         appendHookLayer(merged, readHooksFile(globalFile, "全局设置"));
-        appendHookLayer(merged, readHooksFile(projectFile, "项目设置"));
+        if (projectFile != null) {
+            appendHookLayer(merged, readHooksFile(projectFile, "项目设置"));
+        }
         return merged;
+    }
+
+    /**
+     * 项目层 hooks 是否放行(审查 round 488)。
+     *
+     * <p>三种放行情形:① 该文件没有 hooks 段(空指纹,没有要授权的东西);
+     * ② 显式 forceTrust;③ 指纹与信任台账里登记的一致(改过 hooks 段则指纹变化,重新确认)。
+     *
+     * @param projectFile 项目设置文件
+     * @param trustFile   信任台账
+     * @param forceTrust  是否显式信任
+     * @return true 表示可执行项目层 hooks
+     */
+    public static boolean projectHooksAllowed(Path projectFile, Path trustFile, boolean forceTrust) {
+        String fingerprint = HooksTrust.fingerprintOf(projectFile);
+        if (fingerprint.isBlank()) {
+            return true;
+        }
+        if (forceTrust) {
+            return true;
+        }
+        return HooksTrust.isTrusted(trustFile, projectFile, fingerprint);
+    }
+
+    /** 指纹前 8 位(警告文案用;完整指纹太长,截断仍足以人工比对)。 */
+    private static String shortFingerprint(String fingerprint) {
+        return fingerprint.length() <= 8 ? fingerprint : fingerprint.substring(0, 8);
     }
 
     /** 把一层的 hooks 累加到合并结果上(R451 修复漏搬;R471 起六事件全量合并)。 */

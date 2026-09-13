@@ -79,6 +79,16 @@ public final class JccPaths {
         return globalDataDir().resolve("history");
     }
 
+    /**
+     * 项目层 hooks 的信任台账(审查 round 488):记录"哪些项目的 hooks 段已被用户确认"。
+     *
+     * <p>放在全局扩展根而非项目内——信任是<b>用户对某个项目</b>的授权,
+     * 必须存在用户自己的目录里,否则不可信仓库可以自己把授权文件一起提交进来。
+     */
+    public static Path globalTrustFile() {
+        return globalAssetDir().resolve("trust.json");
+    }
+
     /** 会话转写根。 */
     public static Path sessionsRoot() {
         return globalDataDir().resolve("projects");

@@ -49,7 +49,12 @@ class LegacyLayoutCompatTest {
                 {"hooks": {"PreToolUse": [{"matcher": "Read", "command": "exit 2"}]}}
                 """);
 
-        SettingsManager.HooksSettings hooks = SettingsManager.loadHooks(cwd);
+        // R488:生产路径 loadHooks(cwd) 现在带项目层信任门,而本用例守的是"旧布局兼容读"
+        // (与信任正交)——故走显式 forceTrust 重载,把信任裁决排除在断言之外
+        SettingsManager.HooksSettings hooks = SettingsManager.loadHooks(
+                dev.jclaudecode.JccPaths.globalSettingsForRead(),
+                dev.jclaudecode.JccPaths.projectSettingsForRead(cwd),
+                null, true);
 
         assertEquals(1, hooks.preToolUse().size(), "旧位置里的 hooks 必须仍然生效");
         assertEquals("Read", hooks.preToolUse().get(0).matcher());

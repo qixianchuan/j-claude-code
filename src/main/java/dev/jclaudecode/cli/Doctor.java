@@ -199,13 +199,24 @@ public final class Doctor {
         return new Item("设置", status, sb.toString());
     }
 
-    /** hooks 三层事件的规则条数(与实际加载同源)。 */
+    /** hooks 三层事件的规则条数(与实际加载同源;R488:未信任的项目层 hooks 会显式标注)。 */
     public static Item hooksCheck(Path cwd) {
         SettingsManager.HooksSettings hooks = SettingsManager.loadHooks(cwd);
         int total = hooks.preToolUse().size() + hooks.postToolUse().size() + hooks.stop().size();
         String detail = "PreToolUse=" + hooks.preToolUse().size()
                 + " PostToolUse=" + hooks.postToolUse().size()
                 + " Stop=" + hooks.stop().size();
+        // R488:项目层声明了 hooks 但未信任时,上面加载到的条数不含它——不标注的话
+        // 用户会以为"我配的 hook 没生效",而真正原因是信任门在拦
+        Path projectFile = dev.jclaudecode.JccPaths.projectSettingsForRead(cwd);
+        boolean untrusted = !SettingsManager.projectHooksAllowed(projectFile,
+                dev.jclaudecode.tool.HooksTrust.trustFile(),
+                dev.jclaudecode.tool.HooksTrust.parseTrustFlag(
+                        System.getenv("JCC_TRUST_PROJECT_HOOKS")));
+        if (untrusted) {
+            return new Item("hooks", Status.WARN, detail
+                    + " · 项目层 hooks 未信任已跳过(/trust-hooks 授权)");
+        }
         return total == 0
                 ? new Item("hooks", Status.OK, "未配置")
                 : new Item("hooks", Status.OK, detail);

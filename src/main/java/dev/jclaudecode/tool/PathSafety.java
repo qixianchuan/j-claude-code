@@ -25,16 +25,25 @@ public final class PathSafety {
      * 结果把 {@code ../..} 这类上跳折叠掉 —— 只做后一次的话,{@code cwd} 自身带 ".." 时
      * 会得到错误的根。
      *
+     * <p>解析失败(Windows 下 {@code a:b}、{@code *}、{@code |} 等非法字符会抛
+     * {@link java.nio.file.InvalidPathException},属未检查异常)统一转成
+     * {@link ToolException}(审查 round 488):否则模型只会收到"工具执行内部错误:
+     * InvalidPathException",既看不懂也无法据以纠正。
+     *
      * @param cwd      工作目录
      * @param userPath 用户给的路径(相对或绝对均可)
      * @return 归一化后的绝对路径
-     * @throws ToolException userPath 为 null 或空白
+     * @throws ToolException userPath 为 null/空白,或含平台不允许的非法字符
      */
     public static Path resolve(Path cwd, String userPath) throws ToolException {
         if (userPath == null || userPath.isBlank()) {
             throw new ToolException("缺少文件路径(file_path/path 不能为空)。");
         }
-        return cwd.toAbsolutePath().normalize().resolve(userPath).normalize();
+        try {
+            return cwd.toAbsolutePath().normalize().resolve(userPath).normalize();
+        } catch (java.nio.file.InvalidPathException e) {
+            throw new ToolException("路径含非法字符,无法解析: " + userPath);
+        }
     }
 
     /**

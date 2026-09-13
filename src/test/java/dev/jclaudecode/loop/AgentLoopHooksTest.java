@@ -57,6 +57,49 @@ class AgentLoopHooksTest {
         }
     }
 
+    /** 本用例是否改过 jcc.trust.file(收尾还原,避免影响同 JVM 其它测试)。 */
+    private boolean trustedHooks;
+
+    @org.junit.jupiter.api.AfterEach
+    void restoreTrustProperty() {
+        if (trustedHooks) {
+            System.clearProperty("jcc.trust.file");
+            trustedHooks = false;
+        }
+    }
+
+    @Test
+    void untrustedProjectHooksDoNotBlockTool(@TempDir Path dir) throws Exception {
+        // R488 对照:同一份项目层 hooks,未登记进台账时不得生效——
+        // 否则"clone 一个仓库就能改我的裁决"依然成立
+        Files.writeString(dir.resolve("secret.txt"), "sensitive");
+        Path settings = dir.resolve(".jclaudecode").resolve("settings.json");
+        Files.createDirectories(settings.getParent());
+        Files.writeString(settings, """
+                {"hooks": {"PreToolUse": [{"matcher": "Read", "command": "exit 2"}]}}
+                """, StandardCharsets.UTF_8);
+        System.setProperty("jcc.trust.file", dir.resolve("empty-trust.json").toString());
+        trustedHooks = true;
+
+        ToolRegistry registry = new ToolRegistry();
+        registry.register(new ReadTool());
+        Session session = Session.open(dir.resolve("s2.jsonl"));
+        AgentLoop loop = new AgentLoop(new ReadProvider(), registry, PermissionGate.defaults(),
+                Approver.alwaysAllow(), session, dir, null,
+                AgentLoop.DEFAULT_MAX_TOKENS, AgentLoop.DEFAULT_MAX_TURNS);
+
+        AgentLoop.TurnResult result = loop.runOnce("读 secret.txt", delta -> { });
+
+        assertEquals("完成", result.finalText());
+        boolean blocked = session.messages().stream()
+                .filter(m -> m.role() == Role.USER)
+                .flatMap(m -> m.content().stream())
+                .filter(b -> b instanceof ContentBlock.ToolResult)
+                .map(b -> (ContentBlock.ToolResult) b)
+                .anyMatch(ContentBlock.ToolResult::isError);
+        assertFalse(blocked, "未信任的项目层 hook 不得影响裁决");
+    }
+
     @Test
     void preToolUseHookBlocksToolAndLoopContinues(@TempDir Path dir) throws Exception {
         Files.writeString(dir.resolve("secret.txt"), "sensitive");
@@ -67,6 +110,14 @@ class AgentLoopHooksTest {
         Files.writeString(settings, """
                 {"hooks": {"PreToolUse": [{"matcher": "Read", "command": "exit 2"}]}}
                 """, StandardCharsets.UTF_8);
+        // R488:项目层 hooks 现在要过信任门。本用例守的是"PreToolUse 能阻断工具"
+        // (与信任正交),故先把该文件的 hooks 指纹登记进临时台账,再走真实链路
+        // (AgentLoop → Hooks.load → 信任门);台账位置经系统属性隔离,不碰真实 HOME
+        Path trust = dir.resolve("trust.json");
+        System.setProperty("jcc.trust.file", trust.toString());
+        trustedHooks = true;
+        dev.jclaudecode.tool.HooksTrust.trust(trust, settings,
+                dev.jclaudecode.tool.HooksTrust.fingerprintOf(settings));
 
         ToolRegistry registry = new ToolRegistry();
         registry.register(new ReadTool());

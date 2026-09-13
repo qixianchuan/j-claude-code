@@ -1102,6 +1102,10 @@ public final class Cli {
                     out.println(new dev.jclaudecode.tool.BackgroundTasks(cwd).list());
                     continue;
                 }
+                if (input.equals("/trust-hooks")) {
+                    out.println(handleTrustHooks(cwd));
+                    continue;
+                }
                 if (input.equals("/sessions") || input.startsWith("/sessions ")) {
                     // R460/461:会话管理(列表/rename/rm/find)
                     out.println(handleSessions(cwd,
@@ -1659,6 +1663,53 @@ public final class Cli {
     }
 
     /**
+     * R488:/trust-hooks —— 查看并信任项目层 hooks。
+     *
+     * <p>为什么需要它:项目层 {@code .jclaudecode/settings.json} 随仓库分发,
+     * 其中的 hooks 是"启动即执行的任意命令"。默认拒绝执行未信任的项目层 hooks,
+     * 本命令负责"让用户看清楚要授权什么,再授权"——先打印 hooks 段原文
+     * (informed consent,不做摘要替代),再写指纹台账。
+     *
+     * @param cwd 工作目录
+     * @return 多行结果文本
+     */
+    public static String handleTrustHooks(Path cwd) {
+        return handleTrustHooks(cwd, dev.jclaudecode.tool.HooksTrust.trustFile());
+    }
+
+    /** 测试接缝:显式指定信任台账(不碰真实 ~/.jclaudecode)。 */
+    static String handleTrustHooks(Path cwd, Path trustFile) {
+        Path projectFile = dev.jclaudecode.JccPaths.projectSettingsForRead(cwd);
+        String fingerprint = dev.jclaudecode.tool.HooksTrust.fingerprintOf(projectFile);
+        if (fingerprint.isBlank()) {
+            return "[/trust-hooks] 项目层没有 hooks 配置,无需授权(检查过的文件: " + projectFile + ")";
+        }
+        String fp8 = fingerprint.substring(0, Math.min(8, fingerprint.length()));
+        if (dev.jclaudecode.tool.HooksTrust.isTrusted(trustFile, projectFile, fingerprint)) {
+            return "[/trust-hooks] 项目层 hooks 已信任(指纹 " + fp8 + "),无需重复授权。";
+        }
+        String content;
+        try {
+            com.fasterxml.jackson.databind.JsonNode root = new com.fasterxml.jackson.databind.ObjectMapper()
+                    .readTree(Files.readString(projectFile, StandardCharsets.UTF_8));
+            com.fasterxml.jackson.databind.JsonNode hooks = root == null ? null : root.path("hooks");
+            content = hooks == null || !hooks.isObject()
+                    ? "(无法解析 hooks 段)" : hooks.toPrettyString();
+        } catch (Exception e) {
+            return "[/trust-hooks] 读取项目设置失败: " + e.getMessage();
+        }
+        try {
+            dev.jclaudecode.tool.HooksTrust.trust(trustFile, projectFile, fingerprint);
+        } catch (IOException e) {
+            return "[/trust-hooks] 写入信任台账失败: " + e.getMessage()
+                    + "(可改用环境变量 JCC_TRUST_PROJECT_HOOKS=1 临时信任)";
+        }
+        return "[/trust-hooks] 已信任该项目层 hooks(指纹 " + fp8 + "),**下次启动生效**。\n"
+                + "授权内容(" + projectFile + " 的 hooks 段):\n" + content + "\n"
+                + "注意:该文件的 hooks 段一旦改动,指纹变化,需重新授权。";
+    }
+
+    /**
      * R460/461:/sessions 会话管理(双端共用纯函数)。arg 形态:
      * 无参=列表(最多 10);{@code rename <id前缀> <名称>};{@code rm <id前缀>}(软删);
      * {@code find <关键词>}。返回多行文本(REPL 直印;TUI 压缩为单行 notice)。
@@ -1932,6 +1983,7 @@ public final class Cli {
         out.println("  /usage   本会话用量与成本(实测/估算分列;成本需配 JCC_PRICE_*_PER_MTOK)");
         out.println("  /mode [模式] 查看/切换权限模式: default | acceptEdits(编辑免确认) | sandbox(只读+区内写)");
         out.println("  /history 最近输入历史(持久化在 <JCC_HOME|家目录>/.jcc/history)");
+        out.println("  /trust-hooks 查看并信任项目层 hooks(默认拒绝执行随仓库分发的 hooks;授权后下次启动生效)");
         out.println("  /plan 进入/退出 plan 模式(只读探索,不修改文件)");
         out.println("  /theme [plain|default] 查看/设置 TUI 主题并持久化到项目 settings.json(REPL 设置,TUI 即时生效)");
         out.println("  /init 创建项目 .jclaudecode/ 骨架(settings.json + skills/ commands/ agents/)+ .mcp.json");

@@ -853,6 +853,15 @@ public final class Fullscreen implements AutoCloseable {
             dirty.set(true);
             return true;
         }
+        if (text.equals("/trust-hooks")) {
+            // R488:授权项目层 hooks;结果多行(含 hooks 原文),notice 单行通道只留首行
+            String result = dev.jclaudecode.cli.Cli.handleTrustHooks(cwd);
+            String[] lines = result.split("\n");
+            state.notice = lines.length <= 1 ? result
+                    : lines[0] + "(hooks 原文见 REPL 的 /trust-hooks 输出)";
+            dirty.set(true);
+            return true;
+        }
         if (text.equals("/sessions") || text.startsWith("/sessions ")) {
             // R460/461:会话管理;notice 是单行通道,多行结果压成首行+条数(rename/rm/find 是单行反馈,完整显示)
             String result = dev.jclaudecode.cli.Cli.handleSessions(cwd,
@@ -1009,6 +1018,7 @@ public final class Fullscreen implements AutoCloseable {
                 + " /goal <条件> 持续执行(status|pause|resume|stop)"
                 + " /theme 切主题 /plan 规划模式 /status 状态一览"
                 + " /usage 用量 /mode 权限模式 /history 输入历史 /init 初始化骨架 /doctor 环境自检 /diff 会话变更"
+                + " /trust-hooks 信任项目层 hooks"
                 + " — 运行中直接输入即插话;详情见 README 命令表";
     }
 

@@ -109,13 +109,33 @@ public final class Checkpoints {
             manifest.put("tool", tool);
             manifest.put("timestamp", Instant.now().toString());
             ArrayNode entries = manifest.putArray("entries");
+            int skipped = 0;
             for (Path file : existing) {
-                ObjectNode entry = entries.addObject();
                 // 相对路径存储(便于移动/阅读);恢复时重新解析并做越界校验
-                entry.put("path", cwd.relativize(file.toAbsolutePath()).toString());
+                String rel;
+                try {
+                    rel = cwd.relativize(file.toAbsolutePath()).toString();
+                } catch (IllegalArgumentException e) {
+                    // Windows 跨盘符无法相对化(审查 round 488):该文件本就在 cwd 之外,
+                    // 恢复侧也必然拒绝它,故不快照。单独跳过而不是让整次检查点创建失败
+                    // ——此前这一个异常会被外层 catch (Exception) 吞成"检查点创建失败",
+                    // 导致同批次的其它文件也静默失去 /restore 能力。
+                    skipped++;
+                    continue;
+                }
+                ObjectNode entry = entries.addObject();
+                entry.put("path", rel);
                 String blob = "files/" + entries.size() + ".bin";
                 Files.copy(file, dir.resolve(blob), StandardCopyOption.REPLACE_EXISTING);
                 entry.put("blob", blob);
+            }
+            if (entries.isEmpty()) {
+                // 全部因跨盘符被跳过:没有可回滚的内容,不留下空检查点目录
+                deleteQuietly(dir);
+                return -1;
+            }
+            if (skipped > 0) {
+                manifest.put("skippedOutsideCwd", skipped);
             }
             MAPPER.writerWithDefaultPrettyPrinter()
                     .writeValue(dir.resolve("manifest.json").toFile(), manifest);
@@ -125,6 +145,26 @@ public final class Checkpoints {
             // 尽力而为:快照失败不阻塞写入,只警告(类 Javadoc 已记录该取舍)
             System.err.println("[警告] 文件检查点创建失败(不影响本次写入,但该步无法 /restore): " + e);
             return -1;
+        }
+    }
+
+    /** 递归删除目录,失败只忽略(清理空检查点目录用,不参与主流程成败)。 */
+    private static void deleteQuietly(Path dir) {
+        try {
+            if (dir == null || !Files.exists(dir)) {
+                return;
+            }
+            try (var walk = Files.walk(dir)) {
+                walk.sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
+                    try {
+                        Files.deleteIfExists(p);
+                    } catch (IOException ignored) {
+                        // 清不掉就算了:空目录不影响正确性,prune 后续会再处理
+                    }
+                });
+            }
+        } catch (IOException ignored) {
+            // 同上
         }
     }
 
@@ -160,7 +200,14 @@ public final class Checkpoints {
                 if (rel.isEmpty() || baselines.containsKey(rel)) {
                     continue; // 已有更早的基线,不覆盖
                 }
-                Path blob = dir.resolve(entry.path("blob").asText(""));
+                Path blob;
+                try {
+                    // 与 restore 同一套 blob 校验(审查 round 488):否则被篡改的 manifest
+                    // 可让 /diff 读出 cwd 外的任意文件内容
+                    blob = resolveBlob(dir, entry.path("blob").asText(""));
+                } catch (ToolException e) {
+                    continue; // 该条数据不可用,跳过
+                }
                 baselines.put(rel, new Baseline(rel, blob, Files.isRegularFile(blob)));
             }
         }
@@ -228,19 +275,75 @@ public final class Checkpoints {
         StringBuilder sb = new StringBuilder("已恢复到检查点 #" + seq + "("
                 + manifest.path("tool").asText("?") + " 之前): ");
         int restored = 0;
+        int refused = 0;
         for (JsonNode entry : manifest.path("entries")) {
-            Path file = PathSafety.resolve(cwd, entry.path("path").asText());
+            String relPath = entry.path("path").asText("");
+            Path file;
+            Path blob;
+            try {
+                // 审查 round 488:此前用 PathSafety.resolve(只做词法归一、不判越界),
+                // manifest 里写 "../../../.bashrc" 就能写到 cwd 之外。改用 resolveInside
+                // 与类 Javadoc 的承诺对齐。
+                file = PathSafety.resolveInside(cwd, relPath);
+                blob = resolveBlob(dir, entry.path("blob").asText(""));
+            } catch (ToolException e) {
+                // 单条不合法(越界路径 / 绝对 blob / 数据缺失)只跳过该条,不中断整次恢复
+                refused++;
+                sb.append("\n  已跳过 ").append(relPath.isEmpty() ? "(空路径)" : relPath)
+                        .append(": ").append(e.getMessage());
+                continue;
+            }
             Files.createDirectories(file.getParent());
-            Files.copy(dir.resolve(entry.path("blob").asText()), file,
-                    StandardCopyOption.REPLACE_EXISTING);
+            Files.copy(blob, file, StandardCopyOption.REPLACE_EXISTING);
             restored++;
-            sb.append("\n  已恢复 ").append(entry.path("path").asText());
+            sb.append("\n  已恢复 ").append(relPath);
         }
         // 口径说明:检查点只记录"修改前已存在"的文件;Write 新建的文件没有快照,
         // /restore 不会删除它们(保守保留,宁可多留不可误删,类 Javadoc 已记录)
         sb.append("\n共恢复 ").append(restored).append(" 个文件")
                 .append("(Write 新建的文件不在快照内,保持现状)");
+        if (refused > 0) {
+            sb.append("\n另有 ").append(refused).append(" 条记录因路径越界或数据缺失被跳过");
+        }
         return sb.toString();
+    }
+
+    /**
+     * 解析 manifest 里的 blob 名(审查 round 488)。
+     *
+     * <p>blob 只应是检查点目录内的相对文件名({@code files/N.bin})。此前直接
+     * {@code dir.resolve(blob)}:若 manifest 写了绝对路径,{@code resolve} 会<b>原样返回</b>
+     * 那个绝对路径 —— 配合 {@link #restore} 的拷贝就是"读任意文件并写到目标路径"。
+     * 故这里显式拒绝绝对路径与上跳。
+     *
+     * @param dir      检查点目录
+     * @param blobName manifest 里的 blob 字段
+     * @return 位于检查点目录内的 blob 路径
+     * @throws ToolException blob 为空 / 绝对路径 / 越出检查点目录 / 数据文件缺失
+     */
+    private static Path resolveBlob(Path dir, String blobName) throws ToolException {
+        if (blobName == null || blobName.isBlank()) {
+            throw new ToolException("检查点记录缺少 blob 字段");
+        }
+        Path base = dir.toAbsolutePath().normalize();
+        Path raw;
+        try {
+            raw = Path.of(blobName);
+        } catch (RuntimeException e) {
+            // Windows 下非法字符(如冒号、竖线)会抛 InvalidPathException(未检查)
+            throw new ToolException("检查点 blob 路径非法: " + blobName);
+        }
+        if (raw.isAbsolute()) {
+            throw new ToolException("检查点 blob 不能是绝对路径: " + blobName);
+        }
+        Path resolved = base.resolve(raw).normalize();
+        if (!resolved.startsWith(base)) {
+            throw new ToolException("检查点 blob 越出检查点目录: " + blobName);
+        }
+        if (!Files.isRegularFile(resolved)) {
+            throw new ToolException("检查点数据缺失: " + blobName);
+        }
+        return resolved;
     }
 
     /** 枚举现有检查点目录,新→旧排序。 */

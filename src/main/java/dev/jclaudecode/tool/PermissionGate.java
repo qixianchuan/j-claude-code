@@ -58,9 +58,33 @@ public final class PermissionGate {
             Set.of("status", "log", "diff", "show", "ls-files", "rev-parse",
                     "describe", "blame", "ls-remote");
 
-    /** 出现任一子串即视为"复合/改写意图",不再享受只读免确认。 */
+    /**
+     * 出现任一子串即视为"复合/改写意图",不再享受只读免确认。
+     *
+     * <p>{@code <} 必须收录(审查 round 488):它是<b>输入</b>重定向,同样能把命令的读写面
+     * 改到 cwd 之外,而此前只拦了输出方向的 {@code >}。实测漏拦时
+     * {@code cat < /etc/passwd}、{@code head < ~/.ssh/id_rsa} 会被判为只读免确认放行
+     * ——{@code Read} 工具要过 {@link PathSafety},Bash 这条却不过,等于开了个读侧后门。
+     *
+     * <p>收录 {@code <} 同时覆盖了进程替换 {@code <(cmd)} 与 {@code >(cmd)}:
+     * bash/zsh 下它们会真正执行括号里的命令,而 {@code diff <(id)} 的首词 {@code diff}
+     * 恰在只读白名单里 —— 只补 {@code <} 一处即可同时堵住这两条路径。
+     */
     private static final List<String> DANGEROUS_TOKENS =
-            List.of(">", "|", "&", ";", "$(", "`", "\n", "\r", "-delete", "-exec", "-ok");
+            List.of(">", "<", "|", "&", ";", "$(", "`", "\n", "\r", "-delete", "-exec", "-ok");
+
+    /**
+     * git 会写盘的参数(审查 round 488):{@code git diff --output=<file>} 自 git 2.39 起
+     * 可把 diff 直接写进文件,而子命令 {@code diff} 在只读白名单内、整串又不含任何
+     * {@link #DANGEROUS_TOKENS} —— 会被误判为只读免确认并静默写盘。
+     *
+     * <p>{@code --output} 用前缀匹配(兼容 {@code --output=path} 与 {@code --output path}),
+     * {@code -o} 用等值匹配(避免误伤 {@code --oneline} 这类合法短选项变体)。
+     */
+    private static final List<String> GIT_WRITE_ARG_PREFIXES = List.of("--output");
+
+    /** git 会写盘的短选项(需等值匹配,见 {@link #GIT_WRITE_ARG_PREFIXES})。 */
+    private static final Set<String> GIT_WRITE_ARG_EXACT = Set.of("-o");
 
     /**
      * 命令替换标记(notes/43 探针回归):出现即视为"间接执行任意命令"。
@@ -460,9 +484,10 @@ public final class PermissionGate {
     /**
      * 内置只读命令集判定。
      *
-     * <p>除首词匹配外,还必须确认整条命令里没有重定向 / 管道 / 连接符 / 命令替换 /
-     * 换行 / 破坏性参数 —— 否则 {@code ls && rm -rf /}、{@code echo hi > f} 这类
-     * "首词合法、尾部改写"的命令会被免确认放行(审查 round 28 修复)。
+     * <p>除首词匹配外,还必须确认整条命令里没有重定向(输入 {@code <} 与输出 {@code >})/
+     * 管道 / 连接符 / 命令替换 / 换行 / 破坏性参数 —— 否则 {@code ls && rm -rf /}、
+     * {@code echo hi > f}、{@code cat < /etc/passwd} 这类"首词合法、读写面被改道"的命令
+     * 会被免确认放行(审查 round 28 修输出方向,round 488 补输入方向)。
      *
      * @param command 待判定的命令串
      * @return true 表示该命令可免确认执行
@@ -485,9 +510,35 @@ public final class PermissionGate {
         String first = words[0];
         if ("git".equals(first)) {
             // git 按子命令判定:仅白名单内的只读子命令可免确认
-            return words.length >= 2 && GIT_READ_ONLY_SUBCOMMANDS.contains(words[1]);
+            if (words.length < 2 || !GIT_READ_ONLY_SUBCOMMANDS.contains(words[1])) {
+                return false;
+            }
+            return !hasGitWriteArg(trimmed);
         }
         return READ_ONLY_COMMANDS.contains(first);
+    }
+
+    /**
+     * git 命令是否带会写盘的参数(审查 round 488)。
+     *
+     * <p>单独抽出来是因为"子命令只读"不等于"整条命令只读":{@code git diff} 只读,
+     * {@code git diff --output=f} 写盘。
+     *
+     * @param command 已确认首词为 git 且子命令在白名单内的命令串
+     * @return true 表示带写盘参数,不应免确认
+     */
+    private static boolean hasGitWriteArg(String command) {
+        for (String word : command.split("\\s+")) {
+            if (GIT_WRITE_ARG_EXACT.contains(word)) {
+                return true;
+            }
+            for (String prefix : GIT_WRITE_ARG_PREFIXES) {
+                if (word.startsWith(prefix)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** 顺序敏感的列表扫描:规则按用户书写顺序生效,先命中的先决断(不做"最具体者优先"的隐式排序)。 */
