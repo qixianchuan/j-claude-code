@@ -283,7 +283,12 @@ public final class AnthropicProvider implements ChatProvider {
 
         HttpResponse<InputStream> response = http.send(httpRequest, HttpResponse.BodyHandlers.ofInputStream());
         if (response.statusCode() >= 300) {
-            String errorBody = readLimited(response.body(), 800);
+            // 审查修复:错误路径此前读 800 字节后不关响应流,连接无法归还连接池
+            // (重试时每轮至多泄漏一条);try-with-resources 显式关闭。
+            String errorBody;
+            try (InputStream errIn = response.body()) {
+                errorBody = readLimited(errIn, 800);
+            }
             Map<String, String> hdrs = response.headers().map().entrySet().stream()
                     .collect(java.util.stream.Collectors.toMap(
                             Map.Entry::getKey, e -> String.join("; ", e.getValue()), (a, b) -> a));
@@ -460,11 +465,14 @@ public final class AnthropicProvider implements ChatProvider {
                 // 必须保留最后一次取值(某些实现会先发 null 再发真值,故用 asText(stopReason) 兜底)。
                 case "message_delta" -> {
                     stopReason = data.path("delta").path("stop_reason").asText(stopReason);
-                    // 输出侧用量也在这帧里(累加:某些实现分多次上报)
+                    // 输出侧用量在这帧里(审查修复:官方协议中 message_delta.usage.output_tokens
+                    // 是**累计值**而非增量;此前按增量累加,网关/兼容实现多帧上报时会重复累计,
+                    // /usage 虚高、预算熔断提前。取已见最大值:对官方"累计"口径即取最后一次,
+                    // 对误发增量的实现也只会少记不会多记——预算方向宁可偏保守)。
                     JsonNode deltaUsage = data.path("usage");
                     if (deltaUsage.has("output_tokens")) {
-                        int add = deltaUsage.path("output_tokens").asInt(0);
-                        usageOutput = (usageOutput < 0 ? 0 : usageOutput) + add;
+                        int cumulative = deltaUsage.path("output_tokens").asInt(0);
+                        usageOutput = Math.max(usageOutput < 0 ? 0 : usageOutput, cumulative);
                         // R466:实时输出用量回调(TUI 状态栏增量显示)
                         if (listener != null && usageOutput > 0) {
                             listener.onOutputUsage(usageOutput);

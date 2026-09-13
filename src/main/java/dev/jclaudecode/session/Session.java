@@ -656,7 +656,15 @@ public final class Session {
                 }
                 try {
                     JsonNode node = MAPPER.readTree(line);
-                    for (JsonNode block : node.path("message").path("content")) {
+                    // 审查修复:兼容两种行形态 —— 本仓 Session.add 写的是平铺的
+                    // {"role":...,"content":[...]}(Message.toJsonNode);而外部来源/夹具
+                    // 可能是 {"message":{"content":[...]}} 包裹形态(Claude Code 风格)。
+                    // 此前只读包裹层,真实转写永远取不到首条用户消息,/sessions 恒显示"(无备注)"
+                    JsonNode content = node.path("content");
+                    if (!content.isArray()) {
+                        content = node.path("message").path("content");
+                    }
+                    for (JsonNode block : content) {
                         if ("text".equals(block.path("type").asText(""))) {
                             String text = block.path("text").asText("").strip();
                             if (!text.isEmpty()) {

@@ -186,7 +186,12 @@ public final class OpenAICompatProvider implements ChatProvider {
 
         HttpResponse<InputStream> response = http.send(httpRequest, HttpResponse.BodyHandlers.ofInputStream());
         if (response.statusCode() >= 300) {
-            String errorBody = readLimited(response.body(), 800);
+            // 审查修复:错误路径此前读 800 字节后不关响应流,连接无法归还连接池
+            // (重试时每轮至多泄漏一条);try-with-resources 显式关闭。
+            String errorBody;
+            try (InputStream errIn = response.body()) {
+                errorBody = readLimited(errIn, 800);
+            }
             Map<String, String> hdrs = response.headers().map().entrySet().stream()
                     .collect(java.util.stream.Collectors.toMap(
                             Map.Entry::getKey, e -> String.join("; ", e.getValue()), (a, b) -> a));

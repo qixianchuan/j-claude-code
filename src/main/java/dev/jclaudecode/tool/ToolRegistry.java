@@ -11,7 +11,10 @@ import java.util.Map;
  * - 用 {@link LinkedHashMap} 而非 {@code HashMap}:工具在发给模型的列表里出现顺序
  *   应保持注册顺序,顺序不稳定会让模型输出与缓存命中率产生无谓抖动;
  * - 同名重复注册是"后者覆盖前者"(而不是抛错),这样 MCP 工具可以按需要覆盖内置同名工具;
- * - 本类<b>非线程安全</b>:约定是启动期一次性登记完,之后只读;运行期再注册需外部同步。
+ * - 审查修复:公开方法全部 {@code synchronized}。此前类注释只约定"启动期登记后只读",
+ *   但 MCP 的 {@code onToolsChanged} 回调确实会在运行期(工具执行线程上)register/unregister,
+ *   与主循环下一轮的 {@code specs()}/{@code get()} 交错时 {@link LinkedHashMap} 会损坏;
+ *   方法级同步让"运行期变更需外部同步"的约定由类自身兜底,方法都是短临界区,无争用风险。
  *
  * 协作:内置工具由初始化流程 register;{@link ToolSearchTool} 通过 {@link #all()}
  * 做能力检索;{@link PermissionGate} 依据 {@link ToolSpec#readOnly()} 等标记裁决。
@@ -29,7 +32,7 @@ public final class ToolRegistry {
      *
      * @return 当前代数
      */
-    public long version() {
+    public synchronized long version() {
         return version;
     }
 
@@ -38,19 +41,19 @@ public final class ToolRegistry {
      *
      * @param tool 待登记的工具(其 {@link Tool#spec()} 不得返回 null 名称)
      */
-    public void register(Tool tool) {
+    public synchronized void register(Tool tool) {
         tools.put(tool.spec().name(), tool);
         version++;
     }
 
     /**
      * 按名移除工具(notes/328,轮8:goal 终态后移除 GoalTool,恢复零噪音);
-     * 不存在时静默返回 false。运行期移除与 register 一样需外部同步。
+     * 不存在时静默返回 false。
      *
      * @param name 工具名
      * @return 是否确有移除
      */
-    public boolean unregister(String name) {
+    public synchronized boolean unregister(String name) {
         boolean removed = tools.remove(name) != null;
         if (removed) {
             version++;
@@ -64,7 +67,7 @@ public final class ToolRegistry {
      * @param name 工具名
      * @return 已登记的工具;未登记返回 {@code null}(调用方负责转成给模型的错误提示)
      */
-    public Tool get(String name) {
+    public synchronized Tool get(String name) {
         return tools.get(name);
     }
 
@@ -73,7 +76,7 @@ public final class ToolRegistry {
      *
      * @return 不可变的 spec 列表,用于组装发给 Provider 的 tools
      */
-    public List<ToolSpec> specs() {
+    public synchronized List<ToolSpec> specs() {
         return tools.values().stream().map(Tool::spec).toList();
     }
 
@@ -82,7 +85,7 @@ public final class ToolRegistry {
      *
      * @return 不可变快照:遍历期间注册表被改动也不会抛 {@code ConcurrentModificationException}
      */
-    public List<Tool> all() {
+    public synchronized List<Tool> all() {
         return List.copyOf(tools.values());
     }
 }

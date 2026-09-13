@@ -25,6 +25,37 @@ import java.io.IOException;
  */
 public final class McpTool implements Tool {
 
+    /**
+     * 注册名统一入口(审查 P2 修复):{@code <server>_<tool>} 会作为工具名直接发给模型 API,
+     * 而 Anthropic 要求工具名匹配 {@code [a-zA-Z0-9_-]{1,128}}。{@code .mcp.json} 的 server
+     * 键名是仓库作者随手写的(可能含空格/中文/点),不净化会让每轮请求 400 且不可重试。
+     * 注册({@link #McpTool})与移除({@code Cli.connectMcp} 的 onToolsChanged 回调)
+     * 必须都用本函数,保证键一致。
+     *
+     * @param serverName 配置里的 server 键名(原始)
+     * @param toolName server 声明的工具名(原始)
+     * @return 净化后的注册名
+     */
+    public static String registeredToolName(String serverName, String toolName) {
+        return sanitizedServerName(serverName) + "_" + toolName;
+    }
+
+    /**
+     * server 名净化:非法字符替换为 '_',截断到 40 字符(全名 128 上限的余量留给 toolName)。
+     * 全部非法时回退 "mcp"。净化只影响注册名,错误信息等场景仍用原始名。
+     */
+    public static String sanitizedServerName(String serverName) {
+        String s = serverName == null ? "" : serverName;
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < s.length() && sb.length() < 40; i++) {
+            char c = s.charAt(i);
+            boolean ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                    || (c >= '0' && c <= '9') || c == '_' || c == '-';
+            sb.append(ok ? c : '_');
+        }
+        return sb.length() == 0 ? "mcp" : sb.toString();
+    }
+
     private final McpClient client;
     private final String toolName;
     private final ToolSpec spec;
@@ -39,10 +70,15 @@ public final class McpTool implements Tool {
         this.client = client;
         this.toolName = mcpTool.name();
         this.spec = new ToolSpec(
-                client.serverName() + "_" + toolName,
+                registeredToolName(client.serverName(), toolName),
                 mcpTool.description(),
                 mcpTool.inputSchema(),
                 false, false);
+    }
+
+    /** 本工具所属的 MCP server 原始名({@code /doctor} 按 server 去重计数用)。 */
+    public String mcpServerName() {
+        return client.serverName();
     }
 
     /**

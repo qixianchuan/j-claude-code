@@ -75,10 +75,15 @@ public final class McpResourceTool implements Tool {
         parameters.putArray("required").add("uri");
 
         this.spec = new ToolSpec(
-                client.serverName() + "_read_resource",
+                McpTool.registeredToolName(client.serverName(), "read_resource"),
                 desc.toString(),
                 parameters,
                 false, false); // readOnly=false → ASK
+    }
+
+    /** 本工具所属的 MCP server 原始名({@code /doctor} 按 server 去重计数用)。 */
+    public String mcpServerName() {
+        return client.serverName();
     }
 
     /**

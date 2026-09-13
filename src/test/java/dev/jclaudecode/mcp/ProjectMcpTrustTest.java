@@ -75,8 +75,13 @@ class ProjectMcpTrustTest {
         Path file = writeMcp(MCP_FILE);
         assertTrue(McpConfig.loadServers(dir).isEmpty());
 
-        // 走 /trust-mcp 的真实生产链路(台账位置已被重定向到临时目录)
-        String result = dev.jclaudecode.cli.Cli.handleTrustMcp(dir);
+        // 走 /trust-mcp 的真实生产链路(台账位置已被重定向到临时目录):
+        // 两步制——预览只展示不落账,confirm 后才写台账并放行
+        String preview = dev.jclaudecode.cli.Cli.handleTrustMcp(dir);
+        assertTrue(preview.contains("confirm"), "预览应指路 /trust-mcp confirm: " + preview);
+        assertTrue(Files.notExists(trustFile), "预览不得写台账(先看清楚再授权)");
+
+        String result = dev.jclaudecode.cli.Cli.handleTrustMcpConfirm(dir);
 
         assertFalse(result.contains("无需授权"), "有配置时应真的授权: " + result);
         List<McpConfig.Server> servers = McpConfig.loadServers(dir);
@@ -106,15 +111,17 @@ class ProjectMcpTrustTest {
 
         assertTrue(result.contains("server-fs"),
                 "授权前必须先把配置原文展示给用户(informed consent),实际: " + result);
-        assertTrue(result.contains("下次启动生效"), result);
+        assertTrue(result.contains("confirm"), "预览必须指路 confirm 二次执行: " + result);
+        // 审查 P1 修复的守护:预览时台账必须尚未落盘(此前实现先写台账后展示,顺序是反的)
+        assertTrue(Files.notExists(trustFile), "预览阶段不得写台账");
     }
 
     @Test
     void trustCommandIsIdempotent() throws Exception {
         writeMcp(MCP_FILE);
-        dev.jclaudecode.cli.Cli.handleTrustMcp(dir);
+        dev.jclaudecode.cli.Cli.handleTrustMcpConfirm(dir);
 
-        String second = dev.jclaudecode.cli.Cli.handleTrustMcp(dir);
+        String second = dev.jclaudecode.cli.Cli.handleTrustMcpConfirm(dir);
 
         assertTrue(second.contains("无需重复授权"), second);
         assertEquals(1, McpConfig.loadServers(dir).size(), "重复授权不应破坏已有授权");

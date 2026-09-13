@@ -49,10 +49,15 @@ public final class BackgroundTasks {
      * <p>后台任务不受 timeout 约束——它本来就是"长时间运行"的出路;
      * 停止靠进程自然结束或用户手工处理(任务号与 pid 都在 /tasks 里)。
      *
+     * <p>{@code synchronized} 与 {@link #list}/{@link #kill}/{@link #finishedNotice} 对齐
+     * (审查修复):序号分配是"读目录取 max+1"的读-改-写,并发 start 会撞号——
+     * {@code createDirectories} 对已存在目录静默成功,两个任务会写同一个目录,
+     * 日志与 meta.json 互相覆盖。
+     *
      * @param command 命令串(经平台 shell 执行)
      * @return 面向模型的说明(任务号+日志路径+查看方式);启动失败返回可读错误
      */
-    public String start(String command) {
+    public synchronized String start(String command) {
         try {
             int seq = nextSeq();
             Path dir = root.resolve(String.format(Locale.ROOT, "%04d", seq));
@@ -162,10 +167,16 @@ public final class BackgroundTasks {
             String exit = "";
             Path log = dir.resolve("output.log");
             if (Files.isRegularFile(log)) {
-                try {
-                    List<String> lines = Files.readAllLines(log, StandardCharsets.UTF_8);
-                    if (!lines.isEmpty()) {
-                        exit = " 末行: " + firstLine(lines.get(lines.size() - 1));
+                // 审查修复:改逐行流式读只留末行——此前 readAllLines 会把整个日志读进内存,
+                // 构建类任务输出几十 MB 时是明显的内存尖峰
+                try (var reader = Files.newBufferedReader(log, StandardCharsets.UTF_8)) {
+                    String last = null;
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        last = line;
+                    }
+                    if (last != null && !last.isBlank()) {
+                        exit = " 末行: " + firstLine(last);
                     }
                 } catch (IOException ignored) {
                     // 读不到日志就不带末行

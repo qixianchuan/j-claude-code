@@ -867,21 +867,26 @@ public final class Fullscreen implements AutoCloseable {
             dirty.set(true);
             return true;
         }
-        if (text.equals("/trust-hooks")) {
-            // R488:授权项目层 hooks;结果多行(含 hooks 原文),notice 单行通道只留首行
-            String result = dev.jclaudecode.cli.Cli.handleTrustHooks(cwd);
+        if (text.equals("/trust-hooks") || text.equals("/trust-hooks confirm")) {
+            // R488:授权项目层 hooks(两步制:先预览原文不落账,confirm 才写台账);
+            // notice 是单行通道,多行结果只留首行
+            String result = text.endsWith("confirm")
+                    ? dev.jclaudecode.cli.Cli.handleTrustHooksConfirm(cwd)
+                    : dev.jclaudecode.cli.Cli.handleTrustHooks(cwd);
             String[] lines = result.split("\n");
             state.notice = lines.length <= 1 ? result
-                    : lines[0] + "(hooks 原文见 REPL 的 /trust-hooks 输出)";
+                    : lines[0].strip() + "(hooks 原文见 REPL 的 /trust-hooks 输出)";
             dirty.set(true);
             return true;
         }
-        if (text.equals("/trust-mcp")) {
-            // R489:与 /trust-hooks 同款——notice 是单行通道,多行结果只留首行
-            String result = dev.jclaudecode.cli.Cli.handleTrustMcp(cwd);
+        if (text.equals("/trust-mcp") || text.equals("/trust-mcp confirm")) {
+            // R489:与 /trust-hooks 同款两步制——notice 是单行通道,多行结果只留首行
+            String result = text.endsWith("confirm")
+                    ? dev.jclaudecode.cli.Cli.handleTrustMcpConfirm(cwd)
+                    : dev.jclaudecode.cli.Cli.handleTrustMcp(cwd);
             String[] lines = result.split("\n");
             state.notice = lines.length <= 1 ? result
-                    : lines[0] + "(MCP 原文见 REPL 的 /trust-mcp 输出)";
+                    : lines[0].strip() + "(MCP 原文见 REPL 的 /trust-mcp 输出)";
             dirty.set(true);
             return true;
         }

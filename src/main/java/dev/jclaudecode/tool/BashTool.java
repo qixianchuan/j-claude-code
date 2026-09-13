@@ -61,6 +61,7 @@ public final class BashTool implements Tool {
             try {
                 new ProcessBuilder("taskkill", "/PID", String.valueOf(process.pid()), "/T", "/F")
                         .redirectErrorStream(true)
+                        .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                         .start()
                         .waitFor(5, TimeUnit.SECONDS);
             } catch (InterruptedException e) {
@@ -87,9 +88,25 @@ public final class BashTool implements Tool {
 
     /**
      * R462:按 pid 杀进程树(后台任务 /tasks kill 用)。当前进程不可用时静默返回。
-     * Windows 级联(taskkill /T)与 POSIX 级联(descendants 先子后父)口径与上方一致。
+     * 审查修复:Windows 下 {@code ProcessHandle.destroy} 只能杀直接子进程(sh/powershell
+     * 包装层),孙进程会残留占端口/占锁——正是 R452 立项解决的问题,故与前台超时路径
+     * {@link #killProcessTree} 统一口径:Windows 先 {@code taskkill /T /F} 树杀,
+     * 再走 JVM 级联兜底;输出丢弃,防 taskkill 输出撑满管道卡满等待窗口。
      */
     public static void killProcessTreeByPid(long pid) {
+        if (IS_WINDOWS) {
+            try {
+                new ProcessBuilder("taskkill", "/PID", String.valueOf(pid), "/T", "/F")
+                        .redirectErrorStream(true)
+                        .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                        .start()
+                        .waitFor(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (Exception e) {
+                // taskkill 不可用/失败不致命,继续走 JVM 兜底
+            }
+        }
         ProcessHandle.of(pid).ifPresent(handle -> {
             handle.descendants().forEach(ProcessHandle::destroy);
             handle.destroy();
@@ -328,15 +345,19 @@ public final class BashTool implements Tool {
     /**
      * 带字符上限的子进程输出捕获(一个实例对应一条流,跑在独立线程上)。
      *
-     * <p>不变量:{@code text} / {@code truncated} 只被自己的那一条捕获线程写、被主线程在读
-     * 之前 join 之后读,故无需同步;达到上限后仍继续读并丢弃,目的是把管道排空
-     * (否则子进程阻塞在 write 上,永远等不到退出)。
+     * <p>不变量:{@code text} / {@code truncated} 只被自己的那一条捕获线程写;主线程在
+     * {@code join(2000)} <b>成功返回</b>(线程已终止)后读才有 happens-before 保证。但
+     * join 是有界的——超时返回后捕获线程可能仍在追加(守护孙进程持有管道写端),而
+     * 超时场景恰恰最需要已捕获的部分输出。因此容器用线程安全的 {@link StringBuffer}
+     * (append/length/toString 均同步),{@code truncated} 用 volatile:最坏情况是读到
+     * 一份"稍旧但完整"的快照,不会像 {@code StringBuilder} 那样在并发 append+read 下
+     * 抛 {@code ArrayIndexOutOfBoundsException} 或交出损坏内容。
      */
     private static final class StreamCapture implements Runnable {
         private final InputStream in;
         private final Charset charset;
-        private final StringBuilder text = new StringBuilder();
-        private boolean truncated;
+        private final StringBuffer text = new StringBuffer();
+        private volatile boolean truncated;
 
         StreamCapture(InputStream in, Charset charset) {
             this.in = in;

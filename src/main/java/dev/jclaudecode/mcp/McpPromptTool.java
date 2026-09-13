@@ -70,10 +70,15 @@ public final class McpPromptTool implements Tool {
         parameters.putArray("required").add("name");
 
         this.spec = new ToolSpec(
-                client.serverName() + "_get_prompt",
+                McpTool.registeredToolName(client.serverName(), "get_prompt"),
                 desc.toString(),
                 parameters,
                 true, false); // 读模板内容 → 只读,自动放行
+    }
+
+    /** 本工具所属的 MCP server 原始名({@code /doctor} 按 server 去重计数用)。 */
+    public String mcpServerName() {
+        return client.serverName();
     }
 
     /**

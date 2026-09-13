@@ -101,7 +101,12 @@ public final class SubAgents implements TaskTool.SubAgentRunner {
             }
         };
         AgentLoop subLoop = new AgentLoop(providerHolder.get(), readOnly, gate,
-                Approver.alwaysAllow(),   // 子循环只含只读工具,gate 已放行;approver 兜底不阻塞
+                // 审查 P1 修复:子循环的 approver 恒拒绝。静态只读四件套在 cwd 内由 gate 直接放行,
+                // 能走到 approver 的只剩 ReadTool 的"目录外动态询问"——此前此处 alwaysAllow,
+                // 模型可借 task 子代理零确认读取 cwd 之外的任意文件(主对话读越界要弹确认,
+                // 子代理反而免确认,等于开了读侧后门)。拒绝后 ReadTool 以可读 ToolException
+                // 报"路径在工作目录之外,已拒绝",循环不炸。
+                Approver.alwaysDeny(),
                 sub, cwd, null,
                 AgentLoop.DEFAULT_MAX_TOKENS, SUB_MAX_TURNS, prefixed);
         // 角色前缀拼在提示词头部:内置 explore 前缀为空串,行为与轮3/轮4 完全一致

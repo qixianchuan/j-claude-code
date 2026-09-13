@@ -798,7 +798,8 @@ public final class Cli {
                 client.onToolsChanged(() -> {
                     try {
                         client.tools().forEach(t ->
-                                tools.unregister(server.name() + "_" + t.name()));
+                                tools.unregister(dev.jclaudecode.mcp.McpTool.registeredToolName(
+                                        server.name(), t.name())));
                         for (McpClient.ToolSpec tool : client.refreshTools()) {
                             tools.register(new McpTool(client, tool));
                         }
@@ -1082,13 +1083,10 @@ public final class Cli {
                             provider.info().model()));
                     continue;
                 }
-                if (input.equals("/tasks")) {
-                    // /tasks(notes/374,阶段十 G59):查看后台 Bash 任务(新→旧,含运行状态与日志路径)
-                    out.println(new dev.jclaudecode.tool.BackgroundTasks(cwd).list());
-                    continue;
-                }
                 if (input.equals("/tasks") || input.startsWith("/tasks ")) {
-                    // R462:无参=列表;kill <n>=终止后台任务
+                    // /tasks(notes/374,阶段十 G59):无参=列表(新→旧,含运行状态与日志路径);
+                    // R462:kill <n>=终止后台任务(审查清理:此前无参列表在这里重复出现两次,
+                    // 第二个 if 里的 equals 分支永不可达)
                     String tasksArg = input.equals("/tasks") ? "" : input.substring("/tasks ".length()).strip();
                     if (tasksArg.startsWith("kill")) {
                         String num = tasksArg.substring("kill".length()).strip();
@@ -1102,12 +1100,17 @@ public final class Cli {
                     out.println(new dev.jclaudecode.tool.BackgroundTasks(cwd).list());
                     continue;
                 }
-                if (input.equals("/trust-hooks")) {
-                    out.println(handleTrustHooks(cwd));
+                if (input.equals("/trust-hooks") || input.equals("/trust-hooks confirm")) {
+                    // R488:授权项目层 hooks(审查 P1 修复:两步制——先预览原文不落账,
+                    // 确认可信后 /trust-hooks confirm 才写台账)
+                    out.println(input.endsWith("confirm")
+                            ? handleTrustHooksConfirm(cwd) : handleTrustHooks(cwd));
                     continue;
                 }
-                if (input.equals("/trust-mcp")) {
-                    out.println(handleTrustMcp(cwd));
+                if (input.equals("/trust-mcp") || input.equals("/trust-mcp confirm")) {
+                    // R489:与 /trust-hooks 同款两步制
+                    out.println(input.endsWith("confirm")
+                            ? handleTrustMcpConfirm(cwd) : handleTrustMcp(cwd));
                     continue;
                 }
                 if (input.equals("/sessions") || input.startsWith("/sessions ")) {
@@ -1596,20 +1599,24 @@ public final class Cli {
     }
 
     /**
-     * 已连接的 MCP server 数(notes/381,{@code /doctor} 用):按注册表里
-     * {@code mcp__<server>__<tool>} 的前缀去重计数。
+     * 已连接的 MCP server 数(notes/381,{@code /doctor} 用):按适配器类型判认、
+     * 以 server 原始名去重计数。
      *
-     * <p>为什么不直接用 client 列表:全屏 TUI 不持有 {@code mcpClients}(只有 REPL 有),
-     * 而工具名是 TUI 唯一可观测的证据。两端走同一实现,才不会对
+     * <p>审查修复:此前按 "{@code mcp__}" 前缀匹配工具名,而 MCP 工具的实际命名是
+     * {@code <server>_<tool>}(无 mcp__ 前缀,{@code McpResourceTool} 注释已明确),
+     * 导致计数恒为 0。改为遍历注册表里的工具实例、按适配器类型取出 server 名——
+     * 类型判断对任意 server/tool 命名都无歧义。两端走同一实现,才不会对
      * "MCP 到底连了几个"给出两个答案——这正是 notes/380 的拉平纪律。
      */
     public static int connectedMcpServers(ToolRegistry tools) {
         java.util.Set<String> servers = new java.util.HashSet<>();
-        for (ToolSpec spec : tools.specs()) {
-            String name = spec.name();
-            if (name.startsWith("mcp__")) {
-                int end = name.indexOf("__", "mcp__".length());
-                servers.add(end > 0 ? name.substring(0, end) : name);
+        for (dev.jclaudecode.tool.Tool tool : tools.all()) {
+            if (tool instanceof dev.jclaudecode.mcp.McpTool mcpTool) {
+                servers.add(mcpTool.mcpServerName());
+            } else if (tool instanceof dev.jclaudecode.mcp.McpResourceTool resourceTool) {
+                servers.add(resourceTool.mcpServerName());
+            } else if (tool instanceof dev.jclaudecode.mcp.McpPromptTool promptTool) {
+                servers.add(promptTool.mcpServerName());
             }
         }
         return servers.size();
@@ -1703,42 +1710,67 @@ public final class Cli {
     }
 
     /**
-     * R488:/trust-hooks —— 查看并信任项目层 hooks;R489:/trust-mcp —— 同理管 MCP。
+     * R488:/trust-hooks;R489:/trust-mcp —— 查看并信任项目层 hooks / MCP(两步制,审查 P1 修复)。
      *
-     * <p>为什么需要它:项目层 {@code .jclaudecode/settings.json} 的 hooks 与
+     * <p><b>为什么需要它</b>:项目层 {@code .jclaudecode/settings.json} 的 hooks 与
      * {@code .mcp.json} 的 mcpServers 都随仓库分发,且都是"启动即执行的本机代码"
      * (shell 命令 / stdio 子进程)。默认拒绝执行未信任的项目层配置,本命令负责
-     * "让用户看清楚要授权什么,再授权"——先打印配置段原文(informed consent,
-     * 不做摘要替代),再写指纹台账。
+     * "让用户看清楚要授权什么,再授权"。
      *
-     * <p>两类共用 {@link #handleTrust} 是因为授权流程的每一步(定位文件、算指纹、
-     * 查台账、展示原文、写台账)都完全相同,只有"哪一段配置"和"提示文案"不同——
-     * 分成两份实现迟早会在其中一份漏掉"先展示再授权"这类关键步骤。
+     * <p><b>两步制(informed consent 的真正落地)</b>:此前实现是"先写台账、原文拼在返回
+     * 文案里事后展示"——展示时授权已经完成,一次误触/被注入的 /trust-hooks 即完成授权。
+     * 现在 {@code /trust-hooks} 只预览(打印配置段原文与指纹,<b>不写台账</b>),
+     * {@code /trust-hooks confirm} 才真正落账。两类共用 {@link #handleTrust} 是因为
+     * 授权流程的每一步(定位文件、算指纹、查台账、展示原文、写台账)完全相同。
      *
      * @param cwd 工作目录
      * @return 多行结果文本
      */
     public static String handleTrustHooks(Path cwd) {
-        return handleTrustHooks(cwd, dev.jclaudecode.tool.ProjectTrust.trustFile());
+        return handleTrustHooks(cwd, dev.jclaudecode.tool.ProjectTrust.trustFile(), false);
     }
 
-    /** 测试接缝:显式指定信任台账(不碰真实 ~/.jclaudecode)。 */
+    /** /trust-hooks confirm:预览确认后的真正落账入口。 */
+    public static String handleTrustHooksConfirm(Path cwd) {
+        return handleTrustHooks(cwd, dev.jclaudecode.tool.ProjectTrust.trustFile(), true);
+    }
+
+    /** 测试接缝:显式指定信任台账(一步直接授权,不碰真实 ~/.jclaudecode)。 */
     static String handleTrustHooks(Path cwd, Path trustFile) {
-        return handleTrust(dev.jclaudecode.tool.ProjectTrust.Kind.HOOKS, cwd, trustFile);
+        return handleTrustHooks(cwd, trustFile, true);
     }
 
-    /** R489:/trust-mcp —— 查看并信任项目层 MCP 服务器(语义同 {@link #handleTrustHooks})。 */
+    static String handleTrustHooks(Path cwd, Path trustFile, boolean confirmed) {
+        return handleTrust(dev.jclaudecode.tool.ProjectTrust.Kind.HOOKS, cwd, trustFile, confirmed);
+    }
+
+    /** R489:/trust-mcp —— 查看并信任项目层 MCP 服务器(两步制,语义同 {@link #handleTrustHooks})。 */
     public static String handleTrustMcp(Path cwd) {
-        return handleTrustMcp(cwd, dev.jclaudecode.tool.ProjectTrust.trustFile());
+        return handleTrustMcp(cwd, dev.jclaudecode.tool.ProjectTrust.trustFile(), false);
     }
 
-    /** 测试接缝:显式指定信任台账(不碰真实 ~/.jclaudecode)。 */
+    /** /trust-mcp confirm:预览确认后的真正落账入口。 */
+    public static String handleTrustMcpConfirm(Path cwd) {
+        return handleTrustMcp(cwd, dev.jclaudecode.tool.ProjectTrust.trustFile(), true);
+    }
+
+    /** 测试接缝:显式指定信任台账(一步直接授权,不碰真实 ~/.jclaudecode)。 */
     static String handleTrustMcp(Path cwd, Path trustFile) {
-        return handleTrust(dev.jclaudecode.tool.ProjectTrust.Kind.MCP, cwd, trustFile);
+        return handleTrustMcp(cwd, trustFile, true);
     }
 
-    /** 授权流程的共用实现;先展示原文再写台账,幂等。 */
-    private static String handleTrust(dev.jclaudecode.tool.ProjectTrust.Kind kind, Path cwd, Path trustFile) {
+    static String handleTrustMcp(Path cwd, Path trustFile, boolean confirmed) {
+        return handleTrust(dev.jclaudecode.tool.ProjectTrust.Kind.MCP, cwd, trustFile, confirmed);
+    }
+
+    /**
+     * 授权流程的共用实现。
+     *
+     * @param confirmed false = 只预览(展示配置段原文与指纹,<b>不写台账</b>,
+     *                  指路 {@code <cmd> confirm});true = 展示原文并写台账
+     */
+    private static String handleTrust(dev.jclaudecode.tool.ProjectTrust.Kind kind, Path cwd,
+            Path trustFile, boolean confirmed) {
         String cmd = kind == dev.jclaudecode.tool.ProjectTrust.Kind.MCP ? "/trust-mcp" : "/trust-hooks";
         String envVar = kind == dev.jclaudecode.tool.ProjectTrust.Kind.MCP
                 ? "JCC_TRUST_PROJECT_MCP" : "JCC_TRUST_PROJECT_HOOKS";
@@ -1762,6 +1794,14 @@ public final class Cli {
                     ? "(无法解析 " + subtree + " 段)" : section.toPrettyString();
         } catch (Exception e) {
             return "[" + cmd + "] 读取 " + projectFile + " 失败: " + e.getMessage();
+        }
+        if (!confirmed) {
+            // 预览:只展示,绝不写台账。授权必须发生在"用户看清楚内容之后"的显式 confirm
+            return "[" + cmd + "] 该项目层 " + kind.label() + " 尚未授权。以下是将要授权的 "
+                    + projectFile + " 的 " + subtree + " 段原文(指纹 " + fp8 + "),"
+                    + "确认可信后执行 " + cmd + " confirm 完成授权:\n" + content
+                    + "\n注意:该文件的 " + subtree + " 段一旦改动,指纹变化,"
+                    + "需重新执行 " + cmd + " confirm。";
         }
         try {
             dev.jclaudecode.tool.ProjectTrust.trust(kind, trustFile, projectFile, fingerprint);
@@ -2048,8 +2088,8 @@ public final class Cli {
         out.println("  /usage   本会话用量与成本(实测/估算分列;成本需配 JCC_PRICE_*_PER_MTOK)");
         out.println("  /mode [模式] 查看/切换权限模式: default | acceptEdits(编辑免确认) | sandbox(只读+区内写)");
         out.println("  /history 最近输入历史(持久化在 <JCC_HOME|家目录>/.jcc/history)");
-        out.println("  /trust-hooks 查看并信任项目层 hooks(默认拒绝执行随仓库分发的 hooks;授权后下次启动生效)");
-        out.println("  /trust-mcp 查看并信任项目层 MCP 服务器(默认不启动随仓库分发的 stdio 子进程;授权后下次启动生效)");
+        out.println("  /trust-hooks [confirm] 预览并信任项目层 hooks(先看原文;/trust-hooks confirm 落账,下次启动生效)");
+        out.println("  /trust-mcp [confirm] 预览并信任项目层 MCP 服务器(未授权的 stdio 子进程不启动;confirm 落账)");
         out.println("  /plan 进入/退出 plan 模式(只读探索,不修改文件)");
         out.println("  /theme [plain|default] 查看/设置 TUI 主题并持久化到项目 settings.json(REPL 设置,TUI 即时生效)");
         out.println("  /init 创建项目 .jclaudecode/ 骨架(settings.json + skills/ commands/ agents/)+ .mcp.json");
@@ -2121,6 +2161,6 @@ public final class Cli {
      */
     static String version() {
         String v = Cli.class.getPackage().getImplementationVersion();
-        return (v == null || v.isBlank()) ? "0.5.0-dev" : v;
+        return (v == null || v.isBlank()) ? "0.7.0-dev" : v;
     }
 }

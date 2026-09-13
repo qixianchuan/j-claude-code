@@ -967,7 +967,10 @@ public final class AgentLoop {
             return normalizeMessages(microView); // 微压缩视图仅本次请求(notes/11 §5)
         }
         hooks.preCompact("auto:context-limit");
-        fullCompactNow(); // 全量 LLM 压缩;LLM 失败时内部跳过,继续用原消息(notes/12 §1.5)
+        // 审查修复:必须调带指示重载 fullCompactNow(null) 而不是无参 fullCompactNow()——
+        // 无参重载内部会再触发一次 preCompact("manual"),导致自动压缩路径 PreCompact hook
+        // 触发两次、且第二次的 reason 误标为 manual(副作用类 hook 会被执行两遍)。
+        fullCompactNow(null); // 全量 LLM 压缩;LLM 失败时内部跳过,继续用原消息(notes/12 §1.5)
         return normalizeMessages(session.messages());
     }
 
