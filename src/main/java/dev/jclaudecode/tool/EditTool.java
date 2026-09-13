@@ -5,10 +5,15 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileTime;
 import java.util.List;
 import java.util.regex.Matcher;
@@ -20,8 +25,14 @@ import java.util.regex.Pattern;
  * 1. new_string ≠ old_string(模型侧失误防护);
  * 2. read-before-write:文件必须先经 Read 记录到 FileStateCache;
  * 3. mtime 过期校验:读取后被外部改动 → 拒绝;
- * 4. old_string 必须存在,且(除非 replace_all)在文件中唯一;
- * 5. 写入成功后刷新缓存记录。
+ * 4. <b>内容指纹校验(round 497)</b>:重读到的内容必须与 Read 时记下的 SHA-256 一致 ——
+ *    mtime+size 挡不住"同大小改写 / mtime 粒度粗",那两类会让外部改动被静默覆盖;
+ * 5. old_string 必须存在,且(除非 replace_all)在文件中唯一;
+ * 6. 写入成功后刷新缓存记录(含新指纹)。
+ *
+ * <p><b>原子区(round 497)</b>:第 4~6 步在<b>独占文件锁</b>内完成,对"同为 jcc 的写入者"
+ * 提供互斥;不参与加锁的外部写入者仍可能落在两次校验之间 —— 本工具如实收窄窗口,
+ * 不声称消灭竞态。
  *
  * 不变量:本工具从不重写整个文件——只替换命中的片段,因此不会悄悄改动无关内容
  * (注释、导入、行尾)的字节;写入固定用 UTF-8,读取失败(二进制/GBK)按可读错误拒绝。
@@ -75,7 +86,8 @@ public final class EditTool implements Tool {
      * @param input 模型入参:{@code file_path} / {@code old_string} / {@code new_string}
      *              / {@code replace_all}(默认 false)
      * @return 汇总文本:替换处数、文件名、旧片段与新片段
-     * @throws ToolException 参数非法、越界、未先读、mtime 过期、old_string 缺失或不唯一、非 UTF-8 文本
+     * @throws ToolException 参数非法、越界、未先读、mtime 过期、内容指纹不一致、
+ *                       取不到独占锁、old_string 缺失或不唯一、非 UTF-8 文本
      * @throws IOException   文件系统读写失败
      */
     @Override
@@ -107,33 +119,67 @@ public final class EditTool implements Tool {
                     + target.getFileName());
         }
 
-        String content = readTextFile(target);
+        // 替换处数:在锁内算出,锁外要用于汇总文本,故先声明
+        int occurrences;
+        // R497:"重读 → 校验 → 写盘"整体放进独占锁,对同为 jcc 的写入者互斥。
+        // 用 tryLock 而不是 lock:拿不到锁时明确报错,而不是无限期阻塞在别人的写入上
+        // (极端情况是另一个进程卡死,阻塞会把本会话一起拖住);代价是并发编辑同一文件时
+        // 后到者要重试一次,这个代价可接受。
+        try (FileChannel channel = FileChannel.open(target,
+                StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+            FileLock lock;
+            try {
+                lock = channel.tryLock();
+            } catch (OverlappingFileLockException e) {
+                lock = null; // 本进程内已有线程持锁
+            }
+            if (lock == null) {
+                throw new ToolException("文件正被写入(取不到独占锁),请稍后重试: " + target.getFileName());
+            }
+            try {
+                byte[] raw = readAllBytes(channel);
+                // R497:内容指纹必须与 Read 时一致。两个 null 表示"都无法校验",
+                // 只能退回第 3 步的 mtime+size 口径 —— 不得当作一致。
+                String recordedHash = recorded.contentHash();
+                if (recordedHash != null) {
+                    String currentHash = FileFingerprint.sha256OfBytes(raw);
+                    if (!recordedHash.equals(currentHash)) {
+                        throw new ToolException("文件内容在读取后被外部改写过(内容指纹不一致),"
+                                + "请重新 Read 后再 Edit: " + target.getFileName());
+                    }
+                }
+                String content = decodeUtf8(target, raw);
 
-        // 统计出现次数
-        int first = content.indexOf(oldString);
-        if (first < 0) {
-            throw new ToolException("old_string 在文件中不存在(注意大小写与引号风格)。");
-        }
-        int occurrences = countOccurrences(content, oldString);
-        if (!replaceAll && occurrences > 1) {
-            throw new ToolException("old_string 在文件中出现 " + occurrences + " 次,不唯一;"
-                    + "请补充上下文使其唯一,或显式设置 replace_all=true。");
-        }
+                // 统计出现次数
+                occurrences = countOccurrences(content, oldString);
+                if (occurrences == 0) {
+                    throw new ToolException("old_string 在文件中不存在(注意大小写与引号风格)。");
+                }
+                if (!replaceAll && occurrences > 1) {
+                    throw new ToolException("old_string 在文件中出现 " + occurrences + " 次,不唯一;"
+                            + "请补充上下文使其唯一,或显式设置 replace_all=true。");
+                }
 
-        // 两条分支必须同为"字面替换":newString 是替换串,$ / \ 在其中是元字符。
-        // 未 quoteReplacement 时 "cost: $1" 抛 IndexOutOfBoundsException,
-        // "C:\tmp" 被静默吞掉反斜杠 —— 与 replace_all 分支语义不一致(审查 round 28 修复)。
-        String updated = replaceAll
-                ? content.replace(oldString, newString)
-                : content.replaceFirst(Pattern.quote(oldString), Matcher.quoteReplacement(newString));
-        // 落盘前快照(notes/367,阶段十 G56):所有校验已过、只差写盘,此刻的内容
-        // 就是"这次修改之前"的状态;/restore 依据它回滚
-        ctx.checkpoints().record(EditTool.NAME, List.of(target));
-        Files.writeString(target, updated, StandardCharsets.UTF_8);
+                // 两条分支必须同为"字面替换":newString 是替换串,$ / \ 在其中是元字符。
+                // 未 quoteReplacement 时 "cost: $1" 抛 IndexOutOfBoundsException,
+                // "C:\tmp" 被静默吞掉反斜杠 —— 与 replace_all 分支语义不一致(审查 round 28 修复)。
+                String updated = replaceAll
+                        ? content.replace(oldString, newString)
+                        : content.replaceFirst(Pattern.quote(oldString), Matcher.quoteReplacement(newString));
+                // 落盘前快照(notes/367,阶段十 G56):所有校验已过、只差写盘,此刻的内容
+                // 就是"这次修改之前"的状态;/restore 依据它回滚
+                ctx.checkpoints().record(EditTool.NAME, List.of(target));
+                writeAll(channel, updated);
+            } finally {
+                lock.release();
+            }
+        }
 
         // 写后刷新缓存(必须用写后的真实 mtime —— 写入已改变 mtime,若记录写前的旧值,
-        // 同一轮对同文件的第二次 Edit 会被误判"外部修改过",notes/28 守护测试捕获的真实 bug)
-        ctx.fileState().markRead(target, Files.getLastModifiedTime(target).toMillis(), Files.size(target));
+        // 同一轮对同文件的第二次 Edit 会被误判"外部修改过",notes/28 守护测试捕获的真实 bug)。
+        // R497:指纹必须一并刷新,否则第二次 Edit 必然撞上"内容指纹不一致"。
+        ctx.fileState().markRead(target, Files.getLastModifiedTime(target).toMillis(), Files.size(target),
+                FileFingerprint.sha256OfFile(target));
 
         String summary = "已替换 " + (replaceAll ? occurrences : 1) + " 处 → " + target.getFileName()
                 + "\n旧: " + oldString
@@ -142,20 +188,63 @@ public final class EditTool implements Tool {
     }
 
     /**
-     * 读取 UTF-8 文本文件;非文本(二进制/GBK 等)转成可读的 {@link ToolException},
+     * 从已打开的通道读全文(从头读,不受当前位置影响)。
+     *
+     * <p>用它而不是 {@code Files.readString}:内容指纹与解码都要基于<b>同一份字节</b>,
+     * 且必须与随后的写入共用同一个通道,锁才真正覆盖整个"读→写"过程。
+     *
+     * @param channel 已打开的读写通道
+     * @return 文件全部字节
+     * @throws IOException 读失败
+     */
+    private static byte[] readAllBytes(FileChannel channel) throws IOException {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        java.nio.ByteBuffer buffer = java.nio.ByteBuffer.allocate(8192);
+        channel.position(0);
+        while (channel.read(buffer) > 0) {
+            buffer.flip();
+            out.write(buffer.array(), 0, buffer.limit());
+            buffer.clear();
+        }
+        return out.toByteArray();
+    }
+
+    /**
+     * 严格 UTF-8 解码;非文本(二进制/GBK 等)转成可读的 {@link ToolException},
      * 避免把 {@code Input length = 1} 这类底层信息直接抛给模型(模型无法据此纠正)。
      *
-     * @param target 已确认存在且可编辑的目标文件
+     * @param target 目标文件(仅用于错误信息)
+     * @param raw    文件字节
      * @return 文件全文
      * @throws ToolException 文件不是合法 UTF-8 文本
-     * @throws IOException   其它读失败(权限、磁盘错误)
      */
-    private static String readTextFile(Path target) throws ToolException, IOException {
+    private static String decodeUtf8(Path target, byte[] raw) throws ToolException {
         try {
-            return Files.readString(target, StandardCharsets.UTF_8);
+            return StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(java.nio.ByteBuffer.wrap(raw))
+                    .toString();
         } catch (CharacterCodingException e) {
             throw new ToolException("文件不是 UTF-8 文本(疑似二进制或 GBK 编码),无法按文本编辑: "
                     + target.getFileName());
+        }
+    }
+
+    /**
+     * 把全文写回通道(截断后从头写),锁因此覆盖到落盘结束。
+     *
+     * @param channel 已持锁的读写通道
+     * @param text    新全文
+     * @throws IOException 写失败
+     */
+    private static void writeAll(FileChannel channel, String text) throws IOException {
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        channel.truncate(0);
+        channel.position(0);
+        java.nio.ByteBuffer buffer = java.nio.ByteBuffer.wrap(bytes);
+        while (buffer.hasRemaining()) {
+            channel.write(buffer);
         }
     }
 

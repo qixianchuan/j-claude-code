@@ -43,22 +43,38 @@ public final class AgentRoles {
      *                        <b>黑名单优先</b>(更严的一侧胜出),同样只可能收窄
      * @param hidden          R494:不在系统提示词的"可用子代理角色"清单里出现(仍可用)。
      *                        角色多了以后,清单本身要占上下文;隐藏是"可用但不占提示词"
-     *                        的开关,而不是停用(停用把扩展名改掉即可,那是文件层的事)
+     *                        的开关,而不是停用(停用见 {@code enabled})
+     * @param model           R496:该角色单独使用的模型名(null/空白=跟随主对话当前模型)。
+     *                        <b>只影响该角色的子代理</b>:主 provider 是全局单例语义
+     *                        (/{@code model} 切换、状态栏、用量统计都认它),
+     *                        临时改它的模型会串味,故另有 model 时另建一个 provider
+     * @param enabled         R496:false=停用(不进角色清单、不可派发,但文件保留)。
+     *                        与"改扩展名"等价,区别是这个开关<b>可 grep、可批量、可写进模板</b>,
+     *                        不必靠"文件名看起来不对"来判断某个角色是不是被停用了
      */
     public record Role(String name, String description, Path file, String body,
                        java.util.List<String> allowedTools,
                        java.util.List<String> disallowedTools,
-                       boolean hidden) {
+                       boolean hidden,
+                       String model,
+                       boolean enabled) {
+
+        /** 七参便捷构造(无 model、启用)。 */
+        public Role(String name, String description, Path file, String body,
+                    java.util.List<String> allowedTools,
+                    java.util.List<String> disallowedTools, boolean hidden) {
+            this(name, description, file, body, allowedTools, disallowedTools, hidden, null, true);
+        }
 
         /** 五参便捷构造(只有白名单)。 */
         public Role(String name, String description, Path file, String body,
                     java.util.List<String> allowedTools) {
-            this(name, description, file, body, allowedTools, null, false);
+            this(name, description, file, body, allowedTools, null, false, null, true);
         }
 
-        /** 四参便捷构造(无名单、不隐藏)。 */
+        /** 四参便捷构造(无名单、不隐藏、跟随主模型、启用)。 */
         public Role(String name, String description, Path file, String body) {
-            this(name, description, file, body, null, null, false);
+            this(name, description, file, body, null, null, false, null, true);
         }
     }
 
@@ -109,7 +125,9 @@ public final class AgentRoles {
             entries.filter(p -> Files.isRegularFile(p) && p.getFileName().toString().endsWith(".md"))
                     .forEach(p -> {
                         Role r = parse(p);
-                        if (r != null && !r.name().isBlank()) {
+                        // R496:enabled: false 的角色不进清单 —— 于是既不出现在提示词里,
+                        // 也在 resolveRole 报错时的可用名单之外(停用就该彻底看不见)
+                        if (r != null && !r.name().isBlank() && r.enabled()) {
                             out.add(r);
                         }
                     });
@@ -132,6 +150,8 @@ public final class AgentRoles {
         java.util.List<String> allowedTools = null;
         java.util.List<String> disallowedTools = null;
         boolean hidden = false;
+        String model = null;
+        boolean enabled = true;
         String body = content;
         if (content.startsWith("---")) {
             int end = content.indexOf("\n---", 3);
@@ -170,11 +190,20 @@ public final class AgentRoles {
                         // R494:true/yes/1 视为隐藏(宽松接受,免得用户为大小写踩坑)
                         hidden = value.equalsIgnoreCase("true") || value.equalsIgnoreCase("yes")
                                 || value.equals("1");
+                    } else if (key.equals("model")) {
+                        // R496:该角色单独使用的模型名(空白视为未指定)
+                        model = value.isBlank() ? null : value;
+                    } else if (key.equals("enabled")) {
+                        // R496:只有明确的假值才停用 —— 写错/漏写都当启用,
+                        // 免得一个拼错的 key 让角色"凭空消失"
+                        enabled = !(value.equalsIgnoreCase("false") || value.equalsIgnoreCase("no")
+                                || value.equals("0"));
                     }
                 }
             }
         }
-        return new Role(name, description, file, body.strip(), allowedTools, disallowedTools, hidden);
+        return new Role(name, description, file, body.strip(), allowedTools, disallowedTools,
+                hidden, model, enabled);
     }
 
     /**

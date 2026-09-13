@@ -83,7 +83,9 @@ public final class WriteTool implements Tool {
 
         // 必须取写后的 mtime:写入已经改变了它,登记写前的值会让随后的 Edit 误判"被外部修改过"
         FileTime mtime = Files.getLastModifiedTime(target);
-        ctx.fileState().markRead(target, mtime.toMillis(), Files.size(target));
+        // R497:内容指纹按"刚写下去的字节"算 —— 与随后 Edit 重读文件得到的指纹逐字节可比
+        ctx.fileState().markRead(target, mtime.toMillis(), Files.size(target),
+                FileFingerprint.sha256OfBytes(content.getBytes(StandardCharsets.UTF_8)));
 
         return ToolResult.of((existed ? "已覆盖" : "已新建") + " " + target.getFileName() + "("
                 + content.length() + " 字符)");

@@ -199,8 +199,9 @@ public final class ReadTool implements Tool {
             content.setLength((int) MAX_FILE_CHARS);
             content.append("\n…(文件过大,已截断)");
         }
-        // read-before-write 支持:记录 路径→(mtime,size),供 Edit 校验(ADR-003)
-        ctx.fileState().markRead(target, Files.getLastModifiedTime(target).toMillis(), Files.size(target));
+        // read-before-write 支持:记录 路径→(mtime,size,内容指纹),供 Edit 校验(ADR-003;R497 加指纹)
+        ctx.fileState().markRead(target, Files.getLastModifiedTime(target).toMillis(), Files.size(target),
+                FileFingerprint.sha256OfFile(target));
         // 末尾仍走 TruncateService(round 400 明确定位为"防御性兜底",非常态路径):
         // Read 自己的预算是 MAX_FILE_CHARS(1M),而 TruncateService 默认 30k——
         // 两者不一致时,正文会被 30k 处横切,本工具写的"文件过大,已截断"标注会被切走,

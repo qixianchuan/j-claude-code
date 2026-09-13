@@ -42,6 +42,8 @@ public final class SubAgents implements TaskTool.SubAgentRunner {
     private final PermissionGate gate;
     private final Path cwd;
     private final Path subDir;
+    /** R496:角色声明 model 时的 provider 工厂(默认走环境选型)。 */
+    private final RoleProviderFactory roleProviderFactory;
 
     /** 供应当前主 provider:兼容 /model 切换后子代理跟随新模型。 */
     public interface ChatProviderHolder {
@@ -53,8 +55,27 @@ public final class SubAgents implements TaskTool.SubAgentRunner {
         ToolObserver get();
     }
 
+    /**
+     * R496:按模型名构造 provider 的接缝(生产实现 {@link dev.jclaudecode.llm.Providers#fromEnv})。
+     *
+     * <p>做成接口是为了让测试能验证"角色声明的 model 真的被用来建 provider",
+     * 而不必去摆环境变量、更不必发真实网络请求。
+     */
+    public interface RoleProviderFactory {
+        dev.jclaudecode.llm.ChatProvider forModel(String model);
+    }
+
     public SubAgents(ChatProviderHolder providerHolder, ObserverHolder observerHolder,
                      PermissionGate gate, Path cwd, Path mainTranscriptDir) {
+        this(providerHolder, observerHolder, gate, cwd, mainTranscriptDir,
+                dev.jclaudecode.llm.Providers::fromEnv);
+    }
+
+    /** R496 测试接缝:显式注入"按模型名建 provider"的工厂。 */
+    SubAgents(ChatProviderHolder providerHolder, ObserverHolder observerHolder,
+              PermissionGate gate, Path cwd, Path mainTranscriptDir,
+              RoleProviderFactory roleProviderFactory) {
+        this.roleProviderFactory = roleProviderFactory;
         this.providerHolder = providerHolder;
         this.observerHolder = observerHolder;
         this.gate = gate;
@@ -75,6 +96,7 @@ public final class SubAgents implements TaskTool.SubAgentRunner {
         ToolRegistry readOnly = new ToolRegistry();
         // R476:角色 frontmatter 的 tools: 白名单——只能从只读四件套**收窄**,不可能扩权
         AgentRoles.Role role = AgentRoles.resolveRole(roles, subagent);
+        dev.jclaudecode.llm.ChatProvider subProvider = providerFor(role);
         registerIfAllowed(readOnly, role, "Read", new ReadTool());
         registerIfAllowed(readOnly, role, "Glob", new GlobTool());
         registerIfAllowed(readOnly, role, "Grep", new GrepTool());
@@ -99,7 +121,7 @@ public final class SubAgents implements TaskTool.SubAgentRunner {
                 main.onCompaction(summaryPreview, preservedMessages);
             }
         };
-        AgentLoop subLoop = new AgentLoop(providerHolder.get(), readOnly, gate,
+        AgentLoop subLoop = new AgentLoop(subProvider, readOnly, gate,
                 // 审查 P1 修复:子循环的 approver 恒拒绝。静态只读四件套在 cwd 内由 gate 直接放行,
                 // 能走到 approver 的只剩 ReadTool 的"目录外动态询问"——此前此处 alwaysAllow,
                 // 模型可借 task 子代理零确认读取 cwd 之外的任意文件(主对话读越界要弹确认,
@@ -111,6 +133,35 @@ public final class SubAgents implements TaskTool.SubAgentRunner {
         // 角色前缀拼在提示词头部:内置 explore 前缀为空串,行为与轮3/轮4 完全一致
         AgentLoop.TurnResult result = subLoop.runOnce(rolePrefix + prompt, null);
         return result.finalText();
+    }
+
+    /**
+     * R496:解析该角色该用哪个 provider。
+     *
+     * <p>角色写了 {@code model} 就<b>另建一个 provider</b>(复用环境选型与密钥预检),
+     * 否则沿用当前主 provider({@link ChatProviderHolder})——后者保证主对话 {@code /model}
+     * 切换后子代理跟着走。
+     *
+     * <p><b>为什么不静默降级</b>:模型名写错、或该供应商缺密钥时,如果悄悄用回默认模型,
+     * 用户会以为子代理在用便宜模型而实际没有 —— 这种"看起来生效了"的偏差比直接失败难查得多。
+     * 故此处把失败原样升级成点名到角色与模型的可读异常。
+     *
+     * @param role 已解析的角色;null(不该发生)时跟随主 provider
+     * @return 这个子代理要用的 provider
+     * @throws IllegalArgumentException 角色声明的 model 无法启用
+     */
+    private dev.jclaudecode.llm.ChatProvider providerFor(AgentRoles.Role role) {
+        if (role == null || role.model() == null || role.model().isBlank()) {
+            return providerHolder.get();
+        }
+        String model = role.model().strip();
+        try {
+            return roleProviderFactory.forModel(model);
+        } catch (RuntimeException e) {
+            throw new IllegalArgumentException("角色 " + role.name() + " 声明的 model(" + model
+                    + ")无法启用: " + e.getMessage()
+                    + "(检查 JCC_PROVIDER/*_API_KEY,或删掉该角色的 model 行以跟随主模型)", e);
+        }
     }
 
     /**

@@ -10,8 +10,11 @@ import java.util.concurrent.ConcurrentHashMap;
  * 参照官方 FileStateCache:单次会话/query 内缓存文件状态(notes/05)。
  *
  * 设计取舍:
- * - 只记 mtime + size,不记内容:不占内存,且足以发现"读后被外部改动";
- *   代价是同毫秒内的同大小改写检测不到(接受,与官方一致)。
+ * - 记 mtime + size <b>再加一份内容指纹</b>(round 497):前两者挡不住"同大小改写 +
+ *   mtime 粒度粗"这两类外部改动(详见 {@link FileFingerprint}),单靠它们会让 Edit
+ *   把外部改动静默覆盖。指纹只存 64 字符十六进制串,不占什么内存。
+ *   指纹为 {@code null} 表示"本次无法校验"(超大文件/读失败),此时退回 mtime+size 口径 ——
+ *   <b>调用方不得把 null 当作"内容一致"</b>。
  * - 键统一为 {@code toAbsolutePath().normalize()}:Read 传入相对路径、Edit 传入解析后的
  *   绝对路径时必须命中同一条记录,否则 read-before-write 会永远判定"没读过"。
  * - 用 {@link ConcurrentHashMap}:工具理论上可并发执行,缓存不得成为竞态源。
@@ -21,8 +24,20 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class FileStateCache {
 
-    /** 一次"读"或"写"后记录的文件指纹。 */
-    public record FileState(long mtimeMillis, long size) {
+    /**
+     * 一次"读"或"写"后记录的文件指纹。
+     *
+     * @param mtimeMillis 最后修改时间(epoch 毫秒)
+     * @param size        字节数
+     * @param contentHash 内容 SHA-256(小写十六进制);{@code null} = 本次未计算
+     *                    (超大文件/读失败),调用方须退回 mtime+size 口径而不得当作一致
+     */
+    public record FileState(long mtimeMillis, long size, String contentHash) {
+
+        /** 兼容构造:只有 mtime+size(内容指纹未知)。 */
+        public FileState(long mtimeMillis, long size) {
+            this(mtimeMillis, size, null);
+        }
     }
 
     /** 路径 → 指纹;键一律是规范化后的绝对路径。 */
@@ -39,7 +54,19 @@ public final class FileStateCache {
      * @param size        文件字节数
      */
     public void markRead(Path path, long mtimeMillis, long size) {
-        states.put(path.toAbsolutePath().normalize(), new FileState(mtimeMillis, size));
+        markRead(path, mtimeMillis, size, null);
+    }
+
+    /**
+     * 记录(或刷新)一个文件的指纹,含内容 SHA-256(round 497)。
+     *
+     * @param path        目标文件(相对/绝对均可,内部统一规范化)
+     * @param mtimeMillis 文件最后修改时间(epoch 毫秒)
+     * @param size        文件字节数
+     * @param contentHash 内容指纹;{@code null} 表示本次未计算(调用方须退回 mtime+size 口径)
+     */
+    public void markRead(Path path, long mtimeMillis, long size, String contentHash) {
+        states.put(path.toAbsolutePath().normalize(), new FileState(mtimeMillis, size, contentHash));
     }
 
     /**
