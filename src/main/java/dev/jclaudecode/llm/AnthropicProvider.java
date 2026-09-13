@@ -290,6 +290,9 @@ public final class AnthropicProvider implements ChatProvider {
             throw new HttpStatusException(response.statusCode(), hdrs,
                     errorBody.length() > 500 ? errorBody.substring(0, 500) + "…" : errorBody);
         }
+        // R491(审查 §2.13):200 但 Content-Type 不是 SSE —— 典型是代理的登录页/拦截页。
+        // 此前会一路读到 EOF、一个 data: 帧都没有,最终当成"模型回了空答复"静默落盘。
+        EventStreamGuard.requireEventStream(response);
 
         // 流内空闲看门狗(notes/335):只设 .timeout 挡不住"流开始了但网关再也不推数据",
         // 这里让看门狗在空闲超时时从外部关流,把永久挂死变成可报错的超时
@@ -386,6 +389,9 @@ public final class AnthropicProvider implements ChatProvider {
         // 并发调用时还会互相污染。局部变量随流传递,天然隔离。
         String sseErrorType = null;
         String sseErrorMessage = null;
+        // R491(审查 §2.13):终止哨兵是否到达。缺它 + 无内容 + 无停因 = 流被截断/网关异常响应,
+        // 不能当成"模型回了空答复"。
+        boolean sawMessageStop = false;
         // 用量(notes/337):input 在 message_start 的 message.usage 里,output 在 message_delta 的
         // usage 里(增量式,需累加)。仍是局部变量,理由同上面的 SSE error:避免跨调用残留。
         int usageInput = -1;
@@ -423,6 +429,9 @@ public final class AnthropicProvider implements ChatProvider {
             String type = data.path("type").asText();
             switch (type) {
                 case "message_start", "message_stop", "ping" -> {
+                    if ("message_stop".equals(type)) {
+                        sawMessageStop = true; // R491:流完成度标记
+                    }
                     // message_start 只带空 message 壳;message_stop 只是结束信号;
                     // ping 为保活帧。
                     // 唯一有用的部分是 message_start 里的 usage.input_tokens(输入侧用量)
@@ -512,6 +521,15 @@ public final class AnthropicProvider implements ChatProvider {
         // 导致 overloaded_error 这类最该退避重试的错误反而一次都不重试(外部 review P1)。
         if (sseErrorType != null && !sseErrorType.isEmpty() && blocks.isEmpty()) {
             throw new SseStreamException(sseErrorType, sseErrorMessage);
+        }
+        // R491(审查 §2.13):流没正常收尾,且什么都没产出来 —— 这是失败,不是"空答复"。
+        // 三个条件缺一不可:有 message_stop(正常结束)/ 有内容(截断但有部分文本,照常返回)/
+        // 有 stop_reason(说明 message_delta 到了,流基本完整)任一成立就不判为截断,
+        // 以免把合法的空响应(如仅 thinking 被过滤)误报成网络故障。
+        if (!sawMessageStop && blocks.isEmpty() && sseErrorType == null && stopReason == null) {
+            throw new StreamIncompleteException(
+                    "未收到 message_stop,且本轮没有内容也没有停因 —— "
+                            + "连接可能在响应中途断开,或网关返回了非 SSE 响应。");
         }
 
         AssistantTurn turn = new AssistantTurn(blocks, stopReason,

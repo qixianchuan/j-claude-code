@@ -19,6 +19,16 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 class WithRetryTest {
 
+    /** R491(审查 §2.13):流未正常结束(截断 / 网关非 SSE 响应)必须可重试。 */
+    @Test
+    void streamIncompleteIsRetryable() {
+        long delay = WithRetry.shouldRetry(new StreamIncompleteException("未收到 message_stop"), 0);
+        assertTrue(delay >= 0, "流截断是瞬时/环境性故障,应退避重试而不是直接把失败抛给用户");
+        assertEquals(-1,
+                WithRetry.shouldRetry(new StreamIncompleteException("x"), WithRetry.MAX_ATTEMPTS),
+                "达到最大尝试次数后必须放弃,避免无限重试网关拦截页");
+    }
+
     @Test
     void retryableExceptionsAreRecognizedByType() {
         // R454(G81):判定按异常类型驱动——Windows/本地化 Locale 的报错文案不可依赖

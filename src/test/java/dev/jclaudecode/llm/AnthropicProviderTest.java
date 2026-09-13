@@ -142,8 +142,11 @@ class AnthropicProviderTest {
 
         // 第二次流:正常但内容为空。旧实现因残留的 sseErrorType 会误报
         // IOException("[overloaded_error] ...");修复后(SSE 状态为局部变量)应正常返回空轮。
+        // R491:补上 message_stop —— "合法的空答复"也必须正常收尾。缺终止哨兵的流现在
+        // 会按截断报错(审查 §2.13),那是另一个关注点,不该混进本用例的观察面。
         sseReroute(ex -> sse(ex, 200,
-                "data: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"model\":\"t\"}}\n\n"));
+                "data: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"model\":\"t\"}}\n\n"
+                        + "data: {\"type\":\"message_stop\"}\n\n"));
         var second = p.stream(req(), null);
         assertNotNull(second, "空流不应因上一轮的 error 帧残留状态误报");
         assertTrue(second.blocks().isEmpty(), "空流应产出零内容块");

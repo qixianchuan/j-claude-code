@@ -58,6 +58,13 @@ public final class WithRetry {
             return sse.retryable() ? computeDelay(attempt) : -1;
         }
 
+        // --- 流未正常结束(round 491,审查 §2.13):截断 / 网关返回非 SSE 响应 ---
+        // 与 SseStreamException 平级但语义不同:那是"流里推了 error 帧",这是"流根本没正常收尾"。
+        // 两者都该退避重试,且都不该走网络文案匹配(消息串按设计就不含 timed out/EPIPE)。
+        if (error instanceof StreamIncompleteException) {
+            return computeDelay(attempt);
+        }
+
         // --- 兜底路径:纯 IOException(网络层:超时/连接重置) ---
         return shouldRetryNetwork(error, attempt);
     }

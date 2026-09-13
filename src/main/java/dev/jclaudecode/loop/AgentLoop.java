@@ -594,6 +594,53 @@ public final class AgentLoop {
      * @throws InterruptedException 串行执行的写工具被中断时会保留中断标记并转成 is_error 结果,
      *                              仅在交互询问被中断时才向上抛出
      */
+    /**
+     * R492(审查 #11):并行批线程池关闭的等待上限(ms)。
+     *
+     * <p>取值权衡:只读工具在中断后应当很快退出,3 秒足够;真卡死的工具
+     * (不可中断的本地 IO / 无超时的子进程)等多久都等不回来,继续等只会把主循环拖住,
+     * 而用户此刻按的正是"我想停下来"。
+     */
+    static final long POOL_SHUTDOWN_WAIT_MS = 3_000;
+
+    /**
+     * 有界关闭线程池(审查 #11,round 492)。
+     *
+     * <p><b>为什么不直接用 {@code try (ExecutorService pool = ...)}</b>:JDK 21 的
+     * {@code ExecutorService.close()} 实现是 {@code shutdown()} 之后
+     * {@code while (!terminated) awaitTermination(1, DAYS)},并且它捕获
+     * {@link InterruptedException} 后只置内部标记、<b>继续等</b>。于是"用户取消 →
+     * 丢掉整批未完成工具"这条路径会退化成最长等待一天;单测里表现为挂住,
+     * 真实终端里表现为 Ctrl+C 之后毫无反应。
+     *
+     * <p><b>本方法的行为</b>:立即 {@code shutdownNow()}(虚拟线程会被中断)→
+     * 至多等 {@code waitMs} → 拿不回就返回,不把调用方拖住。
+     * 中断语义处理:等待期间被中断则记下标记并在返回前恢复,
+     * <b>不向调用方抛异常</b> —— 它在 {@code finally} 里执行,
+     * 抛出会覆盖掉真正的业务异常(例如取消时的 {@link InterruptedException})。
+     *
+     * @param pool   待关闭的线程池
+     * @param waitMs 最长等待毫秒数
+     */
+    static void shutdownBounded(ExecutorService pool, long waitMs) {
+        pool.shutdownNow();
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(Math.max(0, waitMs));
+        boolean interrupted = false;
+        try {
+            long remaining = Math.max(0, waitMs);
+            while (remaining > 0 && !pool.awaitTermination(remaining, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                remaining = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+            }
+        } catch (InterruptedException e) {
+            // 调用方已被中断(取消路径):不抛,只把标记补回去,让它继续向上传播
+            interrupted = true;
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
     private List<ContentBlock> executeBatch(List<ContentBlock.ToolUse> toolUses) throws InterruptedException {
         int n = toolUses.size();
         ContentBlock[] results = new ContentBlock[n];
@@ -618,7 +665,13 @@ public final class AgentLoop {
             // 只读工具用虚拟线程池:一次并行批里可能有几十个 Read/Glob/Grep,它们大部分时间阻塞在
             // 文件 IO 与子进程 IO 上。平台线程(默认 ForkJoin/固定池)会被这些阻塞调用占满而拖慢整批,
             // 虚拟线程在阻塞时会自动卸载,批内条数再多也不会耗尽线程;用完即关,不做跨轮复用。
-            try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            // R492(审查 #11):刻意不用 try-with-resources —— ExecutorService.close() 在 JDK 21
+            // 是 shutdown() 后 awaitTermination(1 天) 的循环。更糟的是它会把首次
+            // InterruptedException 自己吞掉(只置内部标记),于是"取消时想把整批丢掉"
+            // 反而变成等满一天 —— 报告里"Ctrl+C 也救不回来"就是这个机制。
+            // 改成显式 shutdownNow + 有界等待:拿不回来就放弃,保证取消/中断路径立刻返回。
+            ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor();
+            try {
                 List<java.util.concurrent.Future<ContentBlock>> futures = new ArrayList<>();
                 for (ContentBlock.ToolUse tu : parallelUses) {
                     futures.add(pool.submit(() -> invokeTool(tu)));
@@ -638,6 +691,8 @@ public final class AgentLoop {
                         throw e;
                     }
                 }
+            } finally {
+                shutdownBounded(pool, POOL_SHUTDOWN_WAIT_MS);
             }
         }
         List<ContentBlock> ordered = new ArrayList<>(n);

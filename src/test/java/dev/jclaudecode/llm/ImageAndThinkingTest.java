@@ -78,7 +78,10 @@ class ImageAndThinkingTest {
                         + "data: {\"id\":\"c2\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
                         + "data: [DONE]\n\n";
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-        ex.getResponseHeaders().set("Content-Type", anthropic ? "text/event-stream" : "application/json");
+        // R491:两条分支的响应体都是 SSE 帧,此前 OpenAI 分支却声明 application/json ——
+        // 夹具自身不一致(当时无人校验该头,所以一直没暴露)。生产侧现已校验 Content-Type
+        // (审查 §2.13),按事实统一为 text/event-stream。
+        ex.getResponseHeaders().set("Content-Type", "text/event-stream");
         ex.sendResponseHeaders(200, bytes.length);
         try (var os = ex.getResponseBody()) {
             os.write(bytes);

@@ -108,6 +108,26 @@ public final class SseFrameParser {
     }
 
     /**
+     * 冲刷残帧:流结束时若仍有半帧,补喂一个空行把它产出(审查 §1 #9,round 491)。
+     *
+     * <p><b>为什么必须有这个方法</b>:SSE 规范里事件以空行结束,但真实 server 在
+     * {@code close()} 前往往不再补那最后一个空行。此前调用方只能靠
+     * {@link #hasPartialFrame()} 自己判、自己补空行 —— 而那个判断<b>全仓没有生产调用点</b>
+     * (只有测试在用),于是流尾那条消息被静默丢弃,表现为"偶发丢最后一个事件"。
+     * 把"判 + 冲"收成一个方法,调用方漏写的成本从"静默丢数据"降为"没调这个方法"(可静态发现)。
+     *
+     * <p>幂等:无残帧时返回 {@code null},连续调用不会产出重复事件。
+     *
+     * @return 冲刷出的事件;无残帧则 {@code null}
+     */
+    public SseEvent flush() {
+        if (dataLines.isEmpty()) {
+            return null;
+        }
+        return feedLine("");
+    }
+
+    /**
      * 当前帧已解析出的 {@code event:} 字段值(默认事件类型为 {@code ""})。
      *
      * <p>注意它随帧结束被清空,因此只有"半帧期间"读取才有意义。

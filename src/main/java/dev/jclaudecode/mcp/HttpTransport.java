@@ -388,6 +388,11 @@ public final class HttpTransport implements Transport {
                     pushQueue.put(ev.data()); // 有界队列,满则阻塞等待消费
                 }
             }
+            // R491:同样冲刷流尾残帧 —— 否则 server 最后一条推送(未补空行)静默丢失
+            SseFrameParser.SseEvent tail = getParser.flush();
+            if (tail != null && tail.data() != null && !tail.data().isBlank()) {
+                pushQueue.put(tail.data());
+            }
         } catch (IOException ignored) {
             // 流被 close() 关闭或网络中断:退出线程(notes/35 D6,不重试)
         } catch (InterruptedException e) {
@@ -535,7 +540,9 @@ public final class HttpTransport implements Transport {
         while (true) {
             String line = readLegacyLine();
             if (line == null) {
-                return null; // 流结束
+                // R491(审查 §1 #9):流结束前可能残留半帧(server 最后一条消息没补空行就断流)。
+                // 此前 hasPartialFrame() 无生产调用点,该帧被静默丢弃。
+                return legacyParser.flush();
             }
             SseFrameParser.SseEvent ev = legacyParser.feedLine(line);
             if (ev != null) {

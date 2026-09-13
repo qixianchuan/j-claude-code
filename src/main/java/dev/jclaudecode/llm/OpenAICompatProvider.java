@@ -193,6 +193,8 @@ public final class OpenAICompatProvider implements ChatProvider {
             String truncated = errorBody.length() > 500 ? errorBody.substring(0, 500) + "…" : errorBody;
             throw new HttpStatusException(response.statusCode(), hdrs, truncated);
         }
+        // R491(审查 §2.13):与 Anthropic 侧同口径的 SSE 形态校验
+        EventStreamGuard.requireEventStream(response);
 
         // 流内空闲看门狗(notes/335):与 AnthropicProvider 同口径
         long idle = dev.jclaudecode.net.Timeouts.idleMillis();
@@ -361,6 +363,8 @@ public final class OpenAICompatProvider implements ChatProvider {
         // stream() 调用残留,让下一轮正常但为空的响应被误判为错误。
         String sseErrorType = null;
         String sseErrorMessage = null;
+        // R491(审查 §2.13):[DONE] 是否到达(对应 Anthropic 的 message_stop)
+        boolean sawDone = false;
 
         String line;
         while ((line = reader.readLine()) != null) {
@@ -378,6 +382,7 @@ public final class OpenAICompatProvider implements ChatProvider {
             // [DONE] 是 chat completions 约定的流终止哨兵。必须主动 break 而不是继续读:
             // 部分兼容实现会在 [DONE] 之后继续发送 usage 帧或保持连接,继续读既无意义也可能阻塞。
             if ("[DONE]".equals(data)) {
+                sawDone = true; // R491:流完成度标记
                 break;
             }
             JsonNode chunk;
@@ -496,6 +501,13 @@ public final class OpenAICompatProvider implements ChatProvider {
         // 有效内容时抛结构化异常,让 WithRetry 按错误类型决定是否退避重试。
         if (sseErrorType != null && !sseErrorType.isEmpty() && blocks.isEmpty()) {
             throw new SseStreamException(sseErrorType, sseErrorMessage);
+        }
+        // R491(审查 §2.13):口径与 Anthropic 侧一致 —— 无终止哨兵 + 无内容 + 无停因 = 流截断。
+        // 注意 stopReason 在缺少 finish_reason 时就是 null,故此处判断同样成立。
+        if (!sawDone && blocks.isEmpty() && sseErrorType == null && stopReason == null) {
+            throw new StreamIncompleteException(
+                    "未收到 [DONE],且本轮没有内容也没有停因 —— "
+                            + "连接可能在响应中途断开,或网关返回了非 SSE 响应。");
         }
         AssistantTurn turn = new AssistantTurn(blocks, stopReason, new Usage(usageInput, usageOutput));
         if (listener != null) {
