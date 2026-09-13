@@ -75,11 +75,10 @@ public final class SubAgents implements TaskTool.SubAgentRunner {
         ToolRegistry readOnly = new ToolRegistry();
         // R476:角色 frontmatter 的 tools: 白名单——只能从只读四件套**收窄**,不可能扩权
         AgentRoles.Role role = AgentRoles.resolveRole(roles, subagent);
-        java.util.List<String> allow = role == null ? null : role.allowedTools();
-        registerIfAllowed(readOnly, allow, "Read", new ReadTool());
-        registerIfAllowed(readOnly, allow, "Glob", new GlobTool());
-        registerIfAllowed(readOnly, allow, "Grep", new GrepTool());
-        registerIfAllowed(readOnly, allow, "RepoMap", new RepoMapTool());
+        registerIfAllowed(readOnly, role, "Read", new ReadTool());
+        registerIfAllowed(readOnly, role, "Glob", new GlobTool());
+        registerIfAllowed(readOnly, role, "Grep", new GrepTool());
+        registerIfAllowed(readOnly, role, "RepoMap", new RepoMapTool());
 
         Session sub = Session.create(subDir);
         // Session 无需关闭:每次 add 都是原子写盘(tmp+rename),不持有长连接资源
@@ -115,13 +114,24 @@ public final class SubAgents implements TaskTool.SubAgentRunner {
     }
 
     /**
-     * R476:按白名单注册只读工具;allow=null 表示不限。白名单里写了未知工具名只告警不注册
-     * (收窄语义下,写错名字的结果是工具变少而不是变多,安全方向正确)。
+     * R476/R494:按角色 frontmatter 注册只读工具。
+     *
+     * <p><b>两个名单都只能收窄</b>:{@code tools} 非 null 时名字必须在内;
+     * {@code disallowedTools} 命中则不注册。冲突时<b>黑名单优先</b>(更严的一侧胜出)。
+     * 两条路径的结果都只可能是"工具变少",写错名字不会扩权,安全方向正确 ——
+     * 这也是为什么这里不需要对未知工具名报错:它本来就注册不上。
      */
-    private static void registerIfAllowed(ToolRegistry registry, java.util.List<String> allow,
+    static void registerIfAllowed(ToolRegistry registry, AgentRoles.Role role,
                                           String name, dev.jclaudecode.tool.Tool tool) {
-        if (allow != null && allow.stream().noneMatch(a -> a.equalsIgnoreCase(name))) {
-            return;
+        if (role != null) {
+            java.util.List<String> allow = role.allowedTools();
+            if (allow != null && allow.stream().noneMatch(a -> a.equalsIgnoreCase(name))) {
+                return;
+            }
+            java.util.List<String> deny = role.disallowedTools();
+            if (deny != null && deny.stream().anyMatch(d -> d.equalsIgnoreCase(name))) {
+                return;
+            }
         }
         registry.register(tool);
     }

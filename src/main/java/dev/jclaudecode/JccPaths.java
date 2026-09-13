@@ -38,8 +38,25 @@ public final class JccPaths {
     private JccPaths() {
     }
 
-    /** 全局根:{@code JCC_HOME} 优先,否则 {@code user.home}。 */
+    /**
+     * 全局根:系统属性 {@code jcc.home} &gt; {@code JCC_HOME} 环境变量 &gt; {@code user.home}。
+     *
+     * <p><b>为什么要有系统属性这一层</b>(round 493):此前只有环境变量一条路,
+     * 而环境变量在测试 JVM 里不好设 —— 于是测试用 {@code @TempDir} 当 cwd 时,
+     * 每个临时路径都哈希出一个项目目录,写进<b>真实</b>的 {@code ~/.jcc/projects}。
+     * 实测一台机器上累积到 <b>12861 个目录、其中 7227 个是空壳</b>。
+     * 有了这一层,构建工具一次配置就把全量测试的数据根挪到 {@code target/} 下
+     * (见 pom.xml 的 surefire 配置),不必改上百个测试文件。
+     *
+     * <p>顺序是"属性 &gt; 环境变量":属性是显式指定(测试/脚本),环境变量是用户环境默认值。
+     *
+     * @return 生效的全局根
+     */
     public static Path home() {
+        String override = System.getProperty("jcc.home");
+        if (override != null && !override.isBlank()) {
+            return Path.of(override.strip());
+        }
         String home = System.getenv("JCC_HOME");
         return Path.of(home != null && !home.isBlank() ? home.strip() : System.getProperty("user.home"));
     }

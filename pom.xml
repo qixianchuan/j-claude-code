@@ -57,6 +57,15 @@
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
         <version>3.2.5</version>
+        <configuration>
+          <!-- R493:测试隔离数据根。此前测试以 @TempDir 为 cwd,每个临时路径都哈希出
+               一个项目目录落到真实 ~/.jcc/projects(实测累积 12861 个、7227 个是空壳)。
+               把 jcc.home 钉到 target/ 下,一次配置覆盖全量测试,零测试文件改动;
+               mvn clean 即清空,不会跨轮累积。 -->
+          <systemPropertyVariables>
+            <jcc.home>${project.build.directory}/test-home</jcc.home>
+          </systemPropertyVariables>
+        </configuration>
       </plugin>
       <!-- 覆盖率测量(工程化收尾 round 20) -->
       <plugin>

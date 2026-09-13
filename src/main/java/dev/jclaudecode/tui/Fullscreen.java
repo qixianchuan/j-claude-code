@@ -900,6 +900,16 @@ public final class Fullscreen implements AutoCloseable {
             dirty.set(true);
             return true;
         }
+        if (text.equals("/cleanup") || text.startsWith("/cleanup ")) {
+            // R493:会话目录垃圾清理;多行报告压成首行(apply 的单行结论也会完整显示)
+            String result = dev.jclaudecode.cli.Cli.handleCleanup(
+                    text.equals("/cleanup") ? "" : text.substring("/cleanup ".length()));
+            String[] lines = result.split("\n");
+            state.notice = lines.length <= 1 ? result
+                    : lines[0].strip() + "(确认可清理后执行 /cleanup apply)";
+            dirty.set(true);
+            return true;
+        }
         if (text.equals("/export") || text.startsWith("/export ")) {
             // /export(notes/373,阶段十 G61):默认名导出,notice 报路径
             String arg = text.equals("/export") ? "" : text.substring("/export ".length()).strip();

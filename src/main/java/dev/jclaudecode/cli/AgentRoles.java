@@ -36,15 +36,29 @@ public final class AgentRoles {
     /**
      * 一个子代理角色定义:name 即文件名(去扩展,可被 frontmatter 覆盖),body 为追加指令。
      *
-     * @param allowedTools R476:工具白名单(null=不限;非 null 时只能从只读四件套里
-     *                     <b>收窄</b>——白名单机制不可能扩权,安全边界不变)
+     * @param allowedTools    R476:工具白名单(null=不限;非 null 时只能从只读四件套里
+     *                        <b>收窄</b>——白名单机制不可能扩权,安全边界不变)
+     * @param disallowedTools R494:工具黑名单(null=不禁)。与白名单<b>正交</b>:
+     *                        白名单是"只要这几个",黑名单是"除了这几个"。两者冲突时
+     *                        <b>黑名单优先</b>(更严的一侧胜出),同样只可能收窄
+     * @param hidden          R494:不在系统提示词的"可用子代理角色"清单里出现(仍可用)。
+     *                        角色多了以后,清单本身要占上下文;隐藏是"可用但不占提示词"
+     *                        的开关,而不是停用(停用把扩展名改掉即可,那是文件层的事)
      */
     public record Role(String name, String description, Path file, String body,
-                       java.util.List<String> allowedTools) {
+                       java.util.List<String> allowedTools,
+                       java.util.List<String> disallowedTools,
+                       boolean hidden) {
 
-        /** 四参便捷构造(无白名单)。 */
+        /** 五参便捷构造(只有白名单)。 */
+        public Role(String name, String description, Path file, String body,
+                    java.util.List<String> allowedTools) {
+            this(name, description, file, body, allowedTools, null, false);
+        }
+
+        /** 四参便捷构造(无名单、不隐藏)。 */
         public Role(String name, String description, Path file, String body) {
-            this(name, description, file, body, null);
+            this(name, description, file, body, null, null, false);
         }
     }
 
@@ -116,6 +130,8 @@ public final class AgentRoles {
         String name = Skills.stripExt(file.getFileName().toString());
         String description = "";
         java.util.List<String> allowedTools = null;
+        java.util.List<String> disallowedTools = null;
+        boolean hidden = false;
         String body = content;
         if (content.startsWith("---")) {
             int end = content.indexOf("\n---", 3);
@@ -141,11 +157,24 @@ public final class AgentRoles {
                                 allowedTools.add(tn.strip());
                             }
                         }
+                    } else if (key.equals("disallowedTools")) {
+                        // R494:逗号/空格分隔黑名单(学自 soloncode-ref 的 agents 约定);
+                        // 与白名单正交,冲突时黑名单优先——见 Role 的字段说明
+                        disallowedTools = new java.util.ArrayList<>();
+                        for (String tn : value.split("[, ]+")) {
+                            if (!tn.isBlank()) {
+                                disallowedTools.add(tn.strip());
+                            }
+                        }
+                    } else if (key.equals("hidden")) {
+                        // R494:true/yes/1 视为隐藏(宽松接受,免得用户为大小写踩坑)
+                        hidden = value.equalsIgnoreCase("true") || value.equalsIgnoreCase("yes")
+                                || value.equals("1");
                     }
                 }
             }
         }
-        return new Role(name, description, file, body.strip(), allowedTools);
+        return new Role(name, description, file, body.strip(), allowedTools, disallowedTools, hidden);
     }
 
     /**
@@ -209,9 +238,11 @@ public final class AgentRoles {
         return sectionFor(loadWithHome(cwd, globalHome));
     }
 
-    /** 清单段生成核心:仅在存在自定义角色(file != null)时产出。 */
+    /** 清单段生成核心:仅在存在<b>可见</b>的自定义角色(file != null 且未 hidden)时产出。 */
     private static String sectionFor(List<Role> roles) {
-        boolean hasCustom = roles.stream().anyMatch(r -> r.file() != null);
+        // R494:hasCustom 只统计可见角色 —— 否则全是 hidden 时会输出一个只有表头的空清单
+        List<Role> visible = roles.stream().filter(r -> !r.hidden()).toList();
+        boolean hasCustom = visible.stream().anyMatch(r -> r.file() != null);
         if (!hasCustom) {
             return null;
         }
@@ -219,7 +250,7 @@ public final class AgentRoles {
                 + "用 task 工具派发子任务时,可用 subagent 参数指定下列角色"
                 + "(缺省 explore)。角色只影响子代理的指令风格,子代理始终只有只读工具"
                 + "(Read/Glob/Grep/RepoMap),不能改代码或跑命令:\n\n");
-        for (Role r : roles) {
+        for (Role r : visible) {
             sb.append("- ").append(r.name());
             if (!r.description().isBlank()) {
                 sb.append(": ").append(r.description());

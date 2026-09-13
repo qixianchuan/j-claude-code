@@ -7,7 +7,7 @@
 用纯 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态**:v0.7 · 0.7.0 · 493 轮 · 866 测试全绿 · 383 份笔记 · **交互**:REPL + 全屏 TUI · steer 插话 · **双端命令面一致(notes/380)** · /rewind /restore /todo /tasks(含 kill) /sessions(备注/搜索/软删) /export /effort /goal /models /status /usage /mode /history /init /theme /help · **运行中 ESC 取消当前轮(部分输出保留)** · **多行输入**(Alt+Enter / 括号粘贴 / REPL 续行) · 权限审计日志(JCC_AUDIT=0 关) · 输入 @文件 引用展开 + **图片附件**(`@shot.png` / `@img:路径`) · Skills/自定义命令 · memory 记忆 · JCC.md 分层约定 · 生命周期 hooks(**六事件**:PreToolUse 阻断/PostToolUse/Stop/UserPromptSubmit/PreCompact/SessionStart;**项目层 hooks 需 /trust-hooks 两步授权**、**项目层 MCP 需 /trust-mcp 两步授权** + 子进程环境变量净化——随仓库分发的配置不默认执行) · task 子代理(串行/并行/自定义角色) · **协议**:无头三格式(text/json/stream-json)+ --continue + --json-schema · --serve HTTP SSE · MCP(stdio/HTTP) · OAuth(PKCE+state) · **健壮性**:HTTP 代理 · 分层超时+SSE 看门狗 · 用量/预算熔断+提示词缓存(JCC_PROMPT_CACHE) · 文件检查点 /restore · Bash 后台任务 · WebFetch · **WebSearch** · 权限模式(acceptEdits/sandbox) · Bash 安全加固 · **质量**:外部 review P0/P1 全量核销(R493 复审再核销一轮) · 原生 exe 57.4MB(热启 47-70ms) · **阶段十收官**(对标吸收 9/10)+ **阶段十一收官**(notes/378~387)+ **阶段十二收官**(notes/388~395)+ **候选池转正批**(MCP 动态化 tools/list_changed+死连接提示 / hooks 六事件 / WebSearch 免 key 搜索 / 子代理 tools 白名单 / token 实时增量,notes/396;仅 PreToolUse 改写与 REPL 历史召回留池);native exe 重建待真实终端执行 `scripts/release.sh native`;逐轮明细见[工程记录](docs/工程记录-迭代过程.md))
+> **项目状态**:v0.7 · 0.7.0 · 495 轮 · 887 测试全绿 · 384 份笔记 · **交互**:REPL + 全屏 TUI · steer 插话 · **双端命令面一致(notes/380)** · /rewind /restore /todo /tasks(含 kill) /sessions(备注/搜索/软删) /export /effort /goal /models /status /usage /mode /history /init /theme /help · **运行中 ESC 取消当前轮(部分输出保留)** · **多行输入**(Alt+Enter / 括号粘贴 / REPL 续行) · 权限审计日志(JCC_AUDIT=0 关) · 输入 @文件 引用展开 + **图片附件**(`@shot.png` / `@img:路径`) · Skills/自定义命令 · memory 记忆 · JCC.md 分层约定 · 生命周期 hooks(**六事件**:PreToolUse 阻断/PostToolUse/Stop/UserPromptSubmit/PreCompact/SessionStart;**项目层 hooks 需 /trust-hooks 两步授权**、**项目层 MCP 需 /trust-mcp 两步授权** + 子进程环境变量净化——随仓库分发的配置不默认执行) · task 子代理(串行/并行/自定义角色) · **协议**:无头三格式(text/json/stream-json)+ --continue + --json-schema · --serve HTTP SSE · MCP(stdio/HTTP) · OAuth(PKCE+state) · **健壮性**:HTTP 代理 · 分层超时+SSE 看门狗 · 用量/预算熔断+提示词缓存(JCC_PROMPT_CACHE) · 文件检查点 /restore · Bash 后台任务 · WebFetch · **WebSearch** · 权限模式(acceptEdits/sandbox) · Bash 安全加固 · **质量**:外部 review P0/P1 全量核销(R493 复审再核销一轮) · 原生 exe 57.4MB(热启 47-70ms) · **阶段十收官**(对标吸收 9/10)+ **阶段十一收官**(notes/378~387)+ **阶段十二收官**(notes/388~395)+ **候选池转正批**(MCP 动态化 tools/list_changed+死连接提示 / hooks 六事件 / WebSearch 免 key 搜索 / 子代理 tools 白名单 / token 实时增量,notes/396;仅 PreToolUse 改写与 REPL 历史召回留池);native exe 重建待真实终端执行 `scripts/release.sh native`;逐轮明细见[工程记录](docs/工程记录-迭代过程.md))
 > 这是一个**文档先行、学习驱动**的项目:需求见 [SRS](docs/srs.md),设计决策见 [ADR](docs/design/),
 > 输入来源见[学习笔记](docs/notes/),详见[工程记录](docs/工程记录-迭代过程.md)。
 
@@ -207,6 +207,8 @@ java -jar target/jcc.jar -p "任务描述" --model gpt-4o-mini
 | `/restore` | `/restore` / `/restore <编号>` | 文件检查点回滚:无参列出检查点,带编号把文件恢复到该次 Edit/Write 之前(与 /rewind 正交:一个回会话、一个回文件;Write 新建的文件保守保留;仅覆盖 Edit/Write,Bash 写盘不在快照范围) |
 | `/todo` | `/todo` | 查看任务清单(维护由模型经 Todo 工具负责;三态 pending/in_progress/completed) |
 | `/tasks` | `/tasks` | 查看后台 Bash 任务(运行状态与日志路径;新→旧) |
+| `/sessions` | `/sessions` / `/sessions rename \| rm \| find <关键词>` | 本项目会话管理:无参列最近 10 条;`rename <id> <备注名>` 起名;`rm <id>` **软删**(改名加 `.deleted-<时间戳>`,可手工恢复);`find <关键词>` 按内容搜索 |
+| `/cleanup` | `/cleanup` / `/cleanup apply` | 会话目录垃圾清理:**默认只读报告**(扫了多少/保留多少/新鲜度保护多少/可清理多少),`apply` 才真删。判据:目录内除 `*.tmp` 崩溃残留外没有任何条目,且近 10 分钟未改动;**软删回收站与会话文件一律保留** |
 | `/export` | `/export [文件名]` | 会话导出为 Markdown(默认 `jcc-export-<会话id>.md`;工具输出只留摘要) |
 | `/effort` | `/effort [级别]` | 会话内调推理强度 `minimal\|low\|medium\|high`(`off` 清除;无参查看)。按 provider 分方言:OpenAI 发 `reasoning_effort`;Anthropic 发 `thinking.budget_tokens`(1k/4k/16k/32k,`JCC_ANTHROPIC_THINKING=0\|1` 可强制关/开) |
 | `/usage` | `/usage` | 本会话用量与成本(实测/估算分列;缓存命中/写入分档外显;成本需配 `JCC_PRICE_*_PER_MTOK`) |
@@ -311,7 +313,7 @@ java -jar target/jcc.jar --model gpt-4o-mini
 |---|---|---|
 | 技能 | `skills/<名>/SKILL.md` | frontmatter 写 `name`/`description`;清单注入系统提示词,正文由模型按需 Read |
 | 自定义命令 | `commands/<名>.md` | 正文即提示词模板;输入 `/<名> [args]` 展开为用户消息。正文含 `$ARGUMENTS`(全部参数)或 `$1..$9`(按空白分词的第 n 个)时做替换;**不含占位符时行为与旧版逐字一致**(参数仍拼在正文尾部) |
-| 子代理角色 | `agents/<名>.md` | frontmatter 写 `description`,正文即该角色的追加指令;经 `task` 工具的 `subagent` 参数选用 |
+| 子代理角色 | `agents/<名>.md` | frontmatter 写 `description`,正文即该角色的追加指令;经 `task` 工具的 `subagent` 参数选用。另有 `tools`(白名单)/`disallowedTools`(黑名单,与白名单正交、冲突时黑名单优先,两者都只能收窄)/`hidden`(可用但不出现在提示词清单里) |
 
 **项目约定文件 JCC.md**(notes/366,分层常驻约定,与 memory/skills 互补):
 

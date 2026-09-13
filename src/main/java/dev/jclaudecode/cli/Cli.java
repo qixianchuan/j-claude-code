@@ -1119,6 +1119,12 @@ public final class Cli {
                             input.equals("/sessions") ? "" : input.substring("/sessions ".length())));
                     continue;
                 }
+                if (input.equals("/cleanup") || input.startsWith("/cleanup ")) {
+                    // R493:会话目录垃圾清理(只读报告为主,apply 才真删)
+                    out.println(handleCleanup(
+                            input.equals("/cleanup") ? "" : input.substring("/cleanup ".length())));
+                    continue;
+                }
                 if (input.equals("/export") || input.startsWith("/export ")) {
                     // /export(notes/373,阶段十 G61):会话导出为 Markdown(给归档/复盘,不是给模型)
                     String arg = input.equals("/export") ? "" : input.substring("/export ".length()).strip();
@@ -1830,6 +1836,43 @@ public final class Cli {
     }
 
     /** 测试接缝:注入会话文件列表(handleSessions 读取真实根;测试注入 @TempDir 文件)。 */
+    /**
+     * R493:/cleanup —— 会话目录垃圾清理(机制学自 soloncode-ref 的 SessionJanitor)。
+     *
+     * <p>默认<b>只读</b>:报告"扫了多少、保留多少、新鲜度保护跳过多少、可清理多少",
+     * 不碰任何文件;确认后才用 {@code /cleanup apply} 真删。
+     * 清理判据与安全边界见 {@link dev.jclaudecode.session.SessionJanitor}。
+     *
+     * @param arg 空 = 只读报告;{@code apply} = 执行清理
+     * @return 一行/多行报告
+     */
+    public static String handleCleanup(String arg) {
+        boolean apply = arg != null && arg.strip().equals("apply");
+        var scan = dev.jclaudecode.session.SessionJanitor.scan();
+        StringBuilder sb = new StringBuilder();
+        sb.append("[/cleanup] 扫描 ").append(scan.scanned()).append(" 个项目目录:保留 ")
+                .append(scan.kept()).append("、新鲜度保护 ").append(scan.tooFresh())
+                .append("、可清理 ").append(scan.zombieCount());
+        if (scan.zombieCount() == 0) {
+            sb.append("\n无需清理。");
+            return sb.toString();
+        }
+        if (!apply) {
+            sb.append("\n(只读报告,未删任何东西。判据:目录内除 *.tmp 崩溃残留外没有任何条目,")
+                    .append("且近 ").append(dev.jclaudecode.session.SessionJanitor.DEFAULT_FRESHNESS.toMinutes())
+                    .append(" 分钟未改动;软删会话与会话文件一律保留)")
+                    .append("\n确认后执行:/cleanup apply");
+            return sb.toString();
+        }
+        var purge = dev.jclaudecode.session.SessionJanitor.purge(scan.zombies());
+        sb.append("\n已删除 ").append(purge.deleted()).append(" 个目录");
+        if (!purge.failures().isEmpty()) {
+            sb.append(";").append(purge.failures().size()).append(" 个失败(下次再试,余者已跳过)");
+            purge.failures().stream().limit(3).forEach(f -> sb.append("\n  ").append(f));
+        }
+        return sb.toString();
+    }
+
     static String handleSessionsFrom(List<Path> sessions, String arg) {
         String[] parts = arg == null ? new String[0] : arg.strip().split("\\s+", 2);
         StringBuilder sb = new StringBuilder();
@@ -2077,6 +2120,8 @@ public final class Cli {
         out.println("  /diff [路径]  本会话改了哪些文件/改成什么样(基线=该文件最早的检查点快照;只读)");
         out.println("  /todo    查看任务清单(维护由模型经 Todo 工具负责)");
         out.println("  /tasks   查看后台 Bash 任务(状态与日志路径)");
+        out.println("  /sessions [rename|rm|find] 会话管理(列表/改名/软删/按内容搜索)");
+        out.println("  /cleanup [apply] 会话目录垃圾清理(默认只读报告;apply 才真删空壳目录)");
         out.println("  /export [文件名]  会话导出为 Markdown(默认 jcc-export-<会话id>.md)");
         out.println("  /effort [级别]    会话内调推理强度 minimal|low|medium|high(OpenAI o 系/gpt-5);off 清除;无参查看");
         out.println("  输入里的 @路径 会展开为文件引用块(存在才展开;超 2000 字符截断并指路 Read)");
