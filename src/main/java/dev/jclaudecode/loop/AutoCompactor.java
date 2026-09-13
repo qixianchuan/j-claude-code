@@ -70,8 +70,11 @@ public final class AutoCompactor {
      *
      * @param messages   会话全量消息
      * @param keepTokens 保留尾段的 token 预算(默认 8000)
-     * @return 保留尾段的起始下标;尾段为 {@code messages[boundary, size)}。
-     *         返回 0 表示预算已覆盖全部消息(没得压,调用方应跳过本次压缩)
+     * @return 保留尾段的起始下标;尾段为 {@code messages[boundary, size)},
+     *         <b>其首条保证是 {@link Role#USER}</b>(压缩后它就是会话首条,
+     *         Anthropic 要求首条必须是 user)。
+     *         返回 0 表示无需压缩(预算已覆盖全部消息,或切不出合法边界 ——
+     *         调用方两种都按"跳过"处理)
      */
     public static int findBoundary(List<Message> messages, int keepTokens) {
         if (messages.isEmpty()) {
@@ -99,6 +102,20 @@ public final class AutoCompactor {
         // 所以把边界逐条前移,直到这一对完整地落进保留段(宁可少压一点,也不能产出非法消息序列)。
         while (boundary > 0 && isToolPairSplit(messages, boundary)) {
             boundary--;
+        }
+        // 保留段首条必须是 user(审查 §2.5,round 489)。
+        // 压缩后 Session 里剩下的就是 preserved 这一段(Session.compact 不前置摘要消息),
+        // 而 Anthropic 要求会话首条必须是 user。边界天然可能落在 assistant 上:预算累加从
+        // 尾部向前走,最后一条 assistant 答复通常很小、装得进预算,而它前面那条巨大的
+        // user(tool_result) 一超出预算,边界就停在 assistant 上 —— 于是压缩后
+        // messages[0].role()==ASSISTANT,之后每一轮都以 400 失败且不可恢复(400 不重试)。
+        while (boundary > 0 && messages.get(boundary).role() != Role.USER) {
+            boundary--;
+        }
+        if (boundary == 0 && messages.get(0).role() != Role.USER) {
+            // 整条历史都以 assistant 开头(异常会话),怎么切都切不出合法序列。
+            // 返回 0 = 交给调用方跳过本次压缩:宁可不压,也不能产出非法消息序列。
+            return 0;
         }
         return boundary;
     }

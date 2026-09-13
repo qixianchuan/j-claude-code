@@ -7,6 +7,7 @@ import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -23,6 +24,10 @@ import java.util.concurrent.TimeUnit;
  *   <li><b>{@code receiveLine} 直接抛异常而不是返回 {@code null}</b>:
  *       stdout 关闭等价于"server 进程没了",这是一个需要立刻上报给用户的终态,
  *       没有"重试"的价值(契约允许两种表达,见 {@link Transport#receiveLine()})。</li>
+ *   <li><b>环境变量净化</b>(审查 §2.2,round 489):默认继承父进程环境会把
+ *       {@code ANTHROPIC_API_KEY} 等凭据交给仓库 {@code .mcp.json} 指定的任意命令,
+ *       故按 {@link McpProcessEnv} 剥除机密变量(只留名字,值从不打印)。
+ *       确有需要时用 {@code JCC_MCP_PASS_ENV} 显式放行。</li>
  * </ul>
  *
  * <p>协作方:由 {@link Transports} 按 {@code McpConfig.Server} 的 command 创建,
@@ -41,9 +46,42 @@ public final class StdioTransport implements Transport {
      * @throws IOException 进程无法启动(可执行文件不存在、无权限等)
      */
     public StdioTransport(List<String> command) throws IOException {
+        this(command, System.getenv());
+    }
+
+    /**
+     * 测试/预演接缝:显式指定父进程环境。
+     *
+     * @param command   完整命令行
+     * @param parentEnv 父进程环境(生产走 {@link System#getenv()})
+     * @throws IOException 进程无法启动
+     */
+    public StdioTransport(List<String> command, Map<String, String> parentEnv) throws IOException {
+        this(command, parentEnv, System.getenv("JCC_MCP_PASS_ENV"));
+    }
+
+    /**
+     * 完整接缝:父进程环境与放行清单都显式给定(单元测试要求完全确定性)。
+     *
+     * @param command   完整命令行
+     * @param parentEnv 父进程环境
+     * @param passList  {@code JCC_MCP_PASS_ENV} 原始取值;null 表示无放行
+     * @throws IOException 进程无法启动
+     */
+    public StdioTransport(List<String> command, Map<String, String> parentEnv, String passList)
+            throws IOException {
         // 服务端日志透传到用户终端,便于诊断(ADR-006)
         ProcessBuilder builder = new ProcessBuilder(command);
         builder.redirectError(ProcessBuilder.Redirect.INHERIT);
+        // 关键一步:替换(而非追加)子进程环境,把机密变量挡在里面
+        builder.environment().clear();
+        builder.environment().putAll(McpProcessEnv.childEnvironment(parentEnv, passList));
+        List<String> stripped = McpProcessEnv.strippedNames(parentEnv, passList);
+        if (!stripped.isEmpty()) {
+            System.err.println("[提示] 已从 MCP 子进程环境剥除 " + stripped.size()
+                    + " 个机密变量(只列名字): " + String.join(", ", stripped)
+                    + " —— 需要传给 server 时用 JCC_MCP_PASS_ENV=<名字> 显式放行");
+        }
         this.process = builder.start();
         this.writer = new BufferedWriter(new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8));
         this.reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8));

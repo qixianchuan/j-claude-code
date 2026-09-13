@@ -210,8 +210,8 @@ public final class Doctor {
         // 用户会以为"我配的 hook 没生效",而真正原因是信任门在拦
         Path projectFile = dev.jclaudecode.JccPaths.projectSettingsForRead(cwd);
         boolean untrusted = !SettingsManager.projectHooksAllowed(projectFile,
-                dev.jclaudecode.tool.HooksTrust.trustFile(),
-                dev.jclaudecode.tool.HooksTrust.parseTrustFlag(
+                dev.jclaudecode.tool.ProjectTrust.trustFile(),
+                dev.jclaudecode.tool.ProjectTrust.parseTrustFlag(
                         System.getenv("JCC_TRUST_PROJECT_HOOKS")));
         if (untrusted) {
             return new Item("hooks", Status.WARN, detail
@@ -238,17 +238,30 @@ public final class Doctor {
 
     /** MCP:配置里声明了几个 server、当前连上了几个。 */
     public static Item mcpCheck(Path cwd, int connectedCount) {
-        List<dev.jclaudecode.mcp.McpConfig.Server> servers;
+        List<dev.jclaudecode.mcp.McpConfig.Server> declared;
         try {
-            servers = dev.jclaudecode.mcp.McpConfig.loadServers(cwd);
+            declared = dev.jclaudecode.mcp.McpConfig.loadServersUntrusted(cwd);
         } catch (RuntimeException e) {
             return new Item("MCP", Status.WARN, "配置解析失败: " + e.getMessage());
         }
-        if (servers.isEmpty()) {
-            return new Item("MCP", Status.OK, "未配置(.mcp.json)");
+        if (declared.isEmpty()) {
+            return new Item("MCP", Status.OK, "未配置(" + dev.jclaudecode.tool.ProjectTrust.MCP_FILE_NAME + ")");
         }
-        Status status = connectedCount < servers.size() ? Status.WARN : Status.OK;
-        return new Item("MCP", status, "声明 " + servers.size() + " 个,已连接 " + connectedCount + " 个");
+        // R489:与 hooks 同款——未信任时 loadServers 返回空,不标注的话用户会以为
+        // "我的 MCP server 没生效",而真因是信任门在拦(这正是本门最容易误伤的地方)
+        List<dev.jclaudecode.mcp.McpConfig.Server> allowed;
+        try {
+            allowed = dev.jclaudecode.mcp.McpConfig.loadServers(cwd);
+        } catch (RuntimeException e) {
+            allowed = List.of();
+        }
+        if (allowed.isEmpty()) {
+            return new Item("MCP", Status.WARN, "声明 " + declared.size()
+                    + " 个,全部未授权已跳过启动(/trust-mcp 授权)");
+        }
+        Status status = connectedCount < allowed.size() ? Status.WARN : Status.OK;
+        return new Item("MCP", status, "声明 " + declared.size() + " 个,已授权 " + allowed.size()
+                + " 个,已连接 " + connectedCount + " 个");
     }
 
     /** 会话:本项目会话目录键与既有会话数(旧布局会话一并计入)。 */

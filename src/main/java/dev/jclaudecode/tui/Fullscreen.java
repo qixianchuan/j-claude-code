@@ -254,7 +254,13 @@ public final class Fullscreen implements AutoCloseable {
             if (key != null && !resolvePermissionIfPending(key)) {
                 handle(key);
             }
-            refreshSizeIfNeeded();
+            // 审查 §2.6(round 489):尺寸变化时必须丢弃差分基准。
+            // 否则 compose 仍按旧高度出帧 → 新帧与 last 逐行相同 → diff 为空 →
+            // 物理屏刚被 clear_screen 清空却没有任何重绘 → 用户看到整屏空白,
+            // 直到下一次按键改变状态。置 last=null 后走全量重绘分支。
+            if (refreshSizeIfNeeded()) {
+                last = null;
+            }
             if (dirty.get() || key != null) {
                 dirty.set(false);
                 Layout.Frame frame;
@@ -290,15 +296,23 @@ public final class Fullscreen implements AutoCloseable {
     /**
      * 终端尺寸变化时清屏并置脏标记,让下一帧按新尺寸整体重绘。
      *
+     * <p><b>返回尺寸是否变化</b>(审查 §2.6):调用方据此丢弃差分基准
+     * ({@code last = null})。只清屏不重置基准是不够的 ——
+     * 清屏后按旧尺寸重算的帧与上一帧完全一致,差分渲染什么都不会输出,
+     * 屏幕就停在"刚被清空"的状态。
+     *
+     * @return true 表示本轮检测到尺寸变化(调用方应强制全量重绘)
      * @throws IOException 清屏失败
      */
-    private void refreshSizeIfNeeded() throws IOException {
+    private boolean refreshSizeIfNeeded() throws IOException {
         if (terminal.getWidth() != lastWidth || terminal.getHeight() != lastHeight) {
             // 尺寸变化:清空重建(简单策略)
             terminal.puts(InfoCmp.Capability.clear_screen);
             terminal.flush();
             dirty.set(true);
+            return true;
         }
+        return false;
     }
 
     /**
@@ -862,6 +876,15 @@ public final class Fullscreen implements AutoCloseable {
             dirty.set(true);
             return true;
         }
+        if (text.equals("/trust-mcp")) {
+            // R489:与 /trust-hooks 同款——notice 是单行通道,多行结果只留首行
+            String result = dev.jclaudecode.cli.Cli.handleTrustMcp(cwd);
+            String[] lines = result.split("\n");
+            state.notice = lines.length <= 1 ? result
+                    : lines[0] + "(MCP 原文见 REPL 的 /trust-mcp 输出)";
+            dirty.set(true);
+            return true;
+        }
         if (text.equals("/sessions") || text.startsWith("/sessions ")) {
             // R460/461:会话管理;notice 是单行通道,多行结果压成首行+条数(rename/rm/find 是单行反馈,完整显示)
             String result = dev.jclaudecode.cli.Cli.handleSessions(cwd,
@@ -1018,7 +1041,7 @@ public final class Fullscreen implements AutoCloseable {
                 + " /goal <条件> 持续执行(status|pause|resume|stop)"
                 + " /theme 切主题 /plan 规划模式 /status 状态一览"
                 + " /usage 用量 /mode 权限模式 /history 输入历史 /init 初始化骨架 /doctor 环境自检 /diff 会话变更"
-                + " /trust-hooks 信任项目层 hooks"
+                + " /trust-hooks 信任项目层 hooks /trust-mcp 信任项目层 MCP"
                 + " — 运行中直接输入即插话;详情见 README 命令表";
     }
 

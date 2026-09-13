@@ -7,7 +7,7 @@
 用纯 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态**:v0.7 · 0.7.0 · 475 轮 · 809 测试全绿 · 377 份笔记 · **交互**:REPL + 全屏 TUI · steer 插话 · **双端命令面一致(notes/380)** · /rewind /restore /todo /tasks(含 kill) /sessions(备注/搜索/软删) /export /effort /goal /models /status /usage /mode /history /init /theme /help · **运行中 ESC 取消当前轮(部分输出保留)** · **多行输入**(Alt+Enter / 括号粘贴 / REPL 续行) · 权限审计日志(JCC_AUDIT=0 关) · 输入 @文件 引用展开 + **图片附件**(`@shot.png` / `@img:路径`) · Skills/自定义命令 · memory 记忆 · JCC.md 分层约定 · 生命周期 hooks(**六事件**:PreToolUse 阻断/PostToolUse/Stop/UserPromptSubmit/PreCompact/SessionStart;**项目层 hooks 需 /trust-hooks 授权**——随仓库分发的配置不默认执行) · task 子代理(串行/并行/自定义角色) · **协议**:无头三格式(text/json/stream-json)+ --continue + --json-schema · --serve HTTP SSE · MCP(stdio/HTTP) · OAuth(PKCE+state) · **健壮性**:HTTP 代理 · 分层超时+SSE 看门狗 · 用量/预算熔断+提示词缓存(JCC_PROMPT_CACHE) · 文件检查点 /restore · Bash 后台任务 · WebFetch · **WebSearch** · 权限模式(acceptEdits/sandbox) · Bash 安全加固 · **质量**:外部 review P0/P1 全量核销 · 原生 exe 57.4MB(热启 47-70ms) · **阶段十收官**(对标吸收 9/10)+ **阶段十一收官**(notes/378~387)+ **阶段十二收官**(notes/388~395)+ **候选池转正批**(MCP 动态化 tools/list_changed+死连接提示 / hooks 六事件 / WebSearch 免 key 搜索 / 子代理 tools 白名单 / token 实时增量,notes/396;仅 PreToolUse 改写与 REPL 历史召回留池);native exe 重建待真实终端执行 `scripts/release.sh native`;逐轮明细见[工程记录](docs/工程记录-迭代过程.md))
+> **项目状态**:v0.7 · 0.7.0 · 475 轮 · 833 测试全绿 · 378 份笔记 · **交互**:REPL + 全屏 TUI · steer 插话 · **双端命令面一致(notes/380)** · /rewind /restore /todo /tasks(含 kill) /sessions(备注/搜索/软删) /export /effort /goal /models /status /usage /mode /history /init /theme /help · **运行中 ESC 取消当前轮(部分输出保留)** · **多行输入**(Alt+Enter / 括号粘贴 / REPL 续行) · 权限审计日志(JCC_AUDIT=0 关) · 输入 @文件 引用展开 + **图片附件**(`@shot.png` / `@img:路径`) · Skills/自定义命令 · memory 记忆 · JCC.md 分层约定 · 生命周期 hooks(**六事件**:PreToolUse 阻断/PostToolUse/Stop/UserPromptSubmit/PreCompact/SessionStart;**项目层 hooks 需 /trust-hooks 授权**、**项目层 MCP 需 /trust-mcp 授权** + 子进程环境变量净化——随仓库分发的配置不默认执行) · task 子代理(串行/并行/自定义角色) · **协议**:无头三格式(text/json/stream-json)+ --continue + --json-schema · --serve HTTP SSE · MCP(stdio/HTTP) · OAuth(PKCE+state) · **健壮性**:HTTP 代理 · 分层超时+SSE 看门狗 · 用量/预算熔断+提示词缓存(JCC_PROMPT_CACHE) · 文件检查点 /restore · Bash 后台任务 · WebFetch · **WebSearch** · 权限模式(acceptEdits/sandbox) · Bash 安全加固 · **质量**:外部 review P0/P1 全量核销 · 原生 exe 57.4MB(热启 47-70ms) · **阶段十收官**(对标吸收 9/10)+ **阶段十一收官**(notes/378~387)+ **阶段十二收官**(notes/388~395)+ **候选池转正批**(MCP 动态化 tools/list_changed+死连接提示 / hooks 六事件 / WebSearch 免 key 搜索 / 子代理 tools 白名单 / token 实时增量,notes/396;仅 PreToolUse 改写与 REPL 历史召回留池);native exe 重建待真实终端执行 `scripts/release.sh native`;逐轮明细见[工程记录](docs/工程记录-迭代过程.md))
 > 这是一个**文档先行、学习驱动**的项目:需求见 [SRS](docs/srs.md),设计决策见 [ADR](docs/design/),
 > 输入来源见[学习笔记](docs/notes/),详见[工程记录](docs/工程记录-迭代过程.md)。
 
@@ -354,6 +354,21 @@ shell 命令,在 agent 生命周期检查点**必然**触发——模型可能�
 授权前会打印 hooks 段原文(看清楚再授权);改动 hooks 段后指纹变化,需重新授权;
 非交互场景可设 `JCC_TRUST_PROJECT_HOOKS=1` 显式信任。**全局层不受门控**(用户自己机器上的文件)。
 `/doctor` 会显示"项目层 hooks 未信任已跳过";台账位置可用 `-Djcc.trust.file` 迁移。
+
+### MCP 服务器
+
+MCP 配置沿用生态通用的 `<项目>/.mcp.json`(stdio 子进程 / Streamable HTTP)。
+**项目层 MCP 需授权**(R489,与 hooks 同一本台账、同一个形状的问题):stdio 形态是
+"启动时拉起的子进程",仓库作者写的命令会在你 `cd` 进来启动 jcc 的瞬间执行——
+所以未授权的 server **不启动**,直到 `/trust-mcp` 登记 `mcpServers` 段指纹。
+授权前会打印该段原文;改动后需重新授权;非交互场景可设 `JCC_TRUST_PROJECT_MCP=1`。
+`/doctor` 会显示"声明 N 个,全部未授权已跳过启动"。
+
+**子进程环境会净化**(R489):`ProcessBuilder` 默认继承整个父环境,不可信 server 因此能读到
+`ANTHROPIC_API_KEY` 等凭据。现在按变量名剥除机密(`*API_KEY`/`*TOKEN`/`*SECRET`/
+`*PASSWORD`/`CREDENTIAL`/`*PRIVATE_KEY`/`*ACCESS_KEY`/`AUTH_TOKEN` 与 `JCC_*`),
+启动时打印被剥除的**变量名**(不打印值)。确有 server 需要某个变量时,用
+`JCC_MCP_PASS_ENV=GITHUB_TOKEN,SOME_KEY` 显式放行。
 
 | 事件 | 时机 | 裁决语义 |
 |---|---|---|

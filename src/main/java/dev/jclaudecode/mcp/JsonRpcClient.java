@@ -52,13 +52,20 @@ public final class JsonRpcClient {
      * 因此服务端若永不响应,本方法会一直阻塞(超时由底层传输负责,
      * 如 {@code HttpTransport} 的 legacy 读超时)。
      *
+     * <p><b>可并发调用</b>(审查 §2.7,round 489):本方法整体 {@code synchronized}
+     * ——"发送 + 读到自己的响应"是一个不可分割的临界区。此前只把"不得并发"写进前置条件
+     * 交给调用方,但调用方 {@code AgentLoop} 的并行只读批并不知道这条约束:
+     * 一轮里出现两个 MCP prompt 工具时,两条请求会在一条通道上交错,
+     * {@code HttpTransport} 的待发请求被后者覆盖(其注释自陈"前一条请求被静默丢弃"),
+     * 先发者永远等不到自己的 id。加锁后并发退化为串行等待,结果仍然正确。
+     *
      * @param method JSON-RPC 方法名,如 {@code tools/call}
      * @param params 参数对象;为 {@code null} 或 JSON null 时不写 params 字段
      * @return 响应里的 {@code result} 节点;若服务端未返回该字段则为 MissingNode
      * @throws IOException 传输层故障(含流已关闭),或底层读取超时
      * @throws McpProtocolException 响应里带 {@code error} 字段(协议层错误)
      */
-    public JsonNode call(String method, JsonNode params) throws IOException {
+    public synchronized JsonNode call(String method, JsonNode params) throws IOException {
         int id = ++nextId;
         ObjectNode request = MAPPER.createObjectNode();
         request.put("jsonrpc", "2.0");
@@ -106,9 +113,12 @@ public final class JsonRpcClient {
      *
      * @param method JSON-RPC 方法名
      * @param params 参数对象;为 {@code null} 或 JSON null 时不写 params 字段
+     * <p>与 {@link #call} 同一把锁:通知也要与请求互斥,否则通知的字节可能插进
+     * 某个请求的"已发送、未读响应"窗口里,污染那条请求读到的帧。
+     *
      * @throws IOException 传输层写入失败
      */
-    public void notify(String method, JsonNode params) throws IOException {
+    public synchronized void notify(String method, JsonNode params) throws IOException {
         ObjectNode node = MAPPER.createObjectNode();
         node.put("jsonrpc", "2.0");
         node.put("method", method);

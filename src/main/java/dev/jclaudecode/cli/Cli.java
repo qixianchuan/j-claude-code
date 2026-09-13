@@ -1106,6 +1106,10 @@ public final class Cli {
                     out.println(handleTrustHooks(cwd));
                     continue;
                 }
+                if (input.equals("/trust-mcp")) {
+                    out.println(handleTrustMcp(cwd));
+                    continue;
+                }
                 if (input.equals("/sessions") || input.startsWith("/sessions ")) {
                     // R460/461:会话管理(列表/rename/rm/find)
                     out.println(handleSessions(cwd,
@@ -1663,50 +1667,75 @@ public final class Cli {
     }
 
     /**
-     * R488:/trust-hooks —— 查看并信任项目层 hooks。
+     * R488:/trust-hooks —— 查看并信任项目层 hooks;R489:/trust-mcp —— 同理管 MCP。
      *
-     * <p>为什么需要它:项目层 {@code .jclaudecode/settings.json} 随仓库分发,
-     * 其中的 hooks 是"启动即执行的任意命令"。默认拒绝执行未信任的项目层 hooks,
-     * 本命令负责"让用户看清楚要授权什么,再授权"——先打印 hooks 段原文
-     * (informed consent,不做摘要替代),再写指纹台账。
+     * <p>为什么需要它:项目层 {@code .jclaudecode/settings.json} 的 hooks 与
+     * {@code .mcp.json} 的 mcpServers 都随仓库分发,且都是"启动即执行的本机代码"
+     * (shell 命令 / stdio 子进程)。默认拒绝执行未信任的项目层配置,本命令负责
+     * "让用户看清楚要授权什么,再授权"——先打印配置段原文(informed consent,
+     * 不做摘要替代),再写指纹台账。
+     *
+     * <p>两类共用 {@link #handleTrust} 是因为授权流程的每一步(定位文件、算指纹、
+     * 查台账、展示原文、写台账)都完全相同,只有"哪一段配置"和"提示文案"不同——
+     * 分成两份实现迟早会在其中一份漏掉"先展示再授权"这类关键步骤。
      *
      * @param cwd 工作目录
      * @return 多行结果文本
      */
     public static String handleTrustHooks(Path cwd) {
-        return handleTrustHooks(cwd, dev.jclaudecode.tool.HooksTrust.trustFile());
+        return handleTrustHooks(cwd, dev.jclaudecode.tool.ProjectTrust.trustFile());
     }
 
     /** 测试接缝:显式指定信任台账(不碰真实 ~/.jclaudecode)。 */
     static String handleTrustHooks(Path cwd, Path trustFile) {
-        Path projectFile = dev.jclaudecode.JccPaths.projectSettingsForRead(cwd);
-        String fingerprint = dev.jclaudecode.tool.HooksTrust.fingerprintOf(projectFile);
+        return handleTrust(dev.jclaudecode.tool.ProjectTrust.Kind.HOOKS, cwd, trustFile);
+    }
+
+    /** R489:/trust-mcp —— 查看并信任项目层 MCP 服务器(语义同 {@link #handleTrustHooks})。 */
+    public static String handleTrustMcp(Path cwd) {
+        return handleTrustMcp(cwd, dev.jclaudecode.tool.ProjectTrust.trustFile());
+    }
+
+    /** 测试接缝:显式指定信任台账(不碰真实 ~/.jclaudecode)。 */
+    static String handleTrustMcp(Path cwd, Path trustFile) {
+        return handleTrust(dev.jclaudecode.tool.ProjectTrust.Kind.MCP, cwd, trustFile);
+    }
+
+    /** 授权流程的共用实现;先展示原文再写台账,幂等。 */
+    private static String handleTrust(dev.jclaudecode.tool.ProjectTrust.Kind kind, Path cwd, Path trustFile) {
+        String cmd = kind == dev.jclaudecode.tool.ProjectTrust.Kind.MCP ? "/trust-mcp" : "/trust-hooks";
+        String envVar = kind == dev.jclaudecode.tool.ProjectTrust.Kind.MCP
+                ? "JCC_TRUST_PROJECT_MCP" : "JCC_TRUST_PROJECT_HOOKS";
+        String subtree = kind.subtreeKey();
+        Path projectFile = dev.jclaudecode.tool.ProjectTrust.configFileOf(kind, cwd);
+        String fingerprint = dev.jclaudecode.tool.ProjectTrust.fingerprintOf(kind, projectFile);
         if (fingerprint.isBlank()) {
-            return "[/trust-hooks] 项目层没有 hooks 配置,无需授权(检查过的文件: " + projectFile + ")";
+            return "[" + cmd + "] 项目层没有 " + kind.label() + " 配置,无需授权(检查过的文件: "
+                    + projectFile + ")";
         }
         String fp8 = fingerprint.substring(0, Math.min(8, fingerprint.length()));
-        if (dev.jclaudecode.tool.HooksTrust.isTrusted(trustFile, projectFile, fingerprint)) {
-            return "[/trust-hooks] 项目层 hooks 已信任(指纹 " + fp8 + "),无需重复授权。";
+        if (dev.jclaudecode.tool.ProjectTrust.isTrusted(kind, trustFile, projectFile, fingerprint)) {
+            return "[" + cmd + "] 项目层 " + kind.label() + " 已信任(指纹 " + fp8 + "),无需重复授权。";
         }
         String content;
         try {
             com.fasterxml.jackson.databind.JsonNode root = new com.fasterxml.jackson.databind.ObjectMapper()
                     .readTree(Files.readString(projectFile, StandardCharsets.UTF_8));
-            com.fasterxml.jackson.databind.JsonNode hooks = root == null ? null : root.path("hooks");
-            content = hooks == null || !hooks.isObject()
-                    ? "(无法解析 hooks 段)" : hooks.toPrettyString();
+            com.fasterxml.jackson.databind.JsonNode section = root == null ? null : root.path(subtree);
+            content = section == null || !section.isObject()
+                    ? "(无法解析 " + subtree + " 段)" : section.toPrettyString();
         } catch (Exception e) {
-            return "[/trust-hooks] 读取项目设置失败: " + e.getMessage();
+            return "[" + cmd + "] 读取 " + projectFile + " 失败: " + e.getMessage();
         }
         try {
-            dev.jclaudecode.tool.HooksTrust.trust(trustFile, projectFile, fingerprint);
+            dev.jclaudecode.tool.ProjectTrust.trust(kind, trustFile, projectFile, fingerprint);
         } catch (IOException e) {
-            return "[/trust-hooks] 写入信任台账失败: " + e.getMessage()
-                    + "(可改用环境变量 JCC_TRUST_PROJECT_HOOKS=1 临时信任)";
+            return "[" + cmd + "] 写入信任台账失败: " + e.getMessage()
+                    + "(可改用环境变量 " + envVar + "=1 临时信任)";
         }
-        return "[/trust-hooks] 已信任该项目层 hooks(指纹 " + fp8 + "),**下次启动生效**。\n"
-                + "授权内容(" + projectFile + " 的 hooks 段):\n" + content + "\n"
-                + "注意:该文件的 hooks 段一旦改动,指纹变化,需重新授权。";
+        return "[" + cmd + "] 已信任该项目层 " + kind.label() + "(指纹 " + fp8 + "),**下次启动生效**。\n"
+                + "授权内容(" + projectFile + " 的 " + subtree + " 段):\n" + content + "\n"
+                + "注意:该文件的 " + subtree + " 段一旦改动,指纹变化,需重新授权。";
     }
 
     /**
@@ -1984,6 +2013,7 @@ public final class Cli {
         out.println("  /mode [模式] 查看/切换权限模式: default | acceptEdits(编辑免确认) | sandbox(只读+区内写)");
         out.println("  /history 最近输入历史(持久化在 <JCC_HOME|家目录>/.jcc/history)");
         out.println("  /trust-hooks 查看并信任项目层 hooks(默认拒绝执行随仓库分发的 hooks;授权后下次启动生效)");
+        out.println("  /trust-mcp 查看并信任项目层 MCP 服务器(默认不启动随仓库分发的 stdio 子进程;授权后下次启动生效)");
         out.println("  /plan 进入/退出 plan 模式(只读探索,不修改文件)");
         out.println("  /theme [plain|default] 查看/设置 TUI 主题并持久化到项目 settings.json(REPL 设置,TUI 即时生效)");
         out.println("  /init 创建项目 .jclaudecode/ 骨架(settings.json + skills/ commands/ agents/)+ .mcp.json");

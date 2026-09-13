@@ -180,12 +180,86 @@ public final class Session {
                     session.transcript.add(trimmed);
                 }
             } catch (Exception e) {
-                // 坏行跳过+警告(notes/52):不中断恢复,打印行号与原因便于排查
-                System.err.println("[警告] 会话文件第 " + (lineIndex + 1) + " 行解析失败,已跳过: "
+                // 坏行跳过+警告(notes/52):不中断恢复,打印行号与原因便于排查。
+                // lineIndex 已在循环开头自增,此处直接用它即可(审查 §2.31 修正 off-by-one)
+                System.err.println("[警告] 会话文件第 " + lineIndex + " 行解析失败,已跳过: "
                         + e.getMessage() + " 内容: " + (trimmed.length() > 80 ? trimmed.substring(0, 80) + "…" : trimmed));
             }
         }
+        int repaired = repairOrphanToolUses(session);
+        if (repaired > 0) {
+            System.err.println("[提示] 恢复的会话里有 " + repaired
+                    + " 个没有结果的 tool_use,已补占位结果(上次很可能是在执行工具时被中断的)");
+        }
         return session;
+    }
+
+    /**
+     * 补齐历史里"没有配对结果"的 tool_use(审查 §2.16,round 489)。
+     *
+     * <p><b>为什么会缺</b>:{@code AgentLoop} 先把 assistant(含 tool_use)落盘,再去执行工具,
+     * 执行完才落盘 tool_result。进程在这两步之间被 kill(长命令期间强关终端、断电),
+     * 转写文件里就留下一条"发出去但没结果"的 tool_use。
+     *
+     * <p><b>不补会怎样</b>:Anthropic 要求 {@code tool_use} 必须紧跟配对的
+     * {@code tool_result},违反直接 400,且 400 不重试 —— 于是这个会话<b>再也用不了</b>。
+     * 此前只有"本轮新产出"的孤儿会被 {@code AgentLoop} 回填,恢复出来的历史没人管。
+     *
+     * <p><b>为什么只改内存不落盘</b>:补出来的是占位结果,不是真实历史;写回转写文件会
+     * 让"被中断"这个事实再也看不出来。留在内存里则每次 resume 都会重算(幂等),
+     * 后续 {@link #compact} 重写转写文件时自然带上。
+     *
+     * @param session 已加载完历史消息的会话
+     * @return 补齐的 tool_use 个数;0 表示历史本身完整
+     */
+    private static int repairOrphanToolUses(Session session) {
+        List<Message> rebuilt = new ArrayList<>(session.messages.size());
+        java.util.LinkedHashSet<String> pending = new java.util.LinkedHashSet<>();
+        int repaired = 0;
+        for (Message message : session.messages) {
+            if (message.role() == Role.ASSISTANT) {
+                // 进入下一条 assistant 时,上一批还没结果的 tool_use 已经是孤儿
+                if (!pending.isEmpty()) {
+                    rebuilt.add(new Message(Role.USER, errorResultsFor(pending)));
+                    repaired += pending.size();
+                    pending.clear();
+                }
+                rebuilt.add(message);
+                for (ContentBlock block : message.content()) {
+                    if (block instanceof ContentBlock.ToolUse toolUse) {
+                        pending.add(toolUse.id());
+                    }
+                }
+            } else {
+                rebuilt.add(message);
+                for (ContentBlock block : message.content()) {
+                    if (block instanceof ContentBlock.ToolResult result) {
+                        pending.remove(result.toolUseId());
+                    }
+                }
+            }
+        }
+        // 最后一条 assistant 的 tool_use 没有后续结果(最常见的"执行中被杀"形态)
+        if (!pending.isEmpty()) {
+            rebuilt.add(new Message(Role.USER, errorResultsFor(pending)));
+            repaired += pending.size();
+        }
+        if (repaired == 0) {
+            return 0;
+        }
+        session.messages.clear();
+        session.messages.addAll(rebuilt);
+        return repaired;
+    }
+
+    /** 为每个未配对的 tool_use 生成一条"已中断"的占位结果(模型能读懂并据此重试)。 */
+    private static List<ContentBlock> errorResultsFor(java.util.LinkedHashSet<String> toolUseIds) {
+        List<ContentBlock> results = new ArrayList<>(toolUseIds.size());
+        for (String id : toolUseIds) {
+            results.add(ContentBlock.ToolResult.error(id,
+                    "(该工具调用没有留下结果:上次会话可能在它执行期间被中断)"));
+        }
+        return results;
     }
 
     /**

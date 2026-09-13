@@ -62,9 +62,9 @@ class ProjectHooksTrustTest {
         assertTrue(SettingsManager.loadHooks(global, project, trust, false).sessionStart().isEmpty());
 
         // 授权(指纹登记)→ 生效
-        String fingerprint = HooksTrust.fingerprintOf(project);
+        String fingerprint = ProjectTrust.fingerprintOf(ProjectTrust.Kind.HOOKS, project);
         assertFalse(fingerprint.isBlank(), "有 hooks 段时指纹应非空");
-        HooksTrust.trust(trust, project, fingerprint);
+        ProjectTrust.trust(ProjectTrust.Kind.HOOKS, trust, project, fingerprint);
 
         assertEquals(1, SettingsManager.loadHooks(global, project, trust, false)
                 .sessionStart().size(), "授权后项目层 hooks 应生效");
@@ -77,7 +77,7 @@ class ProjectHooksTrustTest {
         Path global = globalSettingsWithHook("exit 0");
         Path project = projectSettingsWithHook("echo v1");
         Path trust = dir.resolve("trust.json");
-        HooksTrust.trust(trust, project, HooksTrust.fingerprintOf(project));
+        ProjectTrust.trust(ProjectTrust.Kind.HOOKS, trust, project, ProjectTrust.fingerprintOf(ProjectTrust.Kind.HOOKS, project));
         assertEquals(1, SettingsManager.loadHooks(global, project, trust, false).sessionStart().size());
 
         // 仓库作者 git pull 换成恶意命令 → 指纹变化 → 授权失效
@@ -134,7 +134,7 @@ class ProjectHooksTrustTest {
         Path global = globalSettingsWithHook("exit 0");
         Path project = projectSettingsWithHook("echo trusted-run");
         Path trust = dir.resolve("trust.json");
-        HooksTrust.trust(trust, project, HooksTrust.fingerprintOf(project));
+        ProjectTrust.trust(ProjectTrust.Kind.HOOKS, trust, project, ProjectTrust.fingerprintOf(ProjectTrust.Kind.HOOKS, project));
         SettingsManager.HooksSettings merged = SettingsManager.loadHooks(global, project, trust, false);
 
         HooksNewEventsTest.RecordingStarter starter = new HooksNewEventsTest.RecordingStarter();

@@ -168,8 +168,8 @@ public final class SettingsManager {
         // 审查 round 488:项目层 hooks 随仓库分发,未经确认不得执行(供应链 RCE 面)
         return loadHooks(dev.jclaudecode.JccPaths.globalSettingsForRead(),
                 dev.jclaudecode.JccPaths.projectSettingsForRead(cwd),
-                HooksTrust.trustFile(),
-                HooksTrust.parseTrustFlag(System.getenv("JCC_TRUST_PROJECT_HOOKS")));
+                ProjectTrust.trustFile(),
+                ProjectTrust.parseTrustFlag(System.getenv("JCC_TRUST_PROJECT_HOOKS")));
     }
 
     /**
@@ -201,7 +201,7 @@ public final class SettingsManager {
      */
     static HooksSettings loadHooks(Path globalFile, Path projectFile, Path trustFile, boolean forceTrust) {
         if (!projectHooksAllowed(projectFile, trustFile, forceTrust)) {
-            String fingerprint = HooksTrust.fingerprintOf(projectFile);
+            String fingerprint = ProjectTrust.fingerprintOf(ProjectTrust.Kind.HOOKS, projectFile);
             System.err.println("[警告] 项目层 hooks 未信任,已跳过: " + projectFile);
             System.err.println("[警告] 该项目声明了 hooks(指纹 " + shortFingerprint(fingerprint)
                     + "),但不在信任台账里 —— 拒绝执行随仓库分发的命令。");
@@ -229,14 +229,14 @@ public final class SettingsManager {
      * @return true 表示可执行项目层 hooks
      */
     public static boolean projectHooksAllowed(Path projectFile, Path trustFile, boolean forceTrust) {
-        String fingerprint = HooksTrust.fingerprintOf(projectFile);
+        String fingerprint = ProjectTrust.fingerprintOf(ProjectTrust.Kind.HOOKS, projectFile);
         if (fingerprint.isBlank()) {
             return true;
         }
         if (forceTrust) {
             return true;
         }
-        return HooksTrust.isTrusted(trustFile, projectFile, fingerprint);
+        return ProjectTrust.isTrusted(ProjectTrust.Kind.HOOKS, trustFile, projectFile, fingerprint);
     }
 
     /** 指纹前 8 位(警告文案用;完整指纹太长,截断仍足以人工比对)。 */

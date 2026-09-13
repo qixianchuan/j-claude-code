@@ -69,8 +69,30 @@ class AutoCompactorTest {
         Message result = new Message(Role.USER, List.of(ContentBlock.ToolResult.ok("t1", "x".repeat(5000))));
         List<Message> msgs = List.of(head, use, result);
 
+        // round 489 语义变更(非为变绿而改):旧期望是 1,即保留段 = [assistant(tool_use),
+        // user(tool_result)]。但压缩后这段就是整个会话,而 Anthropic 要求<b>首条必须是 user</b>
+        // ——那样切会以 assistant 开头,之后每轮 400 且不可恢复。
+        // 本形态下任何"保留尾段"的切法都不合法:起点放 1 则首条是 assistant;
+        // 放 2 则留下没有 tool_use 的孤儿 tool_result。故返回 0 = 跳过本次压缩。
+        assertEquals(0, AutoCompactor.findBoundary(msgs, 10),
+                "切不出合法边界时应跳过压缩,而不是产出以 assistant 开头的会话");
+    }
+
+    @Test
+    void findBoundaryStartsOnUserWhenTailHasRoomAfterToolPair() {
+        // 反向断言:当工具对之后还有内容时,压缩仍应发生,且边界落在 user 上
+        Message head = Message.userText("你好用户");
+        Message use = Message.assistant(List.of(ContentBlock.ToolUse.withInput("t1", "Read", null)));
+        Message result = new Message(Role.USER, List.of(ContentBlock.ToolResult.ok("t1", "x".repeat(5000))));
+        Message next = Message.userText("下一个问题");
+        Message answer = Message.assistant(List.of(new ContentBlock.Text("答复")));
+        List<Message> msgs = List.of(head, use, result, next, answer);
+
         int boundary = AutoCompactor.findBoundary(msgs, 10);
-        assertEquals(1, boundary, "tool_use + tool_result 应整对保留在尾段");
+
+        assertTrue(boundary > 0, "有可压内容时不应返回 0");
+        assertEquals(Role.USER, msgs.get(boundary).role(),
+                "保留段首条必须是 user(压缩后它就是会话首条)");
     }
 
     @Test

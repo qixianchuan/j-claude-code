@@ -116,8 +116,8 @@ class AgentLoopHooksTest {
         Path trust = dir.resolve("trust.json");
         System.setProperty("jcc.trust.file", trust.toString());
         trustedHooks = true;
-        dev.jclaudecode.tool.HooksTrust.trust(trust, settings,
-                dev.jclaudecode.tool.HooksTrust.fingerprintOf(settings));
+        dev.jclaudecode.tool.ProjectTrust.trust(dev.jclaudecode.tool.ProjectTrust.Kind.HOOKS, trust, settings,
+                dev.jclaudecode.tool.ProjectTrust.fingerprintOf(dev.jclaudecode.tool.ProjectTrust.Kind.HOOKS, settings));
 
         ToolRegistry registry = new ToolRegistry();
         registry.register(new ReadTool());
