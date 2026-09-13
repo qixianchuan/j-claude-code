@@ -280,6 +280,16 @@ public final class Layout {
             inputRows.add(truncate(inputRow.toString(), width));
         }
 
+        // 审查 §2.20(round 490):输入行数必须先夹住,否则帧会超过 height。
+        // 括号粘贴一段几十行的代码时 inputRows 可以远多于终端高度,
+        // 于是 beforeInput 被压成 0、rows 被清空,最后 addAll(inputRows) 让总行数 > height
+        // —— 调用方按绝对行号 ESC[row;1H 输出越界行号,整屏被顶出去。
+        // 只保留靠近光标的尾部若干行(最后几行才是用户正在敲的),至少给消息/提示留 1 行。
+        int maxInputRows = Math.max(1, height - 1);
+        if (inputRows.size() > maxInputRows) {
+            inputRows = new ArrayList<>(inputRows.subList(inputRows.size() - maxInputRows, inputRows.size()));
+        }
+
         // 对齐消息区:留出输入区行数
         int beforeInput = Math.max(0, height - inputRows.size());
         if (rows.size() > beforeInput) {
@@ -384,6 +394,35 @@ public final class Layout {
         return sb.toString();
     }
 
+    /**
+     * 计算一行的可见显示宽度:与 {@link #truncate} <b>同一套</b>计量规则
+     * (ANSI 不计宽、组合符 0 列、CJK 与 emoji 2 列)。
+     *
+     * <p>为什么单独抽出来:测试要断言"每行宽度恰好等于 width"。若测试自己重写一遍
+     * 宽度算法,就等于用另一套规则验证这一套 —— 两边一起改错时依然全绿。
+     *
+     * @param text 一行文本(可含 ANSI 转义序列)
+     * @return 可见列数
+     */
+    static int displayWidth(String text) {
+        if (text == null) {
+            return 0;
+        }
+        int w = 0;
+        int i = 0;
+        while (i < text.length()) {
+            char c = text.charAt(i);
+            if (c == ESC) {
+                i = ansiSequenceEnd(text, i);
+                continue;
+            }
+            int cp = text.codePointAt(i);
+            w += charWidth(cp);
+            i += Character.charCount(cp);
+        }
+        return w;
+    }
+
     /** ESC 控制字符:ANSI 转义序列的引导字节,宽度计量时必须整段跳过。 */
     private static final char ESC = 0x1B;
 
@@ -453,6 +492,46 @@ public final class Layout {
         if (codePoint > 0xFFFF) {
             return 2; // emoji 等增补平面字符
         }
+        if (isBmpEmojiPresentation(codePoint)) {
+            return 2; // BMP 内"默认按 emoji 呈现"的字符,现代终端按 2 列渲染
+        }
         return codePoint > 0x2E7F ? 2 : 1; // CJK 宽字符近似
     }
+
+    /**
+     * BMP 内 <b>Emoji_Presentation = Yes</b> 的码点区间(审查 §2.25,round 490)。
+     *
+     * <p><b>为什么需要它</b>:上面的 {@code codePoint > 0xFFFF} 只覆盖了增补平面,
+     * 而 {@code ⏳}(U+23F3)、{@code ✨}(U+2728)、{@code ✅}(U+2705) 这类
+     * 常用符号在 BMP 内、却按 2 列渲染。TUI 的 busy 指示就是 {@code ⏳},
+     * 少算 1 列会让该行比 width 多 1 列 → 终端自动换行 → 其余按绝对行号定位的
+     * 行<b>整体错位</b>(流式输出期间每帧都发生)。
+     *
+     * <p><b>为什么不能用 {@code 0x2600~0x27BF} 一刀切</b>:那片区间里大量字符是
+     * East Asian <b>Ambiguous</b>(如 {@code ⚠} U+26A0、{@code ✓} U+2713、
+     * {@code ★} U+2605),多数终端按 1 列渲染。把它们判成 2 列只是把错位
+     * 换到另一处 —— 权限提示行里的 {@code ⚠} 就会开始错位。
+     * 所以这里只收"默认 emoji 呈现"的那些,歧义宽度维持 1 列。
+     */
+    private static boolean isBmpEmojiPresentation(int codePoint) {
+        for (int i = 0; i < BMP_EMOJI_RANGES.length; i += 2) {
+            if (codePoint >= BMP_EMOJI_RANGES[i] && codePoint <= BMP_EMOJI_RANGES[i + 1]) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** {@link #isBmpEmojiPresentation} 的区间表,成对存放 [起始, 结束]。 */
+    private static final int[] BMP_EMOJI_RANGES = {
+            0x231A, 0x231B, 0x23E9, 0x23EC, 0x23F0, 0x23F3, 0x23F8, 0x23FA,
+            0x25FD, 0x25FE, 0x2614, 0x2615, 0x2648, 0x2653, 0x267F, 0x267F,
+            0x2693, 0x2693, 0x26A1, 0x26A1, 0x26AA, 0x26AB, 0x26BD, 0x26BE,
+            0x26C4, 0x26C5, 0x26CE, 0x26CE, 0x26D4, 0x26D4, 0x26EA, 0x26EA,
+            0x26F2, 0x26F3, 0x26F5, 0x26F5, 0x26FA, 0x26FA, 0x26FD, 0x26FD,
+            0x2705, 0x2705, 0x270A, 0x270B, 0x2728, 0x2728, 0x274C, 0x274C,
+            0x274E, 0x274E, 0x2753, 0x2755, 0x2757, 0x2757, 0x2795, 0x2797,
+            0x27B0, 0x27B0, 0x27BF, 0x27BF, 0x2B1B, 0x2B1C, 0x2B50, 0x2B50,
+            0x2B55, 0x2B55,
+    };
 }

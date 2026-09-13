@@ -44,7 +44,27 @@ public final class Timeouts {
         return readEnv("JCC_API_IDLE_TIMEOUT_MS", DEFAULT_IDLE_MS);
     }
 
+    /**
+     * MCP stdio 读超时。
+     *
+     * <p>系统属性 {@code jcc.mcp.stdio.timeout.ms} 优先于环境变量(与
+     * {@code -Djcc.trust.file} 同款接缝):JVM 内无法改环境变量,而"读超时后通道失效"
+     * 这条路径必须能测 —— 那正是审查 §2.9 修的缺陷,没有接缝就只能靠等 120 秒。
+     *
+     * @return 超时毫秒数;{@code <= 0} 表示不设超时(阻塞到有输出为止)
+     */
     public static long stdioMillis() {
+        String prop = System.getProperty("jcc.mcp.stdio.timeout.ms");
+        if (prop != null && !prop.isBlank()) {
+            try {
+                long v = Long.parseLong(prop.strip());
+                if (v >= 0) {
+                    return v;
+                }
+            } catch (NumberFormatException ignored) {
+                // 拼错就回退环境变量/默认值,与既有 env 解析口径一致
+            }
+        }
         return readEnv("JCC_MCP_STDIO_TIMEOUT_MS", DEFAULT_STDIO_MS);
     }
 

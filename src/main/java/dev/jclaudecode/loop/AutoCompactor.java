@@ -287,6 +287,15 @@ public final class AutoCompactor {
         List<Message> messages = session.messages();
         int boundary = findBoundary(messages, keepTokens);
         if (boundary <= 0) {
+            // 审查 §2.11(round 490):0 有两种含义 —— ①预算覆盖了全部消息(没得压,正常);
+            // ②切不出合法边界(整段是一个巨大的工具对,或历史以 assistant 开头)。
+            // 前者的静默返回是对的;后者意味着"已经超限却压不动",必须让人看见,
+            // 否则现象是上下文溢出 400,而根因藏在这里。
+            if (TokenEstimator.estimate(messages) > keepTokens) {
+                System.err.println("[警告] 会话已超过压缩预算,但切不出合法的压缩边界"
+                        + "(整段可能是单个超大的工具调用对),本次跳过全量压缩。"
+                        + "可 /compact 手动触发,或用 /clear 开新会话。");
+            }
             return Optional.empty();
         }
         String head = serializeHead(messages.subList(0, boundary));

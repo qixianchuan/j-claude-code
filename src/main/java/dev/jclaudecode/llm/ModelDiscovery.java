@@ -34,13 +34,14 @@ public final class ModelDiscovery {
      * @param anthropicStyle true=Anthropic 鉴权(x-api-key + anthropic-version);
      *                       false=OpenAI 兼容(Bearer)
      * @return 排序去重后的模型 id 列表
-     * @throws IOException 网络/HTTP/解析失败(带状态码或原因)
+     * @throws IOException 网络/HTTP/解析失败(带状态码或原因);
+     *                     响应体不是合法 JSON 也走这里(见 {@link #parseIds})
      */
     public static List<String> list(String baseUrl, String apiKey, boolean anthropicStyle)
             throws IOException, InterruptedException {
         String root = baseUrl == null || baseUrl.isBlank()
                 ? (anthropicStyle ? "https://api.anthropic.com" : "https://api.openai.com")
-                : baseUrl.strip().replaceAll("/+$", "");
+                : dirnameOf(baseUrl);
         HttpRequest.Builder builder = HttpRequest.newBuilder()
                 .uri(URI.create(root + "/v1/models"))
                 .timeout(Duration.ofSeconds(TIMEOUT_SECONDS))
@@ -69,8 +70,29 @@ public final class ModelDiscovery {
         return parseIds(resp.body());
     }
 
+    /**
+     * 取端点根:去掉尾部斜杠,并去掉可能已存在的 {@code /v1}。
+     *
+     * <p><b>为什么必须去 {@code /v1}</b>(审查 §2.15,round 490):本仓把 {@code /v1}
+     * 作为 base 的规范取值({@code OpenAICompatProvider.DEFAULT_BASE_URL}、
+     * {@code .env.example}、notes/41 都是 {@code https://api.openai.com/v1}),
+     * 而下面要拼的是 {@code <root>/v1/models} —— 不去重就变成 {@code /v1/v1/models},
+     * 实测 404,于是 {@code /models} 恒失败。对照 {@code AnthropicProvider.endpointFor}
+     * 早已处理这个后缀,这里是同一口径的漏网。
+     *
+     * @param baseUrl 用户配置的基址;允许为 null/空白
+     * @return 不含尾斜杠、不含 {@code /v1} 后缀的端点根
+     */
+    static String dirnameOf(String baseUrl) {
+        String trimmed = baseUrl == null ? "" : baseUrl.strip().replaceAll("/+$", "");
+        if (trimmed.toLowerCase(java.util.Locale.ROOT).endsWith("/v1")) {
+            trimmed = trimmed.substring(0, trimmed.length() - 3).replaceAll("/+$", "");
+        }
+        return trimmed;
+    }
+
     /** 解析 {@code {"data":[{"id":"..."},...]}} 形态;缺 data/非对象视为空表。 */
-    static List<String> parseIds(String json) {
+    static List<String> parseIds(String json) throws IOException {
         TreeSet<String> ids = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         try {
             com.fasterxml.jackson.databind.JsonNode root =
@@ -85,7 +107,12 @@ public final class ModelDiscovery {
                 }
             }
         } catch (IOException e) {
-            throw new IllegalStateException("模型列表解析失败: " + e.getMessage(), e);
+            // 审查 §2.18(round 490):原先抛 IllegalStateException(未检查)。
+            // 调用方 Cli 的 /models 只 catch IOException/InterruptedException,
+            // 于是网关返回 200 + 非 JSON(企业代理登录页是典型)时,未检查异常会
+            // 穿透 REPL 主循环直接把进程打挂。解析失败本来就是 IO 语义的一部分。
+            throw new IOException("模型列表解析失败(响应不是合法 JSON): "
+                    + (json == null ? "(空响应)" : json.length() > 120 ? json.substring(0, 120) + "…" : json), e);
         }
         return new ArrayList<>(ids);
     }

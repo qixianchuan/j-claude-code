@@ -38,6 +38,12 @@ public final class StdioTransport implements Transport {
     private final Process process;
     private final BufferedWriter writer;
     private final BufferedReader reader;
+    /**
+     * 通道是否已失效(审查 §2.9):读超时后置位,此后 {@link #receiveLine()} 直接报错。
+     * 用 AtomicBoolean 是因为 {@link #close()} 可能在另一个线程被调用。
+     */
+    private final java.util.concurrent.atomic.AtomicBoolean broken =
+            new java.util.concurrent.atomic.AtomicBoolean();
 
     /**
      * 启动服务端子进程并接管它的 stdio。
@@ -109,11 +115,24 @@ public final class StdioTransport implements Transport {
      * <p>本实现不返回 {@code null}:stdout 关闭意味着进程已退出,这里直接抛
      * {@link IOException} 把这个终态报上去(契约允许两种表达,见 {@link Transport#receiveLine()})。
      *
+     * <p><b>读超时后本传输永久失效</b>(审查 §2.9,round 490):超时只意味着"调用方不等了",
+     * 那个读线程仍阻塞在 {@code readLine()} 上。若放任不管,下一次 {@code receiveLine}
+     * 会再起一个线程读<b>同一个</b> {@code BufferedReader} —— 两个线程并发读同一非线程安全
+     * 的 reader 会交错、丢行,下一条响应还可能被废弃线程吃掉,通道<b>永久性错乱</b>。
+     * 故超时即置失效位并关闭底层流(关流会让阻塞中的 readLine 抛异常,线程自然退出),
+     * 后续调用直接报错而不是继续污染通道。
+     *
+     * <p>本方法 {@code synchronized}:同一时刻只允许一个读线程,从传输层再兜一道。
+     *
      * @return 一行 JSON-RPC 响应文本,不含行尾换行符
-     * @throws IOException 子进程 stdout 已关闭(进程退出),或读取出错
+     * @throws IOException 子进程 stdout 已关闭(进程退出)、读取出错、读超时,
+     *                     或本传输已因上次读超时失效
      */
     @Override
-    public String receiveLine() throws IOException {
+    public synchronized String receiveLine() throws IOException {
+        if (broken.get()) {
+            throw new IOException("MCP stdio 传输已失效(上次读取超时,通道可能已错乱): 需重建连接");
+        }
         long timeout = dev.jclaudecode.net.Timeouts.stdioMillis();
         if (timeout <= 0) {
             String direct = reader.readLine();
@@ -141,8 +160,17 @@ public final class StdioTransport implements Transport {
             throw new IOException("等待 MCP 服务端响应时被中断", e);
         }
         if (readerThread.isAlive()) {
+            // 三件事必须一起做:标记失效(后续调用不再起第二个读线程)、
+            // 关流(让阻塞中的读线程抛异常退出、卡死的子进程被 destroy 收尾)、
+            // 再抛超时(让调用方知道这一轮没拿到响应)
+            broken.set(true);
+            try {
+                close();
+            } catch (IOException ignored) {
+                // close 的异常不该盖掉超时这个真正的原因
+            }
             throw new IOException("等待 MCP 服务端响应超时(超过 " + timeout
-                    + "ms 未收到一行;可用 JCC_MCP_STDIO_TIMEOUT_MS 调整)");
+                    + "ms 未收到一行;可用 JCC_MCP_STDIO_TIMEOUT_MS 调整;该连接已失效)");
         }
         if (failure[0] != null) {
             throw failure[0];

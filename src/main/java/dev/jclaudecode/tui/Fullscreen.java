@@ -538,7 +538,7 @@ public final class Fullscreen implements AutoCloseable {
         history.append(text);
         // notice 一次性渲染,worker 结束后被结果提示覆盖——每轮仅在超限时提示一次
         long lineCount = session.messages().size() + session.compactions().size();
-        long maxLines = Long.parseLong(System.getenv().getOrDefault("JCC_SESSION_MAX_LINES", "500").strip());
+        long maxLines = dev.jclaudecode.cli.Cli.parseLongOr(System.getenv("JCC_SESSION_MAX_LINES"), 500);
         String hint = segmentHint(lineCount, maxLines);
         if (hint != null) {
             state.notice = hint;

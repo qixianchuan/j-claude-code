@@ -24,7 +24,6 @@ import java.nio.file.Path;
 import dev.jclaudecode.llm.WithRetry;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -145,8 +144,13 @@ public final class AgentLoop {
     /**
      * 会话级"已注入约定目录"集合(notes/366,阶段十 G55):Read 触达子目录时,
      * 该目录链上的 JCC.md 注入一次即登记,防止同一约定反复进上下文。
+     *
+     * <p>必须是并发集合(审查 §2.10,round 490):一轮里多个 Read 会被并行批同时执行,
+     * 而 {@code subdirectorySection} 是在 {@code dynamicLock} <b>之外</b>调用的
+     * (锁只保护 dynamicSystem 的追加)。普通 {@code HashSet} 在并发 add 下会丢元素、
+     * 重复注入,最坏损坏内部桶链。改用并发集合后"只注入一次"的语义在并发下才成立。
      */
-    private final Set<Path> injectedConventions = new HashSet<>();
+    private final Set<Path> injectedConventions = java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** 运行期动态追加的 system 段(子目录约定注入的落点);并发由 {@code #dynamicLock} 保护。 */
     private final StringBuilder dynamicSystem = new StringBuilder();
     private final Object dynamicLock = new Object();
@@ -560,7 +564,21 @@ public final class AgentLoop {
             // 工具结果必须以 user 角色紧跟在含 tool_use 的 assistant 消息之后:
             // Anthropic 要求 tool_use 与其配对的 tool_result 相邻,顺序/配对被打断会以 400 拒绝,
             // 这也是 AutoCompactor 选边界时要回退的原因。整批结果按 toolUses 原顺序回填(notes/31 D2)。
-            List<ContentBlock> resultBlocks = executeBatch(turn.toolUses());
+            List<ContentBlock> resultBlocks;
+            try {
+                resultBlocks = executeBatch(turn.toolUses());
+            } catch (InterruptedException e) {
+                // 审查 §2.14(round 490):此刻 assistant(含 tool_use)已在 497 行落盘,
+                // 若不补 tool_result 就把中断抛出去,磁盘会留下孤儿 tool_use ——
+                // 之后这个会话每次请求都因配对不完整被 API 400 拒绝(400 不重试),
+                // 会话永久不可恢复。中断要继续上抛(用户确实要求停止),但先补齐配对。
+                List<ContentBlock> toolResults = new ArrayList<>();
+                for (ContentBlock.ToolUse tu : turn.toolUses()) {
+                    toolResults.add(ContentBlock.ToolResult.error(tu.id(), "工具执行被中断(未产出结果)"));
+                }
+                session.add(new Message(Role.USER, toolResults));
+                throw e;
+            }
             session.add(new Message(Role.USER, resultBlocks));
         }
     }
@@ -611,6 +629,13 @@ public final class AgentLoop {
                     } catch (java.util.concurrent.ExecutionException e) {
                         results[parallelIdx.get(k)] = ContentBlock.ToolResult.error(
                                 parallelUses.get(k).id(), "工具执行出错: " + rootMessage(e));
+                    } catch (InterruptedException e) {
+                        // Future.get() 被中断时会清掉中断标记,必须在这里补回来,
+                        // 否则上层"是否该停止"的判断会丢信号(审查 §2.14)。
+                        // 孤儿 tool_use 的回填在 runOnce 的调用点做 —— 本方法抛异常后
+                        // 收集到的结果反正也用不上,在那里补才真正落盘。
+                        Thread.currentThread().interrupt();
+                        throw e;
                     }
                 }
             }
@@ -835,9 +860,12 @@ public final class AgentLoop {
      * 子目录约定发现(notes/366,阶段十 G55):Read 成功触达 cwd 内文件时,
      * 把其目录链上尚未注入的 JCC.md 追加进 system 动态段。
      *
-     * <p>线程安全:并行批里多个 Read 同时命中同一目录链时,seen 集合与动态段的更新
-     * 都在同一把锁内完成——同一约定只注入一次;注入失败(读文件 IO 异常)被
-     * {@code ProjectContext} 内部吞掉并给出占位说明,不影响工具结果。
+     * <p>线程安全(审查 §2.10 修正):并行批里多个 Read 会同时调用本方法,而
+     * {@code seen} 集合的更新发生在 {@code subdirectorySection} 内部、在锁外 ——
+     * 因此 {@code injectedConventions} 用的是并发集合(见字段注释)。
+     * {@code dynamicLock} 只负责保护下面 dynamicSystem 的追加不被交叉写坏。
+     * 注入失败(读文件 IO 异常)被 {@code ProjectContext} 内部吞掉并给出占位说明,
+     * 不影响工具结果。
      *
      * @param input Read 工具的入参(取 file_path)
      */

@@ -52,6 +52,35 @@ class ProxySettingsTest {
     }
 
     @Test
+    void proxyWithoutPortUsesSchemeDefault() {
+        // §2.19:企业环境 HTTPS_PROXY=https://proxy.corp(不带端口)极常见。
+        // 旧实现 port<0 直接返回 null → 所有 https 静默直连,"配了代理却连不上"。
+        assertEquals(InetSocketAddress.createUnresolved("proxy.corp", 443),
+                ProxySettings.parse("https://proxy.corp"));
+        assertEquals(InetSocketAddress.createUnresolved("proxy.corp", 80),
+                ProxySettings.parse("http://proxy.corp"));
+    }
+
+    @Test
+    void httpsProxyVariableDefaultsTo443EvenWithoutScheme() {
+        // 没有 scheme 时靠调用方(变量名)给的默认值:fromEnvMap 对 https 变量传 443
+        assertEquals(InetSocketAddress.createUnresolved("proxy.corp", 443),
+                ProxySettings.parse("proxy.corp", 443));
+        assertEquals(InetSocketAddress.createUnresolved("proxy.corp", 80),
+                ProxySettings.parse("proxy.corp", 80));
+        // 单参版本拿不到"是 http 还是 https",保持旧的保守行为(返回 null 而不是瞎猜)
+        assertNull(ProxySettings.parse("proxy.corp"));
+    }
+
+    @Test
+    void noPortProxyActuallyRoutesThroughProxy() {
+        // 端到端:配了无端口代理后,https 目标必须真的走代理(而不是静默直连)
+        Proxy first = first(selector("https://proxy.corp", null, null), "https://api.example.com/v1");
+        assertEquals(Proxy.Type.HTTP, first.type());
+        assertEquals(InetSocketAddress.createUnresolved("proxy.corp", 443), first.address());
+    }
+
+    @Test
     void rejectsMalformedProxy() {
         assertNull(ProxySettings.parse(null));
         assertNull(ProxySettings.parse("   "));

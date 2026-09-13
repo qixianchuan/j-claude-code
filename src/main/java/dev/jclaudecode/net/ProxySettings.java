@@ -50,7 +50,7 @@ public final class ProxySettings {
         if (https == null && http == null && noProxy == null) {
             return ProxySelector.getDefault();
         }
-        return new Selector(parse(https), parse(http), noProxy);
+        return new Selector(parse(https, DEFAULT_HTTPS_PORT), parse(http, DEFAULT_HTTP_PORT), noProxy);
     }
 
     /**
@@ -73,17 +73,42 @@ public final class ProxySettings {
                 + " no_proxy=" + (noProxy == null ? "-" : noProxy);
     }
 
+    /** 无端口且无 scheme 时按变量名语义推断的默认端口。 */
+    private static final int DEFAULT_HTTPS_PORT = 443;
+    private static final int DEFAULT_HTTP_PORT = 80;
+
     /**
      * 解析 {@code host:port} 或 {@code scheme://[user:pass@]host:port};
      * 空/非法返回 null(表示"该协议未配置代理")。
+     *
+     * <p>无端口时按 scheme 补默认({@code http://} → 80,{@code https://} → 443);
+     * 既无端口也无 scheme 时返回 null —— 单参版本拿不到"这个变量是 http 还是 https",
+     * 生产走 {@link #parse(String, int)},由调用方给出准确默认值。
      */
     static InetSocketAddress parse(String raw) {
+        return parse(raw, -1);
+    }
+
+    /**
+     * 解析代理地址,无端口时用 {@code defaultPort}。
+     *
+     * <p><b>为什么要有这个重载</b>(审查 §2.19,round 490):企业环境里
+     * {@code HTTPS_PROXY=https://proxy.corp}(不带端口)是极常见的写法,
+     * 而旧实现在 {@code port < 0} 时直接返回 null —— 于是所有 https 请求<b>静默直连</b>,
+     * 现象是"配了代理却连不上",而类注释明明写着"缺省端口 https=443"。
+     *
+     * @param raw         原始取值
+     * @param defaultPort 无端口时使用的默认值;{@code <= 0} 且无 scheme 可推断时返回 null
+     */
+    static InetSocketAddress parse(String raw, int defaultPort) {
         if (raw == null || raw.isBlank()) {
             return null;
         }
         String s = raw.strip();
+        String schemeName = "";
         int scheme = s.indexOf("://");
         if (scheme >= 0) {
+            schemeName = s.substring(0, scheme).toLowerCase(Locale.ROOT);
             s = s.substring(scheme + 3);
         }
         int at = s.lastIndexOf('@');
@@ -112,6 +137,16 @@ public final class ProxySettings {
         // IPv6 字面量去掉方括号
         if (host.startsWith("[") && host.endsWith("]")) {
             host = host.substring(1, host.length() - 1);
+        }
+        if (port < 0) {
+            // 未写端口:先按 scheme 推断,再用调用方给的默认值(由变量名是 http 还是 https 决定)
+            if ("https".equals(schemeName)) {
+                port = DEFAULT_HTTPS_PORT;
+            } else if ("http".equals(schemeName)) {
+                port = DEFAULT_HTTP_PORT;
+            } else if (defaultPort > 0) {
+                port = defaultPort;
+            }
         }
         if (host.isBlank() || port < 0 || port > 65535) {
             return null;

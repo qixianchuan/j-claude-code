@@ -754,15 +754,15 @@ public final class Session {
         if (compactions.isEmpty()) {
             return null;
         }
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < compactions.size(); i++) {
-            CompactionRecord record = compactions.get(i);
-            sb.append("【早期上下文摘要 ").append(i + 1).append("/").append(compactions.size()).append("】")
-                    .append(System.lineSeparator())
-                    .append(record.summary())
-                    .append(System.lineSeparator());
-        }
-        return sb.toString();
+        // 审查 §2.26(round 490):只返回<b>最新</b>一条摘要。
+        // 每次压缩都把上一次的摘要作为"prior summary"喂给总结模型
+        // (见 AutoCompactor.buildSummaryPrompt),所以最新一条天然是累积结果;
+        // 把全部记录拼起来既重复又自相矛盾,还会随压缩次数线性膨胀
+        // (每条上限 4k token),把上下文预算白白吃掉。
+        // 转写文件仍保存全部记录 —— 那是历史,这里是喂给模型的那一份。
+        CompactionRecord latest = compactions.get(compactions.size() - 1);
+        return "【早期上下文摘要 " + compactions.size() + "/" + compactions.size() + "】"
+                + System.lineSeparator() + latest.summary() + System.lineSeparator();
     }
 
     /**

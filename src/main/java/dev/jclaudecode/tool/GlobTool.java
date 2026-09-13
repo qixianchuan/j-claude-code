@@ -93,7 +93,11 @@ public final class GlobTool implements Tool {
         int total = 0;
         int shown = 0;
         try (Stream<Path> walk = Files.walk(root)) {
-            List<Path> files = walk.filter(Files::isRegularFile)
+        // 审查 §2.21(round 490):walk 默认不跟随<b>目录</b>符号链接,但 isRegularFile
+        // 会跟随<b>文件</b>链接 —— cwd 内一个指向 /etc/passwd 的软链会被当成普通文件,
+        // 随后被读入并回填给模型。而权限门因 readOnly + 起点在 cwd 内自动放行,
+        // 等于绕过 PathSafety 读了工作目录之外的内容。这里显式跳过符号链接。
+            List<Path> files = walk.filter(p -> !Files.isSymbolicLink(p)).filter(Files::isRegularFile)
                     .sorted(Comparator.comparing(p -> p.getFileName().toString()))
                     .toList();
             for (Path file : files) {

@@ -75,7 +75,20 @@ class ModelDiscoveryTest {
 
     @Test
     void parseIdsRejectsGarbage() {
-        assertThrows(IllegalStateException.class, () -> ModelDiscovery.parseIds("not-json"));
+        // round 490 语义变更(非为变绿而改):原先抛 IllegalStateException(未检查)。
+        // 未检查异常会穿透 REPL 的 /models 调用点(那里只 catch IOException/
+        // InterruptedException)直接把进程打挂 —— 网关返回 200 + 非 JSON 时必现。
+        // 解析失败本就是 IO 语义的一部分,改为 IOException 后调用方能正常降级成提示。
+        assertThrows(IOException.class, () -> ModelDiscovery.parseIds("not-json"));
+    }
+
+    @Test
+    void baseUrlWithV1SuffixIsNotDoubled() {
+        // §2.15:本仓把 /v1 作为 base 的规范取值,拼 /v1/models 时不能重复
+        assertEquals("https://api.openai.com", ModelDiscovery.dirnameOf("https://api.openai.com/v1"));
+        assertEquals("https://api.openai.com", ModelDiscovery.dirnameOf("https://api.openai.com/v1/"));
+        assertEquals("https://api.openai.com", ModelDiscovery.dirnameOf("https://api.openai.com"));
+        assertEquals("http://localhost:11434", ModelDiscovery.dirnameOf("http://localhost:11434/v1"));
     }
 
     @TempDir

@@ -938,7 +938,7 @@ public final class Cli {
             while (true) {
                 // Session 自动分段提示(notes/70 D2 + notes/96):行数超阈值(JCC_SESSION_MAX_LINES,默认500)时建议压缩
                 long lineCount = session.messages().size() + session.compactions().size();
-                long maxLines = Long.parseLong(System.getenv().getOrDefault("JCC_SESSION_MAX_LINES", "500").strip());
+                long maxLines = parseLongOr(System.getenv("JCC_SESSION_MAX_LINES"), 500);
                 if (maxLines > 0 && lineCount > maxLines) {
                     out.println("[会话已达 " + lineCount + " 条记录(阈值 " + maxLines + "),建议 /compact 压缩上下文]");
                 }
@@ -1492,7 +1492,7 @@ public final class Cli {
                     + (compacts > 0 ? "(" + compacts + " 次压缩)" : "")
                     + " 会话龄: " + ageDays + " 天");
             // 旧会话提示(notes/62 D1/D2 + notes/111 D1):阈值 JCC_SESSION_OLD_DAYS(默认30),<=0 禁用
-            long oldDays = Long.parseLong(System.getenv().getOrDefault("JCC_SESSION_OLD_DAYS", "30").strip());
+            long oldDays = parseLongOr(System.getenv("JCC_SESSION_OLD_DAYS"), 30);
             if (oldDays > 0 && ageDays > oldDays) {
                 System.err.println("[提示] 该会话较旧(超过 " + ageDays + " 天),建议 /compact 或新建会话");
             }
@@ -1664,6 +1664,42 @@ public final class Cli {
                 ? String.format(java.util.Locale.ROOT, " · 约 $%.4f", cost)
                 : " · 未配单价(JCC_PRICE_*_PER_MTOK)");
         return sb.toString();
+    }
+
+    /**
+     * 解析整数环境变量,非法/缺失时用默认值(审查 §2.23,round 490)。
+     *
+     * <p>为什么不直接 {@code Long.parseLong}:它抛 {@code NumberFormatException}
+     * (未检查),会一路穿透 REPL/TUI 主循环把进程打挂 —— 一个拼错的环境变量
+     * 就让整个工具起不来,而报错信息还跟"环境变量"毫无关系,极难定位。
+     * 与 {@code Hooks.readTimeout}、{@code Checkpoints.effectiveKeep} 的既有口径一致:
+     * 配置非法就回落默认,不阻塞启动。
+     *
+     * @param raw      原始取值;null/空白均视为"未设置"
+     * @param fallback 缺失或非法时的默认值
+     * @return 解析结果或 {@code fallback}
+     */
+    public static long parseLongOr(String raw, long fallback) {
+        if (raw == null || raw.isBlank()) {
+            return fallback;
+        }
+        try {
+            return Long.parseLong(raw.strip());
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    /**
+     * 同 {@link #parseLongOr},整数版。
+     *
+     * @param raw      原始取值
+     * @param fallback 缺失或非法时的默认值
+     * @return 解析结果或 {@code fallback}
+     */
+    public static int parseIntOr(String raw, int fallback) {
+        return (int) Math.max(Integer.MIN_VALUE,
+                Math.min(Integer.MAX_VALUE, parseLongOr(raw, fallback)));
     }
 
     /**
