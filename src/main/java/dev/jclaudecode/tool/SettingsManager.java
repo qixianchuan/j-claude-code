@@ -381,12 +381,11 @@ public final class SettingsManager {
                 root = MAPPER.createObjectNode();
             }
         }
-        ObjectNode perms = root.has("permissions") && root.get("permissions").isObject()
-                ? (ObjectNode) root.get("permissions")
-                : (ObjectNode) root.putObject("permissions");
-        ArrayNode allow = perms.has("allow") && perms.get("allow").isArray()
-                ? (ArrayNode) perms.get("allow")
-                : (ArrayNode) perms.putArray("allow");
+        // R498:改用 Jackson 自带的类型化访问器 withObject/withArray —— 语义与原先的
+        // "存在且类型对就用、否则新建"完全一致,但不再需要强转,因此不触发
+        // -Xlint:all 的"冗余转换"告警(强转是早期重构的遗留)。
+        ObjectNode perms = root.withObject("permissions");
+        ArrayNode allow = perms.withArray("allow");
         for (JsonNode node : allow) {
             if (node.isTextual() && node.asText().equals(rule)) {
                 return; // 已存在,去重

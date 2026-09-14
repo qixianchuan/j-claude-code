@@ -362,6 +362,9 @@ public final class HttpTransport implements Transport {
                 try {
                     getRawIn.close();
                 } catch (IOException ignored) {
+                    // R498:刻意忽略。这里已经在"下行流不可用"的异常路径上,关流失败既无法补救
+                    // 也没有可执行的动作;把它记日志只会污染用户终端。判据:空 catch 必须能说出
+                    // "为什么忽略是安全的",而不是"懒得写"。
                 }
                 getRawIn = null;
             }

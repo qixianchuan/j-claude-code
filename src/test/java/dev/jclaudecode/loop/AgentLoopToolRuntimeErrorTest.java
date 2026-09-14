@@ -20,10 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -84,29 +81,9 @@ class AgentLoopToolRuntimeErrorTest {
     }
 
     private static void assertNoOrphanToolUse(List<Message> messages) {
-        Set<String> open = new HashSet<>();
-        List<String> unmatched = new ArrayList<>();
-        for (Message m : messages) {
-            if (m.role() == Role.ASSISTANT) {
-                for (ContentBlock b : m.content()) {
-                    if (b instanceof ContentBlock.ToolUse tu) {
-                        open.add(tu.id());
-                    }
-                }
-            } else if (m.role() == Role.USER) {
-                for (ContentBlock b : m.content()) {
-                    if (b instanceof ContentBlock.ToolResult tr) {
-                        if (!open.remove(tr.toolUseId())) {
-                            unmatched.add("结果无对应调用: " + tr.toolUseId());
-                        }
-                    }
-                }
-            }
-        }
-        for (String id : open) {
-            unmatched.add("调用无对应结果: " + id);
-        }
-        assertTrue(unmatched.isEmpty(), "会话存在未配对的 tool_use/tool_result: " + unmatched);
+        // R499:改为委托共享断言(判据补齐为四条,见 SessionSequenceAssert);
+        // 调用点与用例意图不变,断言只增不减。
+        dev.jclaudecode.session.SessionSequenceAssert.assertLegal(messages, "会话不变量");
     }
 
     @Test

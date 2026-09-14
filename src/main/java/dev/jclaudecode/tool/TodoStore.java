@@ -65,9 +65,27 @@ public final class TodoStore {
         this.file = dev.jclaudecode.JccPaths.projectAssetDir(cwd).resolve(FILE_NAME);
     }
 
-    /** 新增任务(置 pending);返回分配的 id。文本超限截断。 */
+    /**
+     * 新增任务(置 pending);返回分配的 id。文本超限截断。
+     *
+     * <p><b>容量上限(R498)</b>:{@link #MAX_ITEMS} 此前只有常量与注释、<b>没有任何地方消费它</b>
+     * —— 注释写着"超过就该拆任务/清完成项",代码却不设防,属于"文档说的和代码做的不一样"。
+     * 这里把它变成真护栏:满了就<b>明确拒绝</b>并给出可执行的下一步,而不是无限堆积
+     * (清单会被注入给模型看,越长越占上下文)。
+     *
+     * <p>刻意<b>不做静默丢弃最旧条目</b>:那种"看起来加成功、其实挤掉了别的任务"的
+     * 失败方式比直接报错难查得多。
+     *
+     * @param text 任务文本(超 {@link #MAX_TEXT_CHARS} 截断)
+     * @return 分配的 id
+     * @throws IOException 清单已满({@link #MAX_ITEMS})或落盘失败
+     */
     public synchronized int add(String text) throws IOException {
         List<Todo> todos = readAll();
+        if (todos.size() >= MAX_ITEMS) {
+            throw new IOException("任务清单已满(" + MAX_ITEMS + " 项上限):"
+                    + "请先完成或删除已完成项,或把大任务拆成更少的条目,再新增。");
+        }
         int id = todos.stream().mapToInt(Todo::id).max().orElse(0) + 1;
         todos.add(new Todo(id, clip(text), Status.PENDING));
         writeAll(todos);

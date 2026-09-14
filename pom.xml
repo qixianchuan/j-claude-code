@@ -52,6 +52,13 @@
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-compiler-plugin</artifactId>
         <version>3.13.0</version>
+        <configuration>
+          <!-- R498:打开全部 javac 告警(报告 §4 工程建议)。默认 lint 级别会漏掉
+               deprecation/unchecked/rawtypes/serial 等,开了之后新引入的问题在编译期就能看见。 -->
+          <compilerArgs>
+            <arg>-Xlint:all</arg>
+          </compilerArgs>
+        </configuration>
       </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
