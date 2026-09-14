@@ -73,6 +73,41 @@ class SettingsManagerTest {
         assertEquals(1, merged.allow().size());
     }
 
+    /**
+     * R501(R494-499 复盘)守护:permissions 段<b>类型写坏</b>(字符串/对象形态的 allow)
+     * 时,saveProjectAllow 必须按既有语义<b>替换该段</b>继续写入,而不是抛异常。
+     *
+     * <p>为什么钉这么偏的角落:R498 把手写强转换成 {@code withObject/withArray} 时引入了
+     * 行为漂移 —— Jackson 2.17 实测对"存在但非对象"的现值抛
+     * {@code UnsupportedOperationException}(默认 {@code OverwriteMode.NULLS}),而调用点
+     * {@code approveWithMemory} 只 {@code catch (IOException)},未检查异常会直接穿透,
+     * 让用户按"永久允许(p)"的瞬间炸掉整个会话(旧版则静默替换、正常落规则)。
+     */
+    @Test
+    void saveProjectAllowReplacesTypeMismatchedSections() throws Exception {
+        Path cwd = dir.resolve("repo");
+        Files.createDirectories(cwd.resolve(".jclaudecode"));
+        Path file = cwd.resolve(".jclaudecode").resolve("settings.json");
+        // 形态一:permissions 是字符串;形态二:allow 是对象 —— 两类都要能继续写
+        Files.writeString(file, "{\"permissions\":\"手改写坏的\",\"model\":\"m\"}");
+        SettingsManager.saveProjectAllow(cwd, "Bash(echo a)");
+        SettingsManager.PermissionSettings merged1 = SettingsManager.load(
+                dir.resolve("no-global.json"), file);
+        assertEquals(1, merged1.allow().size(), "permissions 段写坏时也应正常落规则");
+        assertEquals("m", new com.fasterxml.jackson.databind.ObjectMapper()
+                        .readTree(Files.readString(file)).path("model").asText(),
+                "段外的其它键必须原样保留");
+
+        Files.writeString(file, "{\"permissions\":{\"allow\":{\"not\":\"array\"}},\"model\":\"m2\"}");
+        SettingsManager.saveProjectAllow(cwd, "Bash(echo b)");
+        SettingsManager.PermissionSettings merged2 = SettingsManager.load(
+                dir.resolve("no-global.json"), file);
+        assertEquals(1, merged2.allow().size(), "allow 形态写坏时也应替换后落规则");
+        assertEquals("m2", new com.fasterxml.jackson.databind.ObjectMapper()
+                        .readTree(Files.readString(file)).path("model").asText(),
+                "段外的其它键必须原样保留");
+    }
+
     @Test
     void underscorePrefixedKeysAreIgnored() throws Exception {
         // G20 闭环(notes/187 D1):/init 模板的 _mcpAuth/_example 等下划线键不应影响规则解析

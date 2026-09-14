@@ -360,7 +360,9 @@ public final class SettingsManager {
      * <p>不变量:已存在的同文规则直接返回(幂等,不会把 allow 越点越长);
      * 复用文件里已有的 JSON 结构,只在 {@code permissions.allow} 上追加,
      * 用户手写的其它键原样保留。原文件损坏时重建一个新对象 —— 只丢损坏的设置,
-     * 不影响其它文件。
+     * 不影响其它文件。段<b>类型写坏</b>(如 {@code permissions} 是字符串、{@code allow}
+     * 是对象)时按既有语义<b>替换该段</b>继续写入(R501:恢复 withObject 之前的口径,
+     * 不得抛异常 —— 调用点只兜 IOException,未检查异常会让"永久允许"直接炸会话)。
      *
      * @param cwd  工作目录
      * @param rule 要持久化的规则串(通常是 {@code Bash(<命令>)} 精确形态)
@@ -381,11 +383,17 @@ public final class SettingsManager {
                 root = MAPPER.createObjectNode();
             }
         }
-        // R498:改用 Jackson 自带的类型化访问器 withObject/withArray —— 语义与原先的
-        // "存在且类型对就用、否则新建"完全一致,但不再需要强转,因此不触发
-        // -Xlint:all 的"冗余转换"告警(强转是早期重构的遗留)。
-        ObjectNode perms = root.withObject("permissions");
-        ArrayNode allow = perms.withArray("allow");
+        // R501 修复(R494-499 复盘):这里必须是"存在且类型对就用,否则**替换该段**"的
+        // 原有语义。不能用 withObject/withArray——Jackson 2.17 实测(探针)对"存在但非
+        // 对象/数组"的现值抛 UnsupportedOperationException(默认 OverwriteMode.NULLS),
+        // 而旧实现是静默替换;行为漂移会让"settings.json 的 permissions 段被写坏"
+        // (手改/别的工具写入)的用户在选永久允许(p)时整个会话崩掉 —— 调用点
+        // approveWithMemory 只 catch IOException,未检查异常直接穿透。
+        // instanceof 模式匹配同样无强转,-Xlint:all 下零告警。
+        JsonNode existingPerms = root.get("permissions");
+        ObjectNode perms = existingPerms instanceof ObjectNode o ? o : root.putObject("permissions");
+        JsonNode existingAllow = perms.get("allow");
+        ArrayNode allow = existingAllow instanceof ArrayNode a ? a : perms.putArray("allow");
         for (JsonNode node : allow) {
             if (node.isTextual() && node.asText().equals(rule)) {
                 return; // 已存在,去重
