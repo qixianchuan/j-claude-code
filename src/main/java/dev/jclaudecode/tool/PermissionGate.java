@@ -293,30 +293,77 @@ public final class PermissionGate {
      * R474(G86):权限裁决审计——每次 check 落一行 JSONL 到 {@code <JCC_HOME>/audit.jsonl}
      * (time/tool/target/verdict),合规可追溯。{@code JCC_AUDIT=0} 关闭;写失败静默
      * (审计是可观测性设施,不能反过来影响裁决主流程)。target 截断到 200 字符防日志膨胀。
+     *
+     * <p>R502:加<b>软上限轮转</b> —— 此前只追加、无上限,长期使用 audit.jsonl 无限膨胀
+     * (默认开启且无轮转)。超过 {@link #DEFAULT_MAX_AUDIT_BYTES} 时改名保留一代
+     * ({@code audit.jsonl.1},REPLACE_EXISTING,磁盘占用上限 ≈ 2×阈值);
+     * 轮转失败(Windows 上文件被并发打开等)不丢审计:放弃本轮轮转继续追加,下次再试。
+     * 可用系统属性 {@code jcc.audit.maxBytes} 覆盖阈值(测试/脚本用)。
+     * 检查+改名+追加整体串行化(实例锁):防并发轮转互踩;审计频率 = 每工具调用一次,无争用。
      */
     private void writeAudit(String toolName, String primaryValue, Verdict verdict) {
         if ("0".equals(System.getenv("JCC_AUDIT"))) {
             return;
         }
-        try {
-            java.nio.file.Path auditFile = auditOverride != null ? auditOverride
-                    : dev.jclaudecode.JccPaths.globalAssetDir().resolve("audit.jsonl");
-            java.nio.file.Files.createDirectories(auditFile.getParent());
-            String target = primaryValue == null ? "" : primaryValue;
-            if (target.length() > 200) {
-                target = target.substring(0, 200) + "…";
+        synchronized (auditLock) {
+            try {
+                java.nio.file.Path auditFile = auditOverride != null ? auditOverride
+                        : dev.jclaudecode.JccPaths.globalAssetDir().resolve("audit.jsonl");
+                java.nio.file.Files.createDirectories(auditFile.getParent());
+                rotateAuditIfNeeded(auditFile);
+                String target = primaryValue == null ? "" : primaryValue;
+                if (target.length() > 200) {
+                    target = target.substring(0, 200) + "…";
+                }
+                com.fasterxml.jackson.databind.node.ObjectNode entry =
+                        new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode()
+                                .put("time", java.time.Instant.now().toString())
+                                .put("tool", toolName)
+                                .put("target", target)
+                                .put("verdict", verdict.name());
+                java.nio.file.Files.writeString(auditFile, entry.toString() + System.lineSeparator(),
+                        java.nio.charset.StandardCharsets.UTF_8, java.nio.file.StandardOpenOption.CREATE,
+                        java.nio.file.StandardOpenOption.APPEND);
+            } catch (Exception ignored) {
+                // 审计失败静默
             }
-            com.fasterxml.jackson.databind.node.ObjectNode entry =
-                    new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode()
-                            .put("time", java.time.Instant.now().toString())
-                            .put("tool", toolName)
-                            .put("target", target)
-                            .put("verdict", verdict.name());
-            java.nio.file.Files.writeString(auditFile, entry.toString() + System.lineSeparator(),
-                    java.nio.charset.StandardCharsets.UTF_8, java.nio.file.StandardOpenOption.CREATE,
-                    java.nio.file.StandardOpenOption.APPEND);
+        }
+    }
+
+    /** R502:审计文件软上限(5MB)。 */
+    static final long DEFAULT_MAX_AUDIT_BYTES = 5L * 1024 * 1024;
+
+    /** R502:轮转+追加的互斥锁(实例级:gate 单实例持有全部审计写入)。 */
+    private final Object auditLock = new Object();
+
+    /** 轮转阈值:系统属性 {@code jcc.audit.maxBytes} 优先(非法值静默回退默认)。 */
+    private static long maxAuditBytes() {
+        String p = System.getProperty("jcc.audit.maxBytes");
+        if (p != null && !p.isBlank()) {
+            try {
+                long v = Long.parseLong(p.strip());
+                if (v > 0) {
+                    return v;
+                }
+            } catch (NumberFormatException ignored) {
+                // 属性写坏用默认值
+            }
+        }
+        return DEFAULT_MAX_AUDIT_BYTES;
+    }
+
+    /** R502:超软上限时轮转 {@code audit.jsonl} → {@code audit.jsonl.1};失败不丢审计,下次再试。 */
+    private void rotateAuditIfNeeded(java.nio.file.Path auditFile) {
+        try {
+            if (!java.nio.file.Files.isRegularFile(auditFile)
+                    || java.nio.file.Files.size(auditFile) <= maxAuditBytes()) {
+                return;
+            }
+            java.nio.file.Files.move(auditFile,
+                    auditFile.resolveSibling(auditFile.getFileName().toString() + ".1"),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         } catch (Exception ignored) {
-            // 审计失败静默
+            // 轮转失败不丢审计:放弃本轮,继续追加,下次 check 再试
         }
     }
 

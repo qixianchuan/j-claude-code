@@ -53,7 +53,9 @@ public final class WebFetchTool implements Tool {
     public WebFetchTool() {
         this(HttpClient.newBuilder()
                 .connectTimeout(Duration.ofMillis(dev.jclaudecode.net.Timeouts.connectMillis()))
-                .followRedirects(HttpClient.Redirect.NORMAL)
+                // R502:重定向改为逐跳手动跟随(NEVER + 手动循环),每一跳都重新过
+                // SSRF 校验 —— 否则公网 30x 跳内网会绕过发送前的地址检查
+                .followRedirects(HttpClient.Redirect.NEVER)
                 .proxy(dev.jclaudecode.net.ProxySettings.fromEnv())
                 .build());
     }
@@ -79,7 +81,7 @@ public final class WebFetchTool implements Tool {
         parameters.putArray("required").add("url");
         return new ToolSpec(NAME,
                 "抓取网页并转为纯文本(剥脚本/样式/标签)。用于查文档、issue、博客等外网内容;"
-                        + "出网默认需确认。仅支持 http/https。",
+                        + "出网默认需确认。仅支持 http/https;环回/内网地址默认拒绝,确需内网可显式放行。",
                 parameters, false, false);
     }
 
@@ -104,22 +106,50 @@ public final class WebFetchTool implements Tool {
                 : DEFAULT_MAX_CHARS;
         maxChars = Math.min(Math.max(maxChars, 200), MAX_CHARS_LIMIT);
 
-        HttpRequest request = HttpRequest.newBuilder()
-                .uri(uri)
-                .timeout(Duration.ofMillis(dev.jclaudecode.net.Timeouts.responseMillis()))
-                .header("user-agent", "jcc-webfetch/0.5")
-                .header("accept", "text/html,text/plain,application/json;q=0.9,*/*;q=0.5")
-                .GET()
-                .build();
-        HttpResponse<InputStream> response;
-        try {
-            response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new ToolException("抓取被中断。");
-        } catch (IOException e) {
-            throw new ToolException("抓取失败: " + e.getMessage()
-                    + "(代理/超时可用 JCC_HTTP(S)_PROXY 与 JCC_API_*_TIMEOUT_MS 调整)");
+        // R502:SSRF 边界 —— 默认拒绝解析到环回/内网/链路本地地址的目标,重定向逐跳复检。
+        // 云元数据端点(169.254.169.254)与本机服务是最常被试探的目标;内网企业 wiki 等
+        // 确有需求的场景用系统属性 jcc.webfetch.allowPrivate=1 或环境变量
+        // JCC_WEBFETCH_ALLOW_PRIVATE=1 显式放行(属性优先,与 jcc.home 同口径)。
+        HttpResponse<InputStream> response = null;
+        URI current = uri;
+        for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
+            if (!allowPrivateTargets()) {
+                assertPublicHost(current);
+            }
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(current)
+                    .timeout(Duration.ofMillis(dev.jclaudecode.net.Timeouts.responseMillis()))
+                    .header("user-agent", "jcc-webfetch/0.5")
+                    .header("accept", "text/html,text/plain,application/json;q=0.9,*/*;q=0.5")
+                    .GET()
+                    .build();
+            try {
+                response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new ToolException("抓取被中断。");
+            } catch (IOException e) {
+                throw new ToolException("抓取失败: " + e.getMessage()
+                        + "(代理/超时可用 JCC_HTTP(S)_PROXY 与 JCC_API_*_TIMEOUT_MS 调整)");
+            }
+            int status = response.statusCode();
+            if (status >= 300 && status < 400 && hop < MAX_REDIRECTS) {
+                String location = response.headers().firstValue("location").orElse(null);
+                try (InputStream discard = response.body()) {
+                    // 3xx 不读正文,排空关闭即可
+                }
+                if (location == null || location.isBlank()) {
+                    throw new ToolException("HTTP " + status + "(重定向缺少 Location 头): " + current);
+                }
+                URI next = current.resolve(location);
+                String nextScheme = next.getScheme() == null ? "" : next.getScheme().toLowerCase(Locale.ROOT);
+                if (!"http".equals(nextScheme) && !"https".equals(nextScheme)) {
+                    throw new ToolException("重定向到不支持的协议(仅 http/https): " + next);
+                }
+                current = next;
+                continue;
+            }
+            break;
         }
         if (response.statusCode() >= 300) {
             String snippet = readLimitedText(response.body(), 500);
@@ -145,6 +175,68 @@ public final class WebFetchTool implements Tool {
 
     private static boolean isHtml(String contentType) {
         return contentType.toLowerCase(Locale.ROOT).contains("html");
+    }
+
+    /** R502:重定向跟随上限(与 HttpClient NORMAL 的默认上限同级)。 */
+    static final int MAX_REDIRECTS = 5;
+
+    /**
+     * R502:是否放行内网目标。系统属性 {@code jcc.webfetch.allowPrivate} 优先
+     * (进程内可设,测试/脚本用),其次环境变量 {@code JCC_WEBFETCH_ALLOW_PRIVATE}
+     * (用户环境默认值)—— 与 {@code JccPaths.home} 的"属性 > 环境变量"同口径。
+     */
+    static boolean allowPrivateTargets() {
+        String prop = System.getProperty("jcc.webfetch.allowPrivate");
+        if (prop != null && !prop.isBlank()) {
+            return prop.strip().equals("1");
+        }
+        return "1".equals(System.getenv("JCC_WEBFETCH_ALLOW_PRIVATE"));
+    }
+
+    /**
+     * R502:校验目标主机的<b>全部</b>解析地址都不落在受限网段(逐个地址检查,
+     * 多地址域名只要有一个落在内网即拒绝)。
+     *
+     * <p>覆盖网段:环回(127/8、::1)、链路本地(169.254/16、fe80::/10,含云元数据端点)、
+     * 站点内(10/8、172.16/12、192.168/16)、未指定地址(0.0.0.0)、IPv6 唯一本地
+     * (fc00::/7)、CGNAT(100.64/10)。
+     *
+     * <p>如实声明边界:本方法校验的是 DNS 解析结果,实际连接时 HttpClient 会再次解析,
+     * DNS rebinding 的窄窗口依然存在 —— 这一层挡的是"直连内网/元数据端点"的常见形态,
+     * 不声称完备;配合重定向逐跳复检,已覆盖最现实的绕过路径。
+     */
+    private static void assertPublicHost(URI uri) throws ToolException {
+        String host = uri.getHost();
+        if (host == null || host.isBlank()) {
+            throw new ToolException("url 缺少主机名,无法校验目标地址: " + uri);
+        }
+        java.net.InetAddress[] addresses;
+        try {
+            addresses = java.net.InetAddress.getAllByName(host);
+        } catch (java.net.UnknownHostException e) {
+            throw new ToolException("域名无法解析: " + host);
+        }
+        for (java.net.InetAddress addr : addresses) {
+            if (isRestrictedAddress(addr)) {
+                throw new ToolException("目标 " + host + " 解析到环回/内网/链路本地地址("
+                        + addr.getHostAddress() + "),默认拒绝抓取 —— 这类地址可能指向本机服务"
+                        + "或云元数据端点(169.254.169.254)。确需抓取内网资源时,设系统属性"
+                        + " jcc.webfetch.allowPrivate=1 或环境变量 JCC_WEBFETCH_ALLOW_PRIVATE=1 显式放行。");
+            }
+        }
+    }
+
+    /** 环回 / 链路本地 / 站点内 / 未指定 / IPv6 唯一本地(fc00::/7)/ CGNAT(100.64/10)。 */
+    static boolean isRestrictedAddress(java.net.InetAddress addr) {
+        if (addr.isLoopbackAddress() || addr.isLinkLocalAddress()
+                || addr.isAnyLocalAddress() || addr.isSiteLocalAddress()) {
+            return true;
+        }
+        byte[] b = addr.getAddress();
+        if (addr instanceof java.net.Inet6Address) {
+            return b.length > 0 && (b[0] & 0xFE) == 0xFC; // fc00::/7 unique local
+        }
+        return b.length > 1 && (b[0] & 0xFF) == 100 && (b[1] & 0xC0) == 128; // 100.64.0.0/10
     }
 
     /** 限量读流并转文本(超限部分丢弃——我们只承诺前 max 字节可用)。 */

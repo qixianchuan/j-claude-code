@@ -44,4 +44,31 @@ class PermissionGateAuditTest {
         gate.check("Read", "./a.java", true, true);
         assertTrue(true);
     }
+
+    /**
+     * R502(候选池 #3):审计文件软上限轮转 —— 超过 jcc.audit.maxBytes 时改名保留一代
+     * (audit.jsonl.1),主文件从零继续追加。轮转失败不丢审计(此处验证成功路径)。
+     */
+    @Test
+    void auditRotatesWhenOverSoftLimit() throws Exception {
+        Path audit = dir.resolve("audit.jsonl");
+        PermissionGate gate = PermissionGate.defaults();
+        gate.setAuditFileForTest(audit);
+        System.setProperty("jcc.audit.maxBytes", "1200");
+        try {
+            for (int i = 0; i < 40; i++) {
+                gate.check("Bash", "echo entry-" + i + "-012345678901234567890123456789", false, true);
+            }
+        } finally {
+            System.clearProperty("jcc.audit.maxBytes");
+        }
+        Path rotated = dir.resolve("audit.jsonl.1");
+        assertTrue(Files.isRegularFile(rotated), "超过软上限应轮转出 audit.jsonl.1");
+        assertTrue(Files.size(rotated) > 500, ".1 应持有轮转前的历史批次");
+        assertTrue(Files.size(audit) <= 1600,
+                "轮转后主文件应回到阈值附近,实际: " + Files.size(audit));
+        int mainLines = Files.readAllLines(audit).size();
+        assertTrue(mainLines >= 1 && mainLines <= 10,
+                "主文件应只剩最后一批少量条目,实际: " + mainLines);
+    }
 }

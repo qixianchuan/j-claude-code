@@ -580,6 +580,16 @@ public final class AgentLoop {
                 throw e;
             }
             session.add(new Message(Role.USER, resultBlocks));
+            if (cancelRequested) {
+                // R502:工具相位取消 —— 已产出的工具结果已保留落盘(配对完整),
+                // 本轮到此为止;停因记 "cancelled",与 provider 相位的 finishCancelledTurn
+                // 同口径(取消不是错误:不抛异常、不计失败)。下一轮 while 顶部的
+                // cancelRequested=false 不会先于本检查执行 —— 本检查在同一个循环体内。
+                return finishTurn(new TurnResult(
+                        "已取消(工具执行阶段)。已完成的工具结果已保留。",
+                        toolTurns, "cancelled",
+                        TokenEstimator.statusText(session.messages(), contextLimit)));
+            }
         }
     }
 
@@ -648,6 +658,14 @@ public final class AgentLoop {
         List<ContentBlock.ToolUse> parallelUses = new ArrayList<>();
 
         for (int i = 0; i < n; i++) {
+            // R502:工具相位的取消检查点(工具边界)。ESC 语义 = 本批到此为止:
+            // 不再发起新的 preflight(尤其不再弹 ask 交互)与执行;已执行的结果保留,
+            // 未执行的槽位在本方法末尾统一回填取消说明。执行中的单个调用不打断
+            // (协作式取消:Write/Edit/Bash 半途中断会留下脏状态或孤儿子进程,风险大于收益;
+            // 单个挂死工具仍会等它自己的超时 —— 这条边界在 README 里如实说明)。
+            if (cancelRequested) {
+                break;
+            }
             ContentBlock.ToolUse tu = toolUses.get(i);
             ContentBlock preflight = preflightTool(tu); // 未注册/deny/ask拒绝 → 直接结果;null = 可执行
             if (preflight != null) {
@@ -674,9 +692,18 @@ public final class AgentLoop {
             try {
                 List<java.util.concurrent.Future<ContentBlock>> futures = new ArrayList<>();
                 for (ContentBlock.ToolUse tu : parallelUses) {
+                    // R502:取消后不再提交新任务(已提交的在收割循环里处理)
+                    if (cancelRequested) {
+                        break;
+                    }
                     futures.add(pool.submit(() -> invokeTool(tu)));
                 }
-                for (int k = 0; k < parallelUses.size(); k++) {
+                for (int k = 0; k < futures.size(); k++) {
+                    // R502:取消后停止等待;finally 的 shutdownBounded 会 shutdownNow,
+                    // 在跑的只读工具被中断 —— 它们无跨调用状态,中断安全(与串行写工具不同)
+                    if (cancelRequested) {
+                        break;
+                    }
                     try {
                         results[parallelIdx.get(k)] = futures.get(k).get();
                     } catch (java.util.concurrent.ExecutionException e) {
@@ -696,8 +723,15 @@ public final class AgentLoop {
             }
         }
         List<ContentBlock> ordered = new ArrayList<>(n);
-        for (ContentBlock r : results) {
-            ordered.add(r);
+        for (int i = 0; i < n; i++) {
+            // R502:取消路径的槽位回填 —— tool_use/tool_result 配对必须完整(否则下一轮
+            // 请求被 API 400 拒、会话永久卡死),已执行的结果原样保留,"部分输出保留"成立。
+            // 正常路径下 results[i] 不会为 null,这里同时充当防御性兜底。
+            if (results[i] == null) {
+                results[i] = ContentBlock.ToolResult.error(toolUses.get(i).id(),
+                        cancelRequested ? "本轮已取消(ESC),该工具未执行。" : "工具未执行。");
+            }
+            ordered.add(results[i]);
         }
         return ordered;
     }
