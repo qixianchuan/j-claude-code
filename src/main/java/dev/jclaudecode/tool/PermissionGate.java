@@ -363,19 +363,43 @@ public final class PermissionGate {
         return DEFAULT_MAX_AUDIT_BYTES;
     }
 
-    /** R502:超软上限时轮转 {@code audit.jsonl} → {@code audit.jsonl.1};失败不丢审计,下次再试。 */
+    /** R502:超软上限时轮转;R506:可按开关改为 gzip 压缩归档。失败不丢审计,下次再试。 */
     private void rotateAuditIfNeeded(java.nio.file.Path auditFile) {
         try {
             if (!java.nio.file.Files.isRegularFile(auditFile)
                     || java.nio.file.Files.size(auditFile) <= maxAuditBytes()) {
                 return;
             }
-            java.nio.file.Files.move(auditFile,
-                    auditFile.resolveSibling(auditFile.getFileName().toString() + ".1"),
-                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            String name = auditFile.getFileName().toString();
+            if (gzipArchiveEnabled()) {
+                // R506:gzip 归档 —— 历史批次只读、JSONL 文本压缩比高;先写 .1.gz 成功后才删
+                // 原件(任何一步失败都会走下方 catch:放弃本轮继续追加,下次再试)。
+                // 若此前以普通模式轮转过,遗留的 .1 平铺档不再被引用,由用户自行清理。
+                java.nio.file.Path gz = auditFile.resolveSibling(name + ".1.gz");
+                try (var gzOut = new java.util.zip.GZIPOutputStream(java.nio.file.Files.newOutputStream(gz,
+                        java.nio.file.StandardOpenOption.CREATE,
+                        java.nio.file.StandardOpenOption.TRUNCATE_EXISTING));
+                     java.io.InputStream in = java.nio.file.Files.newInputStream(auditFile)) {
+                    in.transferTo(gzOut);
+                }
+                java.nio.file.Files.delete(auditFile);
+            } else {
+                java.nio.file.Files.move(auditFile,
+                        auditFile.resolveSibling(name + ".1"),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
         } catch (Exception ignored) {
             // 轮转失败不丢审计:放弃本轮,继续追加,下次 check 再试
         }
+    }
+
+    /** R506:gzip 归档开关 —— 属性 {@code jcc.audit.gzip} 优先于环境变量 {@code JCC_AUDIT_GZIP}。 */
+    private static boolean gzipArchiveEnabled() {
+        String prop = System.getProperty("jcc.audit.gzip");
+        if (prop != null && !prop.isBlank()) {
+            return prop.strip().equals("1");
+        }
+        return "1".equals(System.getenv("JCC_AUDIT_GZIP"));
     }
 
     private Verdict checkInner(String toolName, String primaryValue, boolean toolReadOnly, boolean insideCwd) {
