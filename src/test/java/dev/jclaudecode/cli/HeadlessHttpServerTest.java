@@ -152,6 +152,31 @@ class HeadlessHttpServerTest {
         }
     }
 
+    /**
+     * R504:请求体软上限 —— 超过 1MB 的 /run 请求按 413 拒绝(合法负载远小于此;
+     * 此前 readAllBytes 无上限,失控客户端可撑爆堆)。
+     */
+    @Test
+    void oversizedBodyRejectedWith413() throws Exception {
+        HeadlessHttpServer server = new HeadlessHttpServer("tok", (p, d) -> "x");
+        int port = server.start(0);
+        try {
+            byte[] huge = new byte[HeadlessHttpServer.MAX_BODY_BYTES + 1];
+            java.util.Arrays.fill(huge, (byte) 'a');
+            HttpResponse<String> resp = HttpClient.newHttpClient().send(
+                    HttpRequest.newBuilder()
+                            .uri(URI.create("http://127.0.0.1:" + port + "/run"))
+                            .header("Authorization", "Bearer tok")
+                            .POST(HttpRequest.BodyPublishers.ofByteArray(huge))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(413, resp.statusCode(), resp.body());
+            assertTrue(resp.body().contains("too large"), resp.body());
+        } finally {
+            server.stop();
+        }
+    }
+
     @TempDir
     Path dir;
 }

@@ -133,11 +133,18 @@ public final class PermissionGate {
     public record JsonArgument(Object value) {
     }
 
-    private final List<String> denyRules = new ArrayList<>();
-    private final List<String> allowRules = new ArrayList<>();
+    // R504:三个规则容器用写时复制(CopyOnWriteArrayList/Set)——规则读多写少
+    // (每次 check 都要遍历,增删只在"永久允许"落账/设置加载时发生),快照语义让
+    // 读方(TUI worker 线程的 check)无需任何同步,写方(交互线程)的变更对读方
+    // 立即可见。此前是普通 ArrayList/HashSet:变更对其它线程**不保证可见**
+    // (且迭代期间并发写会 CME),属于复审 R493 留下的可见性小竞态。
+    private final List<String> denyRules = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private final List<String> allowRules = new java.util.concurrent.CopyOnWriteArrayList<>();
     /** "本次会话允许"记忆(FR-20/notes/13 D4):Tool(exact) 形态,仅内存,不落盘。 */
-    private final Set<String> sessionAllows = new HashSet<>();
-    private boolean bypassAll;
+    private final Set<String> sessionAllows =
+            java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+    /** volatile:虽然当前只在启动装配时写,防线取全,避免未来误加运行期入口。 */
+    private volatile boolean bypassAll;
 
     /**
      * 权限模式(notes/338,学自 soloncode-ref 的 plan/acceptEdits/sandbox 档位)。
@@ -158,8 +165,12 @@ public final class PermissionGate {
 
     /** 当前模式;volatile 因为 TUI worker 线程读、输入线程写。 */
     private volatile Mode mode = Mode.DEFAULT;
-    /** plan 模式(ADR-003 round 25 / notes/25 D1):非只读工具一律拒绝,只读照常。 */
-    private boolean planMode;
+    /**
+     * plan 模式(ADR-003 round 25 / notes/25 D1):非只读工具一律拒绝,只读照常。
+     * volatile:与 {@link #mode} 同理 —— TUI 的 plan 切换在按键线程写,
+     * 工具裁决在 worker 线程读(R504:此前非 volatile,可见性无保证)。
+     */
+    private volatile boolean planMode;
 
     /** 构造一个空规则集(默认:无 deny、无 allow,一切非只读操作都要询问)。 */
     public PermissionGate() {

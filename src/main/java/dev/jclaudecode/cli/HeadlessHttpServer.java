@@ -103,7 +103,14 @@ public final class HeadlessHttpServer {
         }
         JsonNode body;
         try {
-            body = MAPPER.readTree(ex.getRequestBody().readAllBytes());
+            // R504:请求体限量读 —— /run 只需要 prompt 与少量配置,1MB 绰绰有余;
+            // 此前 readAllBytes 无上限,失控客户端(或被利用的脚本)可用巨包撑爆堆。
+            byte[] raw = readBounded(ex.getRequestBody(), MAX_BODY_BYTES);
+            if (raw == null) {
+                respond(ex, 413, "{\"error\":\"body too large (limit 1MB)\"}");
+                return;
+            }
+            body = MAPPER.readTree(raw);
         } catch (Exception e) {
             respond(ex, 400, "{\"error\":\"invalid json body\"}");
             return;
@@ -142,9 +149,37 @@ public final class HeadlessHttpServer {
         // try-with-resources 关闭 body → 连接关闭(一次性执行:run 事件即终点)
     }
 
+    /** R504:请求体软上限(1MB)。/run 的合法负载远小于此;超限按 413 拒绝。 */
+    static final int MAX_BODY_BYTES = 1024 * 1024;
+
+    /**
+     * R504:限量读请求体 —— 累计超过 max 即返回 {@code null}(调用方回 413),
+     * 绝不把超限内容读进内存。
+     */
+    private static byte[] readBounded(java.io.InputStream in, int max) throws IOException {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int read;
+        while ((read = in.read(buf)) > 0) {
+            if (out.size() + read > max) {
+                return null;
+            }
+            out.write(buf, 0, read);
+        }
+        return out.toByteArray();
+    }
+
     private boolean authorized(HttpExchange ex) {
         String auth = ex.getRequestHeaders().getFirst("Authorization");
-        return auth != null && auth.equals("Bearer " + token);
+        if (auth == null) {
+            return false;
+        }
+        // R504:常量时间比较 —— String.equals 首个不同字符即短路,理论上可被计时侧信道
+        // 逐字符逼近 token;MessageDigest.isEqual 对输入恒定耗时(只泄露长度差)。
+        // 本机回环 + 长随机 token 下实际风险很低,但改造成本一行,防线取全。
+        return java.security.MessageDigest.isEqual(
+                auth.getBytes(StandardCharsets.UTF_8),
+                ("Bearer " + token).getBytes(StandardCharsets.UTF_8));
     }
 
     /** 写一行 SSE 事件并冲刷(慢消费容忍:HTTP 本身即背压,不再额外处理)。 */
