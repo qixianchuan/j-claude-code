@@ -7,7 +7,7 @@
 用纯 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态**:v0.7 · 0.7.0 · 501 轮 · 914 测试全绿 · 389 份笔记 · **交互**:REPL + 全屏 TUI · steer 插话 · **双端命令面一致(notes/380)** · /rewind /restore /todo /tasks(含 kill) /sessions(备注/搜索/软删) /export /effort /goal /models /status /usage /mode /history /init /theme /help · **运行中 ESC 取消当前轮(部分输出保留)** · **多行输入**(Alt+Enter / 括号粘贴 / REPL 续行) · 权限审计日志(JCC_AUDIT=0 关) · 输入 @文件 引用展开 + **图片附件**(`@shot.png` / `@img:路径`) · Skills/自定义命令 · memory 记忆 · JCC.md 分层约定 · 生命周期 hooks(**六事件**:PreToolUse 阻断/PostToolUse/Stop/UserPromptSubmit/PreCompact/SessionStart;**项目层 hooks 需 /trust-hooks 两步授权**、**项目层 MCP 需 /trust-mcp 两步授权** + 子进程环境变量净化——随仓库分发的配置不默认执行) · task 子代理(串行/并行/自定义角色) · **协议**:无头三格式(text/json/stream-json)+ --continue + --json-schema · --serve HTTP SSE · MCP(stdio/HTTP) · OAuth(PKCE+state) · **健壮性**:HTTP 代理 · 分层超时+SSE 看门狗 · 用量/预算熔断+提示词缓存(JCC_PROMPT_CACHE) · 文件检查点 /restore · Bash 后台任务 · WebFetch · **WebSearch** · 权限模式(acceptEdits/sandbox) · Bash 安全加固 · **质量**:外部 review P0/P1 **及 P3 遗留项全量核销**(R493 复审一轮;R496/R497 收掉最后两项:agents model/enabled、Edit 的 read-before-write 内容指纹+独占锁) · 原生 exe 57.4MB(热启 47-70ms) · **阶段十收官**(对标吸收 9/10)+ **阶段十一收官**(notes/378~387)+ **阶段十二收官**(notes/388~395)+ **候选池转正批**(MCP 动态化 tools/list_changed+死连接提示 / hooks 六事件 / WebSearch 免 key 搜索 / 子代理 tools 白名单 / token 实时增量,notes/396;仅 PreToolUse 改写与 REPL 历史召回留池);native exe 重建待真实终端执行 `scripts/release.sh native`;逐轮明细见[工程记录](docs/工程记录-迭代过程.md))
+> **项目状态**:v0.7 · 0.7.0 · 503 轮 · 919 测试全绿 · 391 份笔记 · **交互**:REPL + 全屏 TUI · steer 插话 · **双端命令面一致(notes/380)** · /rewind /restore /todo /tasks(含 kill) /sessions(备注/搜索/软删) /export /effort /goal /models /status /usage /mode /history /init /theme /help · **运行中 ESC 取消当前轮(模型流内即时生效,工具阶段在工具边界生效;部分输出保留)** · **多行输入**(Alt+Enter / 括号粘贴 / REPL 续行) · 权限审计日志(JCC_AUDIT=0 关) · 输入 @文件 引用展开 + **图片附件**(`@shot.png` / `@img:路径`) · Skills/自定义命令 · memory 记忆 · JCC.md 分层约定 · 生命周期 hooks(**六事件**:PreToolUse 阻断/PostToolUse/Stop/UserPromptSubmit/PreCompact/SessionStart;**项目层 hooks 需 /trust-hooks 两步授权**、**项目层 MCP 需 /trust-mcp 两步授权** + 子进程环境变量净化——随仓库分发的配置不默认执行) · task 子代理(串行/并行/自定义角色) · **协议**:无头三格式(text/json/stream-json)+ --continue + --json-schema · --serve HTTP SSE · MCP(stdio/HTTP) · OAuth(PKCE+state) · **健壮性**:HTTP 代理 · 分层超时+SSE 看门狗 · 用量/预算熔断+提示词缓存(JCC_PROMPT_CACHE) · 文件检查点 /restore · Bash 后台任务 · WebFetch · **WebSearch** · 权限模式(acceptEdits/sandbox) · Bash 安全加固 · **质量**:外部 review P0/P1 **及 P3 遗留项全量核销,复审闭环**(R493 复审一轮;R496/R497 收掉最后两项:agents model/enabled、Edit 的 read-before-write 内容指纹+独占锁;R500 残留三连、R501 withObject 行为漂移回归、R502 候选池三件清零) · 原生 exe 57.4MB(热启 47-70ms) · **阶段十收官**(对标吸收 9/10)+ **阶段十一收官**(notes/378~387)+ **阶段十二收官**(notes/388~395)+ **候选池转正批**(MCP 动态化 tools/list_changed+死连接提示 / hooks 六事件 / WebSearch 免 key 搜索 / 子代理 tools 白名单 / token 实时增量,notes/396;仅 PreToolUse 改写与 REPL 历史召回留池);native exe 重建待真实终端执行 `scripts/release.sh native`;逐轮明细见[工程记录](docs/工程记录-迭代过程.md))
 > 这是一个**文档先行、学习驱动**的项目:需求见 [SRS](docs/srs.md),设计决策见 [ADR](docs/design/),
 > 输入来源见[学习笔记](docs/notes/),详见[工程记录](docs/工程记录-迭代过程.md)。
 
@@ -120,7 +120,7 @@ cd j-claude-code
 # 构建 JAR(约 2.3MB)
 mvn -q -DskipTests package
 
-# 运行测试(mvn test,当前 866 用例,2 skipped)
+# 运行测试(mvn test,当前 919 用例,2 skipped)
 mvn test
 ```
 
@@ -294,7 +294,7 @@ java -jar target/jcc.jar --model gpt-4o-mini
 | `RepoMap` | 仓库结构图 | (无参数) |
 | `memory` | 长期记忆读写 | `action`(read/append), `scope`(project/global), `content` |
 | `Todo` | 任务清单维护(add/update/list/remove;三态 pending/in_progress/completed) | `action`(必需), `text`, `id`, `status` |
-| `WebFetch` | 抓取网页转纯文本(剥脚本/样式/标签;出网默认需确认) | `url`(必需), `maxChars`(默认 20000,上限 100000) |
+| `WebFetch` | 抓取网页转纯文本(剥脚本/样式/标签;出网默认需确认;环回/内网/元数据端点默认拒绝,重定向逐跳复检) | `url`(必需), `maxChars`(默认 20000,上限 100000) |
 | `WebSearch` | 网页搜索(免 key 默认 DuckDuckGo;`JCC_WEBSEARCH_BASE_URL` 可换自建端点;出网默认需确认) | `query`(必需) |
 | `task` | 派发只读子代理子任务 | `prompt`(必需), `subagent`(角色名,默认 `explore`) |
 | `Goal` | /goal 持续执行的检查工具(注册于 goal 模式激活时,每轮核对退出条件) | `status`(必需: status/pause/resume/stop) |
@@ -549,16 +549,16 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 
 | 退出码 | 含义 |
 |---|---|
-| 0 | 成功 |
-| 1 | 内部错误 |
-| 2 | shell 误用 |
-| 4 | 预算超限(`JCC_MAX_BUDGET_USD`) |
-| 5 | 上游限流/重试耗尽 |
-| 126 | 权限不足 |
-| 127 | 命令未找到 |
-| 130 | Ctrl+C 中断 |
-| 137 | 强制终止 |
-| 255 | SSH 连接失败/退出码超出范围 |
+| 0 | 成功(含 `-h/--help`) |
+| 1 | 运行期错误:会话创建/落盘失败、恢复会话失败、交互循环 `IOException`、重试耗尽 |
+| 2 | 命令行参数错误(未知参数/缺值/provider 构建失败如密钥缺失);headless 模式下另含命中 `max_turns` 上限(便于 CI 区分"没跑完"与"跑失败") |
+| 4 | 预算超限(`JCC_MAX_BUDGET_USD`,headless) |
+| 5 | `--json-schema` 结构化输出校验不合规(headless) |
+| 130 | 被 `InterruptedException` 中断(128+SIGINT 惯例) |
+
+> 注意:126/127/137/255 是 **shell/SSH 的退出码惯例**,由命令本身产生;
+> jcc 进程自身不产生这些码——`Bash` 工具里命令的退出码只会出现在工具结果文本中
+> (如 `exit 2 (命令退出)`),不会成为 jcc 的进程退出码。
 
 ---
 
@@ -601,7 +601,7 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 | [docs/srs.md](docs/srs.md) | SRS 需求规格说明书(功能需求 + 非功能需求) |
 | [docs/开发指南.md](docs/开发指南.md) | 开发者手册:构建/测试/扩展教程 |
 | [docs/design/](docs/design/) | ADR 设计决策记录(001-012) |
-| [docs/notes/](docs/notes/) | 学习笔记(01-409,每轮迭代一份) |
+| [docs/notes/](docs/notes/) | 学习笔记(01-411,每轮迭代一份) |
 | [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md) | 迭代过程完整记录 |
 
 ---

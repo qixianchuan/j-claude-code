@@ -2135,7 +2135,7 @@ public final class Cli {
     static void help(PrintStream out) {
         out.println("jClaudeCode " + version() + " —— 终端 AI 编程助手(Java)");
         out.println();
-        out.println("v0.5 亮点:ToolSearch 稳定排序 · 会话 meta cwd 校验 · /compact 前后摘要对比");
+        out.println("v0.7 亮点:全屏 TUI · MCP 动态工具+信任门 · hooks 六事件 · WebSearch/WebFetch · /goal /sessions /tasks · 无头三协议+--serve");
         out.println("           · BashTool 耗时显示 · Session 路径可读 · 空工具调用可用列表提示");
         out.println();
         out.println("用法:");
@@ -2192,7 +2192,10 @@ public final class Cli {
         out.println("              frontmatter 写 description,正文即该角色的追加指令(只改提示词,不扩权)");
         out.println("界面:真机 tty 下默认全屏 TUI(↑↓滚动/PgUp PgDn 翻页/Ctrl+L 重绘/ESC 退出);JCC_TUI=0 或非 tty 回退区块模式");
         out.println();
-        out.println("退出码:0 成功 / 1 内部错误 / 2 shell误用 / 126 权限不足 / 127 命令未找到 / 130 Ctrl+C / 137 强杀 / 255 SSH/范围越界");
+        // R503 文档纠偏:此前这行照抄 shell 退出码惯例(2=shell误用/126/127/137/255),
+        // 与本类 javadoc 的权威口径(2=参数错误+max_turns,4=预算,5=Schema)矛盾——
+        // jcc 进程不产生 126/127/137/255,命令自己的退出码只出现在工具结果文本里
+        out.println("退出码:0 成功 / 1 运行错误 / 2 参数错误或 headless 轮数用尽 / 4 超预算 / 5 Schema 不合规 / 130 中断");
         out.println();
         out.println("环境变量:");
         out.println("  ANTHROPIC_API_KEY      必填(API 密钥)");

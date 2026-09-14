@@ -85,7 +85,7 @@ class CliHelpersTest {
         String text = bos.toString(StandardCharsets.UTF_8);
         assertTrue(text.contains("jClaudeCode"));
         assertTrue(text.contains("退出码:"), "help 应含退出码表(notes/103 D1): " + text.substring(0, Math.min(400, text.length())));
-        assertTrue(text.contains("v0.5 亮点"), "help 应含 v0.5 亮点(notes/103 D1)");
+        assertTrue(text.contains("v0.7 亮点"), "help 应含亮点行(notes/103 D1;R503 随 v0.7 口径更新)");
         assertTrue(text.contains("mcpServers"), "help 应含 MCP 配置格式(notes/133 D1): " + text.substring(0, Math.min(400, text.length())));
         assertTrue(text.contains("能力:"), "help 应含 MCP 能力说明(notes/133 D1)");
         assertTrue(text.contains("示例: ToolSearch"), "help 应含 ToolSearch 搜索示例(notes/138 D1): " + text.substring(0, Math.min(400, text.length())));
