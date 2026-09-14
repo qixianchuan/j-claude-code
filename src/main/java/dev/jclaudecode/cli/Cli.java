@@ -792,7 +792,8 @@ public final class Cli {
             try {
                 McpClient client = McpClient.connect(Transports.forServer(server), server.name());
                 for (McpClient.ToolSpec tool : client.tools()) {
-                    tools.register(new McpTool(client, tool));
+                    registerMcpToolWarnOnCollision(tools, server.name(),
+                            new McpTool(client, tool));
                 }
                 // R469:server 推送 tools/list_changed → 重拉并替换本 server 的注册
                 client.onToolsChanged(() -> {
@@ -801,7 +802,8 @@ public final class Cli {
                                 tools.unregister(dev.jclaudecode.mcp.McpTool.registeredToolName(
                                         server.name(), t.name())));
                         for (McpClient.ToolSpec tool : client.refreshTools()) {
-                            tools.register(new McpTool(client, tool));
+                            registerMcpToolWarnOnCollision(tools, server.name(),
+                                    new McpTool(client, tool));
                         }
                     } catch (Exception ignored) {
                         // 刷新失败保留旧注册(drainPush 已打日志)
@@ -809,10 +811,12 @@ public final class Cli {
                 });
                 // resources/prompts 包装工具(FR-54 / ADR-010):capability 声明才注册
                 if (client.hasResources()) {
-                    tools.register(new McpResourceTool(client));
+                    registerMcpToolWarnOnCollision(tools, server.name(),
+                            new McpResourceTool(client));
                 }
                 if (client.hasPrompts()) {
-                    tools.register(new McpPromptTool(client));
+                    registerMcpToolWarnOnCollision(tools, server.name(),
+                            new McpPromptTool(client));
                 }
                 clients.add(client);
                 System.err.println("MCP 已连接: " + server.name() + " (" + client.tools().size() + " 工具"
@@ -833,6 +837,46 @@ public final class Cli {
                 // 退出清理,失败忽略
             }
         }
+    }
+
+    /**
+     * R494:注册 MCP 工具;同名键已被<b>另一个</b> server 的工具占用时打警告。
+     *
+     * <p>背景:工具注册名 = 净化后的 server 名 + "_" + 工具名({@code McpTool.registeredToolName}),
+     * 不同原始名可能净化出同一前缀("a b" 与 "a.b" 都变 "a_"),后注册者会静默覆盖先注册者,
+     * 两个 server 的同名工具只剩一个可用。本仓有意允许"MCP 覆盖内置同名工具",那是单方面
+     * 增强配置;但 server 与 server 互相覆盖会让工具消失且无痕迹,应让用户在启动时看见。
+     *
+     * @param tools      注册表
+     * @param serverName 正在注册的 server 原始名
+     * @param tool       待注册的 MCP 适配器(McpTool / 资源 / 提示词包装)
+     */
+    private static void registerMcpToolWarnOnCollision(ToolRegistry tools, String serverName,
+            dev.jclaudecode.tool.Tool tool) {
+        String prevServer = mcpServerNameOf(tools.get(tool.spec().name()));
+        if (prevServer != null && !prevServer.equals(serverName)) {
+            System.err.println("[警告] MCP 工具 " + tool.spec().name() + " 同时由 server \""
+                    + prevServer + "\" 与 \"" + serverName
+                    + "\" 提供(注册名前缀净化后冲突),后注册的覆盖先注册的;建议在 .mcp.json 改名区分");
+        }
+        tools.register(tool);
+    }
+
+    /** 取工具的归属 server 名;非 MCP 适配器返回 null。 */
+    private static String mcpServerNameOf(dev.jclaudecode.tool.Tool tool) {
+        if (tool == null) {
+            return null;
+        }
+        if (tool instanceof dev.jclaudecode.mcp.McpTool m) {
+            return m.mcpServerName();
+        }
+        if (tool instanceof dev.jclaudecode.mcp.McpResourceTool r) {
+            return r.mcpServerName();
+        }
+        if (tool instanceof dev.jclaudecode.mcp.McpPromptTool p) {
+            return p.mcpServerName();
+        }
+        return null;
     }
 
     /**
@@ -1617,12 +1661,9 @@ public final class Cli {
     public static int connectedMcpServers(ToolRegistry tools) {
         java.util.Set<String> servers = new java.util.HashSet<>();
         for (dev.jclaudecode.tool.Tool tool : tools.all()) {
-            if (tool instanceof dev.jclaudecode.mcp.McpTool mcpTool) {
-                servers.add(mcpTool.mcpServerName());
-            } else if (tool instanceof dev.jclaudecode.mcp.McpResourceTool resourceTool) {
-                servers.add(resourceTool.mcpServerName());
-            } else if (tool instanceof dev.jclaudecode.mcp.McpPromptTool promptTool) {
-                servers.add(promptTool.mcpServerName());
+            String server = mcpServerNameOf(tool);
+            if (server != null) {
+                servers.add(server);
             }
         }
         return servers.size();

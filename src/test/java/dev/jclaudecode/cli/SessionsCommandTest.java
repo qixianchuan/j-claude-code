@@ -60,6 +60,25 @@ class SessionsCommandTest {
                 "软删文件应保留在原目录");
     }
 
+    /**
+     * R494:firstUserSnippet 的第三种行形态——老实现里 content 直接是字符串
+     * ({@code {"role":"user","content":"..."}}),不是块数组;平铺与包裹两种
+     * 数组形态之外也应能取到摘要,而不是回落"(无备注)"。
+     */
+    @Test
+    void summaryFallsBackToStringContentLegacyLine() throws Exception {
+        Path flat = writeSession("cccccccc-3333", null,
+                "{\"type\":\"msg\",\"role\":\"user\",\"content\":\"字符串形态平铺行\"}\n");
+        Path wrapped = writeSession("dddddddd-4444", null,
+                "{\"type\":\"msg\",\"role\":\"user\",\"message\":{\"content\":\"字符串形态包裹行\"}}\n");
+
+        String list = Cli.handleSessionsFrom(List.of(flat, wrapped), "");
+        assertTrue(list.contains("字符串形态平铺行"),
+                "content 为字符串的平铺行应能取到摘要: " + list);
+        assertTrue(list.contains("字符串形态包裹行"),
+                "message.content 为字符串的包裹行应能取到摘要: " + list);
+    }
+
     private static void assertFalse(boolean cond, String msg) {
         org.junit.jupiter.api.Assertions.assertFalse(cond, msg);
     }

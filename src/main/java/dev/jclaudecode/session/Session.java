@@ -656,13 +656,22 @@ public final class Session {
                 }
                 try {
                     JsonNode node = MAPPER.readTree(line);
-                    // 审查修复:兼容两种行形态 —— 本仓 Session.add 写的是平铺的
-                    // {"role":...,"content":[...]}(Message.toJsonNode);而外部来源/夹具
-                    // 可能是 {"message":{"content":[...]}} 包裹形态(Claude Code 风格)。
-                    // 此前只读包裹层,真实转写永远取不到首条用户消息,/sessions 恒显示"(无备注)"
+                    // 审查修复:兼容三种行形态 —— 本仓 Session.add 写的是平铺的
+                    // {"role":...,"content":[...]}(Message.toJsonNode);外部来源/夹具可能是
+                    // {"message":{"content":[...]}} 包裹形态(Claude Code 风格);更老的实现
+                    // 还有 {"content":"纯文本"} 字符串形态。此前只读包裹层,真实转写永远
+                    // 取不到首条用户消息,/sessions 恒显示"(无备注)"
                     JsonNode content = node.path("content");
-                    if (!content.isArray()) {
+                    // 平铺层既可能是块数组也可能是字符串;两者都不是才去看包裹层
+                    if (!content.isArray() && !content.isTextual()) {
                         content = node.path("message").path("content");
+                    }
+                    if (content.isTextual()) {
+                        String text = content.asText("").strip();
+                        if (!text.isEmpty()) {
+                            return text;
+                        }
+                        continue; // 空串看下一行
                     }
                     for (JsonNode block : content) {
                         if ("text".equals(block.path("type").asText(""))) {

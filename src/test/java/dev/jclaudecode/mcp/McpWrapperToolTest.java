@@ -71,6 +71,31 @@ class McpWrapperToolTest {
         assertTrue(e.getMessage().contains("boom"), "错误消息应透出: " + e.getMessage());
     }
 
+    /**
+     * R494:注册名净化——server 原始名里的非法字符(空格/中文/点等)替换为 '_',
+     * 保证工具名匹配 Anthropic 的 {@code [a-zA-Z0-9_-]{1,128}};null/全非法到空回退 "mcp";
+     * server 段截断到 40 字符,全名余量留给工具名。
+     */
+    @Test
+    void registeredToolNameSanitizesIllegalServerChars() {
+        assertEquals("a_b_t", dev.jclaudecode.mcp.McpTool.registeredToolName("a b", "t"),
+                "空格应替换为 '_'(净化后前缀 a_b + _t)");
+        assertEquals("___server_x", dev.jclaudecode.mcp.McpTool.registeredToolName("我的.server", "x"),
+                "中文与点都应替换为 '_',合法段保留");
+        assertEquals("mcp_x", dev.jclaudecode.mcp.McpTool.registeredToolName(null, "x"),
+                "null server 名回退 mcp");
+        assertEquals("mcp_x", dev.jclaudecode.mcp.McpTool.registeredToolName("", "x"),
+                "空串净化为空 → 回退 mcp");
+        assertEquals("clean_t", dev.jclaudecode.mcp.McpTool.registeredToolName("clean", "t"),
+                "合法名原样保留");
+        assertEquals(40, dev.jclaudecode.mcp.McpTool.sanitizedServerName("s".repeat(60)).length(),
+                "server 段截断到 40 字符");
+        // 净化碰撞("a b" 与 "a.b" 同为 "a_b"):由 connectMcp 的覆盖警告兜底,注册名本身确定性
+        assertEquals(dev.jclaudecode.mcp.McpTool.sanitizedServerName("a b"),
+                dev.jclaudecode.mcp.McpTool.sanitizedServerName("a.b"),
+                "不同非法字符净化后同键 → 依赖注册冲突警告");
+    }
+
     // ---------- McpResourceTool ----------
 
     @Test

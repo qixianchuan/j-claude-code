@@ -49,19 +49,25 @@ public final class BackgroundTasks {
      * <p>后台任务不受 timeout 约束——它本来就是"长时间运行"的出路;
      * 停止靠进程自然结束或用户手工处理(任务号与 pid 都在 /tasks 里)。
      *
-     * <p>{@code synchronized} 与 {@link #list}/{@link #kill}/{@link #finishedNotice} 对齐
-     * (审查修复):序号分配是"读目录取 max+1"的读-改-写,并发 start 会撞号——
-     * {@code createDirectories} 对已存在目录静默成功,两个任务会写同一个目录,
-     * 日志与 meta.json 互相覆盖。
+     * <p><b>序号分配挂类锁</b>(R494 复核):所有调用点都是 {@code new} 临时实例
+     * (BashTool.invoke / REPL 与 TUI 的 /tasks),实例级 {@code synchronized} 保护不了
+     * "两个实例同时 nextSeq 撞号"——{@code createDirectories} 对已存在目录静默成功,
+     * 两个任务会写同一个目录,日志与 meta.json 互相覆盖。故"读目录取 max+1 →
+     * 建目录占位"这段读-改-写必须放进 {@code BackgroundTasks.class} 的类锁,
+     * 跨实例互斥;进程拉起与 meta 落盘在锁外(慢 IO 不持锁)。
      *
      * @param command 命令串(经平台 shell 执行)
      * @return 面向模型的说明(任务号+日志路径+查看方式);启动失败返回可读错误
      */
-    public synchronized String start(String command) {
+    public String start(String command) {
         try {
-            int seq = nextSeq();
-            Path dir = root.resolve(String.format(Locale.ROOT, "%04d", seq));
-            Files.createDirectories(dir);
+            final int seq;
+            final Path dir;
+            synchronized (BackgroundTasks.class) {
+                seq = nextSeq();
+                dir = root.resolve(String.format(Locale.ROOT, "%04d", seq));
+                Files.createDirectories(dir);
+            }
             Path log = dir.resolve("output.log");
             ProcessBuilder pb = ShellRunner.newProcess(command, cwd);
             pb.redirectOutput(ProcessBuilder.Redirect.to(log.toFile()));
