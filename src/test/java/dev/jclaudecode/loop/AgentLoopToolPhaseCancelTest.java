@@ -120,4 +120,79 @@ class AgentLoopToolPhaseCancelTest {
         assertTrue(r2.content().contains("已取消"), "未执行槽位应有取消说明: " + r2.content());
         assertFalse(r2.content().contains("ok-StepTwo"), "取消的工具不得产出真实结果");
     }
+
+    /**
+     * R505:ESC 经 cancelCurrentTurn 投递中断到执行线程 —— 阻塞中的串行工具
+     * (模拟 BashTool 的 waitFor: sleep 被打断后返回取消结果)被唤醒,
+     * 边界检查停止后续工具,本轮以 cancelled 收尾,且中断标记被消费
+     * (不污染测试主线程 —— 泄漏会让下一次 runOnce 被误判"用户中断")。
+     */
+    @Test
+    void escInterruptsRunningSerialToolAndFinishesCancelled(@TempDir Path dir) throws Exception {
+        Session session = Session.open(dir.resolve("s2.jsonl"));
+        session.add(Message.userText("跑长命令"));
+        ToolRegistry registry = new ToolRegistry();
+        // 模拟 BashTool 的中断链路:sleep(可中断点)被打断 → **工具自己捕获**并返回取消结果
+        // (与 R505 后的真实 BashTool 同形;若像旧版那样上抛,会走 invokeTool 的
+        // "工具执行被中断"拦截路径,那是本测试要区分开的另一条分支)
+        registry.register(new Tool() {
+            @Override
+            public ToolSpec spec() {
+                return new ToolSpec("SlowBash", "模拟长命令",
+                        com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode(),
+                        false, false);
+            }
+
+            @Override
+            public ToolResult invoke(ToolContext ctx, com.fasterxml.jackson.databind.JsonNode input) {
+                try {
+                    Thread.sleep(30_000);
+                } catch (InterruptedException e) {
+                    return ToolResult.of("命令已按 ESC 取消,进程树已终止");
+                }
+                return ToolResult.of("ok-slow");
+            }
+        });
+        registry.register(serialTool("StepTwo", () -> secondToolRan = true));
+
+        ScriptedToolProvider provider = new ScriptedToolProvider();
+        provider.firstTurn.add(ContentBlock.ToolUse.withInput("t-1", "SlowBash",
+                com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode()));
+        provider.firstTurn.add(ContentBlock.ToolUse.withInput("t-2", "StepTwo",
+                com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode()));
+
+        AgentLoop loop = new AgentLoop(
+                provider, registry, PermissionGate.defaults(), Approver.alwaysAllow(),
+                session, dir, null,
+                AgentLoop.DEFAULT_MAX_TOKENS, AgentLoop.DEFAULT_MAX_TURNS, ToolObserver.noop(),
+                200_000, 20_000, 8_000, 4096);
+        loopRef.set(loop);
+
+        // 模拟 TUI 取消键:独立线程 300ms 后 ESC(此时 runOnce 正阻塞在 SlowBash 上)
+        Thread esc = new Thread(() -> {
+            try {
+                Thread.sleep(300);
+            } catch (InterruptedException ignored) {
+            }
+            loop.cancelCurrentTurn();
+        });
+        esc.start();
+
+        AgentLoop.TurnResult result = loop.runOnce("跑长命令", delta -> {
+        });
+        esc.join(5_000);
+
+        assertEquals("cancelled", result.stopReason(), "打断链路应走取消收尾: " + result.stopReason());
+        assertEquals(1, provider.mainCalls, "取消后不得再发起新一轮推理");
+        assertFalse(secondToolRan, "取消后不得再执行后续工具");
+        assertFalse(Thread.currentThread().isInterrupted(),
+                "取消路径必须消费中断标记,否则污染调用线程的后续 runOnce");
+        List<Message> messages = session.messages();
+        List<ContentBlock> content = messages.get(messages.size() - 1).content();
+        ContentBlock.ToolResult r1 = (ContentBlock.ToolResult) content.get(0);
+        ContentBlock.ToolResult r2 = (ContentBlock.ToolResult) content.get(1);
+        assertTrue(r1.content().contains("取消") || r1.content().contains("ESC"),
+                "被打断的工具应返回取消说明: " + r1.content());
+        assertTrue(r2.content().contains("已取消"), "未执行槽位应有取消说明: " + r2.content());
+    }
 }

@@ -583,8 +583,11 @@ public final class AgentLoop {
             if (cancelRequested) {
                 // R502:工具相位取消 —— 已产出的工具结果已保留落盘(配对完整),
                 // 本轮到此为止;停因记 "cancelled",与 provider 相位的 finishCancelledTurn
-                // 同口径(取消不是错误:不抛异常、不计失败)。下一轮 while 顶部的
+                // 同口径(取消不是错误,不抛异常、不计失败)。下一轮 while 顶部的
                 // cancelRequested=false 不会先于本检查执行 —— 本检查在同一个循环体内。
+                // R505:消费为打断工具而设的中断标记 —— 保留它会让下一轮顶部的
+                // isInterrupted 检查把新消息误判成"用户中断"。
+                Thread.interrupted();
                 return finishTurn(new TurnResult(
                         "已取消(工具执行阶段)。已完成的工具结果已保留。",
                         toolTurns, "cancelled",
@@ -652,8 +655,18 @@ public final class AgentLoop {
     }
 
     private List<ContentBlock> executeBatch(List<ContentBlock.ToolUse> toolUses) throws InterruptedException {
+        // R505:登记工具相位线程,cancelCurrentTurn 据此投递中断(Bash 可中断)
+        toolPhaseThread = Thread.currentThread();
+        try {
+            return executeBatchInner(toolUses, new ContentBlock[toolUses.size()]);
+        } finally {
+            toolPhaseThread = null;
+        }
+    }
+
+    private List<ContentBlock> executeBatchInner(List<ContentBlock.ToolUse> toolUses,
+            ContentBlock[] results) throws InterruptedException {
         int n = toolUses.size();
-        ContentBlock[] results = new ContentBlock[n];
         List<Integer> parallelIdx = new ArrayList<>();
         List<ContentBlock.ToolUse> parallelUses = new ArrayList<>();
 
@@ -663,7 +676,10 @@ public final class AgentLoop {
             // 未执行的槽位在本方法末尾统一回填取消说明。执行中的单个调用不打断
             // (协作式取消:Write/Edit/Bash 半途中断会留下脏状态或孤儿子进程,风险大于收益;
             // 单个挂死工具仍会等它自己的超时 —— 这条边界在 README 里如实说明)。
+            // R505:Bash 例外 —— 见 invokeTool 的中断链路,waitFor 收到打断即级联杀树返回;
+            // 边界处消费可能残留的打断标记(取消语义已由 cancelRequested 接管)。
             if (cancelRequested) {
+                Thread.interrupted();
                 break;
             }
             ContentBlock.ToolUse tu = toolUses.get(i);
@@ -692,8 +708,10 @@ public final class AgentLoop {
             try {
                 List<java.util.concurrent.Future<ContentBlock>> futures = new ArrayList<>();
                 for (ContentBlock.ToolUse tu : parallelUses) {
-                    // R502:取消后不再提交新任务(已提交的在收割循环里处理)
+                    // R502:取消后不再提交新任务(已提交的在收割循环里处理);
+                    // R505:顺手消费残留的打断标记(取消语义已由 cancelRequested 接管)
                     if (cancelRequested) {
+                        Thread.interrupted();
                         break;
                     }
                     futures.add(pool.submit(() -> invokeTool(tu)));
@@ -702,6 +720,7 @@ public final class AgentLoop {
                     // R502:取消后停止等待;finally 的 shutdownBounded 会 shutdownNow,
                     // 在跑的只读工具被中断 —— 它们无跨调用状态,中断安全(与串行写工具不同)
                     if (cancelRequested) {
+                        Thread.interrupted();
                         break;
                     }
                     try {
@@ -710,6 +729,14 @@ public final class AgentLoop {
                         results[parallelIdx.get(k)] = ContentBlock.ToolResult.error(
                                 parallelUses.get(k).id(), "工具执行出错: " + rootMessage(e));
                     } catch (InterruptedException e) {
+                        if (cancelRequested) {
+                            // R505:ESC 打断了收割等待(future.get 是可中断点)——
+                            // 按取消语义收口:消费打断标记,跳出循环,在跑的并行工具
+                            // 由 finally 的 shutdownNow 中断,剩余槽位走末尾回填。
+                            // 不走"被中断"上抛路径,与串行相位的取消口径保持一致。
+                            Thread.interrupted();
+                            break;
+                        }
                         // Future.get() 被中断时会清掉中断标记,必须在这里补回来,
                         // 否则上层"是否该停止"的判断会丢信号(审查 §2.14)。
                         // 孤儿 tool_use 的回填在 runOnce 的调用点做 —— 本方法抛异常后
@@ -1101,9 +1128,28 @@ public final class AgentLoop {
      */
     private volatile boolean cancelRequested;
 
-    /** 请求取消当前正在运行的一轮(R456);不在运行中时调用无副作用(下一轮开头会清零)。 */
+    /**
+     * R505:工具相位执行线程。executeBatch 进入时登记、退出时清空;
+     * {@link #cancelCurrentTurn()} 据此把中断信号送达正在阻塞的工具调用
+     * (Bash 的 {@code waitFor} 是可中断点,收到后级联杀树并返回取消结果)。
+     */
+    private volatile Thread toolPhaseThread;
+
+    /**
+     * 请求取消当前正在运行的一轮(R456);不在运行中时调用无副作用(下一轮开头会清零)。
+     *
+     * <p>R505:工具执行相位时额外 interrupt 执行线程 —— 只有可中断的阻塞点
+     * (Bash waitFor、并行收割的 future.get)会感知;文件 IO 类工具(Edit/Write)
+     * 不响应中断,由工具边界的检查点收口。中断标记的消费约定见 executeBatch
+     * 各检查点与 runOnce 的取消收尾(用 {@code Thread.interrupted()} 消费,
+     * 避免污染下一轮顶部的 isInterrupted 检查)。
+     */
     public void cancelCurrentTurn() {
         cancelRequested = true;
+        Thread t = toolPhaseThread;
+        if (t != null) {
+            t.interrupt();
+        }
     }
 
     /** 供测试注入的取消检查接缝。 */

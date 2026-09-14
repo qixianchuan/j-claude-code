@@ -241,7 +241,27 @@ public final class BashTool implements Tool {
         outThread.start();
         errThread.start();
 
-        boolean finished = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS);
+        boolean finished;
+        try {
+            finished = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException cancelled) {
+            // R505:ESC 取消 —— 此前 InterruptedException 直接上抛:上层按"被中断"
+            // 整批丢弃,而 killProcessTree 永远执行不到,命令进程树继续在后台裸奔
+            // (挂 30s 的命令会一直跑完)。现在:级联杀树(与超时同口径 taskkill /T /F)、
+            // 有界汇流、返回可读取消结果。不保留中断标记 —— 取消语义由 loop 的
+            // cancelRequested 接管,保留会让 runOnce 顶部的 isInterrupted 检查把
+            // 下一轮误判成"用户中断"。
+            killProcessTree(process);
+            try {
+                outThread.join(2000);
+                errThread.join(2000);
+            } catch (InterruptedException ignored) {
+                // 二次打断:进程树已终止,取消路径不再向外传播
+            }
+            String cmdDisplay = command.length() > 50 ? command.substring(0, 50) + "..." : command;
+            return ToolResult.of("$ " + cmdDisplay + "\n[已取消] 命令被用户中断(ESC),进程树已终止,"
+                    + "未产生退出码。");
+        }
         boolean timedOut = false;
         if (!finished) {
             timedOut = true;
