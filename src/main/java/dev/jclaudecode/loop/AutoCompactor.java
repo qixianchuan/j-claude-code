@@ -96,20 +96,23 @@ public final class AutoCompactor {
         if (boundary > messages.size() - 1) {
             boundary = messages.size() - 1; // 至少保留最近一条
         }
-        // 不拆工具对:若保留段的第一条(USER)含 tool_result,而它前面的 assistant 消息正是发出该
-        // tool_use 的那条,则当前边界会把这一对切开 —— 旧的 tool_use 被总结掉、tool_result 却留在
-        // 上下文里。这样发出去的请求里 tool_result 找不到配对的 tool_use,Anthropic 会以 400 拒绝。
-        // 所以把边界逐条前移,直到这一对完整地落进保留段(宁可少压一点,也不能产出非法消息序列)。
-        while (boundary > 0 && isToolPairSplit(messages, boundary)) {
-            boundary--;
-        }
-        // 保留段首条必须是 user(审查 §2.5,round 489)。
-        // 压缩后 Session 里剩下的就是 preserved 这一段(Session.compact 不前置摘要消息),
-        // 而 Anthropic 要求会话首条必须是 user。边界天然可能落在 assistant 上:预算累加从
-        // 尾部向前走,最后一条 assistant 答复通常很小、装得进预算,而它前面那条巨大的
-        // user(tool_result) 一超出预算,边界就停在 assistant 上 —— 于是压缩后
-        // messages[0].role()==ASSISTANT,之后每一轮都以 400 失败且不可恢复(400 不重试)。
-        while (boundary > 0 && messages.get(boundary).role() != Role.USER) {
+        // 保留段必须同时满足两个约束,且必须"一起"满足 —— 不能先修一个再修另一个各跑一遍。
+        //
+        // 约束①(审查 §2.5,round 489):首条必须是 USER。压缩后 Session 里剩下的就是 preserved
+        //   这一段,而 Anthropic 要求会话首条是 user。边界天然可能落在 assistant 上:预算从尾部
+        //   向前累加,最后一条 assistant 答复通常很小、装得进预算,而它前面那条巨大的
+        //   user(tool_result) 一超出预算,边界就停在 assistant 上 → 之后每轮 400 且不可恢复。
+        // 约束②(审查 §1.1,round 507):不拆开 tool_use/tool_result 对。若保留段第一条(USER)含
+        //   tool_result,而它前面的 assistant 正是发出该 tool_use 的那条,则这一对被切开 ——
+        //   旧的 tool_use 被总结掉、tool_result 却留在上下文里,请求同样 400。
+        //
+        // 为什么必须合并:修①的动作是把边界从 assistant 前移到它前面那条 user,而那条 user
+        //   通常正是 tool_result 的载体 —— 于是修①**重新切开**了②刚修好的一对(旧实现先跑②再跑①,
+        //   ①之后不再复查②,就会产出"保留段以孤儿 tool_result 开头"的非法序列)。
+        // 所以只要任一约束不满足就继续前移,直到两者同时成立(或退到 0 = 跳过压缩)。
+        while (boundary > 0
+                && (messages.get(boundary).role() != Role.USER
+                        || isToolPairSplit(messages, boundary))) {
             boundary--;
         }
         if (boundary == 0 && messages.get(0).role() != Role.USER) {

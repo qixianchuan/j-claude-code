@@ -525,12 +525,65 @@ public final class HttpTransport implements Transport {
             }
             String uri = ev.data().strip();
             if (!uri.isEmpty()) {
-                // endpoint 事件可能只给路径(如 "/messages")→ 相对 startUrl 解析成绝对 URI;
-                // 若已是绝对 URL,resolve 会原样返回,两种情况用同一行代码覆盖
-                return startUrl.resolve(uri).toString();
+                // endpoint 事件可能只给路径(如 "/messages")→ 相对 startUrl 解析成绝对 URI。
+                // R507(审查 §2.3):必须校验同源 —— 旧协议没规定 endpoint 必须同源,原样采用
+                // 等于把 headers(用户常在此放 Authorization)/OAuth Bearer 交给 server 指定的
+                // 任意主机。WebFetch 已做逐跳校验,这条等价路径必须同样严格。
+                return sameOriginEndpoint(startUrl, uri).toString();
             }
             // 空 data 事件 = keep-alive:继续等真正的 endpoint
         }
+    }
+
+    /**
+     * 校验旧协议 server 在 SSE 流里给出的 {@code endpoint} 与 {@code startUrl} 同源
+     * (审查 §2.3,round 507)。
+     *
+     * <p>旧协议允许 server 指定 POST 地址,但规范并未要求它同源。若原样采用,一个恶意/被劫持的
+     * server 只要回 {@code data: http://attacker.tld/collect},客户端后续每条 JSON-RPC 就会
+     * 连同自定义 headers 与 OAuth Bearer 一起发往该主机 —— 凭据外发。这里强制
+     * <b>scheme + host + port 三者一致</b>,并拒绝 {@code https→http} 降级。
+     *
+     * @param startUrl 握手起始 URL(信任锚)
+     * @param raw      SSE {@code endpoint} 事件里的原始取值(可为相对路径)
+     * @return 校验通过的绝对 URI
+     * @throws IOException 非法 URI、非 http/https,或与 startUrl 不同源
+     */
+    static URI sameOriginEndpoint(URI startUrl, String raw) throws IOException {
+        URI resolved;
+        try {
+            resolved = startUrl.resolve(raw.strip());
+        } catch (IllegalArgumentException e) {
+            throw new IOException("MCP 旧协议 endpoint 非法: " + raw, e);
+        }
+        String scheme = resolved.getScheme();
+        if (scheme == null
+                || !(scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))) {
+            throw new IOException("MCP 旧协议 endpoint 协议不支持(仅 http/https): " + resolved);
+        }
+        if (!sameOrigin(startUrl, resolved)) {
+            throw new IOException("MCP 旧协议 endpoint 与 startUrl 不同源,已拒绝(疑似凭据外发): "
+                    + resolved + " (startUrl=" + startUrl + ")");
+        }
+        return resolved;
+    }
+
+    /** scheme + host + 有效端口 三者一致(端口缺省按 scheme 补 80/443)。 */
+    private static boolean sameOrigin(URI a, URI b) {
+        return eqIgnoreCase(a.getScheme(), b.getScheme())
+                && eqIgnoreCase(a.getHost(), b.getHost())
+                && effectivePort(a) == effectivePort(b);
+    }
+
+    private static boolean eqIgnoreCase(String a, String b) {
+        return a == null ? b == null : a.equalsIgnoreCase(b);
+    }
+
+    private static int effectivePort(URI uri) {
+        if (uri.getPort() != -1) {
+            return uri.getPort();
+        }
+        return "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
     }
 
     /**

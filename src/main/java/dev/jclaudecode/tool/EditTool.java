@@ -167,8 +167,11 @@ public final class EditTool implements Tool {
                         ? content.replace(oldString, newString)
                         : content.replaceFirst(Pattern.quote(oldString), Matcher.quoteReplacement(newString));
                 // 落盘前快照(notes/367,阶段十 G56):所有校验已过、只差写盘,此刻的内容
-                // 就是"这次修改之前"的状态;/restore 依据它回滚
-                ctx.checkpoints().record(EditTool.NAME, List.of(target));
+                // 就是"这次修改之前"的状态;/restore 依据它回滚。
+                // R507(审查 §2.1):用已在锁内读到的 raw 写快照,不走 Files.copy —— 否则
+                // Windows 强制锁下第二次打开目标文件必抛 FileSystemException,被吞成警告,
+                // 导致每次 Edit 都静默没有检查点。
+                ctx.checkpoints().recordBytes(EditTool.NAME, target, raw);
                 writeAll(channel, updated);
             } finally {
                 lock.release();

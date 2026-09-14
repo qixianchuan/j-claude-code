@@ -172,4 +172,20 @@ class CliParseArgsTest {
         // 防呆:/mode 是会话内命令,不该被当成启动旗标吃掉
         assertNotNull(Cli.parseArgs(new String[]{"/mode"}).error());
     }
+
+    @Test
+    void resumeWithPrintRoutesToHeadless() {
+        // R507(审查 §2.2):--resume <id> -p <任务> 必须走无头恢复 —— 此前 -p 被静默丢弃、
+        // 落进交互 REPL;无 stdin 时退出码 0、零输出,CI 误判成功。
+        assertEquals(Cli.ResumeMode.HEADLESS, Cli.resumeMode("abc", "任务"),
+                "--resume + -p 应路由到无头恢复");
+        assertEquals(Cli.ResumeMode.INTERACTIVE, Cli.resumeMode("abc", null),
+                "只给 --resume 时进交互 REPL");
+        assertNull(Cli.resumeMode(null, "任务"), "未指定 --resume 时不涉及该路径");
+
+        Cli.CliConfig cfg = Cli.parseArgs(new String[]{"--resume", "abc", "-p", "任务"});
+        assertNull(cfg.error(), "该组合应被接受: " + cfg.error());
+        assertEquals("abc", cfg.resumeSession());
+        assertEquals("任务", cfg.printPrompt());
+    }
 }

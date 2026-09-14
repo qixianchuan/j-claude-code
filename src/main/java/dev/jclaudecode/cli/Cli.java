@@ -319,6 +319,11 @@ public final class Cli {
 
         // 恢复会话:先取 meta 里的默认模型(--model 旗标优先),再建 provider(notes/14 D3)
         if (resumeSession != null) {
+            // R507(审查 §2.2):--resume <id> -p <任务> 必须走无头恢复(见 resumeMode 的说明)。
+            if (resumeMode(resumeSession, printPrompt) == ResumeMode.HEADLESS) {
+                return resumeHeadless(resumeSession, printPrompt, cwd, tools, gate, bypass,
+                        modelOverride, systemPrompt, outputFormat, jsonSchemaText);
+            }
             return resumeSession(resumeSession, cwd, tools, gate, bypass, modelOverride, systemPrompt);
         }
 
@@ -1527,51 +1532,91 @@ public final class Cli {
         return 0;
     }
 
+    /** resume 的执行模式(审查 §2.2,round 507):带 {@code -p} 走无头,否则进交互 REPL。 */
+    enum ResumeMode {
+        HEADLESS,
+        INTERACTIVE
+    }
+
+    /**
+     * {@code --resume} 的路径选择:同时给了 {@code -p/--print} 就必须走<b>无头恢复</b>。
+     *
+     * <p>此前 resume 分派早于 headless 分支,{@code -p} 被静默丢弃、落进交互 REPL;无 stdin 时
+     * {@code readLine} 返回 null → 退出码 0、零 JSON 输出,CI 误判成功。而 {@code --continue + -p}
+     * 的报错文案恰恰在教用户用 {@code --resume <id> -p <任务>}。抽成纯函数以便直接断言路由决策。
+     *
+     * @param resumeSession {@code --resume} 的会话 id/路径;{@code null} 表示未指定
+     * @param printPrompt   {@code -p/--print} 的任务文本;{@code null} 表示未指定
+     * @return 未指定 {@code --resume} 时返回 {@code null};否则 HEADLESS / INTERACTIVE
+     */
+    static ResumeMode resumeMode(String resumeSession, String printPrompt) {
+        if (resumeSession == null) {
+            return null;
+        }
+        return printPrompt != null ? ResumeMode.HEADLESS : ResumeMode.INTERACTIVE;
+    }
+
+    /** resume 公共前置的产物:恢复好的会话 + 解析好的 provider。 */
+    private record ResumedSession(Session session, ChatProvider provider) {
+    }
+
+    /**
+     * resume 的公共前置:定位转写文件 → 恢复会话 → 解析模型/provider(交互与无头两条链路共用,
+     * 避免"两处各写一遍"漂移 —— 审查 §2.2,round 507)。
+     */
+    private static ResumedSession openResumedSession(String sessionIdArg, Path cwd, String modelOverride)
+            throws IOException {
+        Path transcriptFile;
+        if (sessionIdArg.contains("/") || sessionIdArg.contains("\\") || sessionIdArg.endsWith(".jsonl")) {
+            transcriptFile = Path.of(sessionIdArg);
+        } else {
+            List<Path> sessions = Session.listSessions(cwd);
+            transcriptFile = sessions.stream()
+                    .filter(p -> p.getFileName().toString().startsWith(sessionIdArg))
+                    .findFirst()
+                    .orElseThrow(() -> new IOException("未找到匹配的会话: " + sessionIdArg));
+        }
+        // 路径可读(notes/75 D1):用 cwd.relativize 转相对路径
+        String displayPath = cwd.relativize(transcriptFile).toString();
+        Session session = Session.resume(transcriptFile);
+        int msgs = session.messages().size();
+        int compacts = session.compactions().size();
+        // 合并输出(notes/83 D1 + notes/90 D1):一行显示完整会话概况含天数
+        long ageDays = sessionAgeDays(transcriptFile);
+        System.err.println("[恢复] " + displayPath + ": " + msgs + " 条消息"
+                + (compacts > 0 ? "(" + compacts + " 次压缩)" : "")
+                + " 会话龄: " + ageDays + " 天");
+        // 旧会话提示(notes/62 D1/D2 + notes/111 D1):阈值 JCC_SESSION_OLD_DAYS(默认30),<=0 禁用
+        long oldDays = parseLongOr(System.getenv("JCC_SESSION_OLD_DAYS"), 30);
+        if (oldDays > 0 && ageDays > oldDays) {
+            System.err.println("[提示] 该会话较旧(超过 " + ageDays + " 天),建议 /compact 或新建会话");
+        }
+        // 目录一致性提示(notes/94 D2 + notes/139 D1):meta 记录的创建目录与当前目录不同时警告
+        String cwdWarning = cwdMismatchWarning(session, Path.of(""));
+        if (cwdWarning != null) {
+            System.err.println(cwdWarning);
+        }
+
+        // 默认模型:--model 旗标优先,否则沿用会话 meta 记录的模型(notes/14 D3)
+        String model = modelOverride;
+        if (model == null || model.isBlank()) {
+            String fromMeta = metaModelOf(session);
+            if (fromMeta != null) {
+                System.err.println("恢复会话模型: " + fromMeta);
+                model = fromMeta;
+            }
+        }
+        ChatProvider provider = Providers.fromEnv(model);
+        System.err.println("对话模型: " + provider.info().displayName());
+        return new ResumedSession(session, provider);
+    }
+
     private static int resumeSession(String sessionIdArg, Path cwd, ToolRegistry tools, PermissionGate gate,
             boolean bypass, String modelOverride, String systemPrompt) {
         try {
-            Path transcriptFile;
-            if (sessionIdArg.contains("/") || sessionIdArg.contains("\\") || sessionIdArg.endsWith(".jsonl")) {
-                transcriptFile = Path.of(sessionIdArg);
-            } else {
-                List<Path> sessions = Session.listSessions(cwd);
-                transcriptFile = sessions.stream()
-                        .filter(p -> p.getFileName().toString().startsWith(sessionIdArg))
-                        .findFirst()
-                        .orElseThrow(() -> new IOException("未找到匹配的会话: " + sessionIdArg));
-            }
-            // 路径可读(notes/75 D1):用 cwd.relativize 转相对路径
-            String displayPath = cwd.relativize(transcriptFile).toString();
-            Session session = Session.resume(transcriptFile);
-            int msgs = session.messages().size();
-            int compacts = session.compactions().size();
-            // 合并输出(notes/83 D1 + notes/90 D1):一行显示完整会话概况含天数
-            long ageDays = sessionAgeDays(transcriptFile);
-            System.err.println("[恢复] " + displayPath + ": " + msgs + " 条消息"
-                    + (compacts > 0 ? "(" + compacts + " 次压缩)" : "")
-                    + " 会话龄: " + ageDays + " 天");
-            // 旧会话提示(notes/62 D1/D2 + notes/111 D1):阈值 JCC_SESSION_OLD_DAYS(默认30),<=0 禁用
-            long oldDays = parseLongOr(System.getenv("JCC_SESSION_OLD_DAYS"), 30);
-            if (oldDays > 0 && ageDays > oldDays) {
-                System.err.println("[提示] 该会话较旧(超过 " + ageDays + " 天),建议 /compact 或新建会话");
-            }
-            // 目录一致性提示(notes/94 D2 + notes/139 D1):meta 记录的创建目录与当前目录不同时警告
-            String cwdWarning = cwdMismatchWarning(session, Path.of(""));
-            if (cwdWarning != null) {
-                System.err.println(cwdWarning);
-            }
-
-            // 默认模型:--model 旗标优先,否则沿用会话 meta 记录的模型(notes/14 D3)
-            String model = modelOverride;
-            if (model == null || model.isBlank()) {
-                String fromMeta = metaModelOf(session);
-                if (fromMeta != null) {
-                    System.err.println("恢复会话模型: " + fromMeta);
-                    model = fromMeta;
-                }
-            }
-            ChatProvider provider = Providers.fromEnv(model);
-            System.err.println("对话模型: " + provider.info().displayName());
+            ResumedSession resumed = openResumedSession(sessionIdArg, cwd, modelOverride);
+            Session session = resumed.session();
+            ChatProvider provider = resumed.provider();
 
             // 子代理工具(notes/323):resume 路径同样注册(tools 与 runRepl 共用同一 registry)
             registerTaskTool(tools, gate, cwd, provider);
@@ -1608,6 +1653,33 @@ public final class Cli {
                 System.err.println("恢复失败: " + e.getMessage());
                 return 1;
             }
+        } catch (Exception e) {
+            System.err.println("恢复失败: " + e.getMessage());
+            return 1;
+        }
+    }
+
+    /**
+     * 无头恢复会话并执行一次任务(审查 §2.2,round 507):{@code --resume <id> -p <任务>}。
+     *
+     * <p>与交互恢复共用 {@link #openResumedSession} 的前置,只把 REPL 换成 {@link #headless}:
+     * 这样 CI 的 {@code jcc --resume <id> -p "任务"} 才真的无头执行、输出 JSON 并以真实退出码
+     * 结束,而不是静默进交互循环、退出码 0。
+     */
+    private static int resumeHeadless(String sessionIdArg, String printPrompt, Path cwd, ToolRegistry tools,
+            PermissionGate gate, boolean bypass, String modelOverride, String systemPrompt,
+            String outputFormat, String jsonSchemaText) {
+        try {
+            ResumedSession resumed = openResumedSession(sessionIdArg, cwd, modelOverride);
+            Session session = resumed.session();
+            ChatProvider provider = resumed.provider();
+            registerTaskTool(tools, gate, cwd, provider);
+            HeadlessOutput out = new HeadlessOutput(
+                    outputFormat == null ? FORMAT_JSON : outputFormat, System.out,
+                    session.sessionId(), provider.info().displayName(), toolNames(tools),
+                    dev.jclaudecode.llm.UsageTracker.shared());
+            return headless(newLoop(provider, tools, gate, approverFor(bypass, null),
+                    session, cwd, out, systemPrompt), printPrompt, out, jsonSchemaText);
         } catch (Exception e) {
             System.err.println("恢复失败: " + e.getMessage());
             return 1;
@@ -1736,7 +1808,10 @@ public final class Cli {
         if (arg != null && !arg.isBlank()) {
             for (String token : arg.strip().split("\\s+")) {
                 if (token.matches("\\d+")) {
-                    limit = Math.min(Math.max(Integer.parseInt(token), 1), 200);
+                    // R507(审查 §2.4):token 全是数字也可能超出 int(如 9999999999),
+                    // 裸 Integer.parseInt 会抛 NumberFormatException 穿透 REPL/TUI 打死会话;
+                    // parseIntOr 兜底(与 /rewind、/restore、/tasks kill 的既有口径一致)。
+                    limit = Math.min(Math.max(parseIntOr(token, 20), 1), 200);
                 } else {
                     String v = token.toUpperCase(java.util.Locale.ROOT);
                     if (v.equals("ALLOWED") || v.equals("ASK") || v.equals("DENIED")) {

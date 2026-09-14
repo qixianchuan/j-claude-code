@@ -98,6 +98,35 @@ public final class Checkpoints {
         if (existing.isEmpty()) {
             return -1;
         }
+        return writeCheckpoint(tool, existing, null);
+    }
+
+    /**
+     * 在写盘前快照<b>单个</b>文件,内容由调用方提供(已在锁内读到的"修改前"字节)。
+     *
+     * <p><b>为什么需要它</b>(审查 §2.1,round 507):{@link #record} 用 {@code Files.copy}
+     * 快照,会在持锁者之外再开一个句柄读同一文件。Windows 的 {@code FileLock} 是<b>强制锁</b>
+     * (非建议锁),于是 Edit 在独占锁内调用 {@code record} 时 copy 必然抛
+     * {@code FileSystemException},又被吞成警告 → <b>每次 Edit 都不产生检查点</b>,
+     * /restore 与 /diff 静默失效。这里改为直接写调用方已读到的字节,不再第二次打开目标文件。
+     *
+     * @param tool    触发快照的工具名(记入 manifest)
+     * @param file    即将被修改的文件(绝对路径)
+     * @param content 该文件"修改前"的完整字节(调用方在锁内读到)
+     * @return 检查点序号;空实现/失败时返回 -1
+     */
+    public synchronized int recordBytes(String tool, Path file, byte[] content) {
+        if (isNoop() || file == null || content == null) {
+            return -1;
+        }
+        return writeCheckpoint(tool, List.of(file), content);
+    }
+
+    /**
+     * 真正落盘检查点。{@code providedContent} 非 {@code null} 时仅用于单文件场景:直接写该字节,
+     * 不打开目标文件(见 {@link #recordBytes});否则用 {@code Files.copy} 逐个快照。
+     */
+    private int writeCheckpoint(String tool, List<Path> files, byte[] providedContent) {
         try {
             int seq = nextSeq();
             Path dir = root.resolve(String.format(Locale.ROOT, "%04d", seq));
@@ -110,7 +139,7 @@ public final class Checkpoints {
             manifest.put("timestamp", Instant.now().toString());
             ArrayNode entries = manifest.putArray("entries");
             int skipped = 0;
-            for (Path file : existing) {
+            for (Path file : files) {
                 // 相对路径存储(便于移动/阅读);恢复时重新解析并做越界校验
                 String rel;
                 try {
@@ -126,7 +155,12 @@ public final class Checkpoints {
                 ObjectNode entry = entries.addObject();
                 entry.put("path", rel);
                 String blob = "files/" + entries.size() + ".bin";
-                Files.copy(file, dir.resolve(blob), StandardCopyOption.REPLACE_EXISTING);
+                Path blobPath = dir.resolve(blob);
+                if (providedContent != null) {
+                    Files.write(blobPath, providedContent);
+                } else {
+                    Files.copy(file, blobPath, StandardCopyOption.REPLACE_EXISTING);
+                }
                 entry.put("blob", blob);
             }
             if (entries.isEmpty()) {

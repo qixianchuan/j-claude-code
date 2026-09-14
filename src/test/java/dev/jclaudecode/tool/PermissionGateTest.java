@@ -328,6 +328,27 @@ class PermissionGateTest {
                 gate.check("Bash", "git add -A && git status > /tmp/out", false, true));
     }
 
+    /**
+     * 单段命令的重定向同样不放行(审查 §1.2,round 507)。
+     *
+     * <p>与上一条是同一个洞的两种形态:前缀规则只看得到命令开头,看不到 {@code > ~/.bashrc}
+     * 已把输出改道写盘。旧实现只在复合分支查 {@code REDIRECT_TOKENS},单段分支直接放行
+     * —— 免确认写任意文件。两条断言必须成对存在,防止"复合堵了、单段漏了"再次出现。
+     */
+    @Test
+    void redirectInSingleSegmentCommandAsks() {
+        PermissionGate gate = PermissionGate.defaults();
+        gate.addAllowRule("Bash(npm run *)");
+        assertEquals(PermissionGate.Verdict.ASK,
+                gate.check("Bash", "npm run build > .bashrc", false, true),
+                "单段命令带重定向不得按前缀规则免确认放行(否则免确认写任意文件)");
+        assertEquals(PermissionGate.Verdict.ASK,
+                gate.check("Bash", "npm run build > ~/.bashrc", false, true));
+        // 对照:同前缀、无重定向时仍应放行(修复不得把正常命令也一并挡掉)
+        assertEquals(PermissionGate.Verdict.ALLOWED,
+                gate.check("Bash", "npm run build", false, true));
+    }
+
     /** 非 Bash 工具的主值是文件路径("a;b.txt"是合法文件名),不做复合命令防护,allow 语义不变。 */
     @Test
     void nonBashToolAllowRuleUnchanged() {

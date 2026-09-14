@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -51,6 +52,27 @@ class EditToolTest {
         ToolResult result = tool.invoke(ctx, input("f.txt", "hello", "bye", null));
         assertTrue(result.content().contains("已替换 1 处"));
         assertEquals("bye world", Files.readString(file, StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void editProducesRestorableCheckpoint() throws Exception {
+        // R507(审查 §2.1):Edit 必须在写盘前留下检查点。此前快照在独占锁内用 Files.copy 读
+        // 同一文件,Windows 强制锁下必抛 FileSystemException 且被吞成警告 → 每次 Edit 都没有
+        // /restore 能力,而测试全绿(没有"Edit 必产检查点"的断言)。本用例把该不变量钉死:
+        // 检查点存在、快照可读、且存的正是"修改前"的内容。
+        Path file = write("f.txt", "hello world");
+        Checkpoints checkpoints = new Checkpoints(dir);
+        EditTool tool = new EditTool();
+        ToolContext ctx = new ToolContext(dir, readCache(file), null, checkpoints);
+
+        tool.invoke(ctx, input("f.txt", "hello", "bye", null));
+
+        assertEquals("bye world", Files.readString(file, StandardCharsets.UTF_8));
+        Checkpoints.Baseline baseline = checkpoints.sessionBaselines().get("f.txt");
+        assertNotNull(baseline, "Edit 后应存在检查点,否则 /restore 与 /diff 静默失效");
+        assertTrue(baseline.snapshotAvailable(), "检查点快照应可读");
+        assertEquals("hello world", Files.readString(baseline.snapshotFile(), StandardCharsets.UTF_8),
+                "检查点存的必须是修改前的内容");
     }
 
     @Test

@@ -6,6 +6,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -86,5 +87,21 @@ class CliAuditCommandTest {
         assertTrue(out.contains("cmd-8000"), out);
         assertFalse(out.contains("cmd-100\n") || out.contains("cmd-100\""),
                 "窗口之外的旧行不应出现(首行可能截断,但其后的行都应可过滤)");
+    }
+
+    @Test
+    void overflowingNumericArgSaturatesInsteadOfThrowing() throws Exception {
+        // R507(审查 §2.4):token 全是数字也可能超出 int 范围;裸 Integer.parseInt 会抛
+        // NumberFormatException(未检查)穿透 REPL/TUI 把会话打挂。修复后按"饱和到上限"处理。
+        Path audit = dir.resolve("audit.jsonl");
+        StringBuilder sb = new StringBuilder();
+        for (int i = 1; i <= 250; i++) {
+            sb.append(entry("Bash", "cmd-" + i, "ASK")).append('\n');
+        }
+        Files.writeString(audit, sb.toString());
+
+        String out = assertDoesNotThrow(() -> Cli.handleAudit("9999999999", audit),
+                "超 int 范围的条数参数不得抛未检查异常打死会话");
+        assertTrue(out.contains("最近 200 条"), "超大条数应饱和到上限 200: " + out);
     }
 }

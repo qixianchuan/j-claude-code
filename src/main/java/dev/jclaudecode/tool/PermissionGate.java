@@ -485,8 +485,15 @@ public final class PermissionGate {
         if (containsAnyToken(primaryValue, COMMAND_SUBSTITUTION_TOKENS)) {
             return false;
         }
-        // 单段命令:原逻辑不变(整串匹配)
+        // 单段命令:整串匹配,但同样要先过重定向检查(审查 §1.2,round 507)。
+        // 否则前缀规则 Bash(git status*) 会把 "git status > ~/.bashrc" 当成只读样子放行 ——
+        // 规则匹配只看得到命令开头,看不到输出已被改道写盘。复合分支在
+        // allSegmentsAllowedByRules 里逐段查的就是同一份 REDIRECT_TOKENS,两处必须一致,
+        // 否则"复合堵了、单段漏了"就是同一个洞的两种形态。
         if (!COMMAND_CONNECTOR.matcher(primaryValue).find()) {
+            if (containsAnyToken(primaryValue, REDIRECT_TOKENS)) {
+                return false;
+            }
             return matchesAny(allowRules, toolName, primaryValue)
                     || matchesIn(sessionAllows, toolName, primaryValue);
         }
