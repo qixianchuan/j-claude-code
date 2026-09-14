@@ -31,6 +31,23 @@ class UsageTrackerTest {
         assertTrue(t.summary().contains("预算熔断不会生效"), "要明确告警而不是静默");
     }
 
+    /** R506:近轮输出趋势 —— ≥3 轮才展示,估算轮带 (e) 标注,窗口上限 10 轮。 */
+    @Test
+    void summaryShowsRecentTurnTrend() {
+        UsageTracker t = tracker();
+        t.addMeasured(new Usage(100, 10));
+        t.addEstimated(200, 20);
+        assertFalse(t.summary().contains("轮输出 tok"), "不足 3 轮不出趋势行,免噪音");
+
+        t.addEstimated(300, 30);
+        t.addEstimated(400, 40);
+        String summary = t.summary();
+        assertTrue(summary.contains("近 4 轮输出 tok"), summary);
+        assertTrue(summary.contains("10 · 20(e) · 30(e) · 40(e)"), summary);
+        // 估算轮数口径不变
+        assertEquals(3, t.estimatedTurns());
+    }
+
     @Test
     void computesCostFromConfiguredPrices() {
         // $3 / 百万输入,$15 / 百万输出(典型档)

@@ -55,6 +55,22 @@ public final class UsageTracker {
     private int measuredTurns;
     private int estimatedTurns;
 
+    /** R506:单轮用量快照(趋势展示用;measured=false 表示供应商未回 usage 的估算轮)。 */
+    public record TurnUsage(boolean measured, long inputTokens, long outputTokens) {
+    }
+
+    /** R506:最近轮次快照上限(旧→新,超出淘汰最旧;常驻内存最多 20 条小记录)。 */
+    static final int RECENT_LIMIT = 20;
+    private final java.util.ArrayDeque<TurnUsage> recentTurns = new java.util.ArrayDeque<>();
+
+    /** 调用方已持锁(两个 add 方法均为 synchronized)。 */
+    private void remember(TurnUsage usage) {
+        if (recentTurns.size() >= RECENT_LIMIT) {
+            recentTurns.pollFirst();
+        }
+        recentTurns.addLast(usage);
+    }
+
     public UsageTracker() {
         this(System.getenv());
     }
@@ -80,6 +96,7 @@ public final class UsageTracker {
             measuredCacheCreation += usage.cacheCreationTokens();
         }
         measuredTurns++;
+        remember(new TurnUsage(true, usage.inputTokens(), usage.outputTokens()));
     }
 
     /** 记一次估算用量(供应商未回 usage 时的兜底,保证预算仍然有数可依)。 */
@@ -90,6 +107,7 @@ public final class UsageTracker {
         estimatedInput += inputTokens;
         estimatedOutput += outputTokens;
         estimatedTurns++;
+        remember(new TurnUsage(false, inputTokens, outputTokens));
     }
 
     public synchronized long totalInput() {
@@ -190,6 +208,23 @@ public final class UsageTracker {
         }
         if (budgetConfigured() && !pricingConfigured()) {
             sb.append('\n').append("提示: 已设 JCC_MAX_BUDGET_USD,但缺少单价配置,预算熔断不会生效");
+        }
+        // R506:近几轮输出 token 趋势(≥3 轮才展示,免噪音);估算轮带 (e) 标注
+        if (recentTurns.size() >= 3) {
+            int from = Math.max(0, recentTurns.size() - 10);
+            StringBuilder trend = new StringBuilder("近 ").append(recentTurns.size() - from)
+                    .append(" 轮输出 tok: ");
+            int idx = 0;
+            for (TurnUsage t : recentTurns) {
+                if (idx >= from) {
+                    trend.append(idx > from ? " · " : "").append(t.outputTokens());
+                    if (!t.measured()) {
+                        trend.append("(e)");
+                    }
+                }
+                idx++;
+            }
+            sb.append('\n').append(trend);
         }
         return sb.toString();
     }

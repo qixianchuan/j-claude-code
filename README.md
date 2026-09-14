@@ -7,7 +7,7 @@
 用纯 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态**:v0.7 · 0.7.0 · 505 轮 · 922 测试全绿 · 393 份笔记 · **交互**:REPL + 全屏 TUI · steer 插话 · **双端命令面一致(notes/380)** · /rewind /restore /todo /tasks(含 kill) /sessions(备注/搜索/软删) /export /effort /goal /models /status /usage /mode /history /init /theme /help · **运行中 ESC 取消当前轮(模型流内即时生效,工具阶段在工具边界生效(Bash 运行中可打断并终止进程树);部分输出保留)** · **多行输入**(Alt+Enter / 括号粘贴 / REPL 续行) · 权限审计日志(JCC_AUDIT=0 关) · 输入 @文件 引用展开 + **图片附件**(`@shot.png` / `@img:路径`) · Skills/自定义命令 · memory 记忆 · JCC.md 分层约定 · 生命周期 hooks(**六事件**:PreToolUse 阻断/PostToolUse/Stop/UserPromptSubmit/PreCompact/SessionStart;**项目层 hooks 需 /trust-hooks 两步授权**、**项目层 MCP 需 /trust-mcp 两步授权** + 子进程环境变量净化——随仓库分发的配置不默认执行) · task 子代理(串行/并行/自定义角色) · **协议**:无头三格式(text/json/stream-json)+ --continue + --json-schema · --serve HTTP SSE · MCP(stdio/HTTP) · OAuth(PKCE+state) · **健壮性**:HTTP 代理 · 分层超时+SSE 看门狗 · 用量/预算熔断+提示词缓存(JCC_PROMPT_CACHE) · 文件检查点 /restore · Bash 后台任务 · WebFetch · **WebSearch** · 权限模式(acceptEdits/sandbox) · Bash 安全加固 · **质量**:外部 review P0/P1 **及 P3 遗留项全量核销,复审闭环**(R493 复审一轮;R496/R497 收掉最后两项:agents model/enabled、Edit 的 read-before-write 内容指纹+独占锁;R500 残留三连、R501 withObject 行为漂移回归、R502 候选池三件清零) · 原生 exe 57.4MB(热启 47-70ms) · **阶段十收官**(对标吸收 9/10)+ **阶段十一收官**(notes/378~387)+ **阶段十二收官**(notes/388~395)+ **候选池转正批**(MCP 动态化 tools/list_changed+死连接提示 / hooks 六事件 / WebSearch 免 key 搜索 / 子代理 tools 白名单 / token 实时增量,notes/396;仅 PreToolUse 改写与 REPL 历史召回留池);native exe 重建待真实终端执行 `scripts/release.sh native`;逐轮明细见[工程记录](docs/工程记录-迭代过程.md))
+> **项目状态**:v0.7 · 0.7.0 · 506 轮 · 928 测试全绿 · 394 份笔记 · **交互**:REPL + 全屏 TUI · steer 插话 · **双端命令面一致(notes/380)** · /rewind /restore /todo /tasks(含 kill) /sessions(备注/搜索/软删) /export /effort /goal /models /status /usage /mode /history /init /theme /help · **运行中 ESC 取消当前轮(模型流内即时生效,工具阶段在工具边界生效(Bash 运行中可打断并终止进程树);部分输出保留)** · **多行输入**(Alt+Enter / 括号粘贴 / REPL 续行) · 权限审计日志(JCC_AUDIT=0 关) · 输入 @文件 引用展开 + **图片附件**(`@shot.png` / `@img:路径`) · Skills/自定义命令 · memory 记忆 · JCC.md 分层约定 · 生命周期 hooks(**六事件**:PreToolUse 阻断/PostToolUse/Stop/UserPromptSubmit/PreCompact/SessionStart;**项目层 hooks 需 /trust-hooks 两步授权**、**项目层 MCP 需 /trust-mcp 两步授权** + 子进程环境变量净化——随仓库分发的配置不默认执行) · task 子代理(串行/并行/自定义角色) · **协议**:无头三格式(text/json/stream-json)+ --continue + --json-schema · --serve HTTP SSE · MCP(stdio/HTTP) · OAuth(PKCE+state) · **健壮性**:HTTP 代理 · 分层超时+SSE 看门狗 · 用量/预算熔断+提示词缓存(JCC_PROMPT_CACHE) · 文件检查点 /restore · Bash 后台任务 · WebFetch · **WebSearch** · 权限模式(acceptEdits/sandbox) · Bash 安全加固 · **质量**:外部 review P0/P1 **及 P3 遗留项全量核销,复审闭环**(R493 复审一轮;R496/R497 收掉最后两项:agents model/enabled、Edit 的 read-before-write 内容指纹+独占锁;R500 残留三连、R501 withObject 行为漂移回归、R502 候选池三件清零) · 原生 exe 57.4MB(热启 47-70ms) · **阶段十收官**(对标吸收 9/10)+ **阶段十一收官**(notes/378~387)+ **阶段十二收官**(notes/388~395)+ **候选池转正批**(MCP 动态化 tools/list_changed+死连接提示 / hooks 六事件 / WebSearch 免 key 搜索 / 子代理 tools 白名单 / token 实时增量,notes/396;仅 PreToolUse 改写与 REPL 历史召回留池);native exe 重建待真实终端执行 `scripts/release.sh native`;逐轮明细见[工程记录](docs/工程记录-迭代过程.md))
 > 这是一个**文档先行、学习驱动**的项目:需求见 [SRS](docs/srs.md),设计决策见 [ADR](docs/design/),
 > 输入来源见[学习笔记](docs/notes/),详见[工程记录](docs/工程记录-迭代过程.md)。
 
@@ -211,7 +211,8 @@ java -jar target/jcc.jar -p "任务描述" --model gpt-4o-mini
 | `/cleanup` | `/cleanup` / `/cleanup apply` | 会话目录垃圾清理:**默认只读报告**(扫了多少/保留多少/新鲜度保护多少/可清理多少),`apply` 才真删。判据:目录内除 `*.tmp` 崩溃残留外没有任何条目,且近 10 分钟未改动;**软删回收站与会话文件一律保留** |
 | `/export` | `/export [文件名]` | 会话导出为 Markdown(默认 `jcc-export-<会话id>.md`;工具输出只留摘要) |
 | `/effort` | `/effort [级别]` | 会话内调推理强度 `minimal\|low\|medium\|high`(`off` 清除;无参查看)。按 provider 分方言:OpenAI 发 `reasoning_effort`;Anthropic 发 `thinking.budget_tokens`(1k/4k/16k/32k,`JCC_ANTHROPIC_THINKING=0\|1` 可强制关/开) |
-| `/usage` | `/usage` | 本会话用量与成本(实测/估算分列;缓存命中/写入分档外显;成本需配 `JCC_PRICE_*_PER_MTOK`) |
+| `/usage` | `/usage` | 本会话用量与成本(实测/估算分列;缓存命中/写入分档外显;成本需配 `JCC_PRICE_*_PER_MTOK`;≥3 轮附输出 token 近轮趋势) |
+| `/audit [N] [verdict]` | `/audit` | 查看权限审计日志最近条目(默认 20 条,新→旧;按 ALLOWED/ASK/DENIED 过滤) |
 | `/models` | `/models` / `/models <模型名>` | 从端点拉取可用模型列表 / 切换(等效 `/model <模型名>`) |
 | `/goal` | `/goal <条件>` | 开启持续执行(默认上限 10 轮;`/goal status\|pause\|resume\|stop` 控制;`JCC_GOAL_VALIDATE_CMD` 配置客观验证命令) |
 | `/status` | `/status` | 状态一览(provider/model、权限模式、会话、上下文占用) |
@@ -601,7 +602,7 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 | [docs/srs.md](docs/srs.md) | SRS 需求规格说明书(功能需求 + 非功能需求) |
 | [docs/开发指南.md](docs/开发指南.md) | 开发者手册:构建/测试/扩展教程 |
 | [docs/design/](docs/design/) | ADR 设计决策记录(001-012) |
-| [docs/notes/](docs/notes/) | 学习笔记(01-413,每轮迭代一份) |
+| [docs/notes/](docs/notes/) | 学习笔记(01-414,每轮迭代一份) |
 | [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md) | 迭代过程完整记录 |
 
 ---

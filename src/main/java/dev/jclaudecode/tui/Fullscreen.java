@@ -910,6 +910,15 @@ public final class Fullscreen implements AutoCloseable {
             dirty.set(true);
             return true;
         }
+        if (text.equals("/audit") || text.startsWith("/audit ")) {
+            // R506:权限审计查看;多行结果压成首行(计数行),全文见 REPL 的 /audit
+            String result = dev.jclaudecode.cli.Cli.handleAudit(
+                    text.equals("/audit") ? "" : text.substring("/audit ".length()));
+            String[] lines = result.split("\n");
+            state.notice = lines.length <= 1 ? result : lines[0].strip() + "(全文见 REPL /audit)";
+            dirty.set(true);
+            return true;
+        }
         if (text.equals("/export") || text.startsWith("/export ")) {
             // /export(notes/373,阶段十 G61):默认名导出,notice 报路径
             String arg = text.equals("/export") ? "" : text.substring("/export ".length()).strip();

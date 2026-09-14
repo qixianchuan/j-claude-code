@@ -1287,6 +1287,12 @@ public final class Cli {
                     out.println(loop.usageTracker().summary());
                     continue;
                 }
+                if (input.equals("/audit") || input.startsWith("/audit ")) {
+                    // R506:权限审计查看(默认只读;近 N 条/verdict 过滤)
+                    out.println(handleAudit(input.equals("/audit")
+                            ? "" : input.substring("/audit ".length()).strip()));
+                    continue;
+                }
                 if (input.equals("/mode") || input.startsWith("/mode ")) {
                     // 权限模式(notes/338):default / acceptEdits / sandbox
                     out.println(applyMode(gate,
@@ -1702,6 +1708,96 @@ public final class Cli {
      * 两个前端各自只负责"把结果塞进多行输出 / 塞进单行 notice"——与 {@link #applyMode}
      * 同款"单一来源"纪律,避免同一命令在两个前端长出两套行为。
      */
+
+    /**
+     * R506:/audit —— 查看权限审计日志(R502 轮转后的 {@code audit.jsonl})最近条目,
+     * 双端共用纯函数(REPL 直打;TUI 的 notice 单行通道只留首行)。
+     *
+     * <p>arg 形态:空 = 最近 20 条;纯数字 N = 最近 N 条(夹到 1~200);
+     * {@code ALLOWED/ASK/DENIED}(大小写不敏感)= 按 verdict 过滤;可组合
+     * (如 {@code /audit 50 DENIED})。读取走<b>尾部限量</b>(512KB)而非整文件加载 ——
+     * 与 R500 对 BackgroundTasks 的口径一致,超大审计文件不会撑爆堆;
+     * 尾部首行可能被截断,该行仅影响展示不影响判定。
+     *
+     * @param arg 命令参数(可空)
+     * @return 多行结果文本
+     */
+    public static String handleAudit(String arg) {
+        return handleAudit(arg, dev.jclaudecode.JccPaths.globalAssetDir().resolve("audit.jsonl"));
+    }
+
+    /** 测试接缝:显式指定审计文件。 */
+    static String handleAudit(String arg, java.nio.file.Path auditFile) {
+        if (!java.nio.file.Files.isRegularFile(auditFile)) {
+            return "[/audit] 暂无审计日志(权限裁决未发生,或已用 JCC_AUDIT=0 关闭)。";
+        }
+        int limit = 20;
+        String verdictFilter = null;
+        if (arg != null && !arg.isBlank()) {
+            for (String token : arg.strip().split("\\s+")) {
+                if (token.matches("\\d+")) {
+                    limit = Math.min(Math.max(Integer.parseInt(token), 1), 200);
+                } else {
+                    String v = token.toUpperCase(java.util.Locale.ROOT);
+                    if (v.equals("ALLOWED") || v.equals("ASK") || v.equals("DENIED")) {
+                        verdictFilter = v;
+                    } else {
+                        return "[/audit] 无法识别的参数: " + token
+                                + "(用法:/audit [条数] [ALLOWED|ASK|DENIED])";
+                    }
+                }
+            }
+        }
+        List<String> lines;
+        try {
+            lines = tailLines(auditFile, 512 * 1024);
+        } catch (IOException e) {
+            return "[/audit] 读取审计日志失败: " + e.getMessage();
+        }
+        List<String> picked = new ArrayList<>();
+        for (int i = lines.size() - 1; i >= 0 && picked.size() < limit; i--) {
+            String line = lines.get(i);
+            if (verdictFilter != null && !line.contains("\"verdict\":\"" + verdictFilter + "\"")) {
+                continue;
+            }
+            picked.add(line);
+        }
+        if (picked.isEmpty()) {
+            return "[/audit] " + auditFile.getFileName() + " 共约 " + lines.size()
+                    + " 条(尾部 512KB),最近无匹配" + (verdictFilter == null ? "" : "(" + verdictFilter + ")")
+                    + "条目。";
+        }
+        StringBuilder sb = new StringBuilder("[/audit] 最近 ").append(picked.size()).append(" 条");
+        if (verdictFilter != null) {
+            sb.append("(verdict=").append(verdictFilter).append(')');
+        }
+        sb.append("(新→旧):\n");
+        for (String line : picked) {
+            sb.append(line).append('\n');
+        }
+        return sb.toString().stripTrailing();
+    }
+
+    /**
+     * R506:从文件尾部限量读取(最多 tailBytes 字节)。尾部首行若被截断则原样保留
+     * (展示用,verdict 过滤对截断行可能失配 —— 可接受);按 UTF-8 解码。
+     */
+    private static List<String> tailLines(java.nio.file.Path file, int tailBytes) throws IOException {
+        long size = java.nio.file.Files.size(file);
+        long start = Math.max(0, size - tailBytes);
+        byte[] data = new byte[(int) (size - start)];
+        try (var raf = new java.io.RandomAccessFile(file.toFile(), "r")) {
+            raf.seek(start);
+            raf.readFully(data);
+        }
+        List<String> lines = new ArrayList<>();
+        for (String line : new String(data, StandardCharsets.UTF_8).split("\n", -1)) {
+            if (!line.isBlank()) {
+                lines.add(line.strip());
+            }
+        }
+        return lines;
+    }
 
     /** /usage 的单行摘要(TUI 的 notice 是单行通道;多行全文仍走 {@code UsageTracker#summary})。 */
     public static String usageNotice(dev.jclaudecode.llm.UsageTracker tracker) {
@@ -2172,6 +2268,7 @@ public final class Cli {
         out.println("  /doctor  环境自检(配置根/模型来源/密钥掩码/设置与 hooks 各层/扩展清单/MCP/会话);/doctor net 追加端点连通性");
         out.println("  输入里的 @shot.png 或 @img:路径 会作为图片附件发给模型(白名单 png/jpg/jpeg/gif/webp,单张≤5MB,单条≤4张)");
         out.println("  /usage   本会话用量与成本(实测/估算分列;成本需配 JCC_PRICE_*_PER_MTOK)");
+        out.println("  /audit [N] [ALLOWED|ASK|DENIED] 查看权限审计日志最近条目(默认 20 条,新→旧)");
         out.println("  /mode [模式] 查看/切换权限模式: default | acceptEdits(编辑免确认) | sandbox(只读+区内写)");
         out.println("  /history 最近输入历史(持久化在 <JCC_HOME|家目录>/.jcc/history)");
         out.println("  /trust-hooks [confirm] 预览并信任项目层 hooks(先看原文;/trust-hooks confirm 落账,下次启动生效)");
