@@ -301,12 +301,6 @@ public final class McpClient implements AutoCloseable {
     }
 
     /**
-     * R469:重拉 {@code tools/list} 并替换本地清单。
-     *
-     * @return 刷新后的工具列表(不可变)
-     * @throws IOException 拉取失败(网络/子进程故障;失败时保留旧清单)
-     */
-    /**
      * 会话过期(404)自愈:清会话 → 重新握手 → 重试一次(审查 §3.3,round 508)。
      *
      * <p>{@code HttpTransport} 在"携带会话却收到 404"时抛
@@ -332,6 +326,11 @@ public final class McpClient implements AutoCloseable {
         rpc.notify("notifications/initialized", null);
     }
 
+    /** R469:重拉 {@code tools/list} 并替换本地清单。
+     *
+     * @return 刷新后的工具列表(不可变)
+     * @throws IOException 拉取失败(网络/子进程故障;失败时保留旧清单)
+     */
     public synchronized List<ToolSpec> refreshTools() throws IOException {
         JsonNode listResult = rpcCall("tools/list", null);
         List<ToolSpec> fresh = new ArrayList<>();

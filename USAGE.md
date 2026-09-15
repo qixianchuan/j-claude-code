@@ -1,7 +1,7 @@
 # jClaudeCode 使用文档
 
-> 版本:v0.4(十八轮迭代,v0.2/v0.3 全部功能 + 全屏 TUI SP2a/SP2b/SP2c)
-> 更新时间:2026-09-06
+> 版本:v0.7(0.7.0,508 轮迭代;全量功能清单见 README 状态行)
+> 更新时间:2026-09-15
 
 ## 环境要求
 
@@ -220,9 +220,9 @@ mvn -Pnative -DskipTests package
 ## 已知限制
 
 - 自动压缩:上下文超窗自动触发(先微压缩视图,仍超走 LLM 全量总结);总结失败自动跳过,不中断
-- 权限规则为简化版:无复合命令拆分、wrapper 剥离、参数级规则(见 notes/04 §2)
+- 权限规则:支持复合命令拆分校验与重定向检查;wrapper 剥离、参数级规则仍未实现(规划见 notes/04 §2)
 - 模型别名表(opus/sonnet/haiku)未实现,直接透传给端点
 
 - Windows 下 PowerShell 不支持 `-la` 等 POSIX 选项,请用 `ls` 或 `dir`
 - sensenova 等免费端点有 429 限流,大任务可能超时
-- 不支持 MCP / hooks / plan mode / 多 agent(v0.3+ 范围)
+- MCP / hooks / plan mode / 多 agent 均已支持(v0.3+ 范围已落地;用法见 README 与 docs/srs.md)
