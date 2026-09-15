@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -45,7 +46,14 @@ public final class HeadlessHttpServer {
 
     private final String token;
     private final Executor executor;
+    /**
+     * 执行串行锁:刻意与 {@code start}/{@code stop} 的 {@code this} 监视器分离 ——
+     * 共用一把锁时,一个跑数分钟的 /run 会一直持有锁,使 {@link #stop()} 阻塞到执行结束,
+     * "停止服务"变得不可控。两把锁各管一件事:this 管 server/pool 生命周期,execLock 管执行串行。
+     */
+    private final Object execLock = new Object();
     private HttpServer server;
+    private ExecutorService pool;
 
     public HeadlessHttpServer(String token, Executor executor) {
         this.token = token;
@@ -68,8 +76,11 @@ public final class HeadlessHttpServer {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
         server.createContext("/health", this::handleHealth);
         server.createContext("/run", this::handleRun);
-        // 虚拟线程池:每请求一线程;执行器内部自带串行守卫
-        ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor();
+        // 虚拟线程池:每请求一线程;执行器内部自带串行守卫。
+        // 提升为字段:HttpServer.stop(0) 不会关闭 setExecutor 传进来的 executor(JDK 约定由
+        // 调用方收口),此前 pool 是局部变量、stop 里无从引用 → 反复 start/stop 会泄漏线程池。
+        // 与 AgentLoop 并行池 R492"用完即关"保持同口径。
+        pool = Executors.newVirtualThreadPerTaskExecutor();
         server.setExecutor(pool);
         server.start();
         return server.getAddress().getPort();
@@ -79,6 +90,12 @@ public final class HeadlessHttpServer {
         if (server != null) {
             server.stop(0);
             server = null;
+        }
+        if (pool != null) {
+            // shutdownNow 且不 await:stop 的语义是"立刻收手"。池是虚拟线程的,中断在跑的
+            // 请求是预期行为;若在此等待,stop 又会被长任务拖住,等于白分离 execLock。
+            pool.shutdownNow();
+            pool = null;
         }
     }
 
@@ -129,7 +146,7 @@ public final class HeadlessHttpServer {
         try (os) {
             String finalText;
             try {
-                synchronized (this) { // 单请求串行:防同进程执行上下文交叉(本机服务定位)
+                synchronized (execLock) { // 单请求串行:防同进程执行上下文交叉(本机服务定位)
                     finalText = executor.run(prompt,
                             delta -> sse(os, "{\"type\":\"delta\"," + "\"text\":" + jsonString(delta) + "}"));
                 }
@@ -213,7 +230,7 @@ public final class HeadlessHttpServer {
                 case '\t' -> sb.append("\\t");
                 default -> {
                     if (c < 0x20) {
-                        sb.append(String.format("\\u%04x", (int) c));
+                        sb.append(String.format(Locale.ROOT, "\\u%04x", (int) c));
                     } else {
                         sb.append(c);
                     }

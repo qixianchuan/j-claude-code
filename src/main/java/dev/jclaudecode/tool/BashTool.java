@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.Charset;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -43,9 +44,16 @@ public final class BashTool implements Tool {
         return Math.max(max, def); // 有效上限 = max(MAX, DEFAULT)(notes/29 官方)
     }
 
-    /** R452:Windows 判定(taskkill /T 是 Windows 内核级进程树终止,POSIX 用 ProcessHandle 级联)。 */
+    /**
+     * R452:Windows 判定(taskkill /T 是 Windows 内核级进程树终止,POSIX 用 ProcessHandle 级联)。
+     *
+     * <p>{@code toLowerCase} 必须指定 {@link Locale#ROOT}:与 {@link ShellRunner#isWindows()}
+     * 同口径。缺省 Locale 在土耳其语区会把 {@code "WINDOWS"} 转成 {@code "wındows"}(无点 i),
+     * 不含 "win" → 误判为非 Windows → 跳过 {@code taskkill /T /F} 树杀,孙进程残留(即 R452
+     * 要解决的问题在此口径下复发)。
+     */
     static final boolean IS_WINDOWS =
-            System.getProperty("os.name", "").toLowerCase().contains("win");
+            System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
 
     /**
      * R452(G79):级联终止整棵进程树。此前只 {@code destroy} 直接子进程(sh/powershell 包装层),

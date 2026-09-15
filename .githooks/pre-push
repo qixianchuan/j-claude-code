@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# 版本化的 git pre-push 钩子(R509)。
+#
+# 启用一次(每个克隆各做一次,钩子目录默认不受版本控制):
+#     git config core.hooksPath .githooks
+#
+# 真正跑测试的是 scripts/pre-push-check.sh —— 钩子只做转发,便于单独调试与逃生口复用。
+# 逃生口:JCC_SKIP_PREPUSH=1 git push ...
+exec "$(dirname "$0")/../scripts/pre-push-check.sh"
