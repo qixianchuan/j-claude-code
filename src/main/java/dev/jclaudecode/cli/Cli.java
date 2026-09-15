@@ -976,11 +976,10 @@ public final class Cli {
         // Goal 持续执行(notes/328,轮8):验证命令来自 JCC_GOAL_VALIDATE_CMD(用户显式配置,
         // 模型不可注入);未配置时用 noop 验证器(模型自证完成)
         String validateCmd = System.getenv("JCC_GOAL_VALIDATE_CMD");
-        GoalRunner goalRunner = new GoalRunner(loop, tools,
-                validateCmd != null && !validateCmd.isBlank()
-                        ? new dev.jclaudecode.tool.TestsPassValidator(validateCmd, cwd)
-                        : dev.jclaudecode.tool.GoalValidator.noop(),
-                out::println);
+        dev.jclaudecode.tool.GoalValidator goalValidator = validateCmd != null && !validateCmd.isBlank()
+                ? new dev.jclaudecode.tool.TestsPassValidator(validateCmd, cwd)
+                : dev.jclaudecode.tool.GoalValidator.noop();
+        GoalRunner goalRunner = new GoalRunner(loop, tools, goalValidator, out::println);
         // 输入历史(notes/281 G50,round 344):默认持久化 ~/.jcc/history;12 参旧签名(测试
         // headless 路径)经 disabled() 零操作——测试面(CliReplTest StringReader 注入)不变
         dev.jclaudecode.cli.InputHistory history = interactiveHistory(reader);
@@ -1230,6 +1229,10 @@ public final class Cli {
                             loop = newLoop(provider, tools, gate, approver, session, cwd, observer, systemPrompt);
                             // 子代理跟随新模型(notes/324,轮4):同名覆盖重注册,TaskTool 换绑新 provider
                             registerTaskTool(tools, gate, cwd, provider);
+                            // R508(审查 §3.5):GoalRunner 持的是旧 loop,必须一并重建 —— 否则
+                            // /model 之后 /goal 迭代仍走切换前的 provider/模型(TUI 侧早已置 null,
+                            // REPL 此前漏了,属双端漂移)。
+                            goalRunner = new GoalRunner(loop, tools, goalValidator, out::println);
                             out.println("[已切换模型] " + provider.info().displayName());
                             // token 百分比(notes/73 D1):切换后显示当前 token 用量
                             String tokenInfo = dev.jclaudecode.loop.TokenEstimator.statusText(session.messages(), 200_000);

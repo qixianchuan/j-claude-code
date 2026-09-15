@@ -170,8 +170,24 @@ public final class TodoStore {
             }
             return result;
         } catch (IOException e) {
-            System.err.println("[警告] 任务清单解析失败,按空清单继续: " + file + " (" + e.getMessage() + ")");
+            // R508(审查 §3.4):解析失败不能静默当空 —— 下一次 add 会用新内容覆盖整个文件,
+            // 把用户此前的清单彻底抹掉。这里先把损坏文件挪到 <file>.corrupt 保留一份,
+            // 再按空清单继续(用户可自行从 .corrupt 恢复)。
+            quarantineCorrupt(e);
             return new ArrayList<>();
+        }
+    }
+
+    /** 见 {@link #readAll} 的说明:把无法解析的清单文件保留为 {@code .corrupt} 再重置。 */
+    private void quarantineCorrupt(IOException cause) {
+        Path corrupt = file.resolveSibling(file.getFileName() + ".corrupt");
+        try {
+            Files.move(file, corrupt, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            System.err.println("[警告] 任务清单解析失败,已保留损坏副本并重置: " + file
+                    + " -> " + corrupt + " (" + cause.getMessage() + ")");
+        } catch (IOException moveFailed) {
+            System.err.println("[警告] 任务清单解析失败,按空清单继续(保留副本亦失败): " + file
+                    + " (" + cause.getMessage() + ")");
         }
     }
 
@@ -184,7 +200,16 @@ public final class TodoStore {
             node.put("text", t.text());
             node.put("status", t.status().wire);
         }
-        Files.writeString(file, MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(array),
+        // R508(审查 §3.4):原子写 —— 原地截断若中途失败会留下坏 JSON,而 readAll 会把坏文件
+        // 当空清单,下一次写入即抹掉用户此前的全部条目。
+        Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
+        Files.writeString(tmp, MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(array),
                 StandardCharsets.UTF_8);
+        try {
+            Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+            Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
     }
 }

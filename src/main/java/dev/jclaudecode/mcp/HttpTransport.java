@@ -221,6 +221,18 @@ public final class HttpTransport implements Transport {
     }
 
     /**
+     * 会话失效(404)后清掉过期会话 id(审查 §3.3,round 508)。
+     *
+     * <p>不清的话后续每个请求都会继续带上这个已失效的 {@code Mcp-Session-Id} → 继续 404 →
+     * 每次调用都抛 {@code SessionExpiredException},恢复手段只剩重启 CLI。
+     * 清空后由 {@code McpClient} 重新 {@code initialize} 协商新会话。
+     */
+    @Override
+    public void resetSession() {
+        setSession(null, null);
+    }
+
+    /**
      * 当前传输模式。
      *
      * @return 已探测出的模式;若还没有任何请求发生过(尚未探测)则为 {@code null}
@@ -517,9 +529,10 @@ public final class HttpTransport implements Transport {
         legacyRawIn = resp.body();
         legacyIn = new BufferedReader(new InputStreamReader(legacyRawIn, StandardCharsets.UTF_8));
         legacyParser = new SseFrameParser();
-        // 读流直到拿到第一个完整事件(endpoint)
+        // 读流直到拿到第一个完整事件(endpoint);整体超时,不被 keep-alive 无限续命
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(LEGACY_READ_TIMEOUT_MS);
         while (true) {
-            SseFrameParser.SseEvent ev = nextEvent();
+            SseFrameParser.SseEvent ev = nextEvent(deadline);
             if (ev == null) {
                 throw new IOException("MCP 旧协议 SSE 流提前结束,未收到 endpoint 事件");
             }
@@ -589,12 +602,14 @@ public final class HttpTransport implements Transport {
     /**
      * 从 GET SSE 流读下一个完整事件(带读超时)。
      *
+     * @param deadlineNanos 本次逻辑读取的总截止时刻({@link System#nanoTime()} 基准);
+     *                      keep-alive 事件不得续命(审查 §3.8,round 508)
      * @return 下一个事件;流已结束则返回 {@code null}(由调用方决定是报错还是重试)
      * @throws IOException 读取超时或读失败
      */
-    private SseFrameParser.SseEvent nextEvent() throws IOException {
+    private SseFrameParser.SseEvent nextEvent(long deadlineNanos) throws IOException {
         while (true) {
-            String line = readLegacyLine();
+            String line = readLegacyLine(deadlineNanos);
             if (line == null) {
                 // R491(审查 §1 #9):流结束前可能残留半帧(server 最后一条消息没补空行就断流)。
                 // 此前 hasPartialFrame() 无生产调用点,该帧被静默丢弃。
@@ -615,13 +630,20 @@ public final class HttpTransport implements Transport {
      * {@link #closeLegacyStream()} 关掉底层流,让阻塞调用以 IOException 退出,
      * 否则池里的线程会一直卡着。
      *
+     * @param deadlineNanos 本次逻辑读取的总截止时刻({@link System#nanoTime()} 基准)
      * @return 读到的行(不含换行符);流结束或读取出错时返回 {@code null},交调用方按 EOF 处理
      * @throws IOException 读取超时(已关闭底层流),或等待被中断
      */
-    private String readLegacyLine() throws IOException {
+    private String readLegacyLine(long deadlineNanos) throws IOException {
         BufferedReader in = legacyIn; // 先取本地引用:close() 可能把它置空
         if (in == null) {
             return null; // 流已关闭 → 按 EOF 处理
+        }
+        long remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime());
+        if (remainingMs <= 0) {
+            // 本次逻辑读取的总预算已耗尽 —— keep-alive 不能无限续命(审查 §3.8,round 508)
+            closeLegacyStream();
+            throw new IOException("MCP 旧协议 SSE 流读取超时(" + LEGACY_READ_TIMEOUT_MS / 1000 + "s),连接已关闭");
         }
         Future<String> future = LEGACY_POOL.submit(() -> {
             try {
@@ -631,7 +653,7 @@ public final class HttpTransport implements Transport {
             }
         });
         try {
-            return future.get(LEGACY_READ_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            return future.get(remainingMs, TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
             future.cancel(true);
             closeLegacyStream(); // 关闭底层流,让阻塞的 readLine 退出
@@ -652,8 +674,11 @@ public final class HttpTransport implements Transport {
      * @throws IOException 流已关闭(对端断开,不可能再有回话)
      */
     private String readLegacyEvent() throws IOException {
+        // R508(审查 §3.8):超时必须覆盖"一次逻辑读取"的全程,而不是逐行重置 ——
+        // 否则 server 每 60s 发一条 `: keepalive` 就能无限续命,JsonRpcClient.call 永久挂起。
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(LEGACY_READ_TIMEOUT_MS);
         while (true) {
-            SseFrameParser.SseEvent ev = nextEvent();
+            SseFrameParser.SseEvent ev = nextEvent(deadline);
             if (ev == null) {
                 throw new IOException("MCP 旧协议 SSE 流已关闭");
             }
@@ -661,7 +686,7 @@ public final class HttpTransport implements Transport {
             if (data != null && !data.isBlank()) {
                 return data;
             }
-            // 空 data 事件(keep-alive)跳过
+            // 空 data 事件(keep-alive)跳过 —— 但不重置上面的 deadline
         }
     }
 

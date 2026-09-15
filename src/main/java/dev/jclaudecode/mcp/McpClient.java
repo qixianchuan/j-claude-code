@@ -114,6 +114,18 @@ public final class McpClient implements AutoCloseable {
         }
     }
 
+    /** initialize 请求参数(握手与重握手共用,审查 §3.3,round 508)。 */
+    private static ObjectNode initParams() {
+        ObjectNode params = JsonNodeFactory.instance.objectNode();
+        params.put("protocolVersion", PROTOCOL_VERSION);
+        ObjectNode capabilities = params.putObject("capabilities");
+        capabilities.putObject("tools");
+        ObjectNode clientInfo = params.putObject("clientInfo");
+        clientInfo.put("name", "jcc");
+        clientInfo.put("version", "0.4");
+        return params;
+    }
+
     /**
      * 握手:initialize → 版本协商 → initialized 通知 → 按能力拉清单。
      *
@@ -127,14 +139,7 @@ public final class McpClient implements AutoCloseable {
      * @throws IOException 任一步失败;{@code resources/templates/list} 除外(非必须,忽略)
      */
     private static McpClient handshake(JsonRpcClient rpc, Transport transport, String serverName) throws IOException {
-        ObjectNode params = JsonNodeFactory.instance.objectNode();
-        params.put("protocolVersion", PROTOCOL_VERSION);
-        ObjectNode capabilities = params.putObject("capabilities");
-        capabilities.putObject("tools");
-        ObjectNode clientInfo = params.putObject("clientInfo");
-        clientInfo.put("name", "jcc");
-        clientInfo.put("version", "0.4");
-        JsonNode initResult = rpc.call("initialize", params);
+        JsonNode initResult = rpc.call("initialize", initParams());
         // 版本协商:以服务端应答为准(我们用到的原语跨版本稳定,所以允许它降级;
         // 这里只记录结果,不做强校验——强校验会让 server 的轻微版本差异变成连不上)
         String negotiated = initResult.path("protocolVersion").asText(PROTOCOL_VERSION);
@@ -301,8 +306,34 @@ public final class McpClient implements AutoCloseable {
      * @return 刷新后的工具列表(不可变)
      * @throws IOException 拉取失败(网络/子进程故障;失败时保留旧清单)
      */
+    /**
+     * 会话过期(404)自愈:清会话 → 重新握手 → 重试一次(审查 §3.3,round 508)。
+     *
+     * <p>{@code HttpTransport} 在"携带会话却收到 404"时抛
+     * {@link HttpTransport.SessionExpiredException},但此前全仓无捕获点 —— server 重启或
+     * 会话 TTL 到期后每次调用都失败,恢复手段只剩重启 CLI。这里捕获后清掉过期会话并重新
+     * {@code initialize}(会拿到新 session id),再重试一次。
+     *
+     * @throws IOException 重试仍失败,或重握手本身失败
+     */
+    private JsonNode rpcCall(String method, JsonNode params) throws IOException {
+        try {
+            return rpc.call(method, params);
+        } catch (HttpTransport.SessionExpiredException expired) {
+            rehandshake();
+            return rpc.call(method, params);
+        }
+    }
+
+    /** 见 {@link #rpcCall}:清会话 + 重新 initialize + initialized 通知。 */
+    private void rehandshake() throws IOException {
+        transport.resetSession();
+        rpc.call("initialize", initParams());
+        rpc.notify("notifications/initialized", null);
+    }
+
     public synchronized List<ToolSpec> refreshTools() throws IOException {
-        JsonNode listResult = rpc.call("tools/list", null);
+        JsonNode listResult = rpcCall("tools/list", null);
         List<ToolSpec> fresh = new ArrayList<>();
         for (JsonNode tool : listResult.path("tools")) {
             fresh.add(new ToolSpec(
@@ -342,7 +373,7 @@ public final class McpClient implements AutoCloseable {
         if (arguments != null && arguments.isObject()) {
             params.set("arguments", arguments);
         }
-        JsonNode result = rpc.call("tools/call", params);
+        JsonNode result = rpcCall("tools/call", params);
         if (result.path("isError").asBoolean(false)) {
             throw new McpProtocolException("MCP 工具执行失败: " + flattenText(result));
         }

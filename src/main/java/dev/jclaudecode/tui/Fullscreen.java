@@ -399,21 +399,40 @@ public final class Fullscreen implements AutoCloseable {
             int pos = Math.min(state.cursor, state.input.length());
             state.input = state.input.substring(0, pos) + ch + state.input.substring(pos);
             state.cursor = pos + 1;
+            clearNoticeOnInput();
             dirty.set(true);
+        }
+    }
+
+    /**
+     * 用户一按键就清掉上一条 notice(审查 §3.1,round 508)。
+     *
+     * <p>notice 会<b>整行取代</b>输入行渲染(见 {@code Layout} 的 {@code inputPrefix}),
+     * 若不在输入时清掉,用户之后敲的字符全被旧提示遮住 —— 屏幕上看不到自己在输入什么
+     * (盲打),直到按 ENTER 才"突然"提交。此前唯一的清空点是 {@code submit()},
+     * 故 {@code /usage}、{@code /help}、{@code /theme} 之后必然复现。
+     */
+    private void clearNoticeOnInput() {
+        if (!state.notice.isEmpty()) {
+            state.notice = "";
         }
     }
 
     /**
      * R459:在光标处插入一段文本(括号粘贴)。不做 BMP 过滤(emoji 应可粘贴),
      * 换行原样进输入框(bracketed paste 语义:粘贴内容不触发提交)。
+     *
+     * <p>包可见而非 private:测试用它模拟"用户敲了字符",以断言 notice 会被清掉
+     * (审查 §3.1,round 508)。
      */
-    private void insertText(String text) {
+    void insertText(String text) {
         if (state.busy || text == null || text.isEmpty()) {
             return;
         }
         int pos = Math.min(state.cursor, state.input.length());
         state.input = state.input.substring(0, pos) + text + state.input.substring(pos);
         state.cursor = pos + text.length();
+        clearNoticeOnInput();
         dirty.set(true);
     }
 
@@ -428,6 +447,7 @@ public final class Fullscreen implements AutoCloseable {
         }
         state.input = state.input.substring(0, pos - 1) + state.input.substring(pos);
         state.cursor = pos - 1;
+        clearNoticeOnInput();
         dirty.set(true);
     }
 
@@ -444,6 +464,7 @@ public final class Fullscreen implements AutoCloseable {
             return;
         }
         state.input = state.input.substring(0, pos) + state.input.substring(pos + 1);
+        clearNoticeOnInput();
         dirty.set(true);
     }
 

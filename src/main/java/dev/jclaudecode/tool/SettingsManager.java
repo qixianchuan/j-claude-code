@@ -402,8 +402,27 @@ public final class SettingsManager {
         allow.add(rule);
         Files.createDirectories(file.getParent());
         String pretty = MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(root);
-        Files.writeString(file, pretty + System.lineSeparator(), StandardCharsets.UTF_8,
+        // R508(审查 §3.4):改原子写。直接 TRUNCATE_EXISTING 若中途崩溃/断电会留下截断的 JSON,
+        // 而 readFile 解析失败会降级成"空层" —— 用户的 deny 规则就此静默消失(fail-open)。
+        writeAtomically(file, pretty + System.lineSeparator());
+    }
+
+    /**
+     * 原子写文本文件:先写同目录临时文件,再 {@code ATOMIC_MOVE} 覆盖(审查 §3.4,round 508)。
+     *
+     * <p>临时文件与目标<b>同目录</b>,保证 {@code ATOMIC_MOVE} 不跨卷;个别文件系统不支持时
+     * 退化为普通替换(仍比原地截断安全 —— 目标要么是旧内容、要么是新内容,不会是半截)。
+     */
+    private static void writeAtomically(Path file, String content) throws IOException {
+        Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
+        Files.writeString(tmp, content, StandardCharsets.UTF_8,
                 java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.TRUNCATE_EXISTING);
+        try {
+            Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+            Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
     }
 
     /** 把一层的规则累加到合并结果上;顺序敏感(先全局后项目,deny 优先在裁决侧实现)。 */
@@ -431,7 +450,11 @@ public final class SettingsManager {
             readRules(permissions.path("allow"), "permissions.allow", result.allow());
             readRules(permissions.path("deny"), "permissions.deny", result.deny());
         } catch (IOException e) {
-            System.err.println("[警告] " + label + "解析失败,已跳过该层: " + file + " (" + e.getMessage() + ")");
+            // R508(审查 §3.4):解析失败意味着这一层的 allow **与 deny** 都不生效 —— 必须把
+            // "deny 已失效"说清楚,否则用户会以为写坏的文件只是"没配规则",实则失去了防护
+            // (fail-open)。原子写(见 writeAtomically)已让这种情况很难再发生。
+            System.err.println("[警告] " + label + "解析失败,该层规则(含 deny)全部未生效: "
+                    + file + " (" + e.getMessage() + ");请修复或删除该文件");
         }
         return result;
     }

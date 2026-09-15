@@ -377,7 +377,27 @@ public final class Layout {
                 continue;
             }
             int cp = text.codePointAt(i);
+            if (cp == '\t') {
+                // TAB 展开到下一个 8 列制表位(终端行为);放不下就补到 width 为止。
+                // 审查 §3.2(round 508):不展开的话终端会自行推进,行宽超出 width → 自动换行
+                // → 其余按绝对行号定位的行整体错位。
+                int stop = Math.min(8 - (w % 8), width - w);
+                if (stop > 0) {
+                    sb.append(" ".repeat(stop));
+                    w += stop;
+                }
+                i++;
+                if (w >= width) {
+                    break;
+                }
+                continue;
+            }
             int cw = charWidth(cp);
+            if (cw == 0 && (cp < 0x20 || cp == 0x7F)) {
+                // 其余 C0/DEL:不占列也不输出(CR 会回到行首破坏绝对行号定位)
+                i++;
+                continue;
+            }
             if (w + cw > width) {
                 break;
             }
@@ -481,7 +501,11 @@ public final class Layout {
      * @return 该码点占的终端列数(0 / 1 / 2)
      */
     private static int charWidth(int codePoint) {
-        if (codePoint == 0) {
+        if (codePoint < 0x20 || codePoint == 0x7F) {
+            // C0 控制符与 DEL:终端不占可见列(审查 §3.2,round 508)。
+            // 关键的是 TAB(0x09):终端把它推进到下一个 8 列制表位,若按 1 列计,行会被
+            // 补到 width 却实际更宽 → 自动换行 → 其余按绝对行号定位的行整体错位。
+            // TAB 由 truncate 展开成空格;其余控制符(含 CR)在 truncate 里丢弃。
             return 0;
         }
         int type = Character.getType(codePoint);

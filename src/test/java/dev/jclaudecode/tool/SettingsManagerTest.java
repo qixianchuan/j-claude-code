@@ -251,4 +251,22 @@ class SettingsManagerTest {
         assertEquals(0, hooks.postToolUse().size());
         assertEquals(0, hooks.stop().size());
     }
+
+    @Test
+    void saveProjectAllowIsAtomicAndLeavesNoTempFile() throws Exception {
+        // R508(审查 §3.4):写入应为 tmp + ATOMIC_MOVE —— 直接 TRUNCATE_EXISTING 若中途失败会留下
+        // 截断 JSON,而解析失败会降级成"空层",用户的 deny 规则就此静默消失(fail-open)。
+        SettingsManager.saveProjectAllow(dir, "Bash(npm test*)");
+        SettingsManager.saveProjectAllow(dir, "Bash(npm run*)");
+
+        Path file = dev.jclaudecode.JccPaths.projectSettingsFile(dir);
+        assertTrue(Files.isRegularFile(file), "设置文件应已写入");
+        String content = Files.readString(file);
+        assertTrue(content.contains("Bash(npm test*)") && content.contains("Bash(npm run*)"),
+                "两次写入的规则都应在(文件未被截断): " + content);
+        // 内容必须是合法 JSON(截断写会留下坏 JSON)
+        new com.fasterxml.jackson.databind.ObjectMapper().readTree(content);
+        assertFalse(Files.exists(file.resolveSibling(file.getFileName() + ".tmp")),
+                "原子写不应留下 .tmp 残留");
+    }
 }

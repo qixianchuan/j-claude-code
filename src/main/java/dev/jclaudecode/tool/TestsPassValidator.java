@@ -47,15 +47,48 @@ public final class TestsPassValidator implements GoalValidator {
                     .directory(dir.toFile())
                     .redirectErrorStream(true)
                     .start();
-            String output;
-            try (var in = process.getInputStream()) {
-                output = new String(in.readAllBytes(), Charset.defaultCharset());
+            // R508(审查 §3.6):必须关掉子进程 stdin。命令若读 stdin(如 `cat`、交互式 CLI)
+            // 会一直等,而下面的读取与 waitFor 都会因此挂死 —— 300s 超时永远不触发。
+            // 与 BashTool 同一取舍。
+            try {
+                process.getOutputStream().close();
+            } catch (IOException ignored) {
+                // 关不上不致命:下面的独立抽干线程 + 超时仍能兜底
             }
+            // 在独立线程抽干输出:管道缓冲写满会阻塞子进程 → 进程不退出 → waitFor 等不到;
+            // 顺带把"输出无上限堆内存"变成有界读取(最终只保留尾部)。
+            StringBuilder output = new StringBuilder();
+            Thread drain = new Thread(() -> {
+                try (var in = process.getInputStream()) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) >= 0) {
+                        synchronized (output) {
+                            output.append(new String(buf, 0, n, Charset.defaultCharset()));
+                        }
+                    }
+                } catch (IOException ignored) {
+                    // 读失败:输出可能不完整,退出码/超时仍可判定
+                }
+            }, "goal-validate-drain");
+            drain.setDaemon(true);
+            drain.start();
             if (!process.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
                 process.destroyForcibly();
+                drain.interrupt();
                 return new Runner.Result(-1, "验证命令超时(>" + TIMEOUT_SECONDS + "s)");
             }
-            return new Runner.Result(process.exitValue(), tail(output));
+            // 进程已退出:等抽干线程收尾(短超时,防孙进程仍持有 stdout 时无限等)
+            try {
+                drain.join(2000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            String text;
+            synchronized (output) {
+                text = output.toString();
+            }
+            return new Runner.Result(process.exitValue(), tail(text));
         };
     }
 

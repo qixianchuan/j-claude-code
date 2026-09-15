@@ -81,4 +81,15 @@ public interface Transport {
     default String pollPush() {
         return null;
     }
+
+    /**
+     * 会话失效后的重置钩子(审查 §3.3,round 508)。
+     *
+     * <p>NEW 模式收到 404(会话过期)时由 {@code McpClient} 调用:清掉过期的会话 id,
+     * 使随后的 {@code initialize} 能重新协商一个新会话。默认无操作 —— stdio 等传输
+     * 没有"会话"概念,不受影响。
+     */
+    default void resetSession() {
+        // 无会话概念的传输无需处理
+    }
 }

@@ -3,6 +3,7 @@ package dev.jclaudecode.tui;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -89,5 +90,27 @@ class LayoutInvariantTest {
         assertEquals(1, Layout.displayWidth("\u2713"), "✓ 歧义宽度维持 1 列");
         assertEquals(2, Layout.displayWidth("\u4E2D"), "CJK 宽字符 2 列");
         assertEquals(1, Layout.displayWidth("a"), "ASCII 1 列");
+    }
+
+    @Test
+    void tabAndControlCharsKeepRowsExactlyWidthWide() {
+        // R508(审查 §3.2):终端把 TAB 推进到下一个 8 列制表位。若按 1 列计,行会被补到
+        // width 却实际更宽 → 终端自动换行 → 其余按绝对行号定位的行整体错位;CR 更会回到行首。
+        String row = Layout.truncate("a\tb\rX", 20);
+
+        assertEquals(20, Layout.displayWidth(row), "含 TAB/CR 的行宽度仍须恰为 width: [" + row + "]");
+        assertFalse(row.contains("\t"), "TAB 必须展开成空格,不能原样输出: [" + row + "]");
+        assertFalse(row.contains("\r"), "CR 必须被丢弃(否则回到行首破坏定位): [" + row + "]");
+        // 'a' 占 1 列,TAB 补 7 个空格到第 8 列,再接 'b'
+        assertTrue(row.startsWith("a" + " ".repeat(7) + "b"),
+                "TAB 应按 8 列制表位展开: [" + row + "]");
+    }
+
+    @Test
+    void displayWidthIgnoresControlChars() {
+        assertEquals(0, Layout.displayWidth("\t"), "TAB 本身不占可见列(展开由 truncate 负责)");
+        assertEquals(0, Layout.displayWidth("\r"), "CR 不占列");
+        assertEquals(0, Layout.displayWidth("\u0007"), "BEL 不占列");
+        assertEquals(2, Layout.displayWidth("a\tb"), "只数可见字符");
     }
 }
