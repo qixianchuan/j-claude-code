@@ -32,6 +32,26 @@ class HeadlessHttpServerTest {
     }
 
     @Test
+    void doubleStartRejectedAndOriginalServerStillServes() throws Exception {
+        HeadlessHttpServer server = new HeadlessHttpServer("tok", (p, d) -> "x");
+        int port = server.start(0);
+        try {
+            // 不经 stop 二次 start:必须拒绝,而不是覆盖字段让旧 server+线程池双双泄漏
+            IllegalStateException e = assertThrows(IllegalStateException.class,
+                    () -> server.start(0));
+            assertTrue(e.getMessage().contains("stop()"), "提示应指明先 stop: " + e.getMessage());
+            // 原服务不受影响,仍可正常服务
+            HttpClient client = HttpClient.newHttpClient();
+            HttpResponse<String> health = client.send(HttpRequest.newBuilder()
+                            .uri(URI.create("http://127.0.0.1:" + port + "/health")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, health.statusCode());
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
     void healthIsOpenButRunRequiresBearer() throws Exception {
         HeadlessHttpServer server = new HeadlessHttpServer("tok-123",
                 (p, d) -> { d.accept("hi"); return "done"; });

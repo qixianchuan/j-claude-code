@@ -67,11 +67,16 @@ public final class HeadlessHttpServer {
      * @return 实际端口
      * @throws IOException            端口占用等
      * @throws IllegalStateException  token 未配置(拒绝启动——不提供无鉴权模式)
+     * @throws IllegalStateException  服务已启动(禁止重复 start —— 不经 stop 二次 start 会
+     *                                覆盖字段,使旧 server 与旧线程池双双泄漏)
      */
     public synchronized int start(int port) throws IOException {
         if (token == null || token.isBlank()) {
             throw new IllegalStateException(
                     "HTTP 服务需要鉴权 token:设置环境变量 JCC_HTTP_TOKEN 后重试(不提供无鉴权模式)");
+        }
+        if (server != null) {
+            throw new IllegalStateException("HTTP 服务已在运行(端口 " + server.getAddress().getPort() + "),先 stop() 再 start()");
         }
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
         server.createContext("/health", this::handleHealth);
