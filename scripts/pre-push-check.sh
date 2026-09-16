@@ -1,15 +1,21 @@
 #!/usr/bin/env bash
-# 推送门禁(R509,审查 §6 路线图 D):推送前跑全量测试,红即拒绝推送。
+# 推送门禁(R509 引入,R511 修):推送前跑全量测试,红即拒绝推送。
 #
 # 为什么需要它:
-#   R506 曾发生"把测试提交了、实现漏在 working tree"的事故 —— 推送的 HEAD 测试是红的,
-#   而本机直推没有任何闸门。远端 CI(.gitee/workflows/build.yml)其实 round 20 就有,
-#   但它是否真的在跑无法在本机验证;这道门禁不依赖远端,本机推送即可生效。
+#   R506 出过"把测试提交了、实现漏在 working tree"的事故 —— 推送的 HEAD 测试是红的,
+#   而本机直推没有任何闸门。远端 CI(.gitee/workflows/build.yml,round 20 起)是否真的在跑
+#   无法在本机验证;这道门禁不依赖远端,本机推送即可生效。
 #
 # 用法:
 #   scripts/pre-push-check.sh
-#   JCC_MVN_CMD="bash /tmp/jcc-mvn.sh" scripts/pre-push-check.sh   # 本机 mvn 不可用时
-#   JCC_SKIP_PREPUSH=1 ...                                          # 逃生口(明确跳过)
+#   JCC_MVN_CMD="mvn -o" scripts/pre-push-check.sh       # 显式指定 Maven 命令
+#   MAVEN_HOME=/path/to/maven scripts/pre-push-check.sh   # 或直接给 Maven 家目录
+#   JCC_SKIP_PREPUSH=1 ...                                # 逃生口(明确跳过)
+#
+# 退出码语义(刻意区分,别再混为一谈):
+#   0 = 测试通过,允许推送
+#   1 = 测试未通过,拒绝推送
+#   2 = 环境没找到可用的 Maven —— 这不是测试失败,不许谎报成"测试未通过"
 set -uo pipefail
 
 cd "$(dirname "$0")/.." || exit 1
@@ -19,16 +25,102 @@ if [ "${JCC_SKIP_PREPUSH:-0}" = "1" ]; then
     exit 0
 fi
 
-# 本机 mvn 启动脚本无法解析 plexus-classworlds 时,用 JCC_MVN_CMD 指定替代命令
-MVN=${JCC_MVN_CMD:-mvn}
+# ---- 1. 解析"怎么跑 mvn" -----------------------------------------------------
+# R511:必须区分"找不到 Maven"与"测试没过"。R509 初版直接拿 `mvn` 当默认命令,
+# 而本机 PATH 上根本没有 mvn —— 命令不存在(127)也被当成"测试未通过",
+# 于是每次推送都被拒,还把人往"是不是我代码有问题"上带。
+resolve_mvn() {
+    # ① 显式指定优先
+    if [ -n "${JCC_MVN_CMD:-}" ]; then
+        echo "$JCC_MVN_CMD"
+        return 0
+    fi
+    # ② PATH 上的 mvn,且真的能跑(有些环境 mvn 在 PATH 但启动脚本坏掉)
+    if command -v mvn >/dev/null 2>&1 && mvn -v >/dev/null 2>&1; then
+        echo "mvn"
+        return 0
+    fi
+    # ③ 回退:绕过启动脚本,直接用 classworlds Launcher 拉起 Maven
+    #    (Git Bash 下 mvn 启动脚本常无法解析 plexus-classworlds;
+    #     另注意 `cmd //c ...mvn.cmd` 会被路径转换吃掉 /c,静默什么都不跑)
+    local mh="${MAVEN_HOME:-${M2_HOME:-}}"
+    if [ -z "$mh" ]; then
+        # 候选必须**按版本倒序**取最新:glob 的字典序会让 3.8.3 排在 3.9.11 前面,
+        # 早年踩过 —— 挑到旧版后 boot 里的 classworlds 版本对不上,直接 ClassNotFoundException。
+        local cands=()
+        for cand in /f/environment/apache-maven-* /c/environment/apache-maven-* \
+                    /opt/maven* /usr/share/maven "$HOME"/apache-maven-*; do
+            [ -f "$cand/bin/m2.conf" ] && cands+=("$cand")
+        done
+        [ ${#cands[@]} -gt 0 ] && mh=$(printf '%s\n' "${cands[@]}" | sort -Vr | head -1)
+    fi
+    [ -n "$mh" ] && [ -f "$mh/bin/m2.conf" ] || return 1
 
-echo "[pre-push] 运行全量测试: $MVN -B test"
-if bash -c "$MVN -B test"; then
-    echo "[pre-push] 测试通过,允许推送"
+    # Windows 版 java 不认 Git-Bash 风格路径(/f/...),必须转成 F:/...;
+    # 再统一把 cygpath 给的反斜杠换成正斜杠,避免 classpath 里分隔符混用。
+    mh=$(to_win_path "$mh" | tr '\\' '/')
+    [ -f "$mh/bin/m2.conf" ] || return 1
+
+    local cp
+    cp=$(echo "$mh"/boot/plexus-classworlds-*.jar)   # 先让 shell glob:java 不支持部分通配
+    [ -f "$cp" ] || return 1
+
+    local java_bin="java"
+    if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/java" ]; then
+        java_bin="$JAVA_HOME/bin/java"
+    fi
+
+    echo "\"$java_bin\" -classpath \"$cp\" \"-Dmaven.home=$mh\"" \
+         "\"-Dclassworlds.conf=$mh/bin/m2.conf\"" \
+         "\"-Dmaven.multiModuleProjectDirectory=$(to_win_path "$PWD" | tr '\\' '/')\"" \
+         org.codehaus.plexus.classworlds.launcher.Launcher
+}
+
+# /f/environment/x -> F:/environment/x(Windows 版 java 只认这种)
+to_win_path() {
+    local p="$1"
+    if command -v cygpath >/dev/null 2>&1; then
+        cygpath -w "$p" 2>/dev/null && return
+    fi
+    echo "$p" | sed -E 's#^/([a-zA-Z])/#\1:/#'
+}
+
+MVN_CMD=""
+if ! MVN_CMD=$(resolve_mvn); then
+    echo "" >&2
+    echo "[pre-push] ✗ 未找到可用的 Maven —— 这是环境问题,不是测试失败。" >&2
+    echo "           三选一: ① 把 mvn 加入 PATH  ② 设 MAVEN_HOME=<maven 家目录>" >&2
+    echo "                   ③ 设 JCC_MVN_CMD=\"<你的 mvn 命令>\"" >&2
+    echo "           确需强推: JCC_SKIP_PREPUSH=1 git push ..." >&2
+    exit 2
+fi
+
+# ---- 2. 跑全量测试 -----------------------------------------------------------
+# R511:既要看到实时输出,又要能判断"Maven 到底跑起来没有"。
+# 命令本身起不来(路径/版本不对)同样是非 0 退出,若一律报"测试未通过"就是撒谎。
+echo "[pre-push] 运行全量测试: $MVN_CMD -B test"
+LOG=$(mktemp)
+bash -c "$MVN_CMD -B test" 2>&1 | tee "$LOG"
+rc=${PIPESTATUS[0]}
+
+if [ "$rc" -eq 0 ] && grep -q "BUILD SUCCESS" "$LOG"; then
+    rm -f "$LOG"
+    echo "[pre-push] ✓ 测试通过,允许推送"
     exit 0
 fi
 
+if ! grep -qE "Tests run:|BUILD" "$LOG"; then
+    rm -f "$LOG"
+    echo "" >&2
+    echo "[pre-push] ✗ Maven 没能真正执行 —— 这是环境问题,不是测试失败。" >&2
+    echo "           上面若出现 ClassNotFoundException / 找不到主类,多半是 Maven 家目录" >&2
+    echo "           挑错了版本或路径格式不对;请显式设 JCC_MVN_CMD 或 MAVEN_HOME 规避。" >&2
+    echo "           确需强推: JCC_SKIP_PREPUSH=1 git push ..." >&2
+    exit 2
+fi
+
+rm -f "$LOG"
 echo "" >&2
-echo "[pre-push] 测试未通过 —— 已拒绝推送。" >&2
+echo "[pre-push] ✗ 测试未通过 —— 已拒绝推送。" >&2
 echo "           请修复后再推;确需强推请显式跳过: JCC_SKIP_PREPUSH=1 git push ..." >&2
 exit 1
