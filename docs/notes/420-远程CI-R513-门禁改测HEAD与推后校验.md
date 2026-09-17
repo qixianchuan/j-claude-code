@@ -33,9 +33,13 @@ fetch origin master → 以 `JCC_PREPUSH_REF=origin/master` 复用门禁 —— 
 |---|---|---|
 | ③ 全绿 | Git Bash 跑 `pre-push-check.sh`(HEAD) | ✅ exit 0,BUILD SUCCESS,52s(worktree 全量重编+950 例) |
 | ① 事故复现 | 手动 worktree 检出 HEAD 后删掉 `PermissionGate.java`(精确复刻 R506) | ✅ COMPILATION ERROR(红)—— 缺文件在 worktree 口径下必现,门禁据此拦截 |
-| 推后校验 | 提交后跑 `post-push-verify.sh`(origin/master) | ✅ 见提交后回执 |
+| 推后校验 | 提交推送后跑 `post-push-verify.sh`(origin/master) | ✅ exit 0,59s —— 本次推送即门禁 v2 的端到端实战(pre-push 钩子自动拦截并放行) |
 
 (分支 ② 环境问题 → exit 2 在 R511 已实测,逻辑未动。)
+
+**本机调用要点**(HOME 指向沙箱,PortableGit ssh 找不到 known_hosts):
+fetch 需要 `GIT_SSH_COMMAND="C:/Windows/System32/OpenSSH/ssh.exe"` 环境变量
+(git 原生支持,不改仓库配置);post-push-verify 首跑即踩到并据此记录。
 
 ## 5. 文档
 
