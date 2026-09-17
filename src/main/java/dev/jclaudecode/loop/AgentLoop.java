@@ -99,6 +99,14 @@ public final class AgentLoop {
     private final ToolRegistry tools;
     /** 最近工具耗时(notes/54):毫秒,供状态行读取 */
     volatile long lastToolDurationMs;
+
+    /**
+     * R514:注册表只读访问(TUI 的 /mcp 面板等观测命令用)。
+     * 只读不写 —— 生命周期与变更仍归 loop/MCP 回调,调用方不得 register/unregister。
+     */
+    public ToolRegistry registry() {
+        return tools;
+    }
     public long lastToolDurationMs() { return lastToolDurationMs; }
     private final PermissionGate gate;
     private final Approver approver;

@@ -71,6 +71,12 @@ public final class McpClient implements AutoCloseable {
     private final boolean hasResources;
     private final boolean hasPrompts;
 
+    // R514:/mcp 面板可观测性。lastError 在成功调用时清空(面板显示"正常"),
+    // 失败时记录"方法: 原因"(截断 200 字符);lastLatencyMs 为最近一次成功 RPC 的耗时,
+    // -1 = 尚未调用过。仅用于展示,不参与任何重试/裁决逻辑。
+    private volatile String lastError;
+    private volatile long lastLatencyMs = -1;
+
     private McpClient(JsonRpcClient rpc, Transport transport, String serverName, List<ToolSpec> tools,
                       List<ResourceSpec> resources, List<ResourceTemplateSpec> resourceTemplates,
                       List<PromptSpec> prompts, boolean hasResources, boolean hasPrompts) {
@@ -282,6 +288,7 @@ public final class McpClient implements AutoCloseable {
                                 cb.run();
                             }
                         } catch (IOException refreshFailed) {
+                            recordError("tools/list 刷新失败: " + refreshFailed.getMessage());
                             System.err.println("[推送] 工具清单刷新失败,保留旧清单: "
                                     + refreshFailed.getMessage());
                         }
@@ -314,12 +321,61 @@ public final class McpClient implements AutoCloseable {
      * @throws IOException 重试仍失败,或重握手本身失败
      */
     private JsonNode rpcCall(String method, JsonNode params) throws IOException {
+        long t0 = System.nanoTime();
+        try {
+            JsonNode result = doRpcCallWithSessionHeal(method, params);
+            lastLatencyMs = (System.nanoTime() - t0) / 1_000_000;
+            lastError = null; // R514:成功即清空,面板回到"正常"
+            return result;
+        } catch (IOException e) {
+            lastLatencyMs = -1;
+            recordError(method + ": " + e.getMessage());
+            throw e;
+        }
+    }
+
+    /** 见 {@link #rpcCall}:会话过期(404)时清会话 + 重新 initialize + initialized 通知 + 重试一次。 */
+    private JsonNode doRpcCallWithSessionHeal(String method, JsonNode params) throws IOException {
         try {
             return rpc.call(method, params);
         } catch (HttpTransport.SessionExpiredException expired) {
             rehandshake();
             return rpc.call(method, params);
         }
+    }
+
+    /** R514:记录最近一次失败(截断 200 字符,面板展示用,不影响重试/裁决)。 */
+    private void recordError(String message) {
+        String msg = message == null ? "未知错误" : message;
+        lastError = msg.length() > 200 ? msg.substring(0, 200) + "…" : msg;
+    }
+
+    /**
+     * R514:/mcp 面板用单行摘要(状态/传输/清单规模/最近调用延迟/最近错误)。
+     *
+     * <p>传输类型按实现判认(stdio/http);lastError 仅反映<b>最近一次</b>传输或协议层
+     * 失败,成功调用即清空 —— 它是"当前健康度"信号,不是历史日志(历史在应用日志里)。
+     */
+    public String describe() {
+        String kind = transport == null ? "无"
+                : transport instanceof StdioTransport ? "stdio"
+                : transport instanceof HttpTransport ? "http"
+                : transport.getClass().getSimpleName();
+        StringBuilder sb = new StringBuilder("[").append(serverName).append("] ")
+                .append(closed ? "已关闭" : "已连接").append('(').append(kind).append(")")
+                .append(" 工具 ").append(tools.size());
+        if (hasResources) {
+            sb.append(" · 资源 ").append(resources.size())
+                    .append(resourceTemplates.isEmpty() ? "" : "+" + resourceTemplates.size() + "模板");
+        }
+        if (hasPrompts) {
+            sb.append(" · 提示词 ").append(prompts.size());
+        }
+        sb.append(" · 最近调用 ").append(lastLatencyMs >= 0 ? lastLatencyMs + "ms" : "尚未发生");
+        if (lastError != null) {
+            sb.append(" · 最近错误: ").append(lastError);
+        }
+        return sb.toString();
     }
 
     /** 见 {@link #rpcCall}:清会话 + 重新 initialize + initialized 通知。 */

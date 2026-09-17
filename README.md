@@ -219,6 +219,7 @@ java -jar target/jcc.jar -p "任务描述" --model gpt-4o-mini
 | `/effort` | `/effort [级别]` | 会话内调推理强度 `minimal\|low\|medium\|high`(`off` 清除;无参查看)。按 provider 分方言:OpenAI 发 `reasoning_effort`;Anthropic 发 `thinking.budget_tokens`(1k/4k/16k/32k,`JCC_ANTHROPIC_THINKING=0\|1` 可强制关/开) |
 | `/usage` | `/usage` | 本会话用量与成本(实测/估算分列;缓存命中/写入分档外显;成本需配 `JCC_PRICE_*_PER_MTOK`;≥3 轮附输出 token 近轮趋势) |
 | `/audit [N] [verdict]` | `/audit` | 查看权限审计日志最近条目(默认 20 条,新→旧;按 ALLOWED/ASK/DENIED 过滤) |
+| `/mcp` | `/mcp` | MCP 连接面板(每 server 状态/传输/清单规模/最近调用延迟/最近错误;TUI 端精简) |
 | `/models` | `/models` / `/models <模型名>` | 从端点拉取可用模型列表 / 切换(等效 `/model <模型名>`) |
 | `/goal` | `/goal <条件>` | 开启持续执行(默认上限 10 轮;`/goal status\|pause\|resume\|stop` 控制;`JCC_GOAL_VALIDATE_CMD` 配置客观验证命令) |
 | `/status` | `/status` | 状态一览(provider/model、权限模式、会话、上下文占用) |
@@ -608,7 +609,7 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 | [docs/srs.md](docs/srs.md) | SRS 需求规格说明书(功能需求 + 非功能需求) |
 | [docs/开发指南.md](docs/开发指南.md) | 开发者手册:构建/测试/扩展教程 |
 | [docs/design/](docs/design/) | ADR 设计决策记录(001-012) |
-| [docs/notes/](docs/notes/) | 学习笔记(01-420,每轮迭代一份) |
+| [docs/notes/](docs/notes/) | 学习笔记(01-421,每轮迭代一份) |
 | [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md) | 迭代过程完整记录 |
 
 ---

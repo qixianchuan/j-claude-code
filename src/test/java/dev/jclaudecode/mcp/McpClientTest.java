@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -65,6 +66,36 @@ class McpClientTest {
         transport.responses.add("{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32601,\"message\":\"method not found\"}}");
         JsonRpcClient client = new JsonRpcClient(transport);
         assertThrows(McpProtocolException.class, () -> client.call("tools/unknown", null));
+    }
+
+    /**
+     * R514:/mcp 面板可观测性 —— 失败的 rpcCall 记录最近错误(方法+原因),
+     * 成功调用即清空;describe() 含 server 名/状态/清单规模/延迟。
+     */
+    @Test
+    void lastErrorRecordedOnFailureAndClearedOnSuccess() throws Exception {
+        ScriptedTransport transport = new ScriptedTransport();
+        transport.responses.add("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-03-26\","
+                + "\"capabilities\":{\"tools\":{}}}}");
+        transport.responses.add("{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[]}}");
+        McpClient client = McpClient.connect(transport, "fake");
+
+        // 失败:协议层 error 帧(McpProtocolException 是 IOException 子类,被 rpcCall 记录)
+        transport.responses.add("{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32601,"
+                + "\"message\":\"method not found: tools/unknown\"}}");
+        assertThrows(McpProtocolException.class,
+                () -> client.callTool("nope", JsonNodeFactory.instance.objectNode()));
+        String desc = client.describe();
+        assertTrue(desc.contains("[fake] 已连接"), desc);
+        assertTrue(desc.contains("最近错误: tools/call"), desc);
+        assertTrue(desc.contains("工具 0"), desc);
+
+        // 成功:错误清空,面板回到"正常"
+        transport.responses.add("{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"content\":"
+                + "[{\"type\":\"text\",\"text\":\"pong\"}]}}");
+        assertEquals("pong", client.callTool("echo", JsonNodeFactory.instance.objectNode()));
+        assertFalse(client.describe().contains("最近错误"), client.describe());
+        assertTrue(client.describe().contains("最近调用 "), "成功调用后应显示延迟: " + client.describe());
     }
 
     @Test

@@ -940,6 +940,15 @@ public final class Fullscreen implements AutoCloseable {
             dirty.set(true);
             return true;
         }
+        if (text.equals("/mcp")) {
+            // R514:MCP 连接面板 —— TUI 不持有连接句柄,降级为注册表归组
+            // (连接状态/延迟/最近错误见 REPL 的 /mcp)
+            String result = dev.jclaudecode.cli.Cli.handleMcpPanel(loop.registry(), null);
+            String[] lines = result.split("\n");
+            state.notice = lines.length <= 1 ? result : lines[0].strip() + "(详情见 REPL /mcp)";
+            dirty.set(true);
+            return true;
+        }
         if (text.equals("/export") || text.startsWith("/export ")) {
             // /export(notes/373,阶段十 G61):默认名导出,notice 报路径
             String arg = text.equals("/export") ? "" : text.substring("/export ".length()).strip();

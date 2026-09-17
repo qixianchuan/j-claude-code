@@ -1317,6 +1317,11 @@ public final class Cli {
                             ? "" : input.substring("/audit ".length()).strip()));
                     continue;
                 }
+                if (input.equals("/mcp")) {
+                    // R514:MCP 连接面板(本作用域持有 mcpClients,信息全)
+                    out.println(handleMcpPanel(tools, mcpClients));
+                    continue;
+                }
                 if (input.equals("/mode") || input.startsWith("/mode ")) {
                     // 权限模式(notes/338):default / acceptEdits / sandbox
                     out.println(applyMode(gate,
@@ -1799,6 +1804,55 @@ public final class Cli {
      * 两个前端各自只负责"把结果塞进多行输出 / 塞进单行 notice"——与 {@link #applyMode}
      * 同款"单一来源"纪律,避免同一命令在两个前端长出两套行为。
      */
+
+    /**
+     * R514:/mcp —— MCP 连接面板(server 状态/清单规模/最近调用延迟/最近错误),
+     * 双端共用纯函数。REPL 传 {@code mcpClients}(有连接句柄,信息全);
+     * TUI 不持有连接句柄,传 {@code null} —— 面板降级为"注册表归组 + 提示"
+     * (命令面一致,详情见 REPL,与 /audit 的双端口径相同)。
+     *
+     * @param tools   当前注册表(按 server 归组工具)
+     * @param clients 已连接的 MCP 客户端;null = 无句柄(降级展示)
+     * @return 多行面板文本
+     */
+    public static String handleMcpPanel(dev.jclaudecode.tool.ToolRegistry tools,
+            java.util.List<McpClient> clients) {
+        // 按 server 归组注册表里的 MCP 工具(用适配器的归属字段,不做前缀字符串猜测)
+        java.util.Map<String, List<String>> toolsByServer = new java.util.LinkedHashMap<>();
+        for (dev.jclaudecode.tool.Tool tool : tools.all()) {
+            String server = mcpServerNameOf(tool);
+            if (server != null) {
+                toolsByServer.computeIfAbsent(server, k -> new ArrayList<>())
+                        .add(tool.spec().name());
+            }
+        }
+        if (toolsByServer.isEmpty()) {
+            return "[/mcp] 未连接任何 MCP server(全局层看 ~/.jcc/.mcp.json;"
+                    + "项目层 .mcp.json 需 /trust-mcp 两步授权)。";
+        }
+        StringBuilder sb = new StringBuilder("[/mcp] 已连接 ").append(toolsByServer.size())
+                .append(" 个 server:\n");
+        java.util.Set<String> described = new java.util.HashSet<>();
+        if (clients != null) {
+            for (McpClient client : clients) {
+                described.add(client.serverName());
+                sb.append("  ").append(client.describe()).append('\n');
+                List<String> names = toolsByServer.get(client.serverName());
+                if (names != null) {
+                    sb.append("    注册工具: ").append(String.join(", ", names)).append('\n');
+                }
+            }
+        } else {
+            sb.append("  (TUI 通道不持有连接句柄,连接状态/延迟/最近错误仅 REPL 的 /mcp 可见)\n");
+        }
+        for (var e : toolsByServer.entrySet()) {
+            if (!described.contains(e.getKey())) {
+                sb.append("  [").append(e.getKey()).append("] (连接句柄不在当前列表)注册工具: ")
+                        .append(String.join(", ", e.getValue())).append('\n');
+            }
+        }
+        return sb.toString().stripTrailing();
+    }
 
     /**
      * R506:/audit —— 查看权限审计日志(R502 轮转后的 {@code audit.jsonl})最近条目,
@@ -2363,6 +2417,7 @@ public final class Cli {
         out.println("  输入里的 @shot.png 或 @img:路径 会作为图片附件发给模型(白名单 png/jpg/jpeg/gif/webp,单张≤5MB,单条≤4张)");
         out.println("  /usage   本会话用量与成本(实测/估算分列;成本需配 JCC_PRICE_*_PER_MTOK)");
         out.println("  /audit [N] [ALLOWED|ASK|DENIED] 查看权限审计日志最近条目(默认 20 条,新→旧)");
+        out.println("  /mcp     MCP 连接面板(每 server 状态/清单规模/最近调用延迟/最近错误;TUI 端为精简版)");
         out.println("  /mode [模式] 查看/切换权限模式: default | acceptEdits(编辑免确认) | sandbox(只读+区内写)");
         out.println("  /history 最近输入历史(持久化在 <JCC_HOME|家目录>/.jcc/history)");
         out.println("  /trust-hooks [confirm] 预览并信任项目层 hooks(先看原文;/trust-hooks confirm 落账,下次启动生效)");
