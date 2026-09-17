@@ -1,29 +1,60 @@
 #!/usr/bin/env bash
-# 推送门禁(R509 引入,R511 修):推送前跑全量测试,红即拒绝推送。
+# 推送门禁(R509 引入,R511 修环境解析,R513 升级为"测已提交的 HEAD"):推送前跑全量测试,红即拒绝推送。
 #
 # 为什么需要它:
 #   R506 出过"把测试提交了、实现漏在 working tree"的事故 —— 推送的 HEAD 测试是红的,
-#   而本机直推没有任何闸门。远端 CI(.gitee/workflows/build.yml,round 20 起)是否真的在跑
-#   无法在本机验证;这道门禁不依赖远端,本机推送即可生效。
+#   而本机直推没有任何闸门。
+#
+# R513 为什么改测 HEAD 而不是工作区:
+#   R506 事故的本质是"工作区绿、提交树缺文件"。R509-511 的门禁在工作区跑 mvn test ——
+#   推送前 working tree 当然绿(实现文件在,只是没 git add),事故类别根本没被覆盖。
+#   现在在 HEAD 的干净临时 worktree 里跑,测的才是"将要被推送的那棵树";
+#   未提交的改动不随 push 走,本就不该参与门禁。worktree 无 target,首轮全量重编略慢属正常。
+#   推送后可再跑 scripts/post-push-verify.sh 校验 origin/master(远端真正长什么样,
+#   覆盖其它机器/其它线绕过本机门禁的推送路径)。
+#
+# 托管 CI 为什么不用:Gitee Go 的 Maven 单测插件官方最高支持 JDK 17(help.gitee.com,
+# 2026-09 核对),本仓需要 21;`.gitee/workflows/build.yml`(GH 语法,JDK21)引擎是否
+# 实际执行无法在本机验证 —— 保留作第三层,不指望它。两层本地门禁是确定性防线。
 #
 # 用法:
-#   scripts/pre-push-check.sh
-#   JCC_MVN_CMD="mvn -o" scripts/pre-push-check.sh       # 显式指定 Maven 命令
-#   MAVEN_HOME=/path/to/maven scripts/pre-push-check.sh   # 或直接给 Maven 家目录
-#   JCC_SKIP_PREPUSH=1 ...                                # 逃生口(明确跳过)
+#   scripts/pre-push-check.sh                                # 测 HEAD(默认)
+#   JCC_PREPUSH_REF=origin/master scripts/pre-push-check.sh  # 测远端树(推后校验用)
+#   JCC_MVN_CMD="mvn -o" scripts/pre-push-check.sh           # 显式指定 Maven 命令
+#   MAVEN_HOME=/path/to/maven scripts/pre-push-check.sh      # 或直接给 Maven 家目录
+#   JCC_SKIP_PREPUSH=1 ...                                   # 逃生口(明确跳过)
 #
 # 退出码语义(刻意区分,别再混为一谈):
 #   0 = 测试通过,允许推送
 #   1 = 测试未通过,拒绝推送
-#   2 = 环境没找到可用的 Maven —— 这不是测试失败,不许谎报成"测试未通过"
+#   2 = 环境问题(没找到 Maven / 检出失败)—— 这不是测试失败,不许谎报
 set -uo pipefail
 
-cd "$(dirname "$0")/.." || exit 1
+TAG="${JCC_CHECK_TAG:-pre-push}"
+cd "$(git rev-parse --show-toplevel 2>/dev/null || echo "$(dirname "$0")/..")" || exit 1
 
 if [ "${JCC_SKIP_PREPUSH:-0}" = "1" ]; then
-    echo "[pre-push] JCC_SKIP_PREPUSH=1,已跳过门禁"
+    echo "[$TAG] JCC_SKIP_PREPUSH=1,已跳过门禁"
     exit 0
 fi
+
+REF="${JCC_PREPUSH_REF:-HEAD}"
+
+# ---- 0. 在干净 worktree 里检出待测树(R513)----
+TMPBASE=$(mktemp -d) || { echo "[$TAG] ✗ 无法创建临时目录" >&2; exit 2; }
+WT="$TMPBASE/wt"
+cleanup() {
+    git worktree remove --force "$WT" >/dev/null 2>&1
+    rm -rf "$TMPBASE"
+}
+trap cleanup EXIT
+
+if ! git worktree add --detach "$WT" "$REF" >/dev/null 2>&1; then
+    echo "[$TAG] ✗ 无法在临时 worktree 检出 $REF(ref 存在吗?worktree 可用吗?)" >&2
+    rm -rf "$TMPBASE"
+    exit 2
+fi
+cd "$WT" || exit 2
 
 # ---- 1. 解析"怎么跑 mvn" -----------------------------------------------------
 # R511:必须区分"找不到 Maven"与"测试没过"。R509 初版直接拿 `mvn` 当默认命令,
@@ -88,7 +119,7 @@ to_win_path() {
 MVN_CMD=""
 if ! MVN_CMD=$(resolve_mvn); then
     echo "" >&2
-    echo "[pre-push] ✗ 未找到可用的 Maven —— 这是环境问题,不是测试失败。" >&2
+    echo "[$TAG] ✗ 未找到可用的 Maven —— 这是环境问题,不是测试失败。" >&2
     echo "           三选一: ① 把 mvn 加入 PATH  ② 设 MAVEN_HOME=<maven 家目录>" >&2
     echo "                   ③ 设 JCC_MVN_CMD=\"<你的 mvn 命令>\"" >&2
     echo "           确需强推: JCC_SKIP_PREPUSH=1 git push ..." >&2
@@ -98,21 +129,21 @@ fi
 # ---- 2. 跑全量测试 -----------------------------------------------------------
 # R511:既要看到实时输出,又要能判断"Maven 到底跑起来没有"。
 # 命令本身起不来(路径/版本不对)同样是非 0 退出,若一律报"测试未通过"就是撒谎。
-echo "[pre-push] 运行全量测试: $MVN_CMD -B test"
+echo "[$TAG] 检出 $REF 到临时 worktree,运行全量测试: $MVN_CMD -B test"
 LOG=$(mktemp)
 bash -c "$MVN_CMD -B test" 2>&1 | tee "$LOG"
 rc=${PIPESTATUS[0]}
 
 if [ "$rc" -eq 0 ] && grep -q "BUILD SUCCESS" "$LOG"; then
     rm -f "$LOG"
-    echo "[pre-push] ✓ 测试通过,允许推送"
+    echo "[$TAG] ✓ 测试通过,允许推送(被测树: $REF)"
     exit 0
 fi
 
 if ! grep -qE "Tests run:|BUILD" "$LOG"; then
     rm -f "$LOG"
     echo "" >&2
-    echo "[pre-push] ✗ Maven 没能真正执行 —— 这是环境问题,不是测试失败。" >&2
+    echo "[$TAG] ✗ Maven 没能真正执行 —— 这是环境问题,不是测试失败。" >&2
     echo "           上面若出现 ClassNotFoundException / 找不到主类,多半是 Maven 家目录" >&2
     echo "           挑错了版本或路径格式不对;请显式设 JCC_MVN_CMD 或 MAVEN_HOME 规避。" >&2
     echo "           确需强推: JCC_SKIP_PREPUSH=1 git push ..." >&2
@@ -121,6 +152,6 @@ fi
 
 rm -f "$LOG"
 echo "" >&2
-echo "[pre-push] ✗ 测试未通过 —— 已拒绝推送。" >&2
+echo "[$TAG] ✗ 测试未通过 —— 已拒绝推送(被测树: $REF)。" >&2
 echo "           请修复后再推;确需强推请显式跳过: JCC_SKIP_PREPUSH=1 git push ..." >&2
 exit 1

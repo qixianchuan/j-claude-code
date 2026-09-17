@@ -124,6 +124,12 @@ mvn -q -DskipTests package
 mvn test
 ```
 
+### 推送门禁与提交树校验
+
+推送受 `.githooks/pre-push` 门禁保护(启用方式:`git config core.hooksPath .githooks`,每个克隆一次性):推送前在 **HEAD 的干净临时 worktree** 里跑全量测试,红即拒绝——测的是"将要被推送的提交树"而非工作区,专防"工作区绿、提交树缺文件"(R506 事故类)。退出码语义:0 通过 / 1 测试未通过 / 2 环境问题(与测试失败分开报,不谎报)。逃生口:`JCC_SKIP_PREPUSH=1 git push`(显式跳过)。
+
+推送后可再跑 `scripts/post-push-verify.sh` 校验 **origin/master**(远端真正的内容),覆盖其它机器绕过本机门禁的推送路径。托管 CI 说明:Gitee Go 的 Maven 单测插件官方最高支持 JDK 17,本仓需要 21,故未采用;`.gitee/workflows/build.yml`(GH 语法,JDK 21)保留待引擎验证,不指望它。
+
 ### GraalVM 原生二进制
 
 ```bash
@@ -602,7 +608,7 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 | [docs/srs.md](docs/srs.md) | SRS 需求规格说明书(功能需求 + 非功能需求) |
 | [docs/开发指南.md](docs/开发指南.md) | 开发者手册:构建/测试/扩展教程 |
 | [docs/design/](docs/design/) | ADR 设计决策记录(001-012) |
-| [docs/notes/](docs/notes/) | 学习笔记(01-414,每轮迭代一份) |
+| [docs/notes/](docs/notes/) | 学习笔记(01-420,每轮迭代一份) |
 | [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md) | 迭代过程完整记录 |
 
 ---
