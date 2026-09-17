@@ -841,16 +841,33 @@ public final class AgentLoop {
      */
     private ContentBlock invokeTool(ContentBlock.ToolUse toolUse) {
         Tool tool = tools.get(toolUse.name());
-        observer.onToolStart(toolUse.name(), toolUse.input());
-        // PreToolUse hook(notes/370,阶段十 G54):权限裁决之后的最后一道闸——
-        // hook 只能加限制(阻断),永远不能放行,被注入的 hook 不可能变成权限门的后门
-        dev.jclaudecode.tool.Hooks.Block block = hooks.preToolUse(toolUse.name(), toolUse.input());
-        if (block != null) {
-            String reason = block.reason();
-            observer.onToolEnd(toolUse.name(), toolUse.id(), false, "被 PreToolUse hook 阻断: " + reason);
-            return ContentBlock.ToolResult.error(toolUse.id(),
-                    "被 PreToolUse hook 阻断: " + reason
-                            + "(hooks 配置于 settings.json 的 hooks.PreToolUse)");
+        // R512(审查 §4.5):前置回调的失败也要走"任何失败都转 is_error"的契约。
+        // 此前这两行在 try 之外,而 assistant(tool_use) 早已落盘 —— 回调一旦抛未检查异常,
+        // 就穿透 invokeTool 炸掉整轮,留下没有配对结果的孤儿 tool_use,下一次请求必 400
+        // 且不可重试(与 notes/336、round 400 同源的"会话永久卡死"形态)。
+        try {
+            observer.onToolStart(toolUse.name(), toolUse.input());
+            // PreToolUse hook(notes/370,阶段十 G54):权限裁决之后的最后一道闸——
+            // hook 只能加限制(阻断),永远不能放行,被注入的 hook 不可能变成权限门的后门
+            dev.jclaudecode.tool.Hooks.Block block = hooks.preToolUse(toolUse.name(), toolUse.input());
+            if (block != null) {
+                String reason = block.reason();
+                observer.onToolEnd(toolUse.name(), toolUse.id(), false, "被 PreToolUse hook 阻断: " + reason);
+                return ContentBlock.ToolResult.error(toolUse.id(),
+                        "被 PreToolUse hook 阻断: " + reason
+                                + "(hooks 配置于 settings.json 的 hooks.PreToolUse)");
+            }
+        } catch (RuntimeException e) {
+            // 回调自身可能有 bug;再调一次 onToolEnd 只为让 UI 收尾,但它也可能同样抛 —— 故再兜一层,
+            // 且不能让它掩盖真正的失败原因(孤儿 tool_use 比少一条 UI 提示严重得多)。
+            try {
+                observer.onToolEnd(toolUse.name(), toolUse.id(), false, "前置回调异常");
+            } catch (RuntimeException ignored) {
+                // 观察者坏了就跳过,不反悔结论
+            }
+            return ContentBlock.ToolResult.error(toolUse.id(), "工具前置回调失败: "
+                    + e.getClass().getSimpleName()
+                    + (e.getMessage() == null ? "" : ": " + e.getMessage()));
         }
         // PostToolUse 的成败与预览用局部状态收集,finally 统一触发(覆盖全部出口)
         boolean success = false;

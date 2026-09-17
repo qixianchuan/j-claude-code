@@ -92,4 +92,17 @@ public interface Transport {
     default void resetSession() {
         // 无会话概念的传输无需处理
     }
+
+    /**
+     * 告知传输层握手协商出的协议版本(审查 §4.1,round 512)。
+     *
+     * <p>Streamable HTTP 规范要求 {@code initialize} 之后每个请求都带
+     * {@code MCP-Protocol-Version}。此前协商结果被丢弃、字段恒为 {@code null},
+     * 发请求头的两处代码从未生效(等于死代码)。默认无操作 —— stdio 等传输不涉及该头。
+     *
+     * @param version 服务端应答里的协议版本;为 {@code null} 表示不携带该头
+     */
+    default void setProtocolVersion(String version) {
+        // 默认:不带协议版本头的传输无需处理
+    }
 }

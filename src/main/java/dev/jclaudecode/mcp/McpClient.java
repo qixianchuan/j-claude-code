@@ -143,6 +143,9 @@ public final class McpClient implements AutoCloseable {
         // 版本协商:以服务端应答为准(我们用到的原语跨版本稳定,所以允许它降级;
         // 这里只记录结果,不做强校验——强校验会让 server 的轻微版本差异变成连不上)
         String negotiated = initResult.path("protocolVersion").asText(PROTOCOL_VERSION);
+        // R512(审查 §4.1):协商结果此前赋完就丢 —— 传输层的 protocolVersion 恒为 null,
+        // MCP-Protocol-Version 头从未发出(规范要求在 initialize 之后每个请求都携带)。
+        transport.setProtocolVersion(negotiated);
         rpc.notify("notifications/initialized", null);
 
         // server 能力:是否声明 resources / prompts(ADR-010:声明才注册包装工具)
@@ -322,7 +325,9 @@ public final class McpClient implements AutoCloseable {
     /** 见 {@link #rpcCall}:清会话 + 重新 initialize + initialized 通知。 */
     private void rehandshake() throws IOException {
         transport.resetSession();
-        rpc.call("initialize", initParams());
+        JsonNode initResult = rpc.call("initialize", initParams());
+        // 与首次握手同口径:新会话也要带上协商出的协议版本
+        transport.setProtocolVersion(initResult.path("protocolVersion").asText(PROTOCOL_VERSION));
         rpc.notify("notifications/initialized", null);
     }
 

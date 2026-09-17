@@ -196,13 +196,19 @@ public final class StdioTransport implements Transport {
         } catch (IOException ignored) {
             // 已经断开则忽略
         }
+        // R512(审查 §4.3):连同**孙进程**一起收。MCP stdio server 常以 `npx -y <pkg>`
+        // 或 `node wrapper.js` 启动,真正的 server 是直接子进程的**子进程** —— 只杀直接
+        // 子进程会留下孤儿 node 继续占端口/锁/内存,直到用户手动清理。
+        process.descendants().forEach(ProcessHandle::destroy);
         process.destroy();
         try {
             if (!process.waitFor(3, TimeUnit.SECONDS)) {
+                process.descendants().forEach(ProcessHandle::destroyForcibly);
                 process.destroyForcibly();
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            process.descendants().forEach(ProcessHandle::destroyForcibly);
             process.destroyForcibly();
         }
         reader.close();

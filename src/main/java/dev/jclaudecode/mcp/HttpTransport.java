@@ -233,6 +233,18 @@ public final class HttpTransport implements Transport {
     }
 
     /**
+     * 记录握手协商出的协议版本:此后每个 POST 都会带上 {@code MCP-Protocol-Version} 头
+     * (审查 §4.1,round 512)。
+     *
+     * <p>此前 {@link #setSession} 无调用方、{@link #protocolVersion} 恒为 {@code null},
+     * 于是 {@code rawPost} / GET 建流两处"有值才发头"的分支从未生效。
+     */
+    @Override
+    public synchronized void setProtocolVersion(String version) {
+        this.protocolVersion = version;
+    }
+
+    /**
      * 当前传输模式。
      *
      * @return 已探测出的模式;若还没有任何请求发生过(尚未探测)则为 {@code null}
@@ -413,6 +425,17 @@ public final class HttpTransport implements Transport {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt(); // close() 中断:恢复中断位并退出
         } finally {
+            // R512(审查 §4.6):流断开(网络中断 / LB 空闲断流 / server 关闭)后必须置终态。
+            // 此前 finally 只 close(in) 而不动标志:getIn 仍非 null、getStreamUnavailable 仍为
+            // false,上层看起来"下行流还活着",而守护线程其实已经退出 —— server 主动推送
+            // (含 tools/list_changed)在本次会话内永久丢失,且 pollPush() 返回 null
+            // 与"确实没有推送"无从区分。置终态后至少可区分,也便于上层提示。
+            getStreamUnavailable = true;
+            synchronized (this) {
+                if (getIn == in) {
+                    getIn = null; // 只清自己那一条,避免误清后来新开的流
+                }
+            }
             try {
                 in.close();
             } catch (IOException ignored) {

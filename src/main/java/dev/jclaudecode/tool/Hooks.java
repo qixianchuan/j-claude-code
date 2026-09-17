@@ -308,8 +308,9 @@ public final class Hooks {
             Process p = ShellRunner.newProcess(command, cwd).start();
             p.getOutputStream().write(stdinJson.getBytes(StandardCharsets.UTF_8));
             p.getOutputStream().close();
-            StringBuilder out = new StringBuilder();
-            StringBuilder err = new StringBuilder();
+            // R512(审查 §4.4):虚拟线程写、主线程有界 join 后读 → 必须线程安全容器
+            StringBuffer out = new StringBuffer();
+            StringBuffer err = new StringBuffer();
             Thread outDrain = Thread.ofVirtual().start(() -> drain(p.getInputStream(), out));
             Thread errDrain = Thread.ofVirtual().start(() -> drain(p.getErrorStream(), err));
             boolean finished = p.waitFor(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS);
@@ -331,8 +332,15 @@ public final class Hooks {
         }
     }
 
-    /** 排空一条流到 StringBuilder;读失败按 EOF 处理(结果已拿到的部分仍有效)。 */
-    private static void drain(java.io.InputStream in, StringBuilder sink) {
+    /**
+     * 排空一条流到 sink;读失败按 EOF 处理(结果已拿到的部分仍有效)。
+     *
+     * <p><b>容器必须是线程安全的</b>(R512,审查 §4.4):调用方在虚拟线程里跑本方法,
+     * 主线程只做<b>有界</b> {@code join} 就读内容 —— 超时路径下抽干线程仍在写,
+     * 与读并发会破坏 StringBuilder 的内部数组(文本错乱 / ArrayIndexOutOfBoundsException)。
+     * 与 {@code BashTool} 同一取舍(见其 {@code StringBuffer} 处注释)。
+     */
+    private static void drain(java.io.InputStream in, StringBuffer sink) {
         try (in) {
             byte[] buf = new byte[4096];
             int n;

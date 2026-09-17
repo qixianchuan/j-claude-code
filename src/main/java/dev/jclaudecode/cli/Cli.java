@@ -44,6 +44,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 命令行入口与 REPL 主循环(FR-30):负责参数解析、provider/工具/会话的组装,
@@ -626,6 +627,9 @@ public final class Cli {
         }
     }
 
+    /** git 子命令超时(秒):本方法在启动期被调用,卡住的 git 不能把整个 CLI 拖死。 */
+    private static final long GIT_TIMEOUT_SECONDS = 10;
+
     private static String runGit(Path cwd, String... args) throws Exception {
         // 用 git -C <dir> 语法,不依赖 ProcessBuilder.directory (更可靠,notes/47)
         String[] cmd = new String[args.length + 2];
@@ -636,9 +640,21 @@ public final class Cli {
         ProcessBuilder pb = new ProcessBuilder(cmd);
         pb.redirectErrorStream(true);
         Process p = pb.start();
-        String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        int exit = p.waitFor();
-        return exit == 0 ? out : null;
+        // R512(审查 §4.2):此前 readAllBytes 抛异常时进程不会被销毁、waitFor 也没有超时 ——
+        // 一次卡住的 git(索引锁 / 凭据交互提示 / 网络盘)会让 CLI **启动即永久挂起**,
+        // 且没有任何 JCC_* 配置能规避(BashTool 有超时,这里此前没有)。
+        String out;
+        try (var in = p.getInputStream()) {
+            out = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            p.destroyForcibly(); // 读失败也要收掉子进程,不留活口
+            throw e;
+        }
+        if (!p.waitFor(GIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+            p.destroyForcibly();
+            return null; // 超时按"拿不到 git 信息"处理;调用方已有静默降级
+        }
+        return p.exitValue() == 0 ? out : null;
     }
 
     private static final ObjectMapper META = new ObjectMapper();
