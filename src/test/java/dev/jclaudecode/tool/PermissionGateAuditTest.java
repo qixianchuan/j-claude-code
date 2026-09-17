@@ -112,4 +112,41 @@ class PermissionGateAuditTest {
         assertTrue(Files.size(audit) <= 1600,
                 "轮转后主文件应回到阈值附近,实际: " + Files.size(audit));
     }
+
+    // ---- R516:轮转阈值的字节级边界(存活点 356/370)----
+
+    @Test
+    void noRotationAtExactByteLimit() throws Exception {
+        // 文件恰好等于阈值:size <= max → 不轮转(370 的边界替换会让等于时也轮转)
+        Path audit = dir.resolve("audit.jsonl");
+        PermissionGate gate = PermissionGate.defaults();
+        gate.setAuditFileForTest(audit);
+        System.setProperty("jcc.audit.maxBytes", "200");
+        try {
+            Files.writeString(audit, "a".repeat(200));
+            gate.check("Bash", "echo x", false, true);
+            assertFalse(Files.isRegularFile(dir.resolve("audit.jsonl.1")),
+                    "恰在阈值上不应轮转");
+        } finally {
+            System.clearProperty("jcc.audit.maxBytes");
+        }
+    }
+
+    @Test
+    void maxAuditBytesZeroPropertyFallsBackToDefault() throws Exception {
+        // 属性 "0" 非法(356 的边界替换会让 0 被接受)→ 回退默认 5MB:小文件不该轮转
+        Path audit = dir.resolve("audit.jsonl");
+        PermissionGate gate = PermissionGate.defaults();
+        gate.setAuditFileForTest(audit);
+        System.setProperty("jcc.audit.maxBytes", "0");
+        try {
+            for (int i = 0; i < 5; i++) {
+                gate.check("Bash", "echo z-" + i, false, true);
+            }
+            assertFalse(Files.isRegularFile(dir.resolve("audit.jsonl.1")),
+                    "非法阈值 0 应回退默认 5MB,不应轮转");
+        } finally {
+            System.clearProperty("jcc.audit.maxBytes");
+        }
+    }
 }

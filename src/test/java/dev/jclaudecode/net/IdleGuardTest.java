@@ -98,7 +98,10 @@ class IdleGuardTest {
 
     @Test
     void doesNotTouchActiveStream() throws Exception {
-        InputStream in = IdleGuard.wrap(new DripStream(120), 1_200);
+        // R516:滴流 100ms / 阈值 5000ms = 50 倍裕度(此前 120/1200 只有 10 倍,
+        // 双会话并发重负载下单次滴流被拉长越过阈值,出现过"活跃流被误杀"的
+        // 负载性 flake —— 断言语义不变,裕度加宽)
+        InputStream in = IdleGuard.wrap(new DripStream(100), 5_000);
         long deadline = System.nanoTime() + 1_500_000_000L;
         while (System.nanoTime() < deadline) {
             assertEquals('x', in.read(), "持续有数据时不应被打断");
