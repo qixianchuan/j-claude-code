@@ -609,7 +609,7 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 | [docs/srs.md](docs/srs.md) | SRS 需求规格说明书(功能需求 + 非功能需求) |
 | [docs/开发指南.md](docs/开发指南.md) | 开发者手册:构建/测试/扩展教程 |
 | [docs/design/](docs/design/) | ADR 设计决策记录(001-012) |
-| [docs/notes/](docs/notes/) | 学习笔记(01-421,每轮迭代一份) |
+| [docs/notes/](docs/notes/) | 学习笔记(01-423,每轮迭代一份) |
 | [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md) | 迭代过程完整记录 |
 
 ---

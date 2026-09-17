@@ -32,11 +32,14 @@ import java.util.UUID;
  * </ul>
  * 三类行都<u>按产生顺序</u>追加在 {@code transcript} 列表里;落盘时若 {@code meta != null} 会先写 meta 行。
  *
- * <p><b>落盘策略:全量重写,而非增量追加</b>。每次 {@link #add(Message)} / {@link #compact(List, String)}
- * 都会把整个 {@code transcript} 写到一个 {@code <file>.tmp} 临时文件,再用
- * {@code ATOMIC_MOVE} rename 覆盖目标文件。这么做是为了避免"进程被杀时最后一行只写了一半"
- * 导致整个转写文件不可解析——rename 在多数文件系统上是原子的,读到的要么是全旧要么是全新。
- * 代价是 O(n) 写放大,对单会话几千行的量级可以接受。
+ * <p><b>落盘策略(R515):增量追加为主,全量重写兜底</b>。磁盘状态与内存"只差最后一条
+ * 消息行"且 meta 未变时,{@link #add(Message)} 走 <b>O(1) 单行追加</b>;任何结构性变更
+ * ({@link #compact(List, String)} / 回退 / reset / meta 变更)或账本失配,则整体重写:
+ * 整个 {@code transcript} 写到 {@code <file>.tmp} 临时文件,再用 {@code ATOMIC_MOVE}
+ * rename 覆盖目标文件 —— rename 在多数文件系统上是原子的,读到的要么是全旧要么是全新。
+ * 增量追加不做 rename,进程恰好死在单行 write 中间会留下<b>半行损坏</b>:resume 对坏行
+ * 按"跳过+警告"容错,且任何一次全量重写都会清掉 —— 这是 O(1) 追加换来的已知取舍
+ * (此前每条消息全量重写是 O(n²) 写放大,长会话不可持续)。
  *
  * <p><b>会话目录命名规则</b>:{@code ~/.jcc/projects/<cwd-safe>/<sessionId>.jsonl},
  * 其中 {@code cwd-safe} 是把当前工作目录的绝对路径做
@@ -191,6 +194,11 @@ public final class Session {
             System.err.println("[提示] 恢复的会话里有 " + repaired
                     + " 个没有结果的 tool_use,已补占位结果(上次很可能是在执行工具时被中断的)");
         }
+        // R515:resume 的磁盘状态与内存一致(修复只在内存),账本按磁盘初始化 ——
+        // 后续 add 走 O(1) 追加,长会话恢复后不再每条消息全量重写。
+        session.flushedTranscriptLines = session.transcript.size();
+        session.flushedMeta = session.meta;
+        session.flushedFileExists = true;
         return session;
     }
 
@@ -356,9 +364,12 @@ public final class Session {
     }
 
     /**
-     * 追加消息:先入内存,再整体原子写盘(防半写且保证历史持续累积,FR-04)。
+     * 追加消息:先入内存,再落盘。同步落盘,方法返回前数据已到文件系统。
      *
-     * <p><b>落盘时机</b>:同步落盘,方法返回前数据已到文件系统(tmp + ATOMIC_MOVE 覆盖)。
+     * <p><b>落盘路径(R515)分两条</b>:磁盘状态与内存只差本条消息且 meta 未变时,
+     * 走 <b>O(1) 追加</b>(单行 APPEND);否则全量原子重写(tmp + ATOMIC_MOVE 覆盖,
+     * 语义与历史版本一致)。追加路径的取舍:进程恰好死在单行 write 中间会留下半行
+     * 损坏 —— resume 对坏行按"跳过+警告"容错,任何一次全量重写都会清掉。
      * 不做批量/延迟刷新——"先落盘再进 API 循环"是刻意的选择,这样即使进程在
      * 模型调用过程中被杀,用户输入也不会丢。
      *
@@ -389,6 +400,7 @@ public final class Session {
         messages.clear();
         compactions.clear();
         transcript.clear();
+        markLedgerUnknown(); // R515:结构性变更,强制全量重写
         flushTranscript();
     }
 
@@ -438,6 +450,7 @@ public final class Session {
         for (Message message : messages) {
             transcript.add(MAPPER.writeValueAsString(message.toJsonNode()));
         }
+        markLedgerUnknown(); // R515:结构性变更(回退重建),强制全量重写
         flushTranscript();
         return removed;
     }
@@ -486,6 +499,8 @@ public final class Session {
         for (Message message : messages) {
             transcript.add(MAPPER.writeValueAsString(message.toJsonNode()));
         }
+        markLedgerUnknown(); // R515:结构性变更(压缩重建),强制全量重写 ——
+        // 行数可能恰好等于旧账本+1,纯计数判断会让 append 误触发并静默丢历史
         flushTranscript();
     }
 
@@ -535,6 +550,24 @@ public final class Session {
      *                     rename 失败(此时临时文件可能残留在同目录,后缀 {@code .tmp})
      */
     private void flushTranscript() throws IOException {
+        // R515 快路径:磁盘状态与内存"只差最后一条消息行"且 meta 未变 → O(1) 追加,
+        // 不再全量重写(长会话每条消息全量重写是 O(n²) 放大:10MB 转写每条消息重写 10MB)。
+        // 结构性变更(compact/rewind/reset)会把账本置为"未知"强制全量重写 ——
+        // **不能只靠计数失配兜底**:compact 是 clear 后整体重建,行数可能恰好等于
+        // "账本+1"(如 5 行会话压成 1 标记 + 5 保留),纯计数判断会让 append 误触发,
+        // 只追加末行、压缩标记与保留历史全部静默丢失(本轮推演发现,已用测试钉死)。
+        // 两条路径产出的文件内容逐字节一致;追加路径的已知取舍见类注释(半行损坏窗口)。
+        if (flushedFileExists
+                && !transcript.isEmpty()
+                && Files.exists(transcriptFile)
+                && java.util.Objects.equals(flushedMeta, meta)
+                && flushedTranscriptLines == transcript.size() - 1) {
+            Files.writeString(transcriptFile, transcript.get(transcript.size() - 1)
+                            + System.lineSeparator(),
+                    StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+            flushedTranscriptLines = transcript.size();
+            return;
+        }
         List<String> lines = new ArrayList<>(transcript.size() + 1);
         if (meta != null) {
             lines.add(meta);
@@ -544,6 +577,31 @@ public final class Session {
         Files.write(tmp, lines, StandardCharsets.UTF_8,
                 StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
         Files.move(tmp, transcriptFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        flushedTranscriptLines = transcript.size();
+        flushedMeta = meta;
+        flushedFileExists = true;
+    }
+
+    // R515:磁盘同步账本(append 快路径的条件记录)。
+    // flushedTranscriptLines = 磁盘上已有的消息/压缩点行数(不含 meta);-1 = 未知(强制全量重写);
+    // flushedMeta = 磁盘 meta 行原文(null 对 null = 双方都没有 meta 行);
+    // flushedFileExists = 磁盘上是否确认有转写文件。仅本进程维护;同一文件开两个 Session
+    // 实例本就是"后写者全量覆盖"的既有口径,账本不改变这一点。
+    // 结构性变更(compact/rewind/reset)必须调 {@link #markLedgerUnknown()} 显式置未知 ——
+    // 它们重建 transcript,行数可能与旧账本巧合一致,纯计数判断不可靠。
+    private int flushedTranscriptLines = -1;
+    private String flushedMeta;
+    private boolean flushedFileExists;
+
+    /** R515:结构性变更后把账本置为未知,强制下一次 flush 走全量重写。 */
+    private void markLedgerUnknown() {
+        flushedTranscriptLines = -1;
+        flushedFileExists = false;
+    }
+
+    /** R515 测试接缝:当前账本记录的磁盘行数(append 快路径的行为观测用)。 */
+    int flushedTranscriptLinesForTest() {
+        return flushedTranscriptLines;
     }
 
     /**
