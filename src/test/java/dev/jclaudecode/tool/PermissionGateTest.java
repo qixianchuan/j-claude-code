@@ -130,7 +130,7 @@ class PermissionGateTest {
                 "Bash prefix 规则应跨大小写匹配");
         assertTrue(PermissionGate.matchRule("Bash(rm -rf /)", "Bash", "RM -RF /"),
                 "Bash exact 规则应跨大小写匹配");
-        assertTrue(PermissionGate.matchRule("Bash(/^git push /)", "Bash", "GIT PUSH origin master"),
+        assertTrue(PermissionGate.matchRule("Bash(/^git push .*/)", "Bash", "GIT PUSH origin master"),
                 "Bash 正则规则应跨大小写匹配");
         assertTrue(PermissionGate.matchRule("bash(echo hi)", "Bash", "ECHO HI"),
                 "小写工具名应等价 Bash");
@@ -155,15 +155,19 @@ class PermissionGateTest {
         assertFalse(PermissionGate.matchRule("Bash(npm run *)", "Bash", "npm install"));
     }
 
-    /** 正则规则(notes/43 D1):/regex/ 形式,对主值做 Pattern.find 匹配。 */
+    /** 正则规则(notes/43 D1):/regex/ 形式,对主值做全串 matches(R517 收紧,原 find 有子串绕过)。 */
     @Test
     void matchRuleRegex() {
         // 命中:git push 到任意远程/分支
         assertTrue(PermissionGate.matchRule("Bash(/^git push .*/)", "Bash", "git push origin main"));
         // 不命中:非 push 命令
         assertFalse(PermissionGate.matchRule("Bash(/^git push .*/)", "Bash", "git commit -am x"));
-        // 中间匹配:rm 任意路径
-        assertTrue(PermissionGate.matchRule("Bash(/rm -rf .*/)", "Bash", "sudo rm -rf /tmp/x"));
+        // R517:find → matches。模式出现在命令中部的"伪装子串"不再命中 ——
+        // 否则 Bash(/git (status|diff)/) 会放行 "rm -rf build # git status"(免确认任意命令)
+        assertFalse(PermissionGate.matchRule("Bash(/git status/)", "Bash", "rm -rf build # git status"));
+        assertFalse(PermissionGate.matchRule("Bash(/rm -rf .*/)", "Bash", "sudo rm -rf /tmp/x"));
+        // 想匹配中部必须显式写 .* 前缀(全串语义下的正确写法)
+        assertTrue(PermissionGate.matchRule("Bash(/.*rm -rf .*/)", "Bash", "sudo rm -rf /tmp/x"));
         // 工具名不匹配 → 即使主值匹配也不命中
         assertFalse(PermissionGate.matchRule("Bash(/rm .*/)", "Read", "/tmp/x"));
     }

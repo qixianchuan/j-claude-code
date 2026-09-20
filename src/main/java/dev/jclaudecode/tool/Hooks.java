@@ -306,8 +306,17 @@ public final class Hooks {
     private static Result runShell(String command, String stdinJson, Path cwd, long timeoutMs) {
         try {
             Process p = ShellRunner.newProcess(command, cwd).start();
-            p.getOutputStream().write(stdinJson.getBytes(StandardCharsets.UTF_8));
-            p.getOutputStream().close();
+            // R517(整体审查):stdin 写入挪到虚拟线程。主线程直接 write 时,若 stdinJson
+            // 大于管道缓冲(~4-64KB)且钩子脚本不消费 stdin(如 `echo ok`),write() 永久
+            // 阻塞 —— waitFor(JCC_HOOK_TIMEOUT_MS) 根本执行不到,超时形同虚设,
+            // 一次大 payload 的 Write/Edit 钩子就把整个回合卡死。
+            Thread.ofVirtual().start(() -> {
+                try (var sink = p.getOutputStream()) {
+                    sink.write(stdinJson.getBytes(StandardCharsets.UTF_8));
+                } catch (IOException ignored) {
+                    // 写失败(管道已断/进程已退):钩子拿不到 stdin,超时与退出码仍可判定
+                }
+            });
             // R512(审查 §4.4):虚拟线程写、主线程有界 join 后读 → 必须线程安全容器
             StringBuffer out = new StringBuffer();
             StringBuffer err = new StringBuffer();

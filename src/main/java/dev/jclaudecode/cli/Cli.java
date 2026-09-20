@@ -643,18 +643,39 @@ public final class Cli {
         // R512(审查 §4.2):此前 readAllBytes 抛异常时进程不会被销毁、waitFor 也没有超时 ——
         // 一次卡住的 git(索引锁 / 凭据交互提示 / 网络盘)会让 CLI **启动即永久挂起**,
         // 且没有任何 JCC_* 配置能规避(BashTool 有超时,这里此前没有)。
-        String out;
-        try (var in = p.getInputStream()) {
-            out = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-        } catch (Exception e) {
-            p.destroyForcibly(); // 读失败也要收掉子进程,不留活口
+        // R517(整体审查):readAllBytes 必须先于 waitFor 的问题 —— readAllBytes 会阻塞到
+        // EOF,git 活着不关 stdout 时 waitFor(10s) 根本执行不到,超时形同虚设。
+        // 改为:主线程 waitFor(timeout) 兜底,读流挪到守护线程(与 TestsPassValidator 同口径)。
+        StringBuilder out = new StringBuilder();
+        Thread drain = Thread.ofVirtual().start(() -> {
+            try (var in = p.getInputStream()) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) >= 0) {
+                    synchronized (out) {
+                        out.append(new String(buf, 0, n, StandardCharsets.UTF_8));
+                    }
+                }
+            } catch (Exception ignored) {
+                // 读失败:git 信息可能不完整,退出码仍可判定
+            }
+        });
+        try {
+            if (!p.waitFor(GIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                p.destroyForcibly();
+                return null; // 超时按"拿不到 git 信息"处理;调用方已有静默降级
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            p.destroyForcibly();
             throw e;
         }
-        if (!p.waitFor(GIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-            p.destroyForcibly();
-            return null; // 超时按"拿不到 git 信息"处理;调用方已有静默降级
+        drain.join(1000);
+        String text;
+        synchronized (out) {
+            text = out.toString();
         }
-        return p.exitValue() == 0 ? out : null;
+        return p.exitValue() == 0 ? text : null;
     }
 
     private static final ObjectMapper META = new ObjectMapper();

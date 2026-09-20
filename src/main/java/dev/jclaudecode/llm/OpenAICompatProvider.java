@@ -199,7 +199,17 @@ public final class OpenAICompatProvider implements ChatProvider {
             throw new HttpStatusException(response.statusCode(), hdrs, truncated);
         }
         // R491(审查 §2.13):与 Anthropic 侧同口径的 SSE 形态校验
-        EventStreamGuard.requireEventStream(response);
+        // R517(整体审查):guard 抛异常时先关响应流再抛,否则每次尝试泄漏一条连接
+        try {
+            EventStreamGuard.requireEventStream(response);
+        } catch (StreamIncompleteException e) {
+            try (InputStream leak = response.body()) {
+                // 仅关闭;不消费(拦截页内容无价值)
+            } catch (IOException ignored) {
+                // 关不上:连接最终由 HttpClient 空闲回收
+            }
+            throw e;
+        }
 
         // 流内空闲看门狗(notes/335):与 AnthropicProvider 同口径
         long idle = dev.jclaudecode.net.Timeouts.idleMillis();

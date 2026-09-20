@@ -212,8 +212,11 @@ public final class Fullscreen implements AutoCloseable {
         try (Fullscreen app = new Fullscreen(provider, tools, gate, session, cwd, bypass, null,
                 dev.jclaudecode.cli.InputHistory.defaultHistory())) {
             // 主题持久化接线(notes/296 D2,round 360):settings.json theme 字段优先于 env;
-            // palette 为实例字段(默认 fromEnv),启动时按 settings 覆盖
-            app.palette = Palette.from(cwd.resolve(".jcc").resolve("settings.json"));
+            // palette 为实例字段(默认 fromEnv),启动时按 settings 覆盖。
+            // R517(整体审查):必须走 projectSettingsForRead —— 此前硬编码旧路径 .jcc/settings.json,
+            // 而 /theme 写入端(JccPaths.projectSettingsFile)是新位置 .jclaudecode/settings.json,
+            // 读写两端不一致导致 TUI 下主题持久化永远不生效(每次重启回落默认)。
+            app.palette = Palette.from(dev.jclaudecode.JccPaths.projectSettingsForRead(cwd));
             return app.loop();
         }
     }
@@ -581,13 +584,16 @@ public final class Fullscreen implements AutoCloseable {
         if (text.equals("/diff") || text.startsWith("/diff ")) {
             // 会话变更预览(notes/384,阶段十一 G72):与 REPL 同一 ChangeDiff;
             // notice 是单行通道,故只给计数摘要(明细到 REPL /diff 看)
-            state.notice = dev.jclaudecode.tool.ChangeDiff.summary(cwd, loop.checkpoints());
+            // R517(整体审查):loop 在首个任务前为 null,此前直接 NPE 崩掉整个 TUI
+            state.notice = loop == null ? "(尚无检查点 —— 先运行一个任务)"
+                    : dev.jclaudecode.tool.ChangeDiff.summary(cwd, loop.checkpoints());
             dirty.set(true);
             return true;
         }
         if (text.equals("/usage")) {
             // 用量(notes/380 双端拉平):单行摘要,与 REPL /usage 同源(同一 UsageTracker)
-            state.notice = dev.jclaudecode.cli.Cli.usageNotice(loop.usageTracker());
+            state.notice = loop == null ? "(尚无用量 —— 先运行一个任务)"
+                    : dev.jclaudecode.cli.Cli.usageNotice(loop.usageTracker());
             dirty.set(true);
             return true;
         }
@@ -832,7 +838,8 @@ public final class Fullscreen implements AutoCloseable {
             // notice 是单行通道:清单只给首行+计数,恢复结果压成一行(换行→分号)
             String arg = text.equals("/restore") ? "" : text.substring("/restore ".length()).strip();
             if (arg.isEmpty()) {
-                String listing = loop.checkpoints().list();
+                // R517(整体审查):loop 首个任务前为 null,此前直接 NPE 崩掉整个 TUI
+                String listing = loop == null ? "(无检查点)" : loop.checkpoints().list();
                 String[] lines = listing.split("\n");
                 state.notice = lines.length == 1
                         ? listing
@@ -942,8 +949,11 @@ public final class Fullscreen implements AutoCloseable {
         }
         if (text.equals("/mcp")) {
             // R514:MCP 连接面板 —— TUI 不持有连接句柄,降级为注册表归组
-            // (连接状态/延迟/最近错误见 REPL 的 /mcp)
-            String result = dev.jclaudecode.cli.Cli.handleMcpPanel(loop.registry(), null);
+            // (连接状态/延迟/最近错误见 REPL 的 /mcp)。
+            // R517(整体审查):loop 首个任务前为 null,此前直接 NPE 崩掉整个 TUI
+            String result = loop == null
+                    ? "[/mcp] 未连接任何 MCP server(尚无注册表 —— 先运行一个任务)。"
+                    : dev.jclaudecode.cli.Cli.handleMcpPanel(loop.registry(), null);
             String[] lines = result.split("\n");
             state.notice = lines.length <= 1 ? result : lines[0].strip() + "(详情见 REPL /mcp)";
             dirty.set(true);

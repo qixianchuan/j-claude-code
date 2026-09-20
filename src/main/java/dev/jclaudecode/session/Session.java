@@ -561,7 +561,8 @@ public final class Session {
                 && !transcript.isEmpty()
                 && Files.exists(transcriptFile)
                 && java.util.Objects.equals(flushedMeta, meta)
-                && flushedTranscriptLines == transcript.size() - 1) {
+                && flushedTranscriptLines == transcript.size() - 1
+                && endsWithLineSeparator(transcriptFile)) {
             Files.writeString(transcriptFile, transcript.get(transcript.size() - 1)
                             + System.lineSeparator(),
                     StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
@@ -580,6 +581,26 @@ public final class Session {
         flushedTranscriptLines = transcript.size();
         flushedMeta = meta;
         flushedFileExists = true;
+    }
+
+    /**
+     * R517(整体审查):磁盘文件末字节是否为换行符。append 快路径的前置条件之一 ——
+     * 进程死在单行 append 中间会留下无终止符的半行 JSON;resume 把它当坏行跳过,
+     * 但账本计数仍与内存一致,若不检查,下一条 add 会把新 JSON 直接拼在半行残片后,
+     * 两行合并成非法行 —— 不止半行丢失,半行之后的第一条真实消息也被整行吞掉。
+     * 末字节非换行(含空文件)时走全量重写,顺带清掉残片。
+     */
+    private static boolean endsWithLineSeparator(Path file) throws IOException {
+        try (var ch = java.nio.channels.FileChannel.open(file, java.nio.file.StandardOpenOption.READ)) {
+            long size = ch.size();
+            if (size == 0) {
+                return false;
+            }
+            // System.lineSeparator 在 Windows 是 "\r\n",末字节 '\n' 即完整终止符
+            var buf = java.nio.ByteBuffer.allocate(1);
+            ch.read(buf, size - 1);
+            return buf.get(0) == '\n';
+        }
     }
 
     // R515:磁盘同步账本(append 快路径的条件记录)。

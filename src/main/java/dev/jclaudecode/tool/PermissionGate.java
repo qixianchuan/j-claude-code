@@ -697,7 +697,11 @@ public final class PermissionGate {
             String regex = spec.substring(1, spec.length() - 1);
             try {
                 int flags = bash ? java.util.regex.Pattern.CASE_INSENSITIVE : 0;
-                return java.util.regex.Pattern.compile(regex, flags).matcher(primaryValue).find();
+                // R517(整体审查):全串 matches,不是 find。find 是任意位置子串命中 ——
+                // `Bash(/git (status|diff)/)` 会把 "rm -rf build # git status" 这种
+                // "模式出现在注释/参数中部"的命令也放行(免确认执行任意命令)。
+                // notes/43 D4 的原始设计就是 Pattern.matches;想匹配中部请显式写 `.*` 前缀。
+                return java.util.regex.Pattern.compile(regex, flags).matcher(primaryValue).matches();
             } catch (java.util.regex.PatternSyntaxException e) {
                 return false;
             }

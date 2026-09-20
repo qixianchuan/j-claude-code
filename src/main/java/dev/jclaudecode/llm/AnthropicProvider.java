@@ -297,7 +297,18 @@ public final class AnthropicProvider implements ChatProvider {
         }
         // R491(审查 §2.13):200 但 Content-Type 不是 SSE —— 典型是代理的登录页/拦截页。
         // 此前会一路读到 EOF、一个 data: 帧都没有,最终当成"模型回了空答复"静默落盘。
-        EventStreamGuard.requireEventStream(response);
+        // R517(整体审查):guard 抛异常时响应流尚未进入 try-with-resources —— 必须先关再抛,
+        // 否则每次尝试泄漏一条 keep-alive 连接(与下方 >=300 分支同型,那里已修)。
+        try {
+            EventStreamGuard.requireEventStream(response);
+        } catch (StreamIncompleteException e) {
+            try (InputStream leak = response.body()) {
+                // 仅关闭;不消费(拦截页内容无价值)
+            } catch (IOException ignored) {
+                // 关不上:连接最终由 HttpClient 空闲回收
+            }
+            throw e;
+        }
 
         // 流内空闲看门狗(notes/335):只设 .timeout 挡不住"流开始了但网关再也不推数据",
         // 这里让看门狗在空闲超时时从外部关流,把永久挂死变成可报错的超时
