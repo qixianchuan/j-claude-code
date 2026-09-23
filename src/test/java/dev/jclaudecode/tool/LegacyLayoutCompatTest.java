@@ -1,5 +1,7 @@
 package dev.jclaudecode.tool;
 
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -21,6 +23,24 @@ class LegacyLayoutCompatTest {
     @TempDir
     Path cwd;
 
+    /** P1-2:saveProjectAllow 会登记信任台账 —— 把 jcc.trust.file 指到临时目录,避免污染真实 HOME。 */
+    private String previousTrust;
+
+    @BeforeEach
+    void redirectTrustToTemp() {
+        previousTrust = System.getProperty("jcc.trust.file");
+        System.setProperty("jcc.trust.file", cwd.resolve("test-trust.json").toString());
+    }
+
+    @AfterEach
+    void restoreTrustProperty() {
+        if (previousTrust == null) {
+            System.clearProperty("jcc.trust.file");
+        } else {
+            System.setProperty("jcc.trust.file", previousTrust);
+        }
+    }
+
     private Path legacySettings(String json) throws Exception {
         Path legacyDir = cwd.resolve(".jcc");
         Files.createDirectories(legacyDir);
@@ -35,7 +55,12 @@ class LegacyLayoutCompatTest {
                 {"permissions": {"allow": ["Bash(npm test*)"], "deny": ["Read(./.env)"]}}
                 """);
 
-        SettingsManager.PermissionSettings merged = SettingsManager.load(cwd);
+        // 审查 P1-2:生产路径 load(cwd) 现在带项目层 allow 信任门,而本用例守的是
+        // "旧布局兼容读"(与信任正交)——故走显式 forceTrust 重载,与下方 hooks 用例同口径
+        SettingsManager.PermissionSettings merged = SettingsManager.load(
+                dev.jclaudecode.JccPaths.globalSettingsForRead(),
+                dev.jclaudecode.JccPaths.projectSettingsForRead(cwd),
+                null, true);
 
         assertTrue(merged.allow().contains("Bash(npm test*)"),
                 "旧位置里的 allow 规则必须仍然生效: " + merged.allow());

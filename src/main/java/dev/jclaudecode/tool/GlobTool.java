@@ -92,22 +92,30 @@ public final class GlobTool implements Tool {
         // total 与 shown 分开记:先按文件名排序全量扫完,才能在截断时如实报出命中总数
         int total = 0;
         int shown = 0;
+        List<Path> files;
         try (Stream<Path> walk = Files.walk(root)) {
         // 审查 §2.21(round 490):walk 默认不跟随<b>目录</b>符号链接,但 isRegularFile
         // 会跟随<b>文件</b>链接 —— cwd 内一个指向 /etc/passwd 的软链会被当成普通文件,
         // 随后被读入并回填给模型。而权限门因 readOnly + 起点在 cwd 内自动放行,
         // 等于绕过 PathSafety 读了工作目录之外的内容。这里显式跳过符号链接。
-            List<Path> files = walk.filter(p -> !Files.isSymbolicLink(p)).filter(Files::isRegularFile)
+            files = walk.filter(p -> !Files.isSymbolicLink(p)).filter(Files::isRegularFile)
                     .sorted(Comparator.comparing(p -> p.getFileName().toString()))
                     .toList();
-            for (Path file : files) {
-                Path relative = root.relativize(file);
-                if (matcher.matches(relative)) {
-                    total++;
-                    if (shown < MAX_RESULTS) {
-                        content.append(relative.toString().replace('\\', '/')).append('\n');
-                        shown++;
-                    }
+        } catch (java.io.UncheckedIOException e) {
+            // walk 是惰性遍历:某个子目录不可读 / 坏符号链接会在终端操作(.toList())时抛
+            // UncheckedIOException —— 这是 RuntimeException 而非 IOException,不捕获会穿透
+            // 工具 invoke 契约直接炸掉 AgentLoop 的整个回合。转成可读的 ToolException,
+            // 让模型明白是哪个目录有问题、下次换个起点。
+            throw new ToolException("无法完整遍历目录(存在不可读子目录或符号链接): " + root
+                    + " (" + e.getCause() + ")", e);
+        }
+        for (Path file : files) {
+            Path relative = root.relativize(file);
+            if (matcher.matches(relative)) {
+                total++;
+                if (shown < MAX_RESULTS) {
+                    content.append(relative.toString().replace('\\', '/')).append('\n');
+                    shown++;
                 }
             }
         }

@@ -87,6 +87,19 @@ public final class PermissionGate {
     private static final Set<String> GIT_WRITE_ARG_EXACT = Set.of("-o");
 
     /**
+     * 敏感/工作区外路径段(审查 P1-3):只读命令参数里命中任一即降级需确认。
+     *
+     * <p>免确认只读豁免的本意是"读项目内文件省去确认",不是让 Bash 绕过 Read 工具的
+     * PathSafety 把任意文件喂给模型 —— {@code cat ~/.ssh/id_rsa}、{@code cat /etc/passwd}
+     * 起首词都在白名单里,却能把工作区外/凭证文件直接喂给模型。与收录 {@code <}
+     * (round 488:cat &lt; /etc/passwd 不让输入方向开天窗)同一动机,堵输出侧后门。
+     */
+    private static final List<String> SENSITIVE_READ_SEGMENTS =
+            List.of(".ssh", ".env", ".aws", ".netrc", ".git-credentials", ".gitconfig",
+                    "id_rsa", "passwd", "shadow", "authorized_keys", "known_hosts",
+                    ".bash_history", ".zsh_history");
+
+    /**
      * 命令替换标记(notes/43 探针回归):出现即视为"间接执行任意命令"。
      *
      * <p>{@code echo $(rm -rf /)} 首词是 {@code echo},但真正执行的是替换体里的任意命令;
@@ -593,6 +606,11 @@ public final class PermissionGate {
         if (containsAnyToken(trimmed, DANGEROUS_TOKENS)) {
             return false;
         }
+        // 审查 P1-3:只读命令指向工作区外/敏感路径(绝对路径、~、..、.ssh/.env 等)→ 降级需确认,
+        // 否则 cat /etc/passwd、cat ~/.ssh/id_rsa 会在起首词掩护下免确认把密钥喂给模型
+        if (referencesSensitivePath(trimmed)) {
+            return false;
+        }
         // limit=3:只切出 "命令 子命令 其余",既不丢首词/子命令,也不会把一整条长命令
         // 切成几十段(我们只需要前两个词)
         String[] words = trimmed.split("\\s+", 3);
@@ -605,6 +623,46 @@ public final class PermissionGate {
             return !hasGitWriteArg(trimmed);
         }
         return READ_ONLY_COMMANDS.contains(first);
+    }
+
+    /**
+     * 只读命令是否引用了工作区外/敏感路径(审查 P1-3)。
+     *
+     * <p>仅对"命令参数"逐词探测,不碰首词(首词走只读白名单):绝对路径(如 {@code /etc/passwd})、
+     * Windows 盘符(如 {@code C:/foo})、家目录({@code ~})、父目录({@code ..})或敏感路径段
+     * (.ssh/.env/.aws/凭证等)任一命中即视为"把工作区外的内容喂给模型" → 由调用方降级需确认。
+     * 保守方向:宁可多问一次,不误放行(与 Read 工具的 PathSafety 对齐)。
+     */
+    private static boolean referencesSensitivePath(String command) {
+        String trimmed = command.strip();
+        for (String word : trimmed.split("\\s+")) {
+            if (isSensitivePathToken(word)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 单个参数是否指向工作区外/敏感路径(见 {@link #referencesSensitivePath})。 */
+    private static boolean isSensitivePathToken(String word) {
+        if (word.startsWith("~")) {                        // 家目录(通常在工作区外)
+            return true;
+        }
+        if (word.startsWith("/")) {                        // 类 Unix 绝对路径(工作区外)
+            return true;
+        }
+        if (word.matches("[A-Za-z]:[/\\\\].*")) {           // Windows 盘符绝对路径(工作区外)
+            return true;
+        }
+        if (word.equals("..") || word.startsWith("../") || word.contains("/../")) {
+            return true;                                   // 父目录逃逸
+        }
+        for (String seg : SENSITIVE_READ_SEGMENTS) {
+            if (word.contains(seg)) {
+                return true;                               // 敏感路径段(凭证/密钥/系统配置文件)
+            }
+        }
+        return false;
     }
 
     /**

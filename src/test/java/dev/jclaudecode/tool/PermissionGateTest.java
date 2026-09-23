@@ -418,4 +418,35 @@ class PermissionGateTest {
         assertTrue(PermissionGate.isReadOnlyCommand("git rev-parse HEAD"));
         assertTrue(PermissionGate.isReadOnlyCommand("git ls-remote"));
     }
+
+    /**
+     * 审查 P1-3:只读命令指向工作区外/敏感路径时不得免确认放行。
+     *
+     * <p>cat /etc/passwd、cat ~/.ssh/id_rsa 起首词在只读白名单里,却没有 Read 工具的
+     * PathSafety 越界拦截 —— 会直接把密钥/系统文件喂给模型。命中绝对路径 / 盘符 /
+     * ~ / .. / 敏感路径段时,由 ALLOWED 降到 ASK(默认裁决,不含 deny/bypass)。
+     */
+    @Test
+    void readOnlyCommandOnSensitiveExternalPathIsNotAutoApproved() {
+        List<String> external = List.of(
+                "cat ~/.ssh/id_rsa",
+                "cat /etc/passwd",
+                "head /etc/shadow",
+                "tail -n 5 ~/.aws/credentials",
+                "grep secret ../config",
+                "cat ../../etc/passwd");
+        for (String command : external) {
+            assertEquals(PermissionGate.Verdict.ASK,
+                    PermissionGate.defaults().check("Bash", command, false, true),
+                    "只读命令读工作区外/敏感路径必须降到需确认: " + command);
+        }
+        // 项目内只读不受误伤(仍免确认放行)
+        List<String> inside = List.of("cat src/Main.java", "grep todo docs/readme",
+                "ls -la package.json", "cat f.txt");
+        for (String command : inside) {
+            assertEquals(PermissionGate.Verdict.ALLOWED,
+                    PermissionGate.defaults().check("Bash", command, false, true),
+                    "项目内只读命令不应被加固误伤: " + command);
+        }
+    }
 }

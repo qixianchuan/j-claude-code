@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -207,5 +208,18 @@ class EditToolTest {
                 () -> tool.invoke(ctx, input("f.txt", "zzz-not-there", "bye", null)));
         assertTrue(e.getMessage().contains("不存在"));
         assertEquals("hello world", Files.readString(file, StandardCharsets.UTF_8), "被拒绝时不应改动文件");
+    }
+
+    /** 原子落盘后不得残留 .tmp 临时文件(审查 P0)。 */
+    @Test
+    void editLeavesNoTempFile() throws Exception {
+        Path file = write("f.txt", "hello world");
+        EditTool tool = new EditTool();
+        ToolContext ctx = new ToolContext(dir, readCache(file));
+
+        tool.invoke(ctx, input("f.txt", "hello", "bye", null));
+
+        assertFalse(Files.exists(dir.resolve("f.txt.tmp")), "Edit 原子落盘后不应残留 .tmp");
+        assertEquals("bye world", Files.readString(file, StandardCharsets.UTF_8));
     }
 }

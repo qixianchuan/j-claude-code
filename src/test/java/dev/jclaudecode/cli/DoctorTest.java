@@ -93,10 +93,30 @@ class DoctorTest {
         Files.writeString(JccPaths.projectSettingsFile(dir),
                 "{\"permissions\": {\"allow\": [\"Bash(x)\"], \"deny\": [\"Read(./.env)\"]}}");
 
-        Doctor.Item item = Doctor.settingsCheck(dir);
+        // R518:项目层 allow 现需过 ProjectTrust(PERMISSIONS)信任门 —— 先登记,使 Doctor 报告
+        // 的规则数与"信任后实际生效"一致;trust 台账指到临时目录,避免污染真实 HOME。
+        Path trustFile = dir.resolve("test-trust.json");
+        String prevTrust = System.getProperty("jcc.trust.file");
+        System.setProperty("jcc.trust.file", trustFile.toString());
+        try {
+            dev.jclaudecode.tool.ProjectTrust.trust(
+                    dev.jclaudecode.tool.ProjectTrust.Kind.PERMISSIONS,
+                    trustFile, JccPaths.projectSettingsFile(dir),
+                    dev.jclaudecode.tool.ProjectTrust.fingerprintOf(
+                            dev.jclaudecode.tool.ProjectTrust.Kind.PERMISSIONS,
+                            JccPaths.projectSettingsFile(dir)));
 
-        assertEquals(Doctor.Status.OK, item.status());
-        assertTrue(item.detail().contains("allow=1 deny=1"), item.detail());
+            Doctor.Item item = Doctor.settingsCheck(dir);
+
+            assertEquals(Doctor.Status.OK, item.status());
+            assertTrue(item.detail().contains("allow=1 deny=1"), item.detail());
+        } finally {
+            if (prevTrust == null) {
+                System.clearProperty("jcc.trust.file");
+            } else {
+                System.setProperty("jcc.trust.file", prevTrust);
+            }
+        }
     }
 
     @Test

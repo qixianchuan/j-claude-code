@@ -114,6 +114,13 @@ public final class GrepTool implements Tool {
                     .filter(p -> safeSize(p) <= MAX_FILE_BYTES)
                     .sorted(Comparator.comparing(p -> p.getFileName().toString()))
                     .toList();
+        } catch (java.io.UncheckedIOException e) {
+            // walk 是惰性遍历:某个子目录不可读 / 坏符号链接会在终端操作(.toList())时抛
+            // UncheckedIOException —— 这是 RuntimeException 而非 IOException,不捕获会穿透
+            // 工具 invoke 契约直接炸掉 AgentLoop 的整个回合。转成可读的 ToolException,
+            // 让模型明白是哪个目录有问题、下次换个起点。
+            throw new ToolException("无法完整遍历目录(存在不可读子目录或符号链接): " + root
+                    + " (" + e.getCause() + ")", e);
         }
         for (Path file : files) {
             boolean fileMatched = false;

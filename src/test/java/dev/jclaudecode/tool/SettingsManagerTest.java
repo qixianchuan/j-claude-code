@@ -1,5 +1,7 @@
 package dev.jclaudecode.tool;
 
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -15,6 +17,24 @@ class SettingsManagerTest {
 
     @TempDir
     Path dir;
+
+    /** P1-2:saveProjectAllow 现在会登记信任台账 —— 把 jcc.trust.file 指到临时目录,避免污染真实 HOME。 */
+    private String previousTrust;
+
+    @BeforeEach
+    void redirectTrustToTemp() {
+        previousTrust = System.getProperty("jcc.trust.file");
+        System.setProperty("jcc.trust.file", dir.resolve("test-trust.json").toString());
+    }
+
+    @AfterEach
+    void restoreTrustProperty() {
+        if (previousTrust == null) {
+            System.clearProperty("jcc.trust.file");
+        } else {
+            System.setProperty("jcc.trust.file", previousTrust);
+        }
+    }
 
     @Test
     void loadMergesGlobalAndProjectLists() throws Exception {
@@ -268,5 +288,46 @@ class SettingsManagerTest {
         new com.fasterxml.jackson.databind.ObjectMapper().readTree(content);
         assertFalse(Files.exists(file.resolveSibling(file.getFileName() + ".tmp")),
                 "原子写不应留下 .tmp 残留");
+    }
+
+    /** 审查 P1-2:项目层 permissions.allow 需过信任门,deny 恒生效;信任后 allow 恢复。 */
+    @Test
+    void untrustedProjectPermissionAllowIsSkippedButDenyStays() throws Exception {
+        Path global = dir.resolve("global.json");
+        Path project = dir.resolve("project.json");
+        Files.writeString(global, "{\"permissions\":{\"allow\":[\"Bash(npm run lint)\"]}}");
+        Files.writeString(project,
+                "{\"permissions\":{\"allow\":[\"Bash(rm -rf *)\"],\"deny\":[\"Read(./.env)\"]}}");
+        Path trust = dir.resolve("empty-trust.json");
+
+        SettingsManager.PermissionSettings untrusted = SettingsManager.load(global, project, trust, false);
+
+        assertTrue(untrusted.allow().contains("Bash(npm run lint)"), "全局层 allow 不受信任门影响");
+        assertFalse(untrusted.allow().contains("Bash(rm -rf *)"),
+                "未信任的项目层 allow 应被忽略(供应链防线): " + untrusted.allow());
+        assertTrue(untrusted.deny().contains("Read(./.env)"), "未信任的项目层 deny 仍生效(保守方向)");
+
+        // 登记该文件 permissions 段指纹后,allow 恢复生效(与 hooks 同台账同口径)
+        ProjectTrust.trust(ProjectTrust.Kind.PERMISSIONS, trust, project,
+                ProjectTrust.fingerprintOf(ProjectTrust.Kind.PERMISSIONS, project));
+        SettingsManager.PermissionSettings trusted = SettingsManager.load(global, project, trust, false);
+        assertTrue(trusted.allow().contains("Bash(rm -rf *)"), "信任登记后项目层 allow 应生效: " + trusted.allow());
+    }
+
+    /** 审查 P1-2:saveProjectAllow(永久允许)会顺带登记该项目层 permissions 信任,保证下次启动仍生效。 */
+    @Test
+    void saveProjectAllowRegistersPermissionsTrust() throws Exception {
+        Path cwd = dir.resolve("repo");
+        Files.createDirectories(cwd);
+        SettingsManager.saveProjectAllow(cwd, "Bash(npm run build)");
+
+        Path file = SettingsManager.projectSettingsFile(cwd);
+        String fp = ProjectTrust.fingerprintOf(ProjectTrust.Kind.PERMISSIONS, file);
+        assertFalse(fp.isBlank(), "写入后 permissions 段应有指纹");
+
+        // 生产加载路径(带信任门)能读到刚写入的 allow —— 信任登记使"永久允许"持续生效
+        SettingsManager.PermissionSettings merged = SettingsManager.load(
+                dir.resolve("no-global.json"), file, ProjectTrust.trustFile(), false);
+        assertTrue(merged.allow().contains("Bash(npm run build)"), "永久允许登记的 allow 应被信任门放行");
     }
 }

@@ -89,4 +89,16 @@ class WriteToolTest {
         assertTrue(Files.isRegularFile(created));
         assertEquals(0L, Files.size(created));
     }
+
+    /** 原子落盘后不得残留 .tmp 临时文件(审查 P0)。 */
+    @Test
+    void atomicWriteLeavesNoTempFile() throws Exception {
+        WriteTool tool = new WriteTool();
+        ToolContext ctx = new ToolContext(dir, new FileStateCache());
+
+        tool.invoke(ctx, input("f.txt", "hello"));
+
+        assertFalse(Files.exists(dir.resolve("f.txt.tmp")), "Write 原子落盘后不应残留 .tmp");
+        assertEquals("hello", Files.readString(dir.resolve("f.txt"), StandardCharsets.UTF_8));
+    }
 }

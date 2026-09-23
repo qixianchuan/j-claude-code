@@ -47,7 +47,9 @@ public final class ProjectTrust {
         /** {@code settings.json} 的 hooks 段。 */
         HOOKS("hooks", "hooks"),
         /** {@code .mcp.json} 的 mcpServers 段。 */
-        MCP("mcpServers", "MCP 服务器");
+        MCP("mcpServers", "MCP 服务器"),
+        /** {@code settings.json} 的 permissions 段(项目层 allow 的信任门,审查 P1-2)。 */
+        PERMISSIONS("permissions", "项目 permissions");
 
         private final String subtreeKey;
         private final String label;
@@ -93,6 +95,7 @@ public final class ProjectTrust {
         return switch (kind) {
             case HOOKS -> dev.jclaudecode.JccPaths.projectSettingsForRead(cwd);
             case MCP -> cwd.toAbsolutePath().normalize().resolve(MCP_FILE_NAME);
+            case PERMISSIONS -> dev.jclaudecode.JccPaths.projectSettingsForRead(cwd);
         };
     }
 

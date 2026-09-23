@@ -139,7 +139,9 @@ public final class SettingsManager {
      */
     public static PermissionSettings load(Path cwd) {
         return load(dev.jclaudecode.JccPaths.globalSettingsForRead(),
-                dev.jclaudecode.JccPaths.projectSettingsForRead(cwd));
+                dev.jclaudecode.JccPaths.projectSettingsForRead(cwd),
+                ProjectTrust.trustFile(),
+                ProjectTrust.parseTrustFlag(System.getenv("JCC_TRUST_PROJECT_HOOKS")));
     }
 
     /**
@@ -237,6 +239,29 @@ public final class SettingsManager {
             return true;
         }
         return ProjectTrust.isTrusted(ProjectTrust.Kind.HOOKS, trustFile, projectFile, fingerprint);
+    }
+
+    /**
+     * 项目层 permissions 是否放行(审查 P1-2)。
+     *
+     * <p>语义与 {@link #projectHooksAllowed} 同口径:该文件 permissions 段无内容(空指纹) →
+     * 放行(没有要授权的 allow);显式 forceTrust → 放行;指纹与台账登记一致 → 放行。
+     * 未放行时调用方只忽略项目层 allow,deny 仍生效(保守方向)。
+     *
+     * @param projectFile 项目设置文件
+     * @param trustFile   信任台账
+     * @param forceTrust  是否显式信任
+     * @return true 表示可采纳项目层 allow
+     */
+    public static boolean projectPermissionsAllowed(Path projectFile, Path trustFile, boolean forceTrust) {
+        String fingerprint = ProjectTrust.fingerprintOf(ProjectTrust.Kind.PERMISSIONS, projectFile);
+        if (fingerprint.isBlank()) {
+            return true;
+        }
+        if (forceTrust) {
+            return true;
+        }
+        return ProjectTrust.isTrusted(ProjectTrust.Kind.PERMISSIONS, trustFile, projectFile, fingerprint);
     }
 
     /** 指纹前 8 位(警告文案用;完整指纹太长,截断仍足以人工比对)。 */
@@ -348,9 +373,37 @@ public final class SettingsManager {
      * @return 合并后的规则
      */
     static PermissionSettings load(Path globalFile, Path projectFile) {
+        // 审查 P1-2:测试缝默认"项目层已信任" —— 只关心两层合并语义的用例不受信任门影响,
+        // 口径与 loadHooks 的双参重载一致;需覆盖信任裁决的用例走四参重载。
+        return load(globalFile, projectFile, null, true);
+    }
+
+    /**
+     * 带信任裁决的四参加载(审查 P1-2)。全局层 allow/deny 永远生效;项目层 deny 永远生效,
+     * 但项目层 allow 需过项目信任门 —— 否则 clone 不可信仓库里 permissions.allow 写的
+     * Bash(<任意>) 宽规则会静默扩大模型自动执行面,而同一文件的 hooks 段已走 ProjectTrust 门,
+     * 两边防线不能不对称(供应链 P1-2)。
+     *
+     * @param globalFile  全局设置文件(始终合并)
+     * @param projectFile 项目设置文件(allow 需信任裁决,deny 恒生效)
+     * @param trustFile   信任台账(测试注入用;null 时按"空台账"处理)
+     * @param forceTrust  是否显式信任(env 逃生口)
+     * @return 合并后的规则(项目层 allow 未信任时被忽略,deny 仍生效)
+     */
+    static PermissionSettings load(Path globalFile, Path projectFile, Path trustFile, boolean forceTrust) {
         PermissionSettings merged = PermissionSettings.empty();
         appendLayer(merged, readFile(globalFile, "全局设置"));
-        appendLayer(merged, readFile(projectFile, "项目设置"));
+        // 项目层 deny 先并入:deny 是保守方向,永远生效(与被信任与否无关)
+        PermissionSettings project = readFile(projectFile, "项目设置");
+        merged.deny().addAll(project.deny());
+        if (projectPermissionsAllowed(projectFile, trustFile, forceTrust)) {
+            merged.allow().addAll(project.allow());
+        } else if (!project.allow().isEmpty()) {
+            System.err.println("[警告] 项目层 permissions.allow 未被信任,该文件 allow 规则被忽略"
+                    + "(deny 不受影响,仍生效): " + projectFile);
+            System.err.println("[警告] 忽略项目层 allow 是保守方向 —— 宁可多问一次,也不让随仓库分发的"
+                    + "规则扩大自动执行面(非交互场景可设 JCC_TRUST_PROJECT_HOOKS=1)");
+        }
         return merged;
     }
 
@@ -405,6 +458,16 @@ public final class SettingsManager {
         // R508(审查 §3.4):改原子写。直接 TRUNCATE_EXISTING 若中途崩溃/断电会留下截断的 JSON,
         // 而 readFile 解析失败会降级成"空层" —— 用户的 deny 规则就此静默消失(fail-open)。
         writeAtomically(file, pretty + System.lineSeparator());
+        // 审查 P1-2:永久允许即用户显式授权了该项目层 permissions 段 —— 写完后把当前指纹登记进
+        // 信任台账,否则项目层 allow 会在下次启动被信任门拦下,"永久允许"名存实亡。登记失败不上抛:
+        // 主写已完成,最多下次多确认一次(调用点只兜 IOException)。
+        try {
+            ProjectTrust.trust(ProjectTrust.Kind.PERMISSIONS, file,
+                    ProjectTrust.fingerprintOf(ProjectTrust.Kind.PERMISSIONS, file));
+        } catch (IOException e) {
+            System.err.println("[警告] 登记项目层 permissions 信任失败(下次启动该 allow 可能需重新确认): "
+                    + e.getMessage());
+        }
     }
 
     /**

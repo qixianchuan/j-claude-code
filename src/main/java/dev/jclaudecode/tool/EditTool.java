@@ -34,8 +34,10 @@ import java.util.regex.Pattern;
  * 提供互斥;不参与加锁的外部写入者仍可能落在两次校验之间 —— 本工具如实收窄窗口,
  * 不声称消灭竞态。
  *
- * 不变量:本工具从不重写整个文件——只替换命中的片段,因此不会悄悄改动无关内容
- * (注释、导入、行尾)的字节;写入固定用 UTF-8,读取失败(二进制/GBK)按可读错误拒绝。
+ * 不变量:只替换命中的字面片段——{@code updated} 由原文做精确替换得来,因此不会悄悄改动
+ * 无关内容(注释、导入、行尾)的字节。落盘(审查 P0)先写同目录临时文件再原子 move,整体重写
+ * 也不会有半截文件,目标要么是旧内容、要么是新内容。写入固定用 UTF-8,读取失败
+ * (二进制/GBK)按可读错误拒绝。
  *
  * 协作:{@link PathSafety} 保证目标在 cwd 内,{@link FileStateCache} 提供 read-before-write
  * 与 mtime 过期校验所需的读时状态,{@link PermissionGate} 在执行前按 readOnly=false 询问。
@@ -66,7 +68,7 @@ public final class EditTool implements Tool {
         parameters.set("properties", properties);
         parameters.putArray("required").add("file_path").add("old_string").add("new_string");
         return new ToolSpec(NAME,
-                "对文件做精确文本替换(只改你指定的片段,不重写整个文件)。",
+                "对文件做精确文本替换(只改你指定的片段)。",
                 parameters, false, false);
     }
 
@@ -121,10 +123,12 @@ public final class EditTool implements Tool {
 
         // 替换处数:在锁内算出,锁外要用于汇总文本,故先声明
         int occurrences;
-        // R497:"重读 → 校验 → 写盘"整体放进独占锁,对同为 jcc 的写入者互斥。
+        // updated 需带出锁区:实际落盘(临时文件 → 原子 move)放到锁与通道都关闭之后执行。
+        // R497:"重读 → 校验 → 快照"整体放进独占锁,对同为 jcc 的写入者互斥;
         // 用 tryLock 而不是 lock:拿不到锁时明确报错,而不是无限期阻塞在别人的写入上
         // (极端情况是另一个进程卡死,阻塞会把本会话一起拖住);代价是并发编辑同一文件时
         // 后到者要重试一次,这个代价可接受。
+        String updated;
         try (FileChannel channel = FileChannel.open(target,
                 StandardOpenOption.READ, StandardOpenOption.WRITE)) {
             FileLock lock;
@@ -163,7 +167,7 @@ public final class EditTool implements Tool {
                 // 两条分支必须同为"字面替换":newString 是替换串,$ / \ 在其中是元字符。
                 // 未 quoteReplacement 时 "cost: $1" 抛 IndexOutOfBoundsException,
                 // "C:\tmp" 被静默吞掉反斜杠 —— 与 replace_all 分支语义不一致(审查 round 28 修复)。
-                String updated = replaceAll
+                updated = replaceAll
                         ? content.replace(oldString, newString)
                         : content.replaceFirst(Pattern.quote(oldString), Matcher.quoteReplacement(newString));
                 // 落盘前快照(notes/367,阶段十 G56):所有校验已过、只差写盘,此刻的内容
@@ -172,11 +176,14 @@ public final class EditTool implements Tool {
                 // Windows 强制锁下第二次打开目标文件必抛 FileSystemException,被吞成警告,
                 // 导致每次 Edit 都静默没有检查点。
                 ctx.checkpoints().recordBytes(EditTool.NAME, target, raw);
-                writeAll(channel, updated);
             } finally {
                 lock.release();
             }
         }
+        // 锁与通道均已关闭,再做原子替换(审查 P0):同目录临时文件 + ATOMIC_MOVE 覆盖,
+        // 替代原先锁内通道上 truncate(0)+重写 —— 原地截断再写若在崩溃/磁盘满中途中止会留下
+        // 半截文件。此时 move 不再触碰任何已打开/已加锁的句柄,Windows 下也不会撞 AccessDenied。
+        atomicReplace(target, updated);
 
         // 写后刷新缓存(必须用写后的真实 mtime —— 写入已改变 mtime,若记录写前的旧值,
         // 同一轮对同文件的第二次 Edit 会被误判"外部修改过",notes/28 守护测试捕获的真实 bug)。
@@ -235,19 +242,25 @@ public final class EditTool implements Tool {
     }
 
     /**
-     * 把全文写回通道(截断后从头写),锁因此覆盖到落盘结束。
+     * 原子落盘(审查 P0):先写同目录临时文件,再 ATOMIC_MOVE 覆盖目标。
      *
-     * @param channel 已持锁的读写通道
-     * @param text    新全文
-     * @throws IOException 写失败
+     * <p>与原先在锁内通道上 {@code truncate(0)+重写} 的差别:原地截断再写若在崩溃/磁盘满
+     * 中途中止会留下截到一半的半截文件;而 tmp+move 让目标要么是旧内容、要么是新内容。
+     * 临时文件与目标同目录,保证 {@code ATOMIC_MOVE} 不跨卷;个别文件系统不支持时退化为
+     * 普通替换(仍比原地截断安全)。
+     *
+     * @param target 目标文件
+     * @param text   要落盘的新全文
+     * @throws IOException 写临时文件或移动失败
      */
-    private static void writeAll(FileChannel channel, String text) throws IOException {
-        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
-        channel.truncate(0);
-        channel.position(0);
-        java.nio.ByteBuffer buffer = java.nio.ByteBuffer.wrap(bytes);
-        while (buffer.hasRemaining()) {
-            channel.write(buffer);
+    private static void atomicReplace(Path target, String text) throws IOException {
+        Path tmp = target.resolveSibling(target.getFileName() + ".tmp");
+        Files.writeString(tmp, text, StandardCharsets.UTF_8);
+        try {
+            Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+            Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         }
     }
 

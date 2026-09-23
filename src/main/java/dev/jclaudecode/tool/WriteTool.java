@@ -79,7 +79,18 @@ public final class WriteTool implements Tool {
         // 落盘前快照(notes/367,阶段十 G56):覆盖场景快照原内容;/restore 依据它回滚。
         // 新建场景(existed=false)无可快照,record 内部跳过——新建文件不在恢复范围
         ctx.checkpoints().record(WriteTool.NAME, List.of(target));
-        Files.writeString(target, content, StandardCharsets.UTF_8);
+        // 原子写(审查 P0):先写同目录临时文件,再 ATOMIC_MOVE 覆盖。原先 Files.writeString
+        // 原地截断再写,崩溃/磁盘满时会在目标上留下截到一半的半截文件;tmp+move 让目标要么是
+        // 旧内容、要么是新内容。临时文件与目标同目录保证 ATOMIC_MOVE 不跨卷;个别文件系统
+        // 不支持 ATOMIC_MOVE 时退化为普通替换(仍比原地截断安全)。
+        Path tmp = target.resolveSibling(target.getFileName() + ".tmp");
+        Files.writeString(tmp, content, StandardCharsets.UTF_8);
+        try {
+            Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+            Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
 
         // 必须取写后的 mtime:写入已经改变了它,登记写前的值会让随后的 Edit 误判"被外部修改过"
         FileTime mtime = Files.getLastModifiedTime(target);
