@@ -56,6 +56,22 @@ class AgentLoopTest {
         List<Message> normalized = AgentLoop.normalizeMessages(messages);
         assertEquals(1, normalized.size());
     }
+    /** R517 审查补丁:含 ToolResult 块的 user 消息不得与相邻 user(steer 插话)合并。 */
+    @Test
+    void normalizeKeepsToolResultUserSeparateFromAdjacentUser() {
+        List<Message> messages = List.of(
+                Message.userText("u1"),
+                Message.assistant(List.of(new ContentBlock.Text("a1"))),
+                new Message(dev.jclaudecode.model.Role.USER,
+                        List.of(new ContentBlock.ToolResult("t1", "ok", false))),
+                Message.userText("继续"));
+        List<Message> normalized = AgentLoop.normalizeMessages(messages);
+        assertEquals(4, normalized.size(), "含 ToolResult 的 user 不得与相邻 user 合并");
+        assertEquals(1, normalized.get(2).content().size());
+        assertTrue(normalized.get(2).content().get(0) instanceof ContentBlock.ToolResult);
+        assertEquals(1, normalized.get(3).content().size());
+        assertEquals("继续", ((ContentBlock.Text) normalized.get(3).content().get(0)).text());
+    }
 
     @Test
     void textOfConcatenatesOnlyTextBlocks() {

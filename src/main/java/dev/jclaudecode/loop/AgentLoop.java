@@ -1345,7 +1345,7 @@ public final class AgentLoop {
                 continue;
             }
             Message last = normalized.get(normalized.size() - 1);
-            if (last.role() == message.role()) {
+            if (last.role() == message.role() && !isToolResultUser(last)) {
                 List<ContentBlock> merged = new ArrayList<>(last.content());
                 merged.addAll(message.content());
                 normalized.set(normalized.size() - 1, new Message(last.role(), merged));
@@ -1357,7 +1357,26 @@ public final class AgentLoop {
     }
 
     /**
-     * 拼接 assistant 消息中的全部文本块(最终答复)。
+     * 该 user 消息是否含 ToolResult 块。含则绝不与相邻 user 消息合并 ——
+     * R517 整体审查发现:steer 插话以 user 文本缀在上一轮 user(tool_results) 之后时,
+     * 旧实现会把两者合并成一条混合 content 的 user 消息,稀释 Anthropic 对
+     * tool_use 与 tool_result 相邻配对的严格语义(极端下 400),且 OpenAI 端整条被标成
+     * role:user 而非 role:tool,造成双 Provider 的静默差异。tool_results 必须保持独立消息。
+     */
+    private static boolean isToolResultUser(Message message) {
+        if (message.role() != dev.jclaudecode.model.Role.USER) {
+            return false;
+        }
+        for (ContentBlock block : message.content()) {
+            if (block instanceof ContentBlock.ToolResult) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 拼接 assistant 消息中的全部文本块(最终答复)。"
      *
      * @param blocks 本轮内容块
      * @return 所有 text 块拼接的结果;不含思考块与工具调用,无文本时为空串

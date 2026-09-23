@@ -563,11 +563,13 @@ public final class Session {
                 && java.util.Objects.equals(flushedMeta, meta)
                 && flushedTranscriptLines == transcript.size() - 1
                 && endsWithLineSeparator(transcriptFile)) {
-            Files.writeString(transcriptFile, transcript.get(transcript.size() - 1)
-                            + System.lineSeparator(),
-                    StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
-            flushedTranscriptLines = transcript.size();
-            return;
+            // R517 整体审查补丁:快路径是进程内记账 + 裸 APPEND,两个进程(--resume 同会话)
+            // 并发写会把转写写出双份/交织且记账分叉。追加前取独占锁:拿不到(另一进程持锁,
+            // 或同 JVM 内另一 Session 实例)即退化全量重写 —— 宁慢不交错,与"后写者覆盖"口径统一。
+            if (tryAppendLastLine(transcriptFile, transcript.get(transcript.size() - 1))) {
+                flushedTranscriptLines = transcript.size();
+                return;
+            }
         }
         List<String> lines = new ArrayList<>(transcript.size() + 1);
         if (meta != null) {
@@ -581,6 +583,39 @@ public final class Session {
         flushedTranscriptLines = transcript.size();
         flushedMeta = meta;
         flushedFileExists = true;
+    }
+
+    /**
+     * R517 审查补丁:对转写文件取独占写锁后追加一行。tryLock 拿不到锁(另一进程
+     * --resume 打开持锁 / 同 JVM 另一个 Session 实例)或底层 IO 失败时返回 false,
+     * 调用方据此退化全量重写,避免并发交织或半行残片。
+     */
+    private static boolean tryAppendLastLine(Path file, String line) {
+        // 锁打在独立的 sidecar 文件上:Windows 上对数据文件本身持锁会连累全量重写路径的
+        // ATOMIC_MOVE(rename 覆盖被 LockFileEx 锁定的目标会被拒),sidecar 锁完全不受影响。
+        // 锁文件(0 字节 *.lock)留在会话目录,属可接受残留。
+        Path lockFile = file.resolveSibling(file.getFileName() + ".lock");
+        try (var ch = java.nio.channels.FileChannel.open(lockFile,
+                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.WRITE)) {
+            java.nio.channels.FileLock lock;
+            try {
+                lock = ch.tryLock();
+            } catch (java.nio.channels.OverlappingFileLockException e) {
+                lock = null; // 同 JVM 内另一实例已持锁
+            }
+            if (lock == null) {
+                return false;
+            }
+            try {
+                Files.writeString(file, line + System.lineSeparator(), StandardCharsets.UTF_8,
+                        java.nio.file.StandardOpenOption.APPEND);
+                return true;
+            } finally {
+                lock.release();
+            }
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     /**

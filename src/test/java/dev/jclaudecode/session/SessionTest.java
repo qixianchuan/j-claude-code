@@ -39,6 +39,27 @@ class SessionTest {
         assertEquals("你好", ((ContentBlock.Text) resumed.messages().get(0).content().get(0)).text());
         assertTrue(resumed.compactions().isEmpty());
     }
+    /** R517 审查补丁:另一实例持有排它写锁(sidecar)时,append 快路径须退化全量重写且内容完整。 */
+    @Test
+    void concurrentLockForcesFullRewriteFallback() throws Exception {
+        Path file = dir.resolve("s.jsonl");
+        Path lockFile = file.resolveSibling("s.jsonl.lock");
+        Session s = Session.open(file);
+        s.add(Message.userText("boot")); // 先建文件,确保后续 add 能命中快路径条件
+        try (var ch = java.nio.channels.FileChannel.open(lockFile,
+                java.nio.file.StandardOpenOption.CREATE,
+                java.nio.file.StandardOpenOption.WRITE);
+             var lock = ch.lock()) {
+            // 锁期间 add:快路径 tryLock(sidecar)必失败 → 退化全量重写
+            s.add(Message.userText("m1"));
+        }
+        List<String> duringLock = Files.readAllLines(file);
+        assertEquals(2, duringLock.size(), "锁期间 m1 须完整落盘(全量重写)");
+        assertEquals("boot", ((ContentBlock.Text) s.messages().get(0).content().get(0)).text());
+        s.add(Message.userText("m2"));
+        List<String> afterRelease = Files.readAllLines(file);
+        assertEquals(3, afterRelease.size(), "锁释放后快路径恢复,二次消息正常追加");
+    }
 
     @Test
     void compactRewritesTranscriptAndResumeRestores() throws Exception {
