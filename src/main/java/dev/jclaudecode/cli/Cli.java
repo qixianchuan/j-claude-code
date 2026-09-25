@@ -44,6 +44,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -204,6 +205,15 @@ public final class Cli {
             // 与其静默选一条,不如明确拒绝——后续若有需求再按 --resume 的路径合并
             return CliConfig.fail("--continue 与 -p/--print 暂不能同时使用:"
                     + " 请改用 --resume <id> -p <任务>");
+        }
+        if (serve && printPrompt != null) {
+            // --serve 与 -p 同时出现:--serve 是"起 HTTP 服务常驻等待请求",
+            // -p 是"跑一轮 headless 就退出",语义互斥。若放行,run() 里
+            // printPrompt != null 分支先于 serve 分支返回,服务根本不会启动,
+            // 就会被静默当成单次 headless 跑完退出。改为与 --continue + -p 一致,
+            // 显式拒绝不让用户踩这个静默坑。
+            return CliConfig.fail("--serve 与 -p/--print 暂不能同时使用:"
+                    + " 请改用 --serve 单独使用,或 -p 单独使用(headless 单次)");
         }
         if (outputFormat != null && printPrompt == null) {
             return CliConfig.fail("--output-format 仅用于 -p/--print 的无头模式");
@@ -592,7 +602,13 @@ public final class Cli {
         }
         String name = fileName == null || fileName.isBlank()
                 ? "jcc-export-" + session.sessionId() + ".md" : fileName;
-        Path target = cwd.toAbsolutePath().normalize().resolve(name);
+        // 越界防护(审查):resolve 不拦 ../ 与绝对路径,`/export ../../x` 能把 Markdown
+        // 写到项目目录之外 —— /export 是 REPL 归档动作,不该成为任意路径写入口。
+        Path cwdAbs = cwd.toAbsolutePath().normalize();
+        Path target = cwdAbs.resolve(name).normalize();
+        if (Path.of(name).isAbsolute() || !target.startsWith(cwdAbs)) {
+            throw new IOException("导出路径必须位于项目目录内,拒绝越界: " + name);
+        }
         Files.createDirectories(target.getParent());
         Files.writeString(target, sb.toString(), StandardCharsets.UTF_8);
         return target;
@@ -771,7 +787,7 @@ public final class Cli {
                     if (line == null) {
                         return Approver.PermissionChoice.DENY;
                     }
-                    String answer = line.strip().toLowerCase();
+                    String answer = line.strip().toLowerCase(Locale.ROOT);
                     // 永久允许仅 Bash 命令(文件修改只到会话,官方口径 notes/04 §1)
                     return switch (answer) {
                         case "s", "session" -> Approver.PermissionChoice.ALLOW_SESSION;
@@ -796,7 +812,7 @@ public final class Cli {
         if (which == null || which.isBlank()) {
             return true; // 默认 anthropic
         }
-        String p = which.trim().toLowerCase();
+        String p = which.trim().toLowerCase(Locale.ROOT);
         return p.equals("anthropic") || p.equals("claude");
     }
 
@@ -2504,7 +2520,12 @@ public final class Cli {
     }
 
     static String escape(String s) {
-        return s == null ? "" : s.replace("\\", "\\\\").replace("\"", "\\\"");
+        // 只转义 \\ 与 \" 不够:助手终态文本几乎总含换行/制表,不处理会在单行 JSON 里
+        // 留下裸控制字符,使整行不可解析(默认 headless json 输出即炸,CI 消费方遭殃)。
+        // 对齐 HeadlessHttpServer.jsonString 补上 \\n \\r \\t;顺序维持"先 \\ 后 \"" 再控制符,
+        // 避免后做再转义把刚插入的反斜杠翻倍。
+        return s == null ? "" : s.replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t");
     }
 
     static String jsonString(String s) {

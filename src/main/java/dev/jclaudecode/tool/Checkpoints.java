@@ -189,13 +189,20 @@ public final class Checkpoints {
                 return;
             }
             try (var walk = Files.walk(dir)) {
-                walk.sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
-                    try {
-                        Files.deleteIfExists(p);
-                    } catch (IOException ignored) {
-                        // 清不掉就算了:空目录不影响正确性,prune 后续会再处理
-                    }
-                });
+                // R518 同口径(审查 R3):walk 惰性遍历,不可读子目录在终端操作时抛
+                // UncheckedIOException —— 转 IOException 走外层"忽略"分支,不让
+                // RuntimeException 穿透。本方法本就是"失败只忽略"的清理路径。
+                try {
+                    walk.sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
+                        try {
+                            Files.deleteIfExists(p);
+                        } catch (IOException ignored) {
+                            // 清不掉就算了:空目录不影响正确性,prune 后续会再处理
+                        }
+                    });
+                } catch (java.io.UncheckedIOException e) {
+                    throw new IOException(e.getCause());
+                }
             }
         } catch (IOException ignored) {
             // 同上
@@ -435,13 +442,19 @@ public final class Checkpoints {
     /** 递归删除检查点目录(仅作用于本类自己的 root 之下,不碰其他路径)。 */
     private static void deleteRecursively(Path dir) throws IOException {
         try (var stream = Files.walk(dir)) {
-            stream.sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
-                try {
-                    Files.delete(p);
-                } catch (IOException ignored) {
-                    // 单个文件删不掉就留下,不影响其余清理
-                }
-            });
+            // R518 同口径(审查 R3):walk 惰性遍历,不可读子目录在终端操作时抛
+            // UncheckedIOException —— 转成 IOException,让调用方按"清理失败"处理。
+            try {
+                stream.sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
+                    try {
+                        Files.delete(p);
+                    } catch (IOException ignored) {
+                        // 单个文件删不掉就留下,不影响其余清理
+                    }
+                });
+            } catch (java.io.UncheckedIOException e) {
+                throw e.getCause();
+            }
         }
     }
 }

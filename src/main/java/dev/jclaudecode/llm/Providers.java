@@ -1,5 +1,6 @@
 package dev.jclaudecode.llm;
 
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -41,7 +42,7 @@ public final class Providers {
         if (which == null || which.isBlank()) {
             which = DEFAULT_PROVIDER;
         }
-        String provider = which.trim().toLowerCase();
+        String provider = which.trim().toLowerCase(Locale.ROOT);
         // 启动时预检:验证 provider 对应的 API key 是否存在(notes/40 D1/D2/D3)
         validateKeyExists(provider);
         String effectiveModel = resolveModel(modelOverride, System.getenv("JCC_MODEL"));

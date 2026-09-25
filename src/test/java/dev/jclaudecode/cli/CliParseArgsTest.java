@@ -139,6 +139,15 @@ class CliParseArgsTest {
     }
 
     @Test
+    void serveWithPrintIsRejected() {
+        // --serve + -p 并存:run() 里 printPrompt 分支会在 serve 之前返回,
+        // 服务根本起不来,只能静默当单次 headless 跑完退出。解析层就要拒绝。
+        Cli.CliConfig cfg = Cli.parseArgs(new String[]{"--serve", "-p", "任务"});
+        assertNotNull(cfg.error(), "--serve 与 -p 语义互斥,应明确拒绝而非静默跑头");
+        assertTrue(cfg.error().contains("--serve"));
+    }
+
+    @Test
     void outputFormatParsedAndValidated() {
         assertEquals("text", Cli.parseArgs(new String[]{"-p", "t", "--output-format", "text"}).outputFormat());
         assertEquals("json", Cli.parseArgs(new String[]{"-p", "t", "--output-format", "json"}).outputFormat());

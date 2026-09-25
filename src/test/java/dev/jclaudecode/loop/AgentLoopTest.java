@@ -24,6 +24,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -55,6 +56,31 @@ class AgentLoopTest {
                 new Message(dev.jclaudecode.model.Role.USER, List.of()));
         List<Message> normalized = AgentLoop.normalizeMessages(messages);
         assertEquals(1, normalized.size());
+    }
+
+    /**
+     * 外部 review P1:流请求无总时长上限守卫 —— 纯函数判定,避免用真实 sleep 拖慢测试。
+     * 只要「startNanos 到 nowNanos 已超 30 分钟」就判超时,未超不判。
+     */
+    @Test
+    void turnDurationGuardThreshold() {
+        long now = System.nanoTime();
+        // 未超:从 start 到 now 差了不到 30 分钟 → 不判超时
+        assertFalse(AgentLoop.turnDurationExceeded(
+                now - AgentLoop.MAX_TURN_DURATION.minusNanos(1).toNanos(), now),
+                "差 29:59.999…不应判超时");
+        // 恰好等于上限:判定用严格 > ,不多不少不算"超过",不判超时
+        assertFalse(AgentLoop.turnDurationExceeded(
+                now - AgentLoop.MAX_TURN_DURATION.toNanos(), now),
+                "恰好 30 分钟(不多)不应判超时");
+        // 刚超过 1 纳秒 → 判超时(验证严格 > 边界)
+        assertTrue(AgentLoop.turnDurationExceeded(
+                now - AgentLoop.MAX_TURN_DURATION.plusNanos(1).toNanos(), now),
+                "超过 30 分钟+1ns 应判超时");
+        // 明显超过 → 判超时
+        assertTrue(AgentLoop.turnDurationExceeded(
+                now - AgentLoop.MAX_TURN_DURATION.plusSeconds(1).toNanos(), now),
+                "超 30 分钟+1s 应判超时");
     }
     /** R517 审查补丁:含 ToolResult 块的 user 消息不得与相邻 user(steer 插话)合并。 */
     @Test

@@ -18,6 +18,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.stream.Stream;
 
 /**
@@ -169,7 +170,7 @@ public final class ReadTool implements Tool {
                 content.append(truncatedRead ? "(起始行超出本次已读范围)" : "(起始行超出文件行数)");
             }
             for (long i = offset; i <= end; i++) {
-                content.append(String.format("%6d\t%s%n", i, lines.get((int) i - 1)));
+                content.append(String.format(Locale.ROOT, "%6d\t%s%n", i, lines.get((int) i - 1)));
             }
             if (end < lineCount) {
                 content.append("…(剩余 ").append(lineCount - end).append(" 行未显示)");

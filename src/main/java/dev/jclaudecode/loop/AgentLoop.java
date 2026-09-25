@@ -21,10 +21,12 @@ import dev.jclaudecode.tool.ToolResult;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Duration;
 import dev.jclaudecode.llm.WithRetry;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -64,6 +66,28 @@ public final class AgentLoop {
     public static final int DEFAULT_MAX_TURNS = 30;
 
     /**
+     * 单轮模型请求的总时长上限(所有 attempt 累计;外部 review P1「流请求无总时长上限」)。
+     * 配合 connectTimeout + 响应头 timeout + 流内空闲看门狗,兜住
+     * "provider 反复重试仍无限挂起"的极端场景。
+     */
+    static final Duration MAX_TURN_DURATION = Duration.ofMinutes(30);
+
+    /**
+     * 单轮总时长守卫(外部 review P1):重试循环外层记 startNanos,每轮 attempt 前累计检查,
+     * 超过 {@link #MAX_TURN_DURATION} 即抛可读异常中止,防止某 provider 无限挂起重试。
+     */
+    static void enforceTurnDuration(long startNanos) throws IOException {
+        if (turnDurationExceeded(startNanos, System.nanoTime())) {
+            throw new IOException("单轮耗时超过 " + MAX_TURN_DURATION.toMinutes() + " 分钟,已中止");
+        }
+    }
+
+    /** 纯函数判定(便于单测):从 startNanos 到 nowNanos 是否已达单轮时长上限。 */
+    static boolean turnDurationExceeded(long startNanos, long nowNanos) {
+        return nowNanos - startNanos > MAX_TURN_DURATION.toNanos();
+    }
+
+    /**
      * 工具执行耗时格式化(notes/179 D1):&lt;1000ms → "{N}ms";
      * ≥1000ms → "{X.Y}s"(一位小数);≥60s → "{M}m {S}s"。
      *
@@ -77,7 +101,7 @@ public final class AgentLoop {
         }
         long totalSeconds = ms / 1000;
         if (totalSeconds < 60) {
-            return String.format("%.1fs", totalSeconds + (ms % 1000) / 1000.0);
+            return String.format(Locale.ROOT, "%.1fs", totalSeconds + (ms % 1000) / 1000.0);
         }
         long minutes = totalSeconds / 60;
         long seconds = totalSeconds % 60;
@@ -475,7 +499,10 @@ public final class AgentLoop {
                     listener == null ? null : new DeltaTrackingListener(listener, () -> cancelRequested);
             AssistantTurn turn = null;
             IOException lastException = null;
+            // 单轮总时长守卫起点(外部 review P1):记在重试循环外,按"整个 turn 的所有 attempt 累计"
+            long turnTotalStart = System.nanoTime();
             for (int attempt = 0; attempt < WithRetry.MAX_ATTEMPTS; attempt++) {
+                enforceTurnDuration(turnTotalStart); // 超 30 分钟立即抛可读异常,不进入重试
                 try {
                     turn = provider.stream(request, trackedListener);
                     lastException = null;

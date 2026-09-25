@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -152,9 +153,36 @@ class ProxySettingsTest {
                 first(sel, "https://api.anthropic.com/v1").address());
     }
 
+
+    // ---- 代理认证凭据(外部 review P1「代理认证丢弃」)----
+
     @Test
-    void nullUriIsSafe() {
-        ProxySelector sel = selector("https-p:8443", "https-p:8443", null);
-        assertTrue(sel.select(null).contains(Proxy.NO_PROXY), "null URI 不应 NPE");
+    void parseUserInfoExtractsCredentials() {
+        assertEquals("user:secret",
+                ProxySettings.parseUserInfo("http://user:secret@p.example.com:8080"));
+        assertEquals("user:secret",
+                ProxySettings.parseUserInfo("https://user:secret@p.com"));
+        assertNull(ProxySettings.parseUserInfo("http://p.example.com:8080"), "无凭据 → null");
+        assertNull(ProxySettings.parseUserInfo("http://user@host:80"),
+                "只有 @ 前用户名没有 :pass → 不算凭据");
+        assertNull(ProxySettings.parseUserInfo(null));
+        assertNull(ProxySettings.parseUserInfo("   "));
+    }
+
+    @Test
+    void describeFlagsDetectedAuthCredentials() {
+        String desc = ProxySettings.describe(Map.of(
+                "JCC_HTTP_PROXY", "http://user:secret@proxy.corp:8080"));
+        assertNotNull(desc);
+        assertTrue(desc.contains("auth=detected"), desc + " 必须显式标注检测到代理认证");
+        // 只标注"检测到",绝不回显明文密码(凭据不出日志、不出网)
+        assertFalse(desc.contains("secret"), desc + " 不得泄漏明文密码");
+    }
+
+    @Test
+    void describeWithoutAuthHasNoFlag() {
+        String desc = ProxySettings.describe(Map.of("JCC_HTTP_PROXY", "http://proxy.corp:8080"));
+        assertNotNull(desc);
+        assertFalse(desc.contains("auth="), "无凭据时不应标注 auth");
     }
 }

@@ -11,6 +11,7 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.Base64;
+import java.util.Locale;
 
 /**
  * MCP OAuth2.0 纯函数容器(notes/147 D1,round 187):
@@ -118,7 +119,7 @@ final class OAuthFlow {
                     || c == '-' || c == '_' || c == '.' || c == '~') {
                 sb.append(c);
             } else {
-                sb.append('%').append(String.format("%02X", b & 0xFF));
+                sb.append('%').append(String.format(Locale.ROOT, "%02X", b & 0xFF));
             }
         }
         return sb.toString();

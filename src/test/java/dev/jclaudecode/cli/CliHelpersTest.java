@@ -15,6 +15,7 @@ import dev.jclaudecode.tool.ToolRegistry;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -76,6 +77,24 @@ class CliHelpersTest {
     void jsonStringWrapsInQuotes() {
         assertEquals("\"\"", Cli.jsonString(""));
         assertEquals("\"a\\\"b\"", Cli.jsonString("a\"b"));
+    }
+
+    @Test
+    void exportRejectsTraversalOutsideCwd() throws Exception {
+        Path cwd = Files.createTempDirectory("jcc-export-guard");
+        Session session = Session.create(cwd); // 最小 fixture:空会话即可导出文件头
+        // /export ../../x 这种相对越界必须被拒,而不是写到项目目录之外
+        assertThrows(IOException.class,
+                () -> Cli.exportMarkdown(session, cwd, "../../evil.md"),
+                "相对越界 ../ 应被拒绝");
+        // 绝对路径同样不是"项目目录内",必须拒绝
+        assertThrows(IOException.class,
+                () -> Cli.exportMarkdown(session, cwd, cwd.getParent().resolve("evil.md").toString()),
+                "绝对路径应被拒绝");
+        // 项目目录内的正常相对子路径不受影响
+        Path ok = Cli.exportMarkdown(session, cwd, "sub/out.md");
+        assertTrue(Files.exists(ok), "合法的项目内路径应正常导出");
+        assertTrue(ok.startsWith(cwd.toAbsolutePath().normalize()));
     }
 
     @Test

@@ -22,7 +22,10 @@ import java.io.IOException;
  *   <li>{@code overloaded_error} → 529(过载,应退避重试)</li>
  *   <li>{@code rate_limit_error} → 429(限流,应退避重试,尊重 Retry-After)</li>
  *   <li>{@code api_error} → 500(服务端内部错误,保守重试)</li>
- *   <li>其余(如 {@code invalid_request_error} / {@code authentication_error})= 4xx 客户端错误,不重试</li>
+ *   <li>{@code server_error} / {@code internal_error} / {@code internal_server_error}(OpenAI 兼容端点,
+ *       DeepSeek/自建网关常见)→ 500;外部 review P1「error type 映射不对称」补齐,最该重试</li>
+ *   <li>{@code invalid_request_error} → 400(客户端请求非法,OpenAI 端点到 4xx)</li>
+ *   <li>其余(如 {@code authentication_error} / {@code permission_error})= 4xx 客户端错误,不重试</li>
  * </ul>
  *
  * <p>刻意<b>不</b>继承 {@link HttpStatusException}:那个类的语义是"HTTP 响应本身是错误状态码",
@@ -80,9 +83,15 @@ public final class SseStreamException extends IOException {
         }
         return switch (type) {
             case "overloaded_error" -> 529;
-            case "rate_limit_error" -> 429;
+            case "rate_limit_error" -> 429; // OpenAI 兼容端点同样用该 type 表限流
             case "api_error" -> 500;
-            // 其余:invalid_request_error / authentication_error / permission_error 等
+            // OpenAI 兼容端点(DeepSeek/自建网关)常见 type(外部 review P1「error type 映射不对称」):
+            // 语义上等价 HTTP 500 —— 服务端瞬时故障,最该退避重试。此前漏映射落到 default→0,
+            // retryable()=false,恰恰最该重试的反而一次都不重试。
+            case "server_error", "internal_error", "internal_server_error" -> 500;
+            // OpenAI 式请求非法:语义=HTTP 400,不可重试(重试一万次同样结果)
+            case "invalid_request_error" -> 400;
+            // 其余:authentication_error / permission_error / not_found_error 等
             // 都是客户端侧问题,重试无意义
             default -> 0;
         };

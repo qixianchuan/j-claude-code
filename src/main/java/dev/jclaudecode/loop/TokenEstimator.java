@@ -4,6 +4,7 @@ import dev.jclaudecode.model.ContentBlock;
 import dev.jclaudecode.model.Message;
 
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Token 估算工具(notes/09/10 学习;round 32/notes/34 修订):粗估消息列表的 token 数,
@@ -177,7 +178,7 @@ public final class TokenEstimator {
     public static String statusText(List<Message> messages, int contextLimit) {
         int tokens = estimate(messages);
         double pct = Math.min(100.0, usageRatio(messages, contextLimit) * 100);
-        return String.format("[%s] ~%d tokens (%.1f%% of %d)",
+        return String.format(Locale.ROOT, "[%s] ~%d tokens (%.1f%% of %d)",
                 status(messages, contextLimit), tokens, pct, contextLimit);
     }
 }

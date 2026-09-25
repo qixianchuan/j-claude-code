@@ -2,6 +2,7 @@ package dev.jclaudecode.llm;
 
 import java.io.IOException;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -42,7 +43,7 @@ public final class HttpStatusException extends IOException {
 
     /** 从响应头中取值(大小写不敏感);不存在时返回 null。 */
     public String header(String name) {
-        return headers.get(name.toLowerCase());
+        return headers.get(name.toLowerCase(Locale.ROOT));
     }
 
     public Map<String, String> headers() {

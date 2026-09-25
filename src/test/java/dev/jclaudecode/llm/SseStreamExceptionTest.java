@@ -43,6 +43,28 @@ class SseStreamExceptionTest {
     }
 
     /**
+     * 外部 review P1:OpenAI 兼容端点(DeepSeek/自建网关)的 server_error 系 type
+     * 此前漏映射落到 default→0 → retryable()=false,最该退避重试的反而一次都不重试。
+     */
+    @Test
+    void openAiServerErrorTypesMapTo500AndRetry() {
+        for (String type : new String[]{"server_error", "internal_error", "internal_server_error"}) {
+            SseStreamException e = new SseStreamException(type, "server hiccup");
+            assertEquals(500, e.equivalentStatus(), type + " 应映射为 500");
+            assertTrue(WithRetry.shouldRetry(e, 0) >= 0, type + " 必须可重试");
+        }
+    }
+
+    /** OpenAI 式 invalid_request_error:语义=400,不可重试(客户端请求非法)。 */
+    @Test
+    void openAiInvalidRequestIsClientError() {
+        SseStreamException e = new SseStreamException("invalid_request_error", "bad json");
+        assertEquals(400, e.equivalentStatus());
+        assertFalse(e.retryable());
+        assertEquals(-1, WithRetry.shouldRetry(e, 0));
+    }
+
+    /**
      * 反向断言:客户端类错误绝不能重试——重试一万次也是同样结果,只会多烧钱。
      */
     @Test

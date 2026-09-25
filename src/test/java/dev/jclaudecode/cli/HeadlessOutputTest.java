@@ -201,4 +201,20 @@ class HeadlessOutputTest {
         assertNotNull(text(bos));
         assertTrue(text(bos).contains("\"type\":\"result\""), "缺少 meta 也要能出结果事件");
     }
+
+    @Test
+    void jsonEscapesControlCharsIntoValidSingleLine() throws Exception {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        HeadlessOutput out = new HeadlessOutput(Cli.FORMAT_JSON, stream(bos), "s2", "m1", List.of());
+        // 助手终态文本几乎总带换行/制表/回车——默认 json 必须把控制符转义掉,
+        // 否则一行里露出裸字符,CI 消费方(如 jq)一解析就炸
+        out.result("第一行\n\t带制表\r第二行", "end_turn", 1);
+
+        String line = text(bos).strip();
+        assertFalse(line.contains("\n"), "json 结果必须仍是单行,不能有真实换行: " + line);
+        // 能 parse 就证明控制符已被正确转义;asText 还原后应与原文一致(转义可逆)
+        JsonNode node = MAPPER.readTree(line);
+        assertEquals("第一行\n\t带制表\r第二行", node.get("text").asText(),
+                "转义后解析应还原出原文");
+    }
 }

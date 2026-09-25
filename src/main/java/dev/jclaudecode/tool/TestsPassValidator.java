@@ -3,6 +3,7 @@ package dev.jclaudecode.tool;
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.nio.file.Path;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -95,7 +96,9 @@ public final class TestsPassValidator implements GoalValidator {
     /** 平台 shell 前缀:Windows 用 cmd /c,其余用 sh -c。 */
     private static String[] shellPrefix(String cmd) {
         String os = System.getProperty("os.name", "");
-        return os.toLowerCase().contains("win")
+        // Locale.ROOT:与 BashTool(R509)/ShellRunner 同一条纪律 —— tr 区 "WINDOWS" 会转成
+        // "wındows"(无点 i)而误判非 Windows → Windows 上错走 sh -c,验证命令全挂。
+        return os.toLowerCase(Locale.ROOT).contains("win")
                 ? new String[]{"cmd", "/c", cmd}
                 : new String[]{"sh", "-c", cmd};
     }

@@ -50,7 +50,8 @@ public final class ProxySettings {
         if (https == null && http == null && noProxy == null) {
             return ProxySelector.getDefault();
         }
-        return new Selector(parse(https, DEFAULT_HTTPS_PORT), parse(http, DEFAULT_HTTP_PORT), noProxy);
+        return new Selector(parse(https, DEFAULT_HTTPS_PORT), parse(http, DEFAULT_HTTP_PORT), noProxy,
+                parseUserInfo(https), parseUserInfo(http));
     }
 
     /**
@@ -68,9 +69,12 @@ public final class ProxySettings {
         if (https == null && http == null && noProxy == null) {
             return null;
         }
-        return "https=" + (https == null ? "-" : https)
-                + " http=" + (http == null ? "-" : http)
-                + " no_proxy=" + (noProxy == null ? "-" : noProxy);
+        boolean authDetected = parseUserInfo(https) != null || parseUserInfo(http) != null;
+        // 展示时对凭据做掩码:只保留 host,不把明文密码带进 /doctor 输出(凭据不落日志)
+        return "https=" + (https == null ? "-" : maskUserInfo(https))
+                + " http=" + (http == null ? "-" : maskUserInfo(http))
+                + " no_proxy=" + (noProxy == null ? "-" : noProxy)
+                + (authDetected ? " auth=detected(凭据未透传,请用无认证代理或本地转发)" : "");
     }
 
     /** 无端口且无 scheme 时按变量名语义推断的默认端口。 */
@@ -113,7 +117,9 @@ public final class ProxySettings {
         }
         int at = s.lastIndexOf('@');
         if (at >= 0) {
-            s = s.substring(at + 1);   // 丢弃 user:pass(本仓库不支持代理认证,凭据不落日志)
+            // 只取 host 部分建地址;user:pass 凭据由调用方经 parseUserInfo 单独取出存进字段
+            // (外部 review P1,见 fromEnvMap/describe —— 不再静默丢弃)
+            s = s.substring(at + 1);
         }
         // 去掉可能的路径/查询(形如 host:port/xxx)
         int slash = s.indexOf('/');
@@ -152,6 +158,76 @@ public final class ProxySettings {
             return null;
         }
         return InetSocketAddress.createUnresolved(host, port);
+    }
+
+    /**
+     * 从代理取值中提取 {@code scheme://user:pass@host:port} 里的 {@code user:pass}(外部 review P1「代理认证丢弃」)。
+     *
+     * <p>本仓当前<b>不</b>做代理认证透传:HttpClient 构建点分散在 net/llm/mcp/tool 共 8 处,
+     * 集中式接 {@link java.net.Authenticator} 会跨包侵入过多。故这里只把凭据<b>解析进字段</b>,
+     * 并在 {@link #describe} 里显式标注,提醒用户改用无认证代理或本地转发。
+     * 凭据只存字段用于展示/诊断,绝不落日志、绝不出网。
+     *
+     * @param raw 原始代理取值(可能含 {@code user:pass@})
+     * @return 解码后的 {@code user:pass};无凭据或非 {@code user:pass} 形态返回 null
+     */
+    static String parseUserInfo(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String s = raw.strip();
+        int scheme = s.indexOf("://");
+        if (scheme >= 0) {
+            s = s.substring(scheme + 3);
+        }
+        int at = s.indexOf('@');
+        if (at <= 0) {
+            return null; // 无 '@',或 '@' 前为空 → 无凭据
+        }
+        String userInfo = s.substring(0, at);
+        // 形如 user@host(只有用户名没有 :pass)算不了凭据,不标注
+        if (userInfo.indexOf(':') < 0) {
+            return null;
+        }
+        return sourceDecode(userInfo);
+    }
+
+    /** 对用户信息做最小 {@code %xx} 百分号解码(代理 URL 里的 user:pass 通常原样,只兜底解码)。 */
+    private static String sourceDecode(String value) {
+        if (!value.contains("%")) {
+            return value;
+        }
+        try {
+            return java.net.URLDecoder.decode(value, java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return value; // 解码失败按原样返回,至少不丢内容
+        }
+    }
+
+    /**
+     * 展示用掩码:把代理 URL 里的 {@code user:pass} 掩成 {@code user:***}(外部 review P1)。
+     * /doctor 只保留 host 可判连通性,不把明文密码带进输出;无 {@code @} 或非 user:pass 原样返回。
+     */
+    static String maskUserInfo(String raw) {
+        if (raw == null || !raw.contains("@")) {
+            return raw;
+        }
+        int scheme = raw.indexOf("://");
+        String head = "";
+        String body = raw;
+        if (scheme >= 0) {
+            head = raw.substring(0, scheme + 3);
+            body = raw.substring(scheme + 3);
+        }
+        int at = body.indexOf('@');
+        if (at <= 0) {
+            return raw;
+        }
+        String userInfo = body.substring(0, at);
+        String rest = body.substring(at); // "@host:port..."(含后续,原样保留)
+        int colon = userInfo.indexOf(':');
+        String user = colon >= 0 ? userInfo.substring(0, colon) : userInfo;
+        return head + user + ":***" + rest;
     }
 
     /** NO_PROXY 命中判定:精确主机名、{@code .后缀} 域后缀,{@code *} 表示全部直连。 */
@@ -205,11 +281,17 @@ public final class ProxySettings {
         private final InetSocketAddress httpsProxy;
         private final InetSocketAddress httpProxy;
         private final String noProxy;
+        /** 代理认证凭据(外部 review P1):https/http 各自 {@code user:pass};无凭据为 null。 */
+        private final String httpsProxyUserInfo;
+        private final String httpProxyUserInfo;
 
-        Selector(InetSocketAddress httpsProxy, InetSocketAddress httpProxy, String noProxy) {
+        Selector(InetSocketAddress httpsProxy, InetSocketAddress httpProxy, String noProxy,
+                String httpsProxyUserInfo, String httpProxyUserInfo) {
             this.httpsProxy = httpsProxy;
             this.httpProxy = httpProxy;
             this.noProxy = noProxy;
+            this.httpsProxyUserInfo = httpsProxyUserInfo;
+            this.httpProxyUserInfo = httpProxyUserInfo;
         }
 
         @Override
