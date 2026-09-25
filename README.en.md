@@ -10,23 +10,31 @@ it works inside your local repository and autonomously loops over
 and run commands/tests for you.
 
 > **Status**: v0.7 · 0.7.0 · 519 iterations · 988 tests green · 405 study notes ·
-> **Interaction**: REPL + fullscreen TUI · mid-run steering · /rewind /goal /models /status ·
-> skills & custom commands · long-term memory · task sub-agents (serial/parallel/custom roles) ·
-> **Protocol**: headless 3 formats (text/json/stream-json) + --continue + --json-schema ·
-> --serve HTTP SSE · MCP (stdio/HTTP) · OAuth (PKCE+state) ·
-> **Robustness**: HTTP proxy · tiered timeouts + SSE idle watchdog · usage/budget circuit breaker ·
-> permission modes (acceptEdits/sandbox) · Bash hardening ·
-> **Quality**: external review P0/P1 fully closed · native exe 57.4MB (hot start 47-70ms) ·
-> per-iteration details in the [engineering log](docs/工程记录-迭代过程.md)
+> native exe 57.4MB (hot start 47-70ms)
 >
 > This is a **docs-first, learning-driven** project: requirements in the
 > [SRS](docs/srs.md), design decisions in [ADRs](docs/design/),
-> learning inputs in [study notes](docs/notes/).
+> learning inputs in [study notes](docs/notes/), per-iteration details in the
+> [engineering log](docs/工程记录-迭代过程.md).
+
+## Feature overview
+
+| Category | Capabilities |
+|---|---|
+| **Interaction** | REPL + fullscreen TUI · mid-run steering · multi-line input (Alt+Enter / bracketed paste / REPL continuation) · ESC cancels the current turn mid-run (instant in model stream; at tool boundaries for the tool phase — Bash can be interrupted and its process tree killed; partial output kept) |
+| **Slash commands** | /rewind /restore /todo /tasks (with kill) /sessions (note/search/soft-delete) /export /effort /goal /models /status /usage /mode /history /init /theme /help |
+| **Input & knowledge** | @file mention expansion + image attachments (`@shot.png` / `@img:path`) · skills & custom commands · long-term memory · layered JCC.md conventions · permission audit log (off with JCC_AUDIT=0) |
+| **Sub-agents & hooks** | task sub-agents (serial/parallel/custom roles) · lifecycle hooks, six events (PreToolUse block / PostToolUse / Stop / UserPromptSubmit / PreCompact / SessionStart) |
+| **Protocol & integration** | headless 3 formats (text/json/stream-json) + --continue + --json-schema · --serve HTTP SSE · MCP (stdio/HTTP) · OAuth (PKCE+state) · WebFetch · WebSearch · Bash background tasks |
+| **Safety & permissions** | permission modes (acceptEdits/sandbox) · Bash hardening · project-level hooks/MCP require two-step trust authorization (/trust-hooks /trust-mcp) + subprocess env sanitization — configs shipped with a repo are NOT executed by default |
+| **Robustness** | HTTP proxy · tiered timeouts + SSE idle watchdog + per-turn total-duration cap · usage/budget circuit breaker + prompt caching (JCC_PROMPT_CACHE) · file checkpoints /restore |
+| **Quality & evolution** | external review P0/P1 and all P3 leftovers closed, multiple re-review rounds (R493~R502, R517~R520) · phases 10-12 complete (notes/378~395) + candidate-pool promotion batch (notes/396; only PreToolUse rewrite and REPL history recall remain in pool) |
 
 ---
 
 ## Table of contents
 
+- [Feature overview](#feature-overview)
 - [Quick start](#quick-start)
 - [Installation & build](#installation--build)
 - [Usage](#usage)
@@ -36,7 +44,7 @@ and run commands/tests for you.
   - [Permissions](#permissions)
   - [Model switching](#model-switching)
 - [Core features](#core-features)
-  - [10 built-in tools](#10-built-in-tools)
+  - [14 built-in tools](#14-built-in-tools)
   - [Extension mechanisms](#extension-mechanisms)
   - [MCP integration](#mcp-integration)
   - [Session management](#session-management)
@@ -279,11 +287,11 @@ context-window pressure.
 
 ## Core features
 
-### 10 built-in tools
+### 14 built-in tools
 
 | Tool | Description | Key params |
 |---|---|---|
-| `Bash` | Run shell commands | `command` (req), `timeout` (default 120s, max 600s) |
+| `Bash` | Run shell commands | `command` (req), `timeout` (default 120s, max 600s), `background` (true = background: returns task id + log path immediately, not bound by timeout) |
 | `Read` | Read file / list dir | `file_path` (req), `offset`, `limit` |
 | `Edit` | Exact string replacement in file | `file_path`, `old_string`, `new_string` |
 | `Write` | Create/overwrite file | `file_path`, `content` |
@@ -291,7 +299,11 @@ context-window pressure.
 | `Grep` | Regex search file contents | `pattern` (req), `path`, `max_results` |
 | `RepoMap` | Repository structure map | (none) |
 | `memory` | Long-term memory read/write | `action` (read/append), `scope` (project/global), `content` |
+| `Todo` | Task list maintenance (add/update/list/remove; three states pending/in_progress/completed) | `action` (req), `text`, `id`, `status` |
+| `WebFetch` | Fetch web page as plain text (strips scripts/styles/tags; network egress asks by default; loopback/intranet/metadata endpoints denied, redirects re-checked per hop) | `url` (req), `maxChars` (default 20000, max 100000) |
+| `WebSearch` | Web search (keyless DuckDuckGo by default; `JCC_WEBSEARCH_BASE_URL` for self-hosted; egress asks by default) | `query` (req) |
 | `task` | Dispatch read-only sub-agent subtask | `prompt` (req), `subagent` (role name, default `explore`) |
+| `Goal` | /goal continuous-execution checker (registered when goal mode activates; checks exit condition each turn) | `status` (req: status/pause/resume/stop) |
 | `ToolSearch` | Search tool capabilities | `query` (req) |
 
 `memory` and `ToolSearch` come from the built-in registry; `task` is registered
