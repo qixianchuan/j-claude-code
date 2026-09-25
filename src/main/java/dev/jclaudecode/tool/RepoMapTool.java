@@ -126,6 +126,13 @@ public final class RepoMapTool implements Tool {
                 }
                 return FileVisitResult.CONTINUE;
             }
+
+            // R518 同口径(审查 R23):不可读文件/坏符号链接默认会从 walkFileTree 抛出
+            // 炸掉整个回合;跳过即可 —— 仓库结构图是尽力而为的概览,少一个文件无损。
+            @Override
+            public FileVisitResult visitFileFailed(Path file, java.io.IOException exc) {
+                return FileVisitResult.CONTINUE;
+            }
         });
 
         if (javaFiles.isEmpty()) {
