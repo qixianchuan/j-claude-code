@@ -45,6 +45,53 @@ public final class WebSearchTool implements Tool {
     private static final Pattern TAGS = Pattern.compile("<[^>]*>");
     private static final Pattern ENTITIES = Pattern.compile("&(#x?[0-9a-fA-F]+|[a-z]+);");
 
+    /**
+     * 响应体字节上限(审查批次 2 严重 2)。
+     *
+     * <p>搜索结果页正常在几十 KB 量级,4 MiB 已远超需要;设上限是为了让"端点被换掉
+     * 或返回畸形大 body"这类情况退化为"结果被截断"而不是 OOM 掉整个会话。
+     * 沿用 {@link TruncateService#DEFAULT_MAX_CHARS} 的保守取向,取同一数量级。
+     */
+    private static final int MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
+
+    /** 流式读取至多 {@code maxBytes};超出部分丢弃并附提示,绝不因体积抛错。 */
+    private static String readCapped(java.io.InputStream in, int maxBytes) throws IOException {
+        java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+        byte[] chunk = new byte[8192];
+        int total = 0;
+        int n;
+        boolean capped = false;
+        while ((n = in.read(chunk)) != -1) {
+            int room = maxBytes - total;
+            if (room <= 0) {
+                capped = true;
+                break;
+            }
+            if (n <= room) {
+                buf.write(chunk, 0, n);
+                total += n;
+            } else {
+                buf.write(chunk, 0, room);
+                total += room;
+                capped = true;
+                break;
+            }
+        }
+        String body = buf.toString(StandardCharsets.UTF_8);
+        return capped ? body + "\n<!-- 响应体超过 " + maxBytes + " 字节,已截断 -->" : body;
+    }
+
+    private static void closeQuietly(java.io.InputStream in) {
+        if (in == null) {
+            return;
+        }
+        try {
+            in.close();
+        } catch (IOException ignored) {
+            // 已在失败路径上,关流失败无法补救
+        }
+    }
+
     private final HttpClient http;
 
     /** 生产:代理/超时复用既有基建。 */
@@ -98,18 +145,26 @@ public final class WebSearchTool implements Tool {
                 .header("user-agent", "jcc-websearch/0.7")
                 .GET()
                 .build();
-        HttpResponse<byte[]> response;
+        HttpResponse<java.io.InputStream> response;
         try {
-            response = http.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException("搜索被中断", e);
         }
         if (response.statusCode() != 200) {
+            closeQuietly(response.body());
             throw new ToolException("搜索端点返回 HTTP " + response.statusCode()
                     + "(端点: " + endpoint() + ")。可用 JCC_WEBSEARCH_BASE_URL 更换端点。");
         }
-        String html = new String(response.body(), StandardCharsets.UTF_8);
+        // 审查批次 2 严重 2:ofByteArray() 会把响应**整个**读进内存且无上限,而端点
+        // 可由 JCC_WEBSEARCH_BASE_URL 指定 —— 敌意或失控端点返回超大 body 会直接 OOM。
+        // 改为流式读取并在 MAX_RESPONSE_BYTES 处截断,顺带用 try-with-resources 关流
+        // (非 200 分支此前同样漏关)。
+        String html;
+        try (java.io.InputStream in = response.body()) {
+            html = readCapped(in, MAX_RESPONSE_BYTES);
+        }
         List<String[]> results = parseResults(html);
         if (results.isEmpty()) {
             return ToolResult.of("无结构化搜索结果(可能是端点形态不兼容、无匹配或被限流)。"
