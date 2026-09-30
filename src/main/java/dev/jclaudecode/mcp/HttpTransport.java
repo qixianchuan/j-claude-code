@@ -368,6 +368,7 @@ public final class HttpTransport implements Transport {
             if (resp.statusCode() != 200) {
                 // 405/404 等:静默降级纯 POST(notes/35 D4)。置终态标志,避免下次重发 GET。
                 getStreamUnavailable = true;
+                resp.body().close(); // 非 200 的 body 也要关:此路径不走下方 close() 清理
                 return;
             }
             BufferedReader in = new BufferedReader(
@@ -547,6 +548,12 @@ public final class HttpTransport implements Transport {
             throw new IOException("HTTP 请求被中断", e);
         }
         if (resp.statusCode() != 200) {
+            // 抛异常前先关 body:legacyRawIn 尚未赋值,close() 清不到这里,漏关会挂住连接
+            try {
+                resp.body().close();
+            } catch (IOException ignored) {
+                // 已在失败路径上,关流失败无法补救,忽略即可(与 :385 同口径)
+            }
             throw new IOException("MCP 旧协议探测失败:GET " + resp.statusCode());
         }
         legacyRawIn = resp.body();
