@@ -819,7 +819,7 @@ public final class AgentLoop {
                     "未知工具: " + toolUse.name() + "(未注册)。可用工具: " + available);
         }
         String primary = primaryValue(toolUse.name(), toolUse.input());
-        PermissionGate.Verdict verdict = gate.check(toolUse.name(), primary, tool.spec().readOnly(), true);
+        PermissionGate.Verdict verdict = gate.check(toolUse.name(), primary, tool.spec().readOnly(), true, cwd);
         if (verdict == PermissionGate.Verdict.DENIED) {
             observer.onToolStart(toolUse.name(), toolUse.input());
             observer.onToolEnd(toolUse.name(), toolUse.id(), false, "命中 deny 规则");
@@ -859,7 +859,7 @@ public final class AgentLoop {
         // Bash 读命令按命令级判定(内置只读集,PermissionGate)
         if (toolUse.name().equals("Bash")) {
             String primary = primaryValue(toolUse.name(), toolUse.input());
-            return PermissionGate.isReadOnlyCommand(primary == null ? "" : primary);
+            return PermissionGate.isReadOnlyCommand(primary == null ? "" : primary, cwd);
         }
         return false;
     }

@@ -1,5 +1,9 @@
 package dev.jclaudecode.tool;
 
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -29,6 +33,43 @@ import java.util.Set;
  * 供 Bash 工具执行前与门内两处共用,保证"门说放行"与"实际执行"口径一致。
  */
 public final class PermissionGate {
+
+    /**
+     * 命令参数中指向 cwd 外(含经符号链接/junction 跳到外面)的路径。
+     *
+     * <p>词法探测(绝对路径、{@code ~}、{@code ..}、敏感文件名)见 {@link #referencesSensitivePath};
+     * 本方法是它的<b>文件系统补集</b> —— 词法看不出 {@code cat link} 里的 {@code link}
+     * 实际指向 {@code ~/.ssh/id_rsa},必须真正 stat 一次。
+     *
+     * <p>判定口径刻意保守:只对<b>确实存在于磁盘上</b>的参数做解析,不存在的名字直接放过。
+     * 这样 {@code ls -la}({@code -la} 是选项)、{@code git status}({@code status} 不是路径)
+     * 这类合法只读命令不会被误伤,同时 {@code cat link} 这种真实逃逸会被挡下。
+     */
+    private static boolean referencesPathOutsideCwd(String command, Path cwd) {
+        if (cwd == null) {
+            return false;
+        }
+        for (String token : command.split("\\s+")) {
+            if (token.isEmpty() || token.charAt(0) == '-') {
+                continue;
+            }
+            Path candidate;
+            try {
+                Path raw = Path.of(token);
+                candidate = raw.isAbsolute() ? raw : cwd.resolve(raw);
+            } catch (InvalidPathException e) {
+                return true; // 非法路径名 → 交给调用方询问
+            }
+            // NOFOLLOW:悬空链接也要看 —— 它现在读不出东西,但不代表安全
+            if (!Files.exists(candidate, LinkOption.NOFOLLOW_LINKS)) {
+                continue;
+            }
+            if (!PathSafety.isInside(cwd, candidate)) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     /**
      * 工具内置只读命令清单(notes/04 §4-1)。
@@ -300,7 +341,22 @@ public final class PermissionGate {
      * @return {@link Verdict#ALLOWED} 放行 / {@link Verdict#DENIED} 拒绝 / {@link Verdict#ASK} 需询问
      */
     public Verdict check(String toolName, String primaryValue, boolean toolReadOnly, boolean insideCwd) {
-        Verdict verdict = checkInner(toolName, primaryValue, toolReadOnly, insideCwd);
+        return check(toolName, primaryValue, toolReadOnly, insideCwd, null);
+    }
+
+    /**
+     * 带 cwd 的裁决入口(审查批次 4 严重 1 修复)。
+     *
+     * <p>{@code cwd} 只影响 {@code Bash} 的只读命令豁免:传入后 {@link #isReadOnlyCommand(String, Path)}
+     * 会真正解析参数里的符号链接,阻止 {@code cat link -> ~/.ssh/id_rsa} 借只读豁免越界。
+     * 文件类工具的边界由各自的 {@link PathSafety} 检查负责,不依赖本参数。
+     * {@code cwd} 为 {@code null} 时行为与四参重载完全一致。
+     *
+     * @param cwd 工作目录;{@code null} 表示跳过文件系统解析
+     */
+    public Verdict check(String toolName, String primaryValue, boolean toolReadOnly, boolean insideCwd,
+                         Path cwd) {
+        Verdict verdict = checkInner(toolName, primaryValue, toolReadOnly, insideCwd, cwd);
         writeAudit(toolName, primaryValue, verdict);
         return verdict;
     }
@@ -415,7 +471,8 @@ public final class PermissionGate {
         return "1".equals(System.getenv("JCC_AUDIT_GZIP"));
     }
 
-    private Verdict checkInner(String toolName, String primaryValue, boolean toolReadOnly, boolean insideCwd) {
+    private Verdict checkInner(String toolName, String primaryValue, boolean toolReadOnly, boolean insideCwd,
+                               Path cwd) {
         if (matchesAny(denyRules, toolName, primaryValue)) {
             return Verdict.DENIED;
         }
@@ -433,7 +490,7 @@ public final class PermissionGate {
             boolean readOnlyTool = toolReadOnly && insideCwd;
             boolean writeInsideCwd = EDIT_TOOLS.contains(toolName) && insideCwd;
             boolean readOnlyCommand = "Bash".equals(toolName) && primaryValue != null
-                    && isReadOnlyCommand(primaryValue);
+                    && isReadOnlyCommand(primaryValue, cwd);
             return (readOnlyTool || writeInsideCwd || readOnlyCommand)
                     ? Verdict.ALLOWED : Verdict.DENIED;
         }
@@ -444,7 +501,8 @@ public final class PermissionGate {
         // 写工具/写命令一律拒绝("规划不落盘");只读豁免在 plan 块内自含
         if (planMode) {
             boolean readOnlyTool = toolReadOnly && insideCwd;
-            boolean readOnlyCommand = toolName.equals("Bash") && primaryValue != null && isReadOnlyCommand(primaryValue);
+            boolean readOnlyCommand = toolName.equals("Bash") && primaryValue != null
+                    && isReadOnlyCommand(primaryValue, cwd);
             if (!readOnlyTool && !readOnlyCommand) {
                 return Verdict.DENIED;
             }
@@ -458,7 +516,7 @@ public final class PermissionGate {
         if (toolReadOnly && insideCwd) {
             return Verdict.ALLOWED;
         }
-        if (toolName.equals("Bash") && primaryValue != null && isReadOnlyCommand(primaryValue)) {
+        if ("Bash".equals(toolName) && primaryValue != null && isReadOnlyCommand(primaryValue, cwd)) {
             return Verdict.ALLOWED;
         }
         // ADR-003 round 28 补漏:allow 规则路径也要做复合命令防护,
@@ -595,6 +653,23 @@ public final class PermissionGate {
      * @return true 表示该命令可免确认执行
      */
     public static boolean isReadOnlyCommand(String command) {
+        return isReadOnlyCommand(command, null);
+    }
+
+    /**
+     * 带 cwd 的只读判定(审查批次 4 严重 1 修复):在词法检查之外追加真实路径解析。
+     *
+     * <p>词法口径(绝对路径 / {@code ~} / {@code ..} / {@code .ssh} 等)看不见符号链接 ——
+     * {@code cat link} 里没有 {@code ..} 也没有 {@code /etc/passwd},但 {@code link} 可以是
+     * 指向工作区外密钥文件的符号链接,于是只读豁免会把工作区外的内容直接喂给模型。
+     * 传入 {@code cwd} 后由 {@link #referencesPathOutsideCwd} 补上这一道;{@code cwd} 为
+     * {@code null} 时退化为纯词法判定(保持既有调用方与测试的行为不变)。
+     *
+     * @param command 待判定的命令串
+     * @param cwd     工作目录;{@code null} 表示跳过文件系统解析
+     * @return true 表示该命令可免确认执行
+     */
+    public static boolean isReadOnlyCommand(String command, Path cwd) {
         if (command == null) {
             return false;
         }
@@ -609,6 +684,10 @@ public final class PermissionGate {
         // 审查 P1-3:只读命令指向工作区外/敏感路径(绝对路径、~、..、.ssh/.env 等)→ 降级需确认,
         // 否则 cat /etc/passwd、cat ~/.ssh/id_rsa 会在起首词掩护下免确认把密钥喂给模型
         if (referencesSensitivePath(trimmed)) {
+            return false;
+        }
+        // 审查批次 4 严重 1:词法看不穿的符号链接/junction 逃逸,靠真实路径解析补上
+        if (referencesPathOutsideCwd(trimmed, cwd)) {
             return false;
         }
         // limit=3:只切出 "命令 子命令 其余",既不丢首词/子命令,也不会把一整条长命令
