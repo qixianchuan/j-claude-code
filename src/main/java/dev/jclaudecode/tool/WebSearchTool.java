@@ -157,13 +157,22 @@ public final class WebSearchTool implements Tool {
             throw new ToolException("搜索端点返回 HTTP " + response.statusCode()
                     + "(端点: " + endpoint() + ")。可用 JCC_WEBSEARCH_BASE_URL 更换端点。");
         }
-        // 审查批次 2 严重 2:ofByteArray() 会把响应**整个**读进内存且无上限,而端点
-        // 可由 JCC_WEBSEARCH_BASE_URL 指定 —— 敌意或失控端点返回超大 body 会直接 OOM。
-        // 改为流式读取并在 MAX_RESPONSE_BYTES 处截断,顺带用 try-with-resources 关流
-        // (非 200 分支此前同样漏关)。
+        // 审查批次 2 严重 1:响应体改为流式读取并设 4 MiB 上限,顺带补空闲看门狗。
+        // 上限只封顶**体积**不封顶**时间** —— .timeout() 在 ofInputStream() 收到响应头
+        // 后就不再管了,服务端发完头再以极慢速度滴字节即可让本次调用永久挂住。
+        // 与 provider 侧(notes/335)同一手法:看门狗空闲超时后从外部关流。
         String html;
-        try (java.io.InputStream in = response.body()) {
+        long idle = dev.jclaudecode.net.Timeouts.idleMillis();
+        java.io.InputStream guarded = dev.jclaudecode.net.IdleGuard.wrap(response.body(), idle);
+        try (java.io.InputStream in = guarded) {
             html = readCapped(in, MAX_RESPONSE_BYTES);
+        } catch (IOException e) {
+            if (dev.jclaudecode.net.IdleGuard.wasIdleClosed(guarded)) {
+                throw new ToolException("搜索响应中断:超过 " + idle
+                        + "ms 未收到新数据(可用 JCC_API_IDLE_TIMEOUT_MS 调整)。"
+                        + "可换关键词重试,或用 WebFetch 直接抓取已知 URL。");
+            }
+            throw new IOException("读取搜索响应失败: " + e.getMessage(), e);
         }
         List<String[]> results = parseResults(html);
         if (results.isEmpty()) {

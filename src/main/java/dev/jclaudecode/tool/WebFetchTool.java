@@ -151,12 +151,19 @@ public final class WebFetchTool implements Tool {
             }
             break;
         }
+        // 流内空闲看门狗(审查批次 2 严重 1,与 notes/335 的 provider 侧同一手法):
+        // .timeout(responseMillis) 只保护到**响应头**;BodyHandlers.ofInputStream()
+        // 在收到头时就返回,之后正文没有任何超时能救。MAX_BODY_BYTES 只封顶**体积**,
+        // 不封顶**时间** —— 服务端发完头再以极慢速度滴字节,既不超上限也不触发任何
+        // 超时,工具就永久挂住,回合被拖死。这里让看门狗在空闲超时时从外部关流。
+        long idle = dev.jclaudecode.net.Timeouts.idleMillis();
+        InputStream body0 = dev.jclaudecode.net.IdleGuard.wrap(response.body(), idle);
         if (response.statusCode() >= 300) {
-            String snippet = readLimitedText(response.body(), 500);
+            String snippet = readSnippet(body0, idle);
             throw new ToolException("HTTP " + response.statusCode() + ": " + snippet);
         }
         String contentType = response.headers().firstValue("content-type").orElse("");
-        String body = readLimitedText(response.body(), MAX_BODY_BYTES);
+        String body = readBody(body0, idle);
         String text = isHtml(contentType) ? htmlToText(body) : body;
         if (text.isBlank()) {
             throw new ToolException("页面无可提取正文(content-type: " + contentType + ");"
@@ -244,6 +251,34 @@ public final class WebFetchTool implements Tool {
         try (in) {
             byte[] buf = in.readNBytes((int) Math.min(max, Integer.MAX_VALUE));
             return new String(buf, StandardCharsets.UTF_8);
+        }
+    }
+
+    /** 错误响应的摘要片段;把看门狗触发的关流翻译成明确错误,而不是裸 IOException。 */
+    private static String readSnippet(InputStream in, long idleMillis) throws ToolException {
+        try {
+            return readLimitedText(in, 500);
+        } catch (IOException e) {
+            if (dev.jclaudecode.net.IdleGuard.wasIdleClosed(in)) {
+                throw new ToolException("抓取中断:超过 " + idleMillis
+                        + "ms 未收到新数据(可用 JCC_API_IDLE_TIMEOUT_MS 调整)。"
+                        + "该地址可能是慢速/挂起的服务端。", e);
+            }
+            throw new ToolException("读取错误响应失败: " + e.getMessage(), e);
+        }
+    }
+
+    /** 正文读取;同样把空闲超时翻译成可操作提示。 */
+    private static String readBody(InputStream in, long idleMillis) throws ToolException {
+        try {
+            return readLimitedText(in, MAX_BODY_BYTES);
+        } catch (IOException e) {
+            if (dev.jclaudecode.net.IdleGuard.wasIdleClosed(in)) {
+                throw new ToolException("抓取中断:超过 " + idleMillis
+                        + "ms 未收到新数据(可用 JCC_API_IDLE_TIMEOUT_MS 调整)。"
+                        + "该地址可能是慢速/挂起的服务端。", e);
+            }
+            throw new ToolException("读取响应正文失败: " + e.getMessage(), e);
         }
     }
 

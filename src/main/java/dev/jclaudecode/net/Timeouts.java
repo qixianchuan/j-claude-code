@@ -14,7 +14,7 @@ import java.util.Map;
  * <ul>
  *   <li>{@code JCC_API_CONNECT_TIMEOUT_MS} —— 建连,默认 30000</li>
  *   <li>{@code JCC_API_RESPONSE_TIMEOUT_MS} —— 等响应头,默认 600000(沿用既有的 10 分钟)</li>
- *   <li>{@code JCC_API_IDLE_TIMEOUT_MS} —— SSE 流内最长无数据时间,默认 120000;{@code <=0} 关闭</li>
+ *   <li>{@code JCC_API_IDLE_TIMEOUT_MS} —— 流内最长无数据时间(SSE 与网页抓取共用),默认 120000;{@code <=0} 关闭</li>
  *   <li>{@code JCC_MCP_STDIO_TIMEOUT_MS} —— MCP stdio 读一行的最长等待,默认 120000;{@code <=0} 关闭</li>
  * </ul>
  */
@@ -41,6 +41,20 @@ public final class Timeouts {
     }
 
     public static long idleMillis() {
+        // 与 stdioMillis 同款接缝:系统属性优先。JVM 内改不了环境变量,而"服务端发完
+        // 响应头再停住"这条路径必须能测 —— 没有接缝就只能真等 120 秒。
+        // 用者已不止 LLM 的 SSE:WebFetch / WebSearch 也接了看门狗(见各自源码)。
+        String prop = System.getProperty("jcc.api.idle.timeout.ms");
+        if (prop != null && !prop.isBlank()) {
+            try {
+                long v = Long.parseLong(prop.strip());
+                if (v >= 0) {
+                    return v;
+                }
+            } catch (NumberFormatException ignored) {
+                // 拼错就回退环境变量/默认值,与既有 env 解析口径一致
+            }
+        }
         return readEnv("JCC_API_IDLE_TIMEOUT_MS", DEFAULT_IDLE_MS);
     }
 
