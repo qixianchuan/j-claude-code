@@ -1,14 +1,13 @@
 package dev.jclaudecode.tool;
 
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
-import com.sun.net.httpserver.HttpServer;
+import dev.jclaudecode.testing.TestHttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.io.OutputStream;
-import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -36,7 +35,7 @@ import static org.junit.jupiter.api.Assertions.fail;
  */
 class WebToolIdleGuardTest {
 
-    private HttpServer server;
+    private TestHttpServer server;
     private String base;
     private String previousProp;
     private String previousAllowPrivate;
@@ -53,9 +52,11 @@ class WebToolIdleGuardTest {
         previousAllowPrivate = System.getProperty("jcc.webfetch.allowPrivate");
         System.setProperty("jcc.webfetch.allowPrivate", "1");
 
-        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        // 发完 200 响应头就 flush,然后**永不**再写任何字节 —— 模拟卡住的服务端
-        server.createContext("/stall", exchange -> {
+        server = TestHttpServer.start();
+        // 发完 200 响应头就 flush,然后**永不**再写任何字节 —— 模拟卡住的服务端。
+        // 这里必须用自定义 handler(不能用 text(...)):要的是"只写一半就停住"的
+        // 分块流,正好属于 TestHttpServer Javadoc 里说的"需手动控流"场景。
+        server.context("/stall", exchange -> {
             exchange.sendResponseHeaders(200, 0); // 0 = 无 Content-Length,分块到不了就卡住
             try (OutputStream os = exchange.getResponseBody()) {
                 os.write("partial".getBytes(StandardCharsets.UTF_8));
@@ -69,8 +70,7 @@ class WebToolIdleGuardTest {
                 exchange.close();
             }
         });
-        server.start();
-        base = "http://127.0.0.1:" + server.getAddress().getPort();
+        base = server.base();
     }
 
     @AfterEach
@@ -87,7 +87,7 @@ class WebToolIdleGuardTest {
         }
         if (server != null) {
             releaseHandler.countDown(); // 先放行卡住的服务端线程,否则它会拖住 JVM 退出
-            server.stop(0);
+            server.close();
         }
     }
 

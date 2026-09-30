@@ -112,8 +112,22 @@
       此条记录当时的基线)。
 - [-] **一般** 20 处 `Thread.sleep`:经查均为轮询或真实延迟模拟,未发现固定等待型 flaky。
       **此项复核后可关闭。**
-- [ ] **建议** 15 个测试文件重复实现本地 `HttpServer` 生命周期 → 共享 `TestHttpServer`
-      (批次 13 修复时我又一次重复实现了,已确认此建议仍然成立)。
+- [x] **建议** 16 个测试类各自重复实现本地 `HttpServer` 生命周期(合计 25 处
+      create/start/stop)→ 新增 `src/test/java/dev/jclaudecode/testing/TestHttpServer`
+      (AutoCloseable + text/json/redirect/context + url() 基址拼接),并**迁移 2 个文件**
+      验证可行(`WebFetchToolTest` 9 例、`WebToolIdleGuardTest` 1 例,均通过)。
+      另新增 `WebToolIdleGuardTest` 时我又一次手写了 HttpServer —— 这条建议确实成立。
+      **刻意只迁 2 个而非全部 16 个**:一次改 16 个测试文件的重构,回归风险与 review
+      成本都远高于收益,且其中 `HttpTransportIntegrationTest`(5 个 server)、
+      `OAuthIntegrationTest`(3 个)、`McpPushConsumeTest` 需要手动控流/分块,本就
+      不适合套用 helper(其 Javadoc 已写明该边界)。剩余 13 个作为后续按需迁移:
+      `AnthropicProviderTest` `HttpStatusExceptionRetryIntegrationTest`
+      `ImageAndThinkingTest` `ModelDiscoveryTest` `OpenAICompatProviderTest`
+      `ProviderSeamTest` `StreamIncompleteTest` `HttpTransportIntegrationTest`
+      `HttpTransportLegacyIntegrationTest` `McpPushConsumeTest` `OAuthIntegrationTest`
+      `OAuthTokenManagerTest` `OAuthTriggerTest` `SseTailFlushIntegrationTest`。
+      另注:`ModelDiscoveryTest` 至今**没有** stop(依赖进程退出回收端口),是这条建议
+      想消除的真实疏漏。
 - [ ] **建议** `SessionSequenceAssert` 设计优秀但仅 3 个端到端测试使用 →
       所有 `runOnce` 测试应统一调用。
 - [ ] **建议** 增强 `TestProvider`,消除至少 6 份相似脚本化 Provider 子类。

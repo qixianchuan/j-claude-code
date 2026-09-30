@@ -1,8 +1,7 @@
 package dev.jclaudecode.tool;
 
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpServer;
+import dev.jclaudecode.testing.TestHttpServer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -11,7 +10,6 @@ import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
@@ -30,35 +28,32 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class WebFetchToolTest {
 
-    private static HttpServer server;
+    private static TestHttpServer server;
     private static String base;
 
     @BeforeAll
     static void start() throws IOException {
-        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext("/html", ex -> send(ex, 200, "text/html; charset=utf-8",
+        server = TestHttpServer.start();
+        base = server.base();
+        server.text("/html", 200, "text/html; charset=utf-8",
                 "<html><head><title>测试页 &amp; 说明</title>"
                         + "<script>var x = 'should-not-appear';</script>"
                         + "<style>.a { color: red; }</style></head>"
                         + "<body><h1>标题一</h1><p>第一段 &lt;含实体&gt; — 中文</p>"
-                        + "<p>第二段</p></body></html>"));
-        server.createContext("/plain", ex -> send(ex, 200, "text/plain; charset=utf-8",
-                "plain-text-body"));
-        server.createContext("/missing", ex -> send(ex, 404, "text/plain", "no such page"));
-        server.createContext("/empty", ex -> send(ex, 200, "text/html", "<html><body></body></html>"));
-        server.createContext("/long", ex -> send(ex, 200, "text/plain", "L".repeat(400) + "TAIL-374"));
-        server.createContext("/jump", ex -> {
-            // R502:重定向逐跳手动跟随的验证靶点(NEVER 策略下工具自己处理 30x)
-            ex.getResponseHeaders().set("Location", base + "/plain");
-            ex.sendResponseHeaders(302, -1);
-        });
-        server.start();
-        base = "http://127.0.0.1:" + server.getAddress().getPort();
+                        + "<p>第二段</p></body></html>");
+        server.text("/plain", 200, "text/plain; charset=utf-8", "plain-text-body");
+        server.text("/missing", 404, "text/plain", "no such page");
+        server.text("/empty", 200, "text/html", "<html><body></body></html>");
+        server.text("/long", 200, "text/plain", "L".repeat(400) + "TAIL-374");
+        // R502:重定向逐跳手动跟随的验证靶点(NEVER 策略下工具自己处理 30x)
+        server.redirect("/jump", base + "/plain");
     }
 
     @AfterAll
     static void stop() {
-        if (server != null) server.stop(0);
+        if (server != null) {
+            server.close();
+        }
     }
 
     @BeforeEach
@@ -70,15 +65,6 @@ class WebFetchToolTest {
     @AfterEach
     void clearAllowFlag() {
         System.clearProperty("jcc.webfetch.allowPrivate");
-    }
-
-    private static void send(HttpExchange ex, int status, String type, String body) throws IOException {
-        byte[] b = body.getBytes(StandardCharsets.UTF_8);
-        ex.getResponseHeaders().set("Content-Type", type);
-        ex.sendResponseHeaders(status, b.length);
-        try (var os = ex.getResponseBody()) {
-            os.write(b);
-        }
     }
 
     private static WebFetchTool tool() {
