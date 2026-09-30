@@ -985,6 +985,19 @@ public final class Fullscreen implements AutoCloseable {
             dirty.set(true);
             return true;
         }
+        // 未知命令兜底(审查批次 10 严重 1 修复):slash 开头却没匹配上面任何一条时,
+        // 以前直接返回未处理,于是原文被当普通用户消息**发给模型**。后果有三:
+        // ① 白烧一个回合;② 污染会话转写,日后 /history 里出现伪命令;
+        // ③ 模型可能自己"脑补"出该命令的含义并照着编造行为。
+        // 带参数的合法命令尤其容易踩:各分支多写作"完全相等"或"以 kill 开头"两种形态,
+        // 于是 "/tasks xyz"、"/model xxx yy" 之类全部漏网。
+        // REPL 侧本来就有等价处理(未知斜杠命令会提示用法),这里补齐 TUI 侧。
+        if (text.startsWith("/")) {
+            String word = text.split("\\s+", 2)[0];
+            state.notice = "未知命令: " + word + "(输入 /help 查看可用命令)";
+            dirty.set(true);
+            return true;
+        }
         return false;
     }
 
