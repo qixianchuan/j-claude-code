@@ -164,6 +164,23 @@
 
 ### 已修复
 
+- [x] **一般(文档)** 项目提供的"提示词类"内容**完全绕过信任门**,而这个不对称此前
+      没有任何文档说明。实测 `ProjectTrust.Kind` 只覆盖三项:`HOOKS`、`MCP`、
+      `PERMISSIONS`。而以下三项零信任检查:
+      - `Skills.skillSection(cwd)`(`Cli.java:477` 把技能清单注入系统提示;
+        注:只注入 name/description/文件路径,**正文仍需模型再 Read 一次**才展开,
+        这个设计确实削弱了一部分面);
+      - `Skills.loadCommandDir`(`:65` 合并项目 commands)—— 输入 `/命令` 时
+        `expandCommand` 会把**正文整段内联进用户消息**,这是最直接的一条;
+      - `ProjectContext`(`:145` 直接 `Files.readString` 项目根 `JCC.md`)。
+      后果是**提示词注入**风险,而非直接执行 —— 仓库能让模型读到精心构造的文字,
+      但真要动手仍需过权限确认,且只读 Bash 免确认档已额外挡住符号链接逃逸与
+      敏感路径(本轮 `1e4cc81` 修的就是这条)。
+      **判定:不是代码缺陷,是可发现性缺陷** —— 分界线(可执行 vs 提示词)本身站得住,
+      问题是用户 clone 前无从得知。修法是写进 README:新增
+      "### 信任门覆盖不到的项目内容" 一节,用表格列清两类六项,并给出具体建议
+      (陌生仓库里先别敲斜杠命令,或先读一遍 `commands/` 与 `JCC.md`)。
+
 - [x] **一般** `UiState.blocks` 无上限且从不清理 —— 长驻 TUI 内存单调增长。
       `appendBlock` 每条用户/助手消息各调一次,`Fullscreen` 三处调用点,
       而全仓**没有任何** `blocks.clear/remove/removeIf`。更别扭的是**上下文压缩

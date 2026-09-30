@@ -322,9 +322,31 @@ java -jar target/jcc.jar --model gpt-4o-mini
 | 权限规则只支持 `Tool` / `Tool(精确串)` / `Tool(前缀 *)` | `bash -lc "…"` 这类 wrapper 里的命令不好写规则 | 不剥 wrapper,规则需按原样写。复合命令(`&&` / `\|` / `;` / 管道 / 换行)是**会拆段逐段校验**的,含重定向也会降级 |
 | `--serve` 没有优雅停机 | 只能靠进程信号结束 | 全仓没有注册任何 shutdown hook,Ctrl+C 或 `kill` 时不保证把在途会话写盘 |
 | 项目层 `hooks` 需显式信任才生效 | 别人 clone 仓库后 hooks 静默不跑 | 这是有意的:仓库不能分发自动执行的 hook。跑 `/trust-hooks`(两步:先预览,再 confirm)后才生效 |
+| **信任门只管"可执行"内容,不管"提示词"内容** | clone 陌生仓库后,它的 skills / commands / `JCC.md` 会**直接进入上下文** | 见下方展开说明 —— 这是 clone 前最该知道的一条 |
 | `WebFetch` 默认拒绝环回/私网地址 | 抓 `localhost`、`127.0.0.1`、内网地址会被拒 | SSRF 护栏。确需抓取时设 `JCC_WEBFETCH_ALLOW_PRIVATE=1` 或 `jcc.webfetch.allowPrivate=1` |
 | 旧布局 `.jcc/settings.json` **不自动迁移** | 需手工把内容并入 `.jclaudecode/settings.json` 再删旧文件 | `/init` 与 `/doctor` 会提示。自动搬配置属于用户决定(notes/379 取舍原则 2)。读写已分别落在同一文件上,不会出现"新文件遮蔽旧规则" |
 | 会话目录名非 ASCII 时会碰撞 | 旧会话可能落到同一目录 | 已加 ASCII 兜底(附哈希),但**新建**的目录在极端情况下仍可能撞名 |
+
+### 信任门覆盖不到的项目内容
+
+仓库提供的项目内容分两类,处理方式**不同**,而这个区别此前没有写在任何文档里:
+
+| 类别 | 项目里的东西 | 是否需显式信任 |
+|---|---|---|
+| **可执行** | `settings.json` 的 `hooks` | ✅ `/trust-hooks` |
+| **可执行** | `.mcp.json` 的 `mcpServers` | ✅ `/trust-mcp` |
+| **可执行** | `settings.json` 的 `permissions.allow` | ✅ `JCC_TRUST_PROJECT_PERMISSIONS` |
+| **提示词** | `.jclaudecode/skills/*/SKILL.md` 的**名称与描述** | ❌ 直接进系统提示 |
+| **提示词** | `.jclaudecode/commands/*.md` 的**正文** | ❌ 输入 `/命令` 时整段内联进你的消息 |
+| **提示词** | 项目根 `JCC.md` | ❌ 直接进系统提示 |
+
+也就是说:**陌生仓库的 hook 不会自动跑,但它的 `/deploy` 一被你敲下去,正文就当你说的话贴进了对话。**
+技能正文本身需要模型再 `Read` 一次才会展开(所以只有名称/描述常驻提示),但命令正文是直接内联的。
+
+后果是**提示词注入**风险,而非直接执行:仓库可以让你看到一段被精心构造的文字,
+但它想真的动手,仍要过权限确认;且只读 Bash 免确认那一档已经额外挡住了符号链接逃逸与
+敏感路径(`~/.ssh`、`.env`、工作区外绝对路径)。想彻底隔离,在陌生仓库里先
+`/init` 之外别敲斜杠命令,或直接看一遍 `.jclaudecode/commands/` 与 `JCC.md`。
 
 > 曾经存在、**已修复**的限制(供对照,勿再上报):输入框丢弃 emoji、粘贴 emoji 变乱码、
 > Bash 只读命令不校验符号链接、旧设置被新模板遮蔽、未知斜杠命令被当普通消息发给模型。
