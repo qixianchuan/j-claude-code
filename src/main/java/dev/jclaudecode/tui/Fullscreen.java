@@ -390,21 +390,26 @@ public final class Fullscreen implements AutoCloseable {
     /**
      * 在光标处插入一个字符。
      *
-     * @param c 字符码点;出于渲染安全只接受 BMP({@code 0..0xFFFF}),
-     *          增补平面字符(emoji 等)会被静默丢弃
+     * @param c 字符码点(由 {@link Keys#charKey} 传入,已是解码后的完整码点)
      */
     private void insertChar(int c) {
         if (state.busy) {
             return;
         }
-        if (c >= 0 && c <= 0xFFFF) {
-            char ch = (char) c;
-            int pos = Math.min(state.cursor, state.input.length());
-            state.input = state.input.substring(0, pos) + ch + state.input.substring(pos);
-            state.cursor = pos + 1;
-            clearNoticeOnInput();
-            dirty.set(true);
+        if (c < 0 || c > Character.MAX_CODE_POINT) {
+            return;
         }
+        // 审查批次 9 严重 1:原先只接受 0..0xFFFF,增补平面(emoji 等)被静默丢弃。
+        // 但渲染侧 Layout 早已是码点感知的(codePointAt + charCount + charWidth 的
+        // emoji 宽度表,Layout.java:379/406/503),缺的只是输入侧这一环 —— 纪律做
+        // 在一处、漏在另一处。此处按码点补全代理对,cursor 按实际 char 数推进,
+        // 与 state 的 char 下标模型保持一致。
+        String s = new String(Character.toChars(c));
+        int pos = Math.min(state.cursor, state.input.length());
+        state.input = state.input.substring(0, pos) + s + state.input.substring(pos);
+        state.cursor = pos + s.length();
+        clearNoticeOnInput();
+        dirty.set(true);
     }
 
     /**

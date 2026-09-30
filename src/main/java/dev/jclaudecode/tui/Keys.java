@@ -218,7 +218,11 @@ public final class Keys {
                     if (f != -1) { payload.append((char) f); }
                     continue;
                 }
-                payload.append((char) c);
+            // 审查批次 9 严重 1:c 是解码后的**完整码点**,用 (char) 强转会截断成
+            // 私用区乱码(U+1F600 → U+F600)。appendCodePoint 才会补全代理对。
+            // 注意上方 ESC 分支里的 (char) 强转要保留:那些是 readRest 读到的原始
+            // 字节(0..255),按字面量语义原样保留才是对的。
+            payload.appendCodePoint(c);
                 if (a != -1) { payload.append((char) a); }
                 continue;
             }
