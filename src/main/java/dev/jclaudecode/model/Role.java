@@ -1,5 +1,7 @@
 package dev.jclaudecode.model;
 
+import java.util.Locale;
+
 /**
  * 对话角色。Anthropic Messages API 仅支持 user / assistant 两种消息角色
  * (系统提示通过独立的 {@code system} 字段传递,不作为消息角色),
@@ -43,18 +45,15 @@ public enum Role {
      *
      * @return {@code "user"} 或 {@code "assistant"}
      *
-     * @implNote 实现调用 {@code name().toLowerCase()} 而<b>未指定 Locale</b>。
-     *           这是一个真实存在的隐患(当前按要求不修改代码,仅记录):
-     *           {@link String#toLowerCase()} 走 JVM 默认 Locale;在土耳其语 Locale
-     *           ({@code tr-TR})下,大写 {@code I} 会映射成无点小写 {@code ı}(U+0131)
-     *           而非 {@code i}。常量名 {@code ASSISTANT} 的第 4 个字母正是 {@code I},
-     *           因此在 {@code tr-TR} / {@code tr} / {@code az} 等 Locale 的 JVM 上,
-     *           本方法会返回 {@code "assıstant"} 而不是 {@code "assistant"},
-     *           进而导致 API 因 role 非法而拒绝整条请求。{@code USER} 不含字母 {@code I},不受影响。
-     *           修法是 {@code name().toLowerCase(Locale.ROOT)}(或预先缓存常量字符串)。
-     *           未修的原因是:绝大多数运行环境的默认 Locale 无此映射,且修它属于逻辑改动。
+     * @implNote 必须指定 {@link Locale#ROOT}:{@link String#toLowerCase()} 不带 Locale 时
+     *           走 JVM 默认 Locale,在土耳其语系({@code tr-TR}/{@code tr}/{@code az})下大写
+     *           {@code I} 会映射成无点小写 {@code ı}(U+0131)而非 {@code i}。常量名
+     *           {@code ASSISTANT} 含字母 {@code I},在上述 Locale 的 JVM 上会产出
+     *           {@code "assıstant"},导致 API 因 role 非法而拒绝整条请求。
+     *           {@code USER} 不含 {@code I},不受影响,但仍统一走 {@code Locale.ROOT}
+     *           以免将来新增含 {@code I} 的常量时重新踩坑。
      */
     public String apiName() {
-        return name().toLowerCase();
+        return name().toLowerCase(Locale.ROOT);
     }
 }
