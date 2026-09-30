@@ -122,4 +122,53 @@ class AgentLoopObserverErrorTest {
         assertTrue(tr.content().contains("IllegalStateException"),
                 "错误文案应含异常类型便于定位: " + tr.content());
     }
+
+    /**
+     * 审查批次 7 严重 1 回归:收尾回调抛异常<b>不得把已成功的工具调用改写成失败</b>。
+     *
+     * <p>与上一个用例的区别在于时机。上一个是"前置"回调(onToolStart)抛 —— 工具
+     * 压根没跑,转成 is_error 是对的。这个是工具**已经成功返回**之后,onToolEnd 抛 ——
+     * 旧实现的顺序把 observer 调用放在 {@code success = true} 之前,于是异常落进
+     * catch(RuntimeException),把成功结果改写成 error 回给模型,并让 PostToolUse hook
+     * 收到 success=false。模型据此重试会造成重复副作用,而这只是一次 TUI 绘制 bug。
+     */
+    @Test
+    void observerThrowingInOnToolEndKeepsSuccessfulResult(@TempDir Path dir) throws Exception {
+        ToolRegistry registry = new ToolRegistry();
+        registry.register(new OkTool());
+        Session session = Session.open(dir.resolve("s.jsonl"));
+        AgentLoop loop = new AgentLoop(new ThenReplyProvider(), registry,
+                PermissionGate.defaults(), Approver.alwaysAllow(), session, dir, null,
+                AgentLoop.DEFAULT_MAX_TOKENS, AgentLoop.DEFAULT_MAX_TURNS,
+                new ToolObserver() {
+                    @Override
+                    public void onToolStart(String toolName, JsonNode input) {
+                    }
+
+                    @Override
+                    public void onToolEnd(String toolName, String toolUseId, boolean success,
+                            String resultPreview) {
+                        throw new IllegalStateException("模拟观察者渲染 bug");
+                    }
+                });
+
+        AgentLoop.TurnResult result = assertDoesNotThrow(
+                () -> loop.runOnce("试一下", delta -> {
+                }),
+                "收尾回调抛异常不应炸掉回合");
+
+        assertEquals("已恢复", result.finalText(), "循环应正常继续跑到收尾");
+        dev.jclaudecode.session.SessionSequenceAssert.assertLegal(session.messages(), "会话不变量");
+
+        ContentBlock.ToolResult tr = session.messages().stream()
+                .filter(m -> m.role() == Role.USER)
+                .flatMap(m -> m.content().stream())
+                .filter(b -> b instanceof ContentBlock.ToolResult)
+                .map(b -> (ContentBlock.ToolResult) b)
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("收尾回调失败也必须产出 tool_result"));
+        assertEquals("call_obs", tr.toolUseId());
+        org.junit.jupiter.api.Assertions.assertFalse(tr.isError(),
+                "工具已成功返回,观察者 bug 不得把结果改写成 is_error(否则模型会重试并重复副作用)");
+    }
 }

@@ -931,26 +931,28 @@ public final class AgentLoop {
             if (ReadTool.NAME.equals(toolUse.name())) {
                 discoverConventions(toolUse.input());
             }
-            observer.onToolEnd(toolUse.name(), toolUse.id(), true, preview(result.content()));
-            // 带耗时结束回调(notes/190 D2,round 248):格式化现算,无共享状态
-            observer.onToolEndDuration(toolUse.name(), toolUse.id(), true,
-                    preview(result.content()), formatDuration(System.nanoTime() - t0));
+            // 审查批次 7 严重 1:先固定 success/outcome,再通知观察者。
+            // 旧顺序把 observer.onToolEnd 放在赋值之前,一旦 UI 回调抛异常,
+            // 就会落进下面的 catch(RuntimeException) —— 那会把**已成功**的工具调用
+            // 改写成 error 结果回给模型,并让 PostToolUse hook 收到 success=false,
+            // 模型据此重试,造成重复副作用。观察者是旁路,不得改写工具结果。
             success = true;
             outcome = preview(result.content());
+            notifyToolEnd(observer, toolUse, true, outcome, t0);
             return ContentBlock.ToolResult.ok(toolUse.id(), result.content());
         } catch (InterruptedException e) {
             // 并行批/Ctrl+C:恢复中断标记,以 is_error 回模型,不中断整批(notes/31 D3)
             Thread.currentThread().interrupt();
-            observer.onToolEnd(toolUse.name(), toolUse.id(), false, "执行被中断");
             outcome = "执行被中断";
+            notifyToolEnd(observer, toolUse, false, outcome, 0L);
             return ContentBlock.ToolResult.error(toolUse.id(), "工具执行被中断。");
         } catch (ToolException e) {
-            observer.onToolEnd(toolUse.name(), toolUse.id(), false, e.getMessage());
             outcome = e.getMessage();
+            notifyToolEnd(observer, toolUse, false, outcome, 0L);
             return ContentBlock.ToolResult.error(toolUse.id(), e.getMessage());
         } catch (IOException e) {
-            observer.onToolEnd(toolUse.name(), toolUse.id(), false, e.getMessage());
             outcome = "工具执行出错: " + e.getMessage();
+            notifyToolEnd(observer, toolUse, false, outcome, 0L);
             return ContentBlock.ToolResult.error(toolUse.id(), outcome);
         } catch (RuntimeException e) {
             // 未检查异常兜底(round 400,外部 review P2):工具是自己写的,但 MCP 包装工具、
@@ -958,9 +960,9 @@ public final class AgentLoop {
             // invokeTool → 炸掉整个回合,而 assistant 消息已带 tool_use 落盘、没有配对结果,
             // 于是下一次请求必 400 且不可重试——正是 notes/336 修的那类"会话永久卡死"。
             // 这里与 IOException 同口径转成 is_error 结果回给模型,让循环继续而不是崩掉。
-            observer.onToolEnd(toolUse.name(), toolUse.id(), false, e.getMessage());
             outcome = "工具执行内部错误: " + e.getClass().getSimpleName()
                     + (e.getMessage() == null ? "" : ": " + e.getMessage());
+            notifyToolEnd(observer, toolUse, false, outcome, 0L);
             return ContentBlock.ToolResult.error(toolUse.id(), outcome);
         } finally {
             // PostToolUse hook(notes/370,阶段十 G54):无论成败都触发;其失败只告警,
@@ -970,6 +972,29 @@ public final class AgentLoop {
             } catch (RuntimeException ignore) {
                 // hook 执行器已自兜底;这里的防御是防止任何残余异常穿透炸回合
             }
+        }
+    }
+
+    /**
+     * 通知观察者"工具已结束"(审查批次 7 严重 1 修复)。
+     *
+     * <p>观察者是<b>旁路</b>:UI 渲染、headless 事件输出、遥测。它抛出的异常绝不能
+     * 改变工具结果 —— 否则一次 TUI 绘制 bug 就会把成功的工具调用报成失败回给模型,
+     * 模型据此重试,造成重复副作用。{@link ToolObserver} 的 Javadoc 已要求实现方
+     * "不抛异常",但把正确性只寄托在约定上不够,这里再加一道调用侧兜底。
+     *
+     * <p>{@code t0 > 0} 时附带耗时回调(非执行路径传 0,只发基础回调)。
+     */
+    private static void notifyToolEnd(ToolObserver observer, ContentBlock.ToolUse toolUse,
+                                       boolean ok, String outcome, long t0) {
+        try {
+            observer.onToolEnd(toolUse.name(), toolUse.id(), ok, outcome);
+            if (t0 > 0) {
+                observer.onToolEndDuration(toolUse.name(), toolUse.id(), ok, outcome,
+                        formatDuration(System.nanoTime() - t0));
+            }
+        } catch (RuntimeException ignore) {
+            // 旁路失败不影响主流程;工具结果已在此之前确定
         }
     }
 
