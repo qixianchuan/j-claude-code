@@ -48,9 +48,39 @@ public final class HeadlessOutput implements ToolObserver {
     private final Object lock = new Object();
     /** 已开始、尚未结束的工具调用(onToolStart 入、onToolEnd 出),用于补 tool_use 的 input。 */
     private final Deque<Pending> pending = new ArrayDeque<>();
+    /** 同名并发工具的 id 配对队列(审查批次 10 严重 2)。 */
+    private final Deque<PendingById> pendingById = new ArrayDeque<>();
     private final StringBuilder text = new StringBuilder();
 
     private record Pending(String toolName, JsonNode input) {
+    }
+
+    /** 同 {@link #Pending},但带 tool_use id,供并发同名工具精确配对。 */
+    private record PendingById(String toolName, String toolUseId, JsonNode input) {
+    }
+
+    /**
+     * 带 id 的开始回调(审查批次 10 严重 2):按 tool_use id 配对,而不是按工具名。
+     *
+     * <p>{@code AgentLoop} 会并发执行只读工具,同一批里两个同名工具的 onToolEnd
+     * 到达顺序<b>不保证</b>与提交顺序一致(见 ToolObserver 的并发契约)。只按名字
+     * 配对时,先结束的那条会领走另一条的 input,于是流里的
+     * {@code tool_use.id} 与 {@code input} 张冠李戴 —— CI 消费方读到的是
+     * "id=B 却带着 A 的参数"。
+     */
+    @Override
+    public void onToolStartWithId(String toolName, String toolUseId, JsonNode input) {
+        synchronized (lock) {
+            pendingById.add(new PendingById(toolName, toolUseId, input));
+        }
+    }
+
+    @Override
+    public void onToolStart(String toolName, JsonNode input) {
+        // 合成事件(无 id)退回按名字配对,行为与修复前一致
+        synchronized (lock) {
+            pending.add(new Pending(toolName, input));
+        }
     }
 
     /**
@@ -112,20 +142,14 @@ public final class HeadlessOutput implements ToolObserver {
     }
 
     @Override
-    public void onToolStart(String toolName, JsonNode input) {
-        synchronized (lock) {
-            pending.add(new Pending(toolName, input));
-        }
-    }
-
-    @Override
     public void onToolEnd(String toolName, String toolUseId, boolean success, String resultPreview) {
         synchronized (lock) {
+            // 两条队列都要清:非流式不产出事件,但不能留下待配对项
+            JsonNode byId = takeInputById(toolUseId);
+            JsonNode input = byId != null ? byId : takeInput(toolName);
             if (!isStream()) {
-                pending.removeIf(p -> p.toolName().equals(toolName));
                 return;
             }
-            JsonNode input = takeInput(toolName);
             ObjectNode use = MAPPER.createObjectNode();
             use.put("type", "assistant");
             ObjectNode msg = use.putObject("message");
@@ -226,6 +250,26 @@ public final class HeadlessOutput implements ToolObserver {
         for (var it = pending.iterator(); it.hasNext(); ) {
             Pending p = it.next();
             if (p.toolName().equals(toolName)) {
+                it.remove();
+                return p.input();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 按 tool_use id 精确取 input(审查批次 10 严重 2)。
+     *
+     * <p>找不到就返回 null(调用方回退到按名字取),不抛异常 —— 合成事件没有 id,
+     * 或观察者被替换过,都可能落到这里。
+     */
+    private JsonNode takeInputById(String toolUseId) {
+        if (toolUseId == null) {
+            return null;
+        }
+        for (var it = pendingById.iterator(); it.hasNext(); ) {
+            PendingById p = it.next();
+            if (toolUseId.equals(p.toolUseId())) {
                 it.remove();
                 return p.input();
             }

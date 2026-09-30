@@ -810,7 +810,7 @@ public final class AgentLoop {
     private ContentBlock preflightTool(ContentBlock.ToolUse toolUse) {
         Tool tool = tools.get(toolUse.name());
         if (tool == null) {
-            observer.onToolStart(toolUse.name(), toolUse.input());
+            observer.onToolStartWithId(toolUse.name(), toolUse.id(), toolUse.input());
             observer.onToolEnd(toolUse.name(), toolUse.id(), false, "未注册的工具");
             // 空工具提示(notes/74 D1):列出可用工具帮用户纠正
             String available = tools.specs().stream()
@@ -821,14 +821,14 @@ public final class AgentLoop {
         String primary = primaryValue(toolUse.name(), toolUse.input());
         PermissionGate.Verdict verdict = gate.check(toolUse.name(), primary, tool.spec().readOnly(), true, cwd);
         if (verdict == PermissionGate.Verdict.DENIED) {
-            observer.onToolStart(toolUse.name(), toolUse.input());
+            observer.onToolStartWithId(toolUse.name(), toolUse.id(), toolUse.input());
             observer.onToolEnd(toolUse.name(), toolUse.id(), false, "命中 deny 规则");
             return ContentBlock.ToolResult.error(toolUse.id(), "权限拒绝:命中 deny 规则。");
         }
         if (verdict == PermissionGate.Verdict.ASK) {
             Approver.PermissionChoice choice = approveWithMemory(tool, toolUse.name(), primary, toolUse.input());
             if (choice == Approver.PermissionChoice.DENY) {
-                observer.onToolStart(toolUse.name(), toolUse.input());
+                observer.onToolStartWithId(toolUse.name(), toolUse.id(), toolUse.input());
                 observer.onToolEnd(toolUse.name(), toolUse.id(), false, "用户拒绝");
                 return ContentBlock.ToolResult.error(toolUse.id(), "用户拒绝了该操作。请换一种不越权的方式。");
             }
@@ -881,7 +881,7 @@ public final class AgentLoop {
         // 就穿透 invokeTool 炸掉整轮,留下没有配对结果的孤儿 tool_use,下一次请求必 400
         // 且不可重试(与 notes/336、round 400 同源的"会话永久卡死"形态)。
         try {
-            observer.onToolStart(toolUse.name(), toolUse.input());
+            observer.onToolStartWithId(toolUse.name(), toolUse.id(), toolUse.input());
             // PreToolUse hook(notes/370,阶段十 G54):权限裁决之后的最后一道闸——
             // hook 只能加限制(阻断),永远不能放行,被注入的 hook 不可能变成权限门的后门
             dev.jclaudecode.tool.Hooks.Block block = hooks.preToolUse(toolUse.name(), toolUse.input());

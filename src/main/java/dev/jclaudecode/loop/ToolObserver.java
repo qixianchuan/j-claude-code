@@ -24,6 +24,26 @@ public interface ToolObserver {
     void onToolStart(String toolName, JsonNode input);
 
     /**
+     * 带 tool_use id 的开始回调(审查批次 10 严重 2 新增)。
+     *
+     * <p>为什么需要:{@link #onToolStart} 拿不到 id,而 {@code AgentLoop} 会把只读工具
+     * <b>并发</b>执行 —— 同一批里两个同名工具的 {@code onToolEnd} 到达顺序不保证与提交
+     * 顺序一致。只按工具名配对时,两条调用会互相领走对方的 input,导致事件流里
+     * {@code tool_use.id} 与 {@code input} 张冠李戴(见 {@code HeadlessOutput})。
+     *
+     * <p>做成 default 并转调 {@link #onToolStart},已有实现方零改动;需要精确配对的
+     * 实现方(如无头事件流)覆写本方法即可。合成 {@code toolUseId} 可能为 null
+     * (非真实工具调用的合成事件),实现方需容忍。
+     *
+     * @param toolName  工具名
+     * @param toolUseId 配对的 tool_use id;合成事件可能为 null
+     * @param input     模型给出的原始入参 JsonNode
+     */
+    default void onToolStartWithId(String toolName, String toolUseId, JsonNode input) {
+        onToolStart(toolName, input);
+    }
+
+    /**
      * 工具执行结束后回调(成功、失败、被拒、被中断都会回调)。
      *
      * @param toolName       工具名
