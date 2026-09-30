@@ -156,11 +156,52 @@
 
 ---
 
-## 阶段 2:待重新推导(`cli/` + `tui/`)
+## 阶段 2:`cli/` + `tui/` 重新推导
 
 覆盖率最低的两个包(65.8% / 54.0%),也是严重项最集中的两个包。
-**注意**:批次 1–10 的一般与建议项已随对话压缩丢失,需对照**当前代码**(已含 15 个修复)
+**注意**:批次 1–10 的一般与建议项已随对话压缩丢失,需对照**当前代码**(已含 20+ 个修复)
 重新推导,不得凭记忆补写。
+
+### 已修复
+
+- [x] **一般** `UiState.blocks` 无上限且从不清理 —— 长驻 TUI 内存单调增长。
+      `appendBlock` 每条用户/助手消息各调一次,`Fullscreen` 三处调用点,
+      而全仓**没有任何** `blocks.clear/remove/removeIf`。更别扭的是**上下文压缩
+      本该顺手收掉它却没收**:`Session.compact()` 会 `messages.clear()` 并重写
+      transcript,`Fullscreen.onCompaction`(`:1224`)却只追加一行"已压缩"提示。
+      结果是会话为省 token 已丢弃的旧消息,仍被 TUI 全量攥在堆里;用户往上滚动
+      看到的内容也与实际会话状态对不上。
+      修法:`appendBlock` 加 `MAX_BLOCKS = 200` 上限,与既有 `addToolEvent` 的
+      50 条上限同款做法;滚动越界由 Layout 钳位,裁剪不影响"滚到底"哨兵。
+      新增 `UiStateBlockCapTest`(4 例)锁定上限、保留最新、丢弃恰好最早 50 块。
+
+### 已复核,判定不是问题
+
+- [-] ~~方法级重复~~ 全仓逐方法比对:`Cli` 与 `Fullscreen` 仅 2 个同名方法
+      (`connectMcp` / `shortSession`,且都是 4–48 行的薄包装)。重复不在方法层。
+- [-] ~~`Locale.ROOT` 缺失~~ `cli/` + `tui/` 全量扫描 `toLowerCase()` / `toUpperCase()`
+      / `format(`:**零命中**(批次 1 在 `Role` 找到的那处已修)。
+- [-] ~~字符串 `==` 比较~~ 全量扫描:**零命中**。
+- [-] ~~`HeadlessHttpServer` 鉴权可时序攻击~~ 已用 `MessageDigest.isEqual` 做常量时间
+      比较,R504 注释明确说明了动机;且只绑 127.0.0.1、token 未配置直接拒绝启动、
+      拒绝重复 start(否则旧 server + 旧线程池双双泄漏)、执行锁与生命周期锁分离
+      (避免一次长 /run 让 stop() 阻塞到结束)。该类**无待办项**。
+- [-] ~~`Fullscreen` worker 的异常处理~~ `:1269-1277` 正确:Interrupted/Exception 分别
+      提示、`finally` 必清 `state.busy`。唯一可议:`catch (InterruptedException)` 未
+      恢复中断标记(`Thread.currentThread().interrupt()`),但这是一次性 worker 线程,
+      退出后即消失,**实际无害**,记此备查。
+
+### 待办(改动大,未做)
+
+- [ ] **建议** 命令分发重复:`Cli.run()` 内 42 处命令判定 + `Fullscreen.slashCommand()`
+      **419 行**的 if 链,合计约 561 行近似分发逻辑。两侧命令名集合已由
+      `SlashCommandParityTest` 守住(42:42 对齐),但**实现仍是两份**。
+      根治办法是抽命令表 + 输出槽抽象(TUI 写 `state.notice`,REPL 写 `PrintStream`),
+      属结构性重构,风险与 review 成本都高,单独立项。
+- [ ] **建议** `Fullscreen` 覆盖率仅 24.9%(missed 2373/3158)—— 大量分支从未执行。
+      本阶段的 `blocks` 上限缺陷能长期存活,正因无测试触及 `appendBlock` 的重复调用路径。
+- [ ] **建议** `Cli.help()` 105 行的帮助文本内联在代码里;可考虑移成资源,
+      但保留在代码里便于按条件裁剪,属口味问题。
 
 ## 阶段 3:待重新推导(`tool/`)
 

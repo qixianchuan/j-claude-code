@@ -82,7 +82,15 @@ public final class UiState {
         }
     }
 
-    /** 消息区块列表(按产生顺序);worker 写、主线程渲染读。 */
+    /**
+     * 消息区块的保留上限。
+     *
+     * <p>见 {@link #appendBlock} 的说明:无上限会让长驻 TUI 把全部历史留驻内存,
+     * 且上下文压缩也带不走它。{@value} 个区块足够回看,又让内存有界。
+     */
+    public static final int MAX_BLOCKS = 200;
+
+    /** 消息区块列表(按产生顺序);worker 写、主线程渲染读。上限 {@link #MAX_BLOCKS}。 */
     public final List<Block> blocks = new ArrayList<>();
     /** 工具面板(SP2b):最近工具事件(倒序渲染,上限 50);Tab 折叠/展开。 */
     public final List<String> toolEvents = new ArrayList<>();
@@ -138,10 +146,25 @@ public final class UiState {
      * 预知终端高度与折行后的总行数;真正的钳位由
      * {@link Layout#compose(int, int, UiState, boolean, Palette)} 在拿到 height 后完成。
      *
+     * <p><b>保留上限 {@value #MAX_BLOCKS} 个区块</b>(审查阶段 2):此前本方法无上限,
+     * 而 {@code blocks} 也从不被 clear/remove —— 于是一个长时间不退出的 TUI 会把
+     * 全部历史消息留驻内存。更别扭的是<b>上下文压缩本该顺手收掉它却没收</b>:
+     * {@code Session.compact()} 会 {@code messages.clear()} 并重写 transcript,
+     * {@code Fullscreen.onCompaction} 却只追加一行"已压缩"提示,不动 {@code blocks}。
+     * 结果是会话为了省 token 已经扔掉的旧消息,仍被 TUI 全量攥在堆里,而且用户
+     * 往上滚动看到的内容与实际会话状态对不上。
+     *
+     * <p>取值 {@value #MAX_BLOCKS}:足够回看很久以前的内容,又让常驻内存有界
+     * (与 {@link #addToolEvent} 的 50 条上限同款做法)。滚动位置由 Layout 钳位,
+     * 裁掉最旧的块不会造成越界。
+     *
      * @param block 待追加的区块;为 {@code null} 会让列表含 null 元素并在渲染时 NPE
      */
     public void appendBlock(Block block) {
         blocks.add(block);
+        while (blocks.size() > MAX_BLOCKS) {
+            blocks.remove(0);
+        }
         scroll = Integer.MAX_VALUE; // 追加后默认滚到底
     }
 }
