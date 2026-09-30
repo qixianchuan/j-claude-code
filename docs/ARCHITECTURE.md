@@ -212,7 +212,7 @@ void close();           // 幂等
 | 自研 MCP 客户端而非用 SDK | 零第三方依赖 + 可原生编译 | 协议边缘情况需自己踩 |
 | token 用字符数/4 估算而非真分词器 | 原生编译下不引入分词库 | **CJK 低估 3~6 倍**，中文项目压缩触发偏晚 |
 | 工具结果纯文本化 | 模型消费简单、可截断 | 结构化信息丢失（大输出走 `TruncateService` 截断） |
-| 权限规则只支持 `Tool` / `Tool(exact)` / `Tool(prefix *)` | 简化版，够用 | 不支持复合命令拆分、wrapper 剥离（官方有） |
+| 权限规则只支持 `Tool` / `Tool(exact)` / `Tool(prefix *)` | 简化版，够用 | **不支持** wrapper 剥离（`bash -lc "…"` 里的命令需按原样写规则）。复合命令拆分**已实现**(`PermissionGate.COMMAND_CONNECTOR` + `anySegmentDenied` / `allSegmentsAllowedByRules`,round 28/340),原文此处写"不支持"已过时 |
 | 会话目录名做字符净化 | 路径要能当文件名 | **非 ASCII 路径会碰撞**（如 `D:\项目` 与 `D:\测试` 都变成 `D__`） |
 
 完整清单与修复建议见 [代码审查报告-2026-09-07.md](代码审查报告-2026-09-07.md) §4。

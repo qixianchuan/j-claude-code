@@ -217,11 +217,32 @@ mvn -Pnative -DskipTests package
 
 会话按项目隔离,文件路径中的特殊字符归一化为下划线。
 
+## 命令的副作用等级
+
+26 个斜杠命令里有相当一部分会改磁盘或改会话状态。按"出事后的可恢复性"分三档,
+免得把只读查询和有破坏性的操作混在一起看。完整清单见 README 状态表。
+
+| 等级 | 命令 | 说明 |
+|---|---|---|
+| **只读** | `/help` `/history` `/status` `/usage` `/todo` `/diff` `/audit` `/doctor` `/mode`(无参)`/effort` `/models` `/mcp` `/theme`(无参)`/tasks` `/sessions`(无参)`/goal status` | 不写任何状态;仅在无参时为只读 |
+| **可逆 / 有备份** | `/compact` `/rewind` `/restore` `/export` `/init` `/trust-hooks` `/cleanup`(默认预演) | 会改会话或生成文件。`/compact`/`/rewind` 走 Checkpoints,可回退;`/init` 只建目录骨架。`/cleanup` **默认只预演不删** |
+| **不可逆** | `/cleanup apply`(真删目录)`/clear`(清空当前会话上下文)`/goal`(设目标后会持续驱动子任务,**会烧 token**)`/theme` `/mode` `/effort` `/model` `/models <名>`(改配置落盘) | 前者删文件不可撤销;后两类不毁数据但会改行为,可能让后续每轮都按新设置跑 |
+
+要点:
+
+- `/cleanup` **默认只预演**(R493),真删必须显式 `apply`。
+- `/trust-hooks` 是两步制:先 `/trust-hooks` 预览原文,再 `/trust-hooks confirm` 才写台账 ——
+  防止误把仓库里的 hook 直接变成自动执行。
+- `/goal` 不是"设置一个值"那么简单:`GoalRunner` 是个 while 循环调度器
+  (装填目标 → 校验 → 展示状态 → 再装填),会**连续多轮**推进目标,每轮都可能触发
+  工具调用,**成本不受单轮预算约束**。用 `/goal stop` / `/goal pause` 退出。
+- 非交互场景(headless)下**没有确认机会**,所有需要询问的操作要么被直接拒绝、
+  要么在 `--dangerously-skip-permissions` 下全部放行。用 `--plan` 先看它想干什么。
+
 ## 已知限制
 
 - 自动压缩:上下文超窗自动触发(先微压缩视图,仍超走 LLM 全量总结);总结失败自动跳过,不中断
-- 权限规则:支持复合命令拆分校验与重定向检查;wrapper 剥离、参数级规则仍未实现(规划见 notes/04 §2)
-- 模型别名表(opus/sonnet/haiku)未实现,直接透传给端点
+- 权限规则:支持复合命令拆分校验与重定向检查;wrapper 剥离、参数级规则仍未实现(规划见 notes/04 §2)- 模型别名表(opus/sonnet/haiku)未实现,直接透传给端点
 
 - Windows 下 PowerShell 不支持 `-la` 等 POSIX 选项,请用 `ls` 或 `dir`
 - sensenova 等免费端点有 429 限流,大任务可能超时

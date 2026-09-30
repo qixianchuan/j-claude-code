@@ -42,14 +42,14 @@
 
 ### 批次 13 — 构建与发布脚本
 
-- [ ] **一般** `scripts/release.sh:35` 用 `grep -oP`,macOS/BSD grep 不支持 → 版本号解析为空,
+- [x] **一般** `scripts/release.sh:35` 用 `grep -oP`,macOS/BSD grep 不支持 → 版本号解析为空,
       落到无版本目录且版本校验因空串是任意子串而恒通过。改用 POSIX `sed`。
-- [ ] **一般** `release.sh:66-71` jar 版本与 pom 不一致只 `echo 警告`,不失败 →
+- [x] **一般** `release.sh:66-71` jar 版本与 pom 不一致只 `echo 警告`,不失败 →
       可能发出版本号错误的包。改 `exit 1`。
-- [ ] **一般** `release.sh:74` 校验和生成失败被 `|| true` 吞掉,仍打印"发布完成" →
+- [x] **一般** `release.sh:74` 校验和生成失败被 `|| true` 吞掉,仍打印"发布完成" →
       交付空/坏校验和文件。改为失败即中止,并 `test -s` 兜底。
-- [ ] **建议** `native-build.log` 在仓库根(已 gitignore)。移到 `target/` 或加显式忽略项。
-- [ ] **建议** `dist/` 已有 0.4.0/0.5.0/0.6.0 快照,pom 已是 0.7.0,无 0.7.0 目录。
+- [x] **建议** `native-build.log` 在仓库根(已 gitignore)。移到 `target/` 或加显式忽略项。
+- [-] **建议** `dist/` 已有 0.4.0/0.5.0/0.6.0 快照,pom 已是 0.7.0,无 0.7.0 目录。
       README 状态块口径需与实际产物一致。
 - [ ] **建议** 把 `build-native.bat` 的 5 项前置条件提炼进 `开发指南.md` 一节。
 
@@ -57,13 +57,22 @@
 
 - [x] **一般** README 状态块"988 个用例全绿"错误 → 实测 988 是**总数**(986 通过 / 2 跳过)。
       **本轮尚未修改**(见阶段 2)。
-- [ ] **一般** "原生 exe 57.4MB"引用的是 **0.5.0** 产物(实测 `dist/jcc-0.5.0/jcc.exe`
+- [x] **一般** "原生 exe 57.4MB"引用的是 **0.5.0** 产物(实测 `dist/jcc-0.5.0/jcc.exe`
       = 57,425,920 B),而状态块挂在 v0.7 上。
-- [ ] **建议** README 加"## 已知限制"小节(emoji 粘贴损坏、token 估算对 CJK 低估 3~6 倍、
-      `--serve` 无优雅停机、TUI 提示行覆盖状态栏、权限规则不支持复合拆分等)。
+- [x] **建议** README 加"## 已知限制"小节 → **已加**(7 条,全部逐条对当前代码验证过,
+      并单列一段"曾经存在、已修复"供对照)。验证过程中**发现自己差点把一条不实的限制
+      写进文档**:`ARCHITECTURE.md` §8 声称"不支持复合命令拆分",而代码里
+      `COMMAND_CONNECTOR` + `anySegmentDenied` / `allSegmentsAllowedByRules`
+      明明已实现(round 28/340),`USAGE.md:223` 的说法才是对的。已修正 ARCHITECTURE,
+      并把我自己那张表里抄错的表述一并改掉。
+- [x] **建议** `USAGE.md` 补"命令 → 副作用等级"对照表 → **已加**,按"出事后的可恢复性"
+      分三档(只读 / 可逆 / 不可逆),并点出三条容易踩的:`/cleanup` 默认只预演、
+      `/trust-hooks` 两步制、`/goal` 是 while 循环调度器会连续多轮烧 token。
+      (写 `/goal` 那条时先查了 GoalRunner 的 Javadoc,发现自己写的"子任务"属过度声称,
+      改成有据的"连续多轮推进目标"。)
 - [ ] **建议** 设置 `git config core.quotepath false`(`git ls-files` 输出转义序列,
       与 `Get-ChildItem` 看到不同文件名,人工核对困难)。
-- [ ] **建议** `USAGE.md` 补"命令 → 副作用等级"对照表(只读 / 可逆 / 不可逆)。
+
 
 ### 批次 15 — 测试基线与覆盖率
 
@@ -71,7 +80,7 @@
       → **本机无法创建符号链接**(实测 `UnauthorizedAccessException`,需提权)。
       已用 junction 方案为新测试绕开(`PermissionGateLinkEscapeTest` 6 例 0 跳过),
       **但原用例仍是暗的**。`[!]` 需查 CI 日志确认。
-- [ ] **一般** README 声明"988 个用例全绿"与"988 用例,2 skipped"矛盾 → 已由实测判定,
+- [x] **一般** README 声明"988 个用例全绿"与"988 用例,2 skipped"矛盾 → 已由实测判定,
       合并到上面那条一起改。
 - [x] **一般** `mvn` 不在 `PATH` 且仓库无 `mvnw` → `pre-push-check.sh` 很可能从未在本机
       成功执行。**已修**:提交 Maven Wrapper(`mvnw` / `mvnw.cmd` /
@@ -96,12 +105,12 @@
 ### 批次 12 — 测试套件总览
 
 - [ ] **一般** 多处测试修改全局 System property,当前未并行执行,开启并行后会泄漏状态。
-- [ ] **一般** `LayoutTest.java:63-70` 重写了宽度算法,违反 `Layout.java:417-425`
+- [x] **一般** `LayoutTest.java:63-70` 重写了宽度算法,违反 `Layout.java:417-425`
       明确写下的"同源测试"原则。
-- [ ] **一般** `PermissionGateAuditTest.java:39-47` 是 `assertTrue(true)` 恒真测试。
-- [ ] **一般** 11 条严重缺陷完全无测试断言、2 条仅部分覆盖(严重项已修,测试已在各 commit 补;
+- [x] **一般** `PermissionGateAuditTest.java:39-47` 是 `assertTrue(true)` 恒真测试。
+- [x] **一般** 11 条严重缺陷完全无测试断言、2 条仅部分覆盖(严重项已修,测试已在各 commit 补;
       此条记录当时的基线)。
-- [ ] **一般** 20 处 `Thread.sleep`:经查均为轮询或真实延迟模拟,未发现固定等待型 flaky。
+- [-] **一般** 20 处 `Thread.sleep`:经查均为轮询或真实延迟模拟,未发现固定等待型 flaky。
       **此项复核后可关闭。**
 - [ ] **建议** 15 个测试文件重复实现本地 `HttpServer` 生命周期 → 共享 `TestHttpServer`
       (批次 13 修复时我又一次重复实现了,已确认此建议仍然成立)。

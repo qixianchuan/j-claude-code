@@ -311,6 +311,27 @@ java -jar target/jcc.jar --model gpt-4o-mini
 
 ---
 
+## 已知限制
+
+下面几条是**当前确实存在**的行为边界,不是待办清单。架构层面的完整取舍见
+[ARCHITECTURE.md §8 已知取舍](docs/ARCHITECTURE.md)。
+
+| 限制 | 影响 | 说明 |
+|---|---|---|
+| token 用量按字符数/4 粗估 | **中文项目偏早触发压缩**,且 `/status` 与 `/usage` 的数字偏低 | 一条汉字的真实 token 数约为其字符数的 2~3 倍,合起来就是低估 3~6 倍。压缩本身是安全的(多压一点不会丢内容),只是阈值偏保守 |
+| 权限规则只支持 `Tool` / `Tool(精确串)` / `Tool(前缀 *)` | `bash -lc "…"` 这类 wrapper 里的命令不好写规则 | 不剥 wrapper,规则需按原样写。复合命令(`&&` / `\|` / `;` / 管道 / 换行)是**会拆段逐段校验**的,含重定向也会降级 |
+| `--serve` 没有优雅停机 | 只能靠进程信号结束 | 全仓没有注册任何 shutdown hook,Ctrl+C 或 `kill` 时不保证把在途会话写盘 |
+| 项目层 `hooks` 需显式信任才生效 | 别人 clone 仓库后 hooks 静默不跑 | 这是有意的:仓库不能分发自动执行的 hook。跑 `/trust-hooks`(两步:先预览,再 confirm)后才生效 |
+| `WebFetch` 默认拒绝环回/私网地址 | 抓 `localhost`、`127.0.0.1`、内网地址会被拒 | SSRF 护栏。确需抓取时设 `JCC_WEBFETCH_ALLOW_PRIVATE=1` 或 `jcc.webfetch.allowPrivate=1` |
+| 旧布局 `.jcc/settings.json` **不自动迁移** | 需手工把内容并入 `.jclaudecode/settings.json` 再删旧文件 | `/init` 与 `/doctor` 会提示。自动搬配置属于用户决定(notes/379 取舍原则 2)。读写已分别落在同一文件上,不会出现"新文件遮蔽旧规则" |
+| 会话目录名非 ASCII 时会碰撞 | 旧会话可能落到同一目录 | 已加 ASCII 兜底(附哈希),但**新建**的目录在极端情况下仍可能撞名 |
+
+> 曾经存在、**已修复**的限制(供对照,勿再上报):输入框丢弃 emoji、粘贴 emoji 变乱码、
+> Bash 只读命令不校验符号链接、旧设置被新模板遮蔽、未知斜杠命令被当普通消息发给模型。
+> 详见 `docs/code-review-2026-09-30.md`。
+
+---
+
 ## 核心功能
 
 ### 14 个内置工具
