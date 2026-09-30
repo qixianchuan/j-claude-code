@@ -18,17 +18,23 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# --- 定位 mvn(PATH 缺失时探测常见安装点) ---
-MVN="${MAVEN_HOME:-}/bin/mvn"
-if ! command -v "${MVN:-mvn}" >/dev/null 2>&1; then
-  MVN="$(command -v mvn || true)"
+# --- 定位 mvn ---
+# 审查批次 13 一般 1(与 15 一般 2 合并处理):优先用仓库自带的 Maven Wrapper。
+# 原来这一整段都建立在"本机恰好装了 Maven、且装在哪我知道"之上 ——
+# 连兜底候选都是硬编码的 /f/environment/apache-maven-3.9.11(某台开发机的磁盘布局)。
+# 有了 ./mvnw,发布不再依赖任何本机状态,版本由 .mvn/wrapper/maven-wrapper.properties 钉死。
+MVN=""
+if [ -x ./mvnw ]; then
+  MVN="./mvnw"
+elif [ -n "${MAVEN_HOME:-}" ] && [ -x "$MAVEN_HOME/bin/mvn" ]; then
+  MVN="$MAVEN_HOME/bin/mvn"
+elif command -v mvn >/dev/null 2>&1; then
+  MVN="$(command -v mvn)"
+else
+  echo "找不到 mvn。优先用仓库自带的 ./mvnw(请确认 clone 完整且已 chmod +x mvnw);" >&2
+  echo "或设置 MAVEN_HOME=<maven 家目录> / 把 mvn 加入 PATH。" >&2
+  exit 1
 fi
-if [ -z "$MVN" ] || ! command -v "$MVN" >/dev/null 2>&1; then
-  for cand in /f/environment/apache-maven-3.9.11/bin/mvn /opt/maven/bin/mvn /usr/local/maven/bin/mvn; do
-    [ -x "$cand" ] && MVN="$cand" && break
-  done
-fi
-command -v "$MVN" >/dev/null 2>&1 || { echo "找不到 mvn:请设置 PATH 或 MAVEN_HOME"; exit 1; }
 echo "==> mvn 位置:$MVN"
 
 # --- 版本号:只从 pom.xml 读,拒绝二次维护 ---

@@ -74,7 +74,11 @@
 - [ ] **一般** README 声明"988 个用例全绿"与"988 用例,2 skipped"矛盾 → 已由实测判定,
       合并到上面那条一起改。
 - [x] **一般** `mvn` 不在 `PATH` 且仓库无 `mvnw` → `pre-push-check.sh` 很可能从未在本机
-      成功执行。**提交 Maven Wrapper** 可一并解决此条与 `build-native.bat` 路径耦合。
+      成功执行。**已修**:提交 Maven Wrapper(`mvnw` / `mvnw.cmd` /
+      `.mvn/wrapper/maven-wrapper.properties`,钉死 3.9.11),并让 `pre-push-check.sh`、
+      `release.sh`、`build-native.bat` 三处都优先用它。已实测 `mvnw.cmd -B -o test`
+      1017 全绿。顺带修掉 `release.sh` 里硬编码的 `/f/environment/apache-maven-3.9.11`
+      兜底候选(某台开发机的磁盘布局)。README 的构建/测试/门禁说明同步改用 `./mvnw`。
 - [x] **一般** `pom.xml` 无 jacoco `check` goal / `<rule>` / `<limit>` → 覆盖率可静默回退。
       **已修**:加 `jacoco:check`,BUNDLE ≥ 0.75(实测 0.766)、PACKAGE ≥ 0.50(最差 tui
       实测 0.540)。已验证门禁真的会失败(临时把阈值调到 0.99,构建按预期变红)。

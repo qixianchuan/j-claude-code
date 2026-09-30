@@ -61,6 +61,14 @@ cd "$WT" || exit 2
 # 而本机 PATH 上根本没有 mvn —— 命令不存在(127)也被当成"测试未通过",
 # 于是每次推送都被拒,还把人往"是不是我代码有问题"上带。
 resolve_mvn() {
+    # ⓪ 仓库自带的 Maven Wrapper 优先(审查批次 15 一般 2)
+    #    .mvn/wrapper/maven-wrapper.properties 钉住了 3.9.11,./mvnw 会自行取用。
+    #    放在最前面是因为它**不依赖本机装了什么** —— 而下面 ①②③ 全部依赖
+    #    "这台机器恰好有 Maven 且环境变量对"。新增 clone 的人什么都不用配。
+    if [ -x ./mvnw ]; then
+        echo "./mvnw"
+        return 0
+    fi
     # ① 显式指定优先
     if [ -n "${JCC_MVN_CMD:-}" ]; then
         echo "$JCC_MVN_CMD"
@@ -120,8 +128,11 @@ MVN_CMD=""
 if ! MVN_CMD=$(resolve_mvn); then
     echo "" >&2
     echo "[$TAG] ✗ 未找到可用的 Maven —— 这是环境问题,不是测试失败。" >&2
-    echo "           三选一: ① 把 mvn 加入 PATH  ② 设 MAVEN_HOME=<maven 家目录>" >&2
-    echo "                   ③ 设 JCC_MVN_CMD=\"<你的 mvn 命令>\"" >&2
+    echo "           本仓已带 Maven Wrapper(./mvnw),若上面没生效请检查:" >&2
+    echo "             ① git clone 是否完整(Wrapper 脚本可能被 .gitattributes 过滤掉)" >&2
+    echo "             ② ./mvnw 是否有可执行位(chmod +x mvnw)" >&2
+    echo "           或手动指定: ③ 把 mvn 加入 PATH  ④ 设 MAVEN_HOME=<maven 家目录>" >&2
+    echo "                       ⑤ 设 JCC_MVN_CMD=\"<你的 mvn 命令>\"" >&2
     echo "           确需强推: JCC_SKIP_PREPUSH=1 git push ..." >&2
     exit 2
 fi

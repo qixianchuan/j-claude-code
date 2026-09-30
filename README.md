@@ -67,7 +67,8 @@
 ```bash
 # 1. 构建
 cd j-claude-code
-mvn -q -DskipTests package
+# 用仓库自带的 Maven Wrapper(无需预装 Maven;Windows 用 mvnw.cmd)
+./mvnw -q -DskipTests package
 
 # 完整性校验(可选):发布包附带 sha256sums.txt;本地构建可比对
 # Linux/macOS/Git Bash:
@@ -132,15 +133,24 @@ git clone https://gitee.com/qixianchuan/j-claude-code.git
 cd j-claude-code
 
 # 构建 JAR(约 2.3MB)
-mvn -q -DskipTests package
+./mvnw -q -DskipTests package
 
-# 运行测试(mvn test,当前 1017 用例:1015 通过 / 2 跳过)
-mvn test
+# 运行测试(当前 1017 用例:1015 通过 / 2 跳过;含覆盖率门禁)
+./mvnw test
 ```
+
+> **关于 `mvnw`**:本仓自带 Maven Wrapper,版本由
+> `.mvn/wrapper/maven-wrapper.properties` 钉死(Maven 3.9.11)。用 `./mvnw`(Windows 为
+> `mvnw.cmd`)而不是裸 `mvn`,就不必在本机先装 Maven,也不会因为装的是别的版本而
+> 出现"我这能跑你那不能跑"。已装 Maven 的话 `mvn test` 同样可用。
+>
+> Linux/macOS 上若报 `Permission denied`,执行一次 `chmod +x mvnw` 即可。
 
 ### 推送门禁与提交树校验
 
 推送受 `.githooks/pre-push` 门禁保护(启用方式:`git config core.hooksPath .githooks`,每个克隆一次性):推送前在 **HEAD 的干净临时 worktree** 里跑全量测试,红即拒绝——测的是"将要被推送的提交树"而非工作区,专防"工作区绿、提交树缺文件"(R506 事故类)。退出码语义:0 通过 / 1 测试未通过 / 2 环境问题(与测试失败分开报,不谎报)。逃生口:`JCC_SKIP_PREPUSH=1 git push`(显式跳过)。
+
+门禁优先使用仓库自带的 `./mvnw`,因此不依赖本机是否装了 Maven、装的是哪个版本——这正是 R511 那次"找不到 Maven 却被当成测试未通过"事故的根治点:找不到 Maven 现在几乎不可能发生,真发生也会以退出码 2 明确报"环境问题"。
 
 推送后可再跑 `scripts/post-push-verify.sh` 校验 **origin/master**(远端真正的内容),覆盖其它机器绕过本机门禁的推送路径。托管 CI 说明:Gitee Go 的 Maven 单测插件官方最高支持 JDK 17,本仓需要 21,故未采用;`.gitee/workflows/build.yml`(GH 语法,JDK 21)保留待引擎验证,不指望它。
 

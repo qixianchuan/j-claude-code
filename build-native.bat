@@ -47,21 +47,31 @@ if errorlevel 1 (
 )
 call native-image --version
 
+REM Maven: prefer the repo's own wrapper (needs nothing installed); else PATH mvn.
+if exist "%~dp0mvnw.cmd" goto :have_maven
 where mvn >nul 2>&1
 if errorlevel 1 (
-  echo [FATAL] mvn not on PATH.
-  echo         Add Maven's bin to PATH, or run this script from a shell that has it.
+  echo [FATAL] no Maven found.
+  echo         Neither "%~dp0mvnw.cmd" nor mvn on PATH.
+  echo         Check the clone is complete, or add Maven's bin to PATH.
   exit /b 1
 )
 
+:have_maven
 cd /d "%~dp0"
 if errorlevel 1 (
   echo [FATAL] cannot enter repo dir "%~dp0"
   exit /b 1
 )
 
-echo [BUILD] mvn -B -Pnative -DskipTests package
-mvn -B -Pnative -DskipTests package
+if exist "%~dp0mvnw.cmd" (
+  echo [BUILD] mvnw.cmd -B -Pnative -DskipTests package
+  call "%~dp0mvnw.cmd" -B -Pnative -DskipTests package
+) else (
+  echo [BUILD] mvn -B -Pnative -DskipTests package
+  mvn -B -Pnative -DskipTests package
+)
 set "RC=%errorlevel%"
-echo [EXIT] mvn exit code: %RC%
+echo [EXIT] exit code: %RC%
+REM 透传退出码:调用方(如 scripts/release.sh native)据此判断成败
 exit /b %RC%
