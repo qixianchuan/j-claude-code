@@ -110,9 +110,58 @@ class LegacyLayoutCompatTest {
         SettingsManager.saveProjectAllow(cwd, "Bash(new)");
 
         Path newFile = cwd.resolve(".jclaudecode").resolve("settings.json");
-        assertTrue(Files.isRegularFile(newFile), "写入必须落在新位置: " + newFile);
+        assertTrue(Files.isRegularFile(newFile), "写入必须落在新位置 " + newFile);
         assertTrue(Files.readString(newFile).contains("Bash(new)"));
         assertEquals("{\"permissions\": {\"allow\": [\"Bash(old)\"]}}", Files.readString(legacy),
                 "旧文件不得被改写(双读单写:兼容读,但不回写旧路径)");
+    }
+
+    /**
+     * 审查批次 1 严重 1 回归:新位置不得用"只含本次改动"的空壳<b>遮蔽</b>旧文件。
+     *
+     * <p>修复前 {@code saveProjectAllow} 写新位置时不做任何基线合并,旧布局项目点一次
+     * "永久允许"就凭空生成 {@code {"permissions":{"allow":["Bash(new)"]}}};而
+     * {@code projectSettingsForRead} 新位置优先 → 旧文件里的 deny/hooks/systemAppend
+     * 从此静默失效。与 {@code newLocationWinsWhenBothExist} 叠加即构成静默规则丢失。
+     */
+    @Test
+    void writeToNewLocationCarriesLegacyContentInsteadOfShadowing() throws Exception {
+        legacySettings("""
+                {"permissions": {"deny": ["Bash"]}, "systemAppend": "旧布局追加提示词",\
+                 "hooks": {"PreToolUse": [{"matcher": "Read", "command": "exit 2"}]}}
+                """);
+
+        SettingsManager.saveProjectAllow(cwd, "Bash(new)");
+
+        SettingsManager.PermissionSettings perms = SettingsManager.load(
+                dev.jclaudecode.JccPaths.globalSettingsForRead(),
+                dev.jclaudecode.JccPaths.projectSettingsForRead(cwd),
+                null, true);
+        assertTrue(perms.deny().contains("Bash"),
+                "写一次 allow 不得弄丢旧文件里的 deny 规则(实际:" + perms.deny() + ")");
+        assertEquals("旧布局追加提示词", SettingsManager.loadSystemAppend(cwd).systemAppend(),
+                "写一次 allow 不得弄丢旧文件里的 systemAppend");
+
+        SettingsManager.HooksSettings hooks = SettingsManager.loadHooks(
+                dev.jclaudecode.JccPaths.globalSettingsForRead(),
+                dev.jclaudecode.JccPaths.projectSettingsForRead(cwd),
+                null, true);
+        assertEquals(1, hooks.preToolUse().size(), "写一次 allow 不得弄丢旧文件里的 hooks");
+    }
+
+    /** 同一缺陷的另一入口:切主题配色也不该把安全规则写没。 */
+    @Test
+    void themeWriteCarriesLegacyContentInsteadOfShadowing() throws Exception {
+        legacySettings("{\"permissions\": {\"deny\": [\"Bash\"]}}");
+
+        assertTrue(dev.jclaudecode.cli.Cli.persistTheme(cwd, "dark"),
+                "persistTheme 应落盘成功");
+
+        SettingsManager.PermissionSettings perms = SettingsManager.load(
+                dev.jclaudecode.JccPaths.globalSettingsForRead(),
+                dev.jclaudecode.JccPaths.projectSettingsForRead(cwd),
+                null, true);
+        assertTrue(perms.deny().contains("Bash"),
+                "切主题不得弄丢旧文件里的 deny 规则(实际:" + perms.deny() + ")");
     }
 }

@@ -408,6 +408,39 @@ public final class SettingsManager {
     }
 
     /**
+     * 写入前的基线对象(审查批次 1 严重 1 修复)。
+     *
+     * <p>notes/379 §3 的取舍是"双读单写":<b>写永远落新位置</b>,旧文件只读不回写。
+     * 该原则要保住的两条是"老用户不丢东西"与"不污染旧路径"。原实现只满足了后者 ——
+     * 写新位置时若文件不存在就<b>凭空建一个只含本次改动的空壳</b>,而
+     * {@link dev.jclaudecode.JccPaths#projectSettingsForRead} 是新位置优先,于是新壳
+     * 立刻遮蔽旧文件,旧文件里的 {@code deny}/{@code hooks}/{@code systemAppend} 静默失效。
+     * 触发门槛极低:旧布局项目只要点一次"永久允许"或切一次主题配色,拒绝规则就没了。
+     *
+     * <p>本方法按"新优先、新缺则旧"取基线,写出的新文件因此是旧内容的超集 ——
+     * 既不丢东西,也不回写旧路径,迁移还顺带完成了。
+     *
+     * @param cwd 工作目录
+     * @return 可安全修改的 ObjectNode(不会是 null)
+     */
+    public static ObjectNode projectSettingsForWrite(Path cwd) {
+        Path seed = dev.jclaudecode.JccPaths.projectSettingsForRead(cwd);
+        ObjectNode fresh = MAPPER.createObjectNode();
+        if (!Files.isRegularFile(seed)) {
+            return fresh;
+        }
+        try {
+            JsonNode existing = MAPPER.readTree(Files.readString(seed, StandardCharsets.UTF_8));
+            if (existing != null && existing.isObject()) {
+                return (ObjectNode) existing;
+            }
+        } catch (IOException e) {
+            System.err.println("[警告] 项目设置文件损坏,已重建: " + seed);
+        }
+        return fresh;
+    }
+
+    /**
      * 把一条 allow 规则永久写入项目设置文件(仅 Bash 命令使用,notes/13 D2)。
      *
      * <p>不变量:已存在的同文规则直接返回(幂等,不会把 allow 越点越长);
@@ -423,19 +456,7 @@ public final class SettingsManager {
      */
     public static void saveProjectAllow(Path cwd, String rule) throws IOException {
         Path file = projectSettingsFile(cwd);
-        ObjectNode root = MAPPER.createObjectNode();
-        if (Files.isRegularFile(file)) {
-            try {
-                JsonNode existing = MAPPER.readTree(Files.readString(file, StandardCharsets.UTF_8));
-                if (existing.isObject()) {
-                    root = (ObjectNode) existing;
-                }
-            } catch (IOException e) {
-                // 原文件损坏:重建(不覆盖用户其它文件,仅丢损坏设置)
-                System.err.println("[警告] 项目设置文件损坏,已重建: " + file);
-                root = MAPPER.createObjectNode();
-            }
-        }
+        ObjectNode root = projectSettingsForWrite(cwd);
         // R501 修复(R494-499 复盘):这里必须是"存在且类型对就用,否则**替换该段**"的
         // 原有语义。不能用 withObject/withArray——Jackson 2.17 实测(探针)对"存在但非
         // 对象/数组"的现值抛 UnsupportedOperationException(默认 OverwriteMode.NULLS),

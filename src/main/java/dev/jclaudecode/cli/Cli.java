@@ -1490,9 +1490,18 @@ public final class Cli {
         }
 
         // .jclaudecode/settings.json
+        // 审查批次 1 严重 1:旧布局项目**不能**在这里建新文件。模板里带 "deny": [],
+        // 一旦建出来,projectSettingsForRead 就会优先命中它,旧 .jcc/settings.json 里的
+        // deny/hooks/systemAppend 全部静默失效 —— 而 /init 恰恰是官方推荐的初始化命令,
+        // 用户为了"装好环境"反而丢掉安全规则,这是最坏的触发路径。
+        // 处置:旧布局下一律不建,只提示合并(与下方旧布局提示同一口径,不自动搬数据)。
         try {
             if (Files.exists(settingsPath)) {
                 out.println("[/init] " + settingsPath + " 已存在,跳过");
+            } else if (legacyLayout) {
+                out.println("[/init] 检测到旧设置 " + dev.jclaudecode.JccPaths.legacyProjectSettingsFile(cwd)
+                        + ",仍在生效;为避免空模板遮蔽它(deny/hooks 会失效),本次不创建 "
+                        + settingsPath);
             } else {
                 String settingsTemplate = "{\n"
                         + "  \"deny\": [],\n"
@@ -2310,19 +2319,18 @@ public final class Cli {
      * (主题切换本身仍在本进程生效,只是没落盘)。
      */
     public static boolean persistTheme(Path cwd, String name) {
+        // 审查批次 1 严重 1:写永远落新位置(notes/379 "双读单写"),但基线取
+        // SettingsManager.projectSettingsForWrite —— 新位置不存在时以旧 .jcc/settings.json
+        // 内容为基线。否则旧布局项目切一次配色就会建出空壳新文件,遮蔽旧文件,
+        // 把用户的 deny/hooks/systemAppend 一起废掉(改配色不该动安全规则)。
         Path settingsFile = dev.jclaudecode.JccPaths.projectSettingsFile(cwd);
         try {
             com.fasterxml.jackson.databind.ObjectMapper mapper =
                     new com.fasterxml.jackson.databind.ObjectMapper();
-            com.fasterxml.jackson.databind.node.ObjectNode root;
-            if (Files.isRegularFile(settingsFile)) {
-                com.fasterxml.jackson.databind.JsonNode parsed = mapper.readTree(settingsFile.toFile());
-                root = parsed != null && parsed.isObject()
-                        ? (com.fasterxml.jackson.databind.node.ObjectNode) parsed
-                        : mapper.createObjectNode();
-            } else {
+            com.fasterxml.jackson.databind.node.ObjectNode root =
+                    dev.jclaudecode.tool.SettingsManager.projectSettingsForWrite(cwd);
+            if (!Files.isRegularFile(settingsFile)) {
                 Files.createDirectories(settingsFile.getParent());
-                root = mapper.createObjectNode();
             }
             root.put("theme", name);
             mapper.writerWithDefaultPrettyPrinter().writeValue(settingsFile.toFile(), root);
