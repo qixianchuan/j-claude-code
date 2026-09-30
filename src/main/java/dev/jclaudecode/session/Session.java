@@ -153,40 +153,48 @@ public final class Session {
         }
         Session session = open(transcriptFile);
         int lineIndex = 0;
-        for (String line : Files.readAllLines(transcriptFile, StandardCharsets.UTF_8)) {
-            lineIndex++;
-            String trimmed = line.strip();
-            if (trimmed.isEmpty()) {
-                continue;
-            }
-            try {
-                JsonNode node = MAPPER.readTree(trimmed);
-                String type = node.path("type").asText("");
-                if ("session_meta".equals(type)) {
-                    session.meta = trimmed;
+        // 审查批次 8 严重 1:原用 Files.readAllLines,把整个转写先物化成 List<String>
+        // 再逐行解析 —— 峰值内存约为文件体积的两倍(原始行 + 解析后的节点)。
+        // 长会话或含 base64 图片时足以 OOM,且 OOM 发生在读取阶段、连坏行降级
+        // (notes/52)都来不及生效。改为流式逐行读,内存降到单行量级。
+        try (java.io.BufferedReader reader =
+                     Files.newBufferedReader(transcriptFile, StandardCharsets.UTF_8)) {
+            String raw;
+            while ((raw = reader.readLine()) != null) {
+                lineIndex++;
+                String trimmed = raw.strip();
+                if (trimmed.isEmpty()) {
                     continue;
                 }
-                if ("compaction".equals(type)) {
-                    session.compactions.add(new CompactionRecord(
-                            node.path("summary").asText(""),
-                            node.path("preservedMessages").asInt(0)));
-                    session.transcript.add(trimmed);
-                    continue;
+                try {
+                    JsonNode node = MAPPER.readTree(trimmed);
+                    String type = node.path("type").asText("");
+                    if ("session_meta".equals(type)) {
+                        session.meta = trimmed;
+                        continue;
+                    }
+                    if ("compaction".equals(type)) {
+                        session.compactions.add(new CompactionRecord(
+                                node.path("summary").asText(""),
+                                node.path("preservedMessages").asInt(0)));
+                        session.transcript.add(trimmed);
+                        continue;
+                    }
+                    String role = node.path("role").asText("");
+                    if ("user".equals(role) || "assistant".equals(role)) {
+                        session.messages.add(parseMessage(node));
+                        session.transcript.add(trimmed);
+                    }
+                    // session_meta 等其他行:保留原文但不解析(避免丢失)
+                    else {
+                        session.transcript.add(trimmed);
+                    }
+                } catch (Exception e) {
+                    // 坏行跳过+警告(notes/52):不中断恢复,打印行号与原因便于排查。
+                    // lineIndex 已在循环开头自增,此处直接用它即可(审查 §2.31 修正 off-by-one)
+                    System.err.println("[警告] 会话文件第 " + lineIndex + " 行解析失败,已跳过: "
+                            + e.getMessage() + " 内容: " + (trimmed.length() > 80 ? trimmed.substring(0, 80) + "…" : trimmed));
                 }
-                String role = node.path("role").asText("");
-                if ("user".equals(role) || "assistant".equals(role)) {
-                    session.messages.add(parseMessage(node));
-                    session.transcript.add(trimmed);
-                }
-                // session_meta 等其他行:保留原文但不解析(避免丢失)
-                else {
-                    session.transcript.add(trimmed);
-                }
-            } catch (Exception e) {
-                // 坏行跳过+警告(notes/52):不中断恢复,打印行号与原因便于排查。
-                // lineIndex 已在循环开头自增,此处直接用它即可(审查 §2.31 修正 off-by-one)
-                System.err.println("[警告] 会话文件第 " + lineIndex + " 行解析失败,已跳过: "
-                        + e.getMessage() + " 内容: " + (trimmed.length() > 80 ? trimmed.substring(0, 80) + "…" : trimmed));
             }
         }
         int repaired = repairOrphanToolUses(session);
