@@ -260,9 +260,55 @@
       `cancelRequested`、`TokenEstimator:48` 常量 `IMAGE_TOKEN_COST`)各自的单行
       文档,只是恰好紧贴在上一段 Javadoc 之后。格式合法,不动。
 
-## 阶段 4:待重新推导(`llm/` `mcp/` `net/` `session/`)
+## 阶段 4:`llm/` `mcp/` `net/` `session/` 重新推导(38 文件 / 7,695 行)
 
-覆盖率分别 80.7% / 85.8% / 97.0% / 93.2%。
+**结论:未发现需要修的缺陷。** 这不是"没查",而是逐项扫过后确认现状正确。
+
+### 全量扫描(零命中)
+
+- 长生命周期集合无任何 remove/clear/removeIf → **0**
+- `toLowerCase()` / `toUpperCase()` 未指定 `Locale.ROOT` → **0**
+- 字符串 `==` 比较 → **0**
+
+### 逐处核实,判定正确(附理由)
+
+- [-] ~~`WithRetry` 网络重试无上限~~ **我最初判错了**。看到
+      `shouldRetryNetwork`(`:111`)没有 `attempt >= 2` 上限,而同文件
+      `shouldRetryHttp`(`:90`)有,以为网络错误会无限重试。实际上限在**入口**
+      `shouldRetry(IOException, int)`(`:46`):`attempt >= MAX_ATTEMPTS(=3)` 直接
+      返回 -1。5xx 那条更紧的上限是**按状态码分档的有意设计**(注释写了
+      "最多 2 次重试,比限流更保守")。**无缺陷。**
+- [-] ~~`Session.softDelete` 跨进程竞态~~ 目标名用毫秒时间戳,两次软删落在同一毫秒
+      会撞名;但 `Files.move` 未带 `REPLACE_EXISTING`,撞名时**抛异常而非静默覆盖**,
+      即失败是响的、不丢数据。实例 `synchronized` 只覆盖同 JVM,但跨进程场景下的
+      表现同样安全。维持低severity 记录,不改。
+- [-] ~~`OAuthCallbackServer` 缺少鉴权~~ 它不是鉴权型服务(一次性收 OAuth code),
+      真正的防护是 **`state` 校验**(:83-89,notes/347 引 RFC 6749 §10.12 CSRF),
+      且只绑 127.0.0.1、`close()` 幂等、`start()` 防重复启动。**设计到位,无缺陷。**
+
+### 记录但**故意不改**的两点
+
+- **查询串不做百分号解码**(`extractParam`,`OAuthCallbackServer:109`):拿到的是
+  `getRawQuery()` 的原始值,若授权码含需转义字符会原样带回。按 RFC 3986,
+  URI 查询里的 `+` 是**字面加号**,不是空格;而 `URLDecoder.decode` 会把它转成空格
+  —— 用它"修"反而会破坏当前可用的路径。故维持原样。
+  实际影响很小:主流授权服务器的 code 用 URL-safe 字母表,不含需转义字符。
+- **`close()` 不会唤醒阻塞中的 `awaitCode`**:唯一的调用方 `OAuthTrigger.run()`
+  用 try-with-resources,`close()` 在 `awaitCode` **返回之后**才执行,
+  二者不并发,该情形**不可达**。属 API 健壮性备注,非现存缺陷。
+
+### 顺带确认
+
+- `SessionJanitor` 是本仓工程质量的上位样本:三条纪律(只删可证明是垃圾 / 新鲜度
+  保护 / 失败不致命)各自带理由,`purge` 在扫描与删除之间**再校验一次**(TOCTOU),
+  只读直接子目录、不跟随符号链接。**无待办。**
+- `ShellRunner` 命令以单个 argv 元素交给 `ProcessBuilder`,不经二次分词(阶段 3 已记)。
+
+## 阶段 4 之后:全审查完成
+
+四个阶段的重新推导已覆盖 `cli/` `tui/` `tool/` `llm/` `mcp/` `net/` `session/`
+共 106 个主源文件。剩余为 `root` 包(`Main` `JccPaths`)、`model/`(2 文件)与
+资源目录,体量小且已在阶段 0/1 与严重项修复中覆盖。
 
 ## 阶段 5:待重新推导(构建 / CI / 脚本 / 文档)
 
