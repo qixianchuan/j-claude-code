@@ -73,17 +73,21 @@
       **但原用例仍是暗的**。`[!]` 需查 CI 日志确认。
 - [ ] **一般** README 声明"988 个用例全绿"与"988 用例,2 skipped"矛盾 → 已由实测判定,
       合并到上面那条一起改。
-- [ ] **一般** `mvn` 不在 `PATH` 且仓库无 `mvnw` → `pre-push-check.sh` 很可能从未在本机
+- [x] **一般** `mvn` 不在 `PATH` 且仓库无 `mvnw` → `pre-push-check.sh` 很可能从未在本机
       成功执行。**提交 Maven Wrapper** 可一并解决此条与 `build-native.bat` 路径耦合。
-- [ ] **一般** `pom.xml` 无 jacoco `check` goal / `<rule>` / `<limit>` → 覆盖率可静默回退。
-      建议先按现状设基线(指令 0.75,当前 0.766)。
+- [x] **一般** `pom.xml` 无 jacoco `check` goal / `<rule>` / `<limit>` → 覆盖率可静默回退。
+      **已修**:加 `jacoco:check`,BUNDLE ≥ 0.75(实测 0.766)、PACKAGE ≥ 0.50(最差 tui
+      实测 0.540)。已验证门禁真的会失败(临时把阈值调到 0.99,构建按预期变红)。
 - [ ] **建议** 覆盖率最低的类:`GoalRunner` 10.2%、`Fullscreen` 24.9%、`Providers` 43.5%、
       `TestsPassValidator` 45.6%、`TodoTool` 51.5%、`Cli` 52.9%。按"缺陷严重度 × 未覆盖量"
       排序补测。
 - [ ] **建议** 把覆盖率摘要接入 `pre-push-check.sh`(读 `target/site/jacoco/jacoco.csv`)。
-- [!] **建议** `target/test-home` 无界增长(现存 9,896 个 junit 会话目录、2.12 MB)→
-      surefire 的 `jcc.home` 沙箱跨运行从不清理。属**真实长期 bug**,建议测试前 `mvn clean`
-      或给该目录加清理逻辑。
+- [-] **建议** ~~`target/test-home` 无界增长~~ → **复核后撤回**。`jcc.home` 指向
+      `${project.build.directory}/test-home`,即**在 `target/` 内**,`mvn clean` 会整体清掉,
+      所以是有界的。实测约 20 轮 `mvn test` 累积 2.12 MB(≈100 KB/轮),属可忽略的噪音,
+      不值得为它加清理逻辑。同理其中的 `audit.jsonl`(0.47 MB)不是缺陷 ——
+      生产路径的 `PermissionGate.writeAudit` **已有**轮转(notes R502 / `DEFAULT_MAX_AUDIT_BYTES`),
+      只是测试不触发轮转路径而已。
 
 ### 批次 12 — 测试套件总览
 

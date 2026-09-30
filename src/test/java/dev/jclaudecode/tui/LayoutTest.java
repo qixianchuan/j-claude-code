@@ -60,13 +60,22 @@ class LayoutTest {
         }
     }
 
-    /** 近似显示宽度:CJK/边框字符按 2 宽。 */
+    /**
+     * 近似显示宽度 —— 已删除(审查批次 12)。
+     *
+     * <p>原实现在测试里复制了一遍宽度算法(按 {@code charAt(i) > 0x2E7F ? 2 : 1} 累加),
+     * 这正是 {@code Layout.displayWidth} 的 Javadoc 明确禁止的:"测试里不要复制一遍算法
+     * —— 那既不验证任何东西,又会在算法变化时天然全绿"。更糟的是这个近似版与真实实现
+     * 存在实质差异:真实口径按<b>码点</b>遍历并有完整的 CJK / emoji / BMP-emoji
+     * presentation 判定({@code charWidth} + {@code isBmpEmojiPresentation}),
+     * 而复制版按 char 累加,遇到代理对会数成 2 —— 于是"emoji 宽度"这类用例验的其实是
+     * 复制版的错值,而不是被测代码。
+     *
+     * <p>改为直接调用包内可见的 {@code Layout.displayWidth} —— 它是 package-private,
+     * 与本测试同包,本就为同源断言而留。
+     */
     private static int displayWidth(String text) {
-        int w = 0;
-        for (int i = 0; i < text.length(); i++) {
-            w += text.charAt(i) > 0x2E7F ? 2 : 1;
-        }
-        return w;
+        return Layout.displayWidth(text);
     }
 
     @Test

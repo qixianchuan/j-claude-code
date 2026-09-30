@@ -42,8 +42,13 @@ class PermissionGateAuditTest {
         // JCC_AUDIT=0 分支在 env 读取时短路,此处验证接缝文件为空路径时不写:
         // 直接断言 disable 语义——setAuditFileForTest(null) 回退默认路径,无法安全断言,
         // 故只验证 check 不抛异常(审计 fail-soft 契约)
-        gate.check("Read", "./a.java", true, true);
-        assertTrue(true);
+        //
+        // 审查批次 12:原为 assertTrue(true) —— 恒真断言,等于什么都没验。用例名字与
+        // 上面注释声称的契约都是"不抛异常",那就用真正做这件事的断言,而不是让读者
+        // 以为这里验过什么。
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(
+                () -> gate.check("Read", "./a.java", true, true),
+                "审计是 fail-soft 设施:写审计失败不得反过来影响裁决主流程");
     }
 
     /**
