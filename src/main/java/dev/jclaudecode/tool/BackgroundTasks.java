@@ -60,9 +60,10 @@ public final class BackgroundTasks {
      * @return 面向模型的说明(任务号+日志路径+查看方式);启动失败返回可读错误
      */
     public String start(String command) {
+        Path dir = null;
+        boolean processStarted = false;
         try {
             final int seq;
-            final Path dir;
             synchronized (BackgroundTasks.class) {
                 seq = nextSeq();
                 dir = root.resolve(String.format(Locale.ROOT, "%04d", seq));
@@ -73,6 +74,7 @@ public final class BackgroundTasks {
             pb.redirectOutput(ProcessBuilder.Redirect.to(log.toFile()));
             pb.redirectErrorStream(true); // stdout/stderr 合一:后台日志读一份就够
             Process process = pb.start();
+            processStarted = true;
             process.getOutputStream().close(); // 不喂 stdin:后台命令不该等输入
 
             ObjectNode meta = MAPPER.createObjectNode();
@@ -88,6 +90,23 @@ public final class BackgroundTasks {
                     + "\n日志: " + log + "\n查看进度: Read 该日志,或请用户执行 /tasks。"
                     + "后台任务不受 timeout 约束,结束与否以日志/进程状态为准。";
         } catch (IOException e) {
+            // 审查批次 5 修复:仅当**进程根本没起来**时,清掉占位目录。
+            // 否则留下一个既没有 meta.json(被 list() 静默跳过)、又不会被 prune 及时
+            // 清掉的幽灵目录 —— prune 只删超出 MAX_KEEP 的,而 nextSeq 取 max+1,
+            // 于是这个序号被永久占掉,直到目录数量涨过 MAX_KEEP 才被顺带回收。
+            //
+            // 为什么必须判 processStarted:本方法后半段(meta.json 落盘)也可能抛
+            // IOException,那时进程已经在跑、stdout 已重定向到该目录的 output.log。
+            // 无条件删目录会留下一个**没人管的后台进程**,日志文件被删、meta 也没有,
+            // 比留个空目录更糟。进程拉起与 meta 落盘都在类锁外,但序号唯一,
+            // 故"进程未起"时本方法仍独占地拥有该目录,删它安全。
+            if (dir != null && !processStarted) {
+                try {
+                    deleteRecursively(dir);
+                } catch (IOException ignored) {
+                    // 清理失败不掩盖真正的启动错误
+                }
+            }
             return "后台启动失败: " + e.getMessage() + "(可改用前台执行重试)";
         }
     }
