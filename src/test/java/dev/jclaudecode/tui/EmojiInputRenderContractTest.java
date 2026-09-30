@@ -62,7 +62,7 @@ class EmojiInputRenderContractTest {
         for (int i = 0; i < out.length(); i++) {
             char ch = out.charAt(i);
             assertFalse(Character.isHighSurrogate(ch) && i == out.length() - 1,
-                    "截断结果不得以孤立的���代理项结尾: " + out);
+                    "截断结果不得以孤立的高代理项结尾: " + out);
         }
     }
 

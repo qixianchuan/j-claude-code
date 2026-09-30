@@ -310,7 +310,17 @@ public final class Hooks {
             // 大于管道缓冲(~4-64KB)且钩子脚本不消费 stdin(如 `echo ok`),write() 永久
             // 阻塞 —— waitFor(JCC_HOOK_TIMEOUT_MS) 根本执行不到,超时形同虚设,
             // 一次大 payload 的 Write/Edit 钩子就把整个回合卡死。
-            Thread.ofVirtual().start(() -> {
+            //
+            // 审查批次 5 复核:原稿拿到 Thread 引用却从不 join,与 outDrain/errDrain 的
+            // 有界 join 口径不一致。此处补齐 —— 不是为了 Result 的数据(它只含 stdout/
+            // stderr,stdin 永不回读),而是为了两点:
+            //   ① 进程已退出但写线程仍卡在管道 write 上时,Process 的 pipe I/O 会 pin
+            //      住载体线程(Java 21 虚拟线程在 ProcessPipe 上仍走 synchronized I/O),
+            //      钩子密集时可能饿死调度器;
+            //   ② 提前返回会让线程在方法外继续触碰已退出的进程对象。
+            // 有界 join 而非无限 join:脚本不读 stdin 时 write 可能一直阻塞,不能让它
+            // 拖住主流程 —— destroyForcibly() 断管后它会自行结束。
+            Thread stdinWriter = Thread.ofVirtual().start(() -> {
                 try (var sink = p.getOutputStream()) {
                     sink.write(stdinJson.getBytes(StandardCharsets.UTF_8));
                 } catch (IOException ignored) {
@@ -327,11 +337,13 @@ public final class Hooks {
                 p.destroyForcibly();
                 outDrain.join(1000);
                 errDrain.join(1000);
+                stdinWriter.join(1000);
                 return new Result(-1, out.toString(), "hook 超时(" + timeoutMs
                         + "ms,可用 JCC_HOOK_TIMEOUT_MS 调整),已强杀");
             }
             outDrain.join(1000);
             errDrain.join(1000);
+            stdinWriter.join(1000);
             return new Result(p.exitValue(), out.toString(), err.toString());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
