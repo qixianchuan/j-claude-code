@@ -220,9 +220,45 @@
 - [ ] **建议** `Cli.help()` 105 行的帮助文本内联在代码里;可考虑移成资源,
       但保留在代码里便于按条件裁剪,属口味问题。
 
-## 阶段 3:待重新推导(`tool/`)
+## 阶段 3:`tool/` 重新推导(37 文件 / 7,354 行)
 
-体量最大(12,259 指令,85.1%)。
+### 已修复
+
+- [x] **一般(文档完整性)** 5 处 Javadoc 因"两块叠放"而被 javadoc **静默丢弃**。
+      两块 `/** … */` 相邻时,javadoc 只认最后一块 —— 前面那块变成悬空注释,
+      其中的设计理由与 `@param` / `@return` 在生成文档里**完全看不见**。
+      逐处核实后确认 4 处为真缺陷(均已修),另 4 处为误报(见下):
+      - `Cli.java` — 描述 `effortLine` 的整块文档(含 3 个 `@param` 与 `@return`)
+        漂在 22 行之外,而 `effortLine` 自身**没有任何注释**。已迁回其声明前。
+      - `Cli.java` — 一份**过时**的 `/status` 说明(notes/193)残留在
+        `statusLines` 声明之外,而该方法已有更新的 notes/200 版本且更完整。
+        属编辑残留,已删。
+      - `AgentLoop.java` — 描述 Stop hook 出口的文档(含 `@param result` /
+        `@return`)漂在 `finishTurn` 声明之外,该方法自身无注释。已迁回。
+      - `AgentRoles.java` — 描述 `resolvePrompt` 的文档漂在 `resolveRole` 之外,
+        该方法自身无注释。已迁回。
+      - `ShellRunner.java` — `isWindows` / `outputCharset` 各有一处"散文块 +
+        光秃 `@return` 块"叠放,散文被丢弃。已合并为单块。
+
+### 已复核,判定不是问题
+
+- [-] ~~无界增长的集合~~ 全量扫"长生命周期集合且无任何 remove/clear/removeIf":
+      **零命中**。(阶段 2 在 `UiState.blocks` 找到的那类缺陷在 `tool/` 不存在。)
+- [-] ~~走文件路径的工具绕过 PathSafety~~ 逐工具核实后**无遗漏**。
+      ⚠️ 第一次扫描的结论是错的:我用 `\.path\("` 当"取路径字段"的特征,
+      结果命中的是 **Jackson 的 `JsonNode.path()`**(JSON 字段导航),不是文件系统路径 ——
+      `TodoTool` / `ToolSearchTool` 因此被误报。真正读文件路径的
+      Read/Write/Edit/Glob/Grep/RepoMap 全部经 `PathSafety`,`BashTool` 那处已在
+      `1e4cc81` 修掉。
+- [-] ~~`ShellRunner` 命令拼接有注入风险~~ 命令以**单个 argv 元素**交给
+      `ProcessBuilder`,不经二次分词;`sh -lc` / `powershell -NoProfile -NonInteractive
+      -Command` 的选择理由都在注释里。`isWindows` 用了 `Locale.ROOT`(注释引阿里手册),
+      `outputCharset` 处理了 JEP 400 之后的 `native.encoding` 细节并有回退。**无待办。**
+- [-] ~~剩余 5 处"叠放 Javadoc"~~ 逐处确认均为**误报**:它们是紧邻的另一个声明
+      (`Cli:809` `handleModelInput`、`Fullscreen:508` `slashCommand`、
+      `AgentLoop:645` 常量 `POOL_SHUTDOWN_WAIT_MS`、`AgentLoop:1202` 字段
+      `cancelRequested`、`TokenEstimator:48` 常量 `IMAGE_TOKEN_COST`)各自的单行
+      文档,只是恰好紧贴在上一段 Javadoc 之后。格式合法,不动。
 
 ## 阶段 4:待重新推导(`llm/` `mcp/` `net/` `session/`)
 

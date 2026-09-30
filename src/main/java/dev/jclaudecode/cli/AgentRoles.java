@@ -207,16 +207,6 @@ public final class AgentRoles {
     }
 
     /**
-     * 角色提示词组装(纯函数,不重扫目录):命中角色返回拼在子任务提示词头部的角色前缀,
-     * 未知角色返回 null(调用方报错并列出可用角色)。
-     *
-     * <p>内置 explore 无正文,前缀为空串(不产生任何提示词噪音)。</p>
-     *
-     * @param roles     {@link #load} 的结果
-     * @param subagent  模型传入的 subagent 名
-     * @return 角色前缀(可能为空串);未知角色返回 null
-     */
-    /**
      * R476:取角色定义(供 SubAgents 读取 tools 白名单);未知角色返回 null。
      */
     public static Role resolveRole(List<Role> roles, String subagent) {
@@ -228,6 +218,16 @@ public final class AgentRoles {
         return null;
     }
 
+    /**
+     * 角色提示词组装(纯函数,不重扫目录):命中角色返回拼在子任务提示词头部的角色前缀,
+     * 未知角色返回 null(调用方报错并列出可用角色)。
+     *
+     * <p>内置 explore 无正文,前缀为空串(不产生任何提示词噪音)。</p>
+     *
+     * @param roles     {@link #load} 的结果
+     * @param subagent  模型传入的 subagent 名
+     * @return 角色前缀(可能为空串);未知角色返回 null
+     */
     public static String resolvePrompt(List<Role> roles, String subagent) {
         for (Role r : roles) {
             if (r.name().equals(subagent)) {

@@ -28,8 +28,7 @@ public final class ShellRunner {
      * <p>{@code toLowerCase} 必须指定 {@link Locale#ROOT}:在土耳其语区
      * {@code "WINDOWS".toLowerCase()} 得到 {@code "wındows"}(无点 i),不含 "win",
      * 会误判为非 Windows(阿里巴巴 Java 开发手册:避免 Locale 相关的隐式行为)。
-     */
-    /**
+     *
      * @return 当前是否为 Windows 平台
      */
     public static boolean isWindows() {
@@ -42,8 +41,7 @@ public final class ShellRunner {
      * <p>JDK 18+(JEP 400)起 {@code file.encoding} 恒为 UTF-8,但中文 Windows 控制台
      * 子进程实际按 OEM 代码页(GBK)输出。故 Windows 上取 JDK 的
      * {@code native.encoding} 而非 {@link Charset#defaultCharset()},避免中文输出乱码。
-     */
-    /**
+     *
      * @return 解读子进程输出应使用的字符集;非 Windows 恒为 UTF-8
      */
     public static Charset outputCharset() {

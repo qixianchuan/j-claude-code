@@ -999,17 +999,6 @@ public final class AgentLoop {
     }
 
     /**
-     * Stop hook 出口(notes/370,阶段十 G54):runOnce 的三个正常出口(正常结束/
-     * max_turns/预算熔断)统一经过这里触发 Stop 事件。异常路径不经过——
-     * 异常本身已是需要人看的信号,不再叠加 hook 输出。
-     *
-     * <p>hook 自身的失败在 {@code Hooks} 内部已降级为警告;这里的 catch 是最后一道
-     * 防御,保证 Stop 事件在任何情况下都不改变本轮结果。
-     *
-     * @param result 本轮结果
-     * @return 原样返回的结果
-     */
-    /**
      * R456(G84):组装"被取消"的回合结果。已产出的部分文本作为纯文本 assistant 消息
      * 落盘(下一轮请求合法携带);无输出时不落任何消息。停因记 {@code "cancelled"}。
      * 反向约定:取消**不是错误**——不抛异常、不计失败,与 headless 的 130(中断)语义正交。
@@ -1032,6 +1021,17 @@ public final class AgentLoop {
                 TokenEstimator.statusText(session.messages(), contextLimit));
     }
 
+    /**
+     * Stop hook 出口(notes/370,阶段十 G54):runOnce 的三个正常出口(正常结束/
+     * max_turns/预算熔断)统一经过这里触发 Stop 事件。异常路径不经过——
+     * 异常本身已是需要人看的信号,不再叠加 hook 输出。
+     *
+     * <p>hook 自身的失败在 {@code Hooks} 内部已降级为警告;这里的 catch 是最后一道
+     * 防御,保证 Stop 事件在任何情况下都不改变本轮结果。
+     *
+     * @param result 本轮结果
+     * @return 原样返回的结果
+     */
     private TurnResult finishTurn(TurnResult result) {
         try {
             hooks.stop(result.stopReason());

@@ -498,15 +498,6 @@ public final class Cli {
     }
 
     /**
-     * /effort 的执行与展示(notes/376,阶段十 G62):无参显示当前口径,off 清除覆盖,
-     * 合法级别设置会话覆盖。纯逻辑抽成静态方法便于直测;支持性判定经函数式参数注入。
-     *
-     * @param arg             命令参数(""=查看,off=清除,否则为级别)
-     * @param supportsChecker 模型是否支持 reasoning_effort(注入避免测试依赖真实模型名)
-     * @param model           当前模型名(仅用于展示)
-     * @return 面向用户的文案
-     */
-    /**
      * 当前 provider 是否支持强度参数(notes/386):OpenAI 侧看 {@code reasoning_effort},
      * Anthropic 侧看扩展思考预算。两端共用 {@code /effort},但"是否生效"必须按方言回答。
      */
@@ -527,6 +518,15 @@ public final class Cli {
         return "OpenAI reasoning_effort";
     }
 
+    /**
+     * /effort 的执行与展示(notes/376,阶段十 G62):无参显示当前口径,off 清除覆盖,
+     * 合法级别设置会话覆盖。纯逻辑抽成静态方法便于直测;支持性判定经函数式参数注入。
+     *
+     * @param arg             命令参数(""=查看,off=清除,否则为级别)
+     * @param supportsChecker 模型是否支持 reasoning_effort(注入避免测试依赖真实模型名)
+     * @param model           当前模型名(仅用于展示)
+     * @return 面向用户的文案
+     */
     public static String effortLine(String arg, java.util.function.Predicate<String> supportsChecker,
             String model) {
         boolean supported = supportsChecker.test(model);
@@ -1762,11 +1762,6 @@ public final class Cli {
         return id.length() <= 8 ? id : id.substring(0, 8);
     }
 
-    /**
-     * /status 状态一览(notes/193 D1,round 251):对齐官方 /status 最小集——
-     * provider/model、plan/bypass 权限模式、会话 id 与消息数、上下文占用。
-     * 不做 account/connectivity(jcc 无对应概念,notes/192 §1)。
-     */
     /**
      * 环境自检条目(notes/381,阶段十一 G68):{@code /doctor} 的**静态**部分(不出网)。
      * 纯组装、不打印——REPL 渲染多行、TUI 压成单行,两端消费的是同一份事实。
