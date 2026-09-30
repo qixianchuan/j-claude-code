@@ -3,6 +3,8 @@ package dev.jclaudecode.mcp;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 import java.io.IOException;
 import java.util.List;
@@ -22,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  * 若放任不管,下一次 {@code receiveLine} 会再起一个线程读<b>同一个</b> reader ——
  * 两个线程并发读同一非线程安全的 BufferedReader 会交错、丢行,通道<b>永久性错乱</b>。
  */
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class StdioTransportTimeoutTest {
 
     private String previousTimeout;

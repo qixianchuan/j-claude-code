@@ -2,6 +2,8 @@ package dev.jclaudecode.tool;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -14,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * R488:ProjectTrust 信任台账——指纹只覆盖 hooks 子树、改一个字节即换指纹、
  * 台账损坏视为全部未授权(永远倒向"重新确认"而不是"误放行")。
  */
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class ProjectTrustTest {
 
     @TempDir

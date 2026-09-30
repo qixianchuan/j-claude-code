@@ -5,6 +5,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -25,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 但裁决本身必须走 {@code McpConfig.loadServers} 的真实代码路径 ——
  * 否则测的是替身,门坏了也绿。
  */
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class ProjectMcpTrustTest {
 
     private static final String MCP_FILE = "{\n"

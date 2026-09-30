@@ -35,6 +35,19 @@ import static org.junit.jupiter.api.Assertions.fail;
  * <p><b>用它的人必须自己先被验证</b>:一个"永远通过"的断言等于没有断言。
  * 故 {@code SessionSequenceInvariantTest} 里对每条规则都配了<b>反向用例</b>
  * (构造违规序列 → 断言它必须失败),这才证明它真的在看东西。
+ *
+ * <p><b>什么时候该调用它(约定)</b>:凡是<b>跑过 {@code AgentLoop.runOnce} 的用例</b>,
+ * 都应在断言结果之后补一句 {@code assertLegal(session.messages(), "场景说明")}。
+ * 理由是四条不变量里最致命的那条 —— 孤儿 {@code tool_use} —— 正是 notes/336 那个
+ * "会话永久 400 且不可重试"故障的成因,而最容易产出孤儿的是**截断/取消类路径**:
+ * 预算熔断、max_turns、Ctrl+C、工具阶段取消。这些路径里 assistant 已经带着 tool_use
+ * 落盘、却可能没走到写回 tool_result 那一步。
+ *
+ * <p>现状说明(审查批次 12 提出"仅 3 个用例在用"时统计偏保守):除本类的调用方外,
+ * {@code AgentLoopBudgetTest.stopsWithBudgetExceededBeforeExecutingTool} 也用手写断言
+ * 覆盖了预算熔断的配对(所以那条路径并非裸奔),而 {@code SessionSequenceInvariantTest}
+ * 已对每条规则做了反向验证。缺的是把约定扩散到其余 runOnce 用例 —— 属于
+ * {@code docs/code-review-2026-09-30.md} 里登记的后续项,不必一次改完。
  */
 public final class SessionSequenceAssert {
 

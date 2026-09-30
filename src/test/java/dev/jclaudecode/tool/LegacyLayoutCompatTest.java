@@ -4,6 +4,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -18,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 只存在于旧 {@code <cwd>/.jcc/settings.json} 的配置,升级后仍要生效——
  * 否则老用户会看到"我的权限规则/钩子/追加提示词全都失效了"。
  */
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class LegacyLayoutCompatTest {
 
     @TempDir

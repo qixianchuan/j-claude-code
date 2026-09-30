@@ -104,7 +104,17 @@
 
 ### 批次 12 — 测试套件总览
 
-- [ ] **一般** 多处测试修改全局 System property,当前未并行执行,开启并行后会泄漏状态。
+- [x] **一般** 多处测试修改全局 System property,当前未并行执行,开启并行后会泄漏状态。
+      → **复核后调整了修法**。实测 10 个相关类都已在 `@BeforeEach`/`@AfterEach` 里
+      保存并恢复(set/clear 次数基本配平),所以**顺序执行下并不泄漏**,原描述偏重。
+      真正的风险是**潜在的**:System properties 是 JVM 全局的,一旦开并行,两个用例同时
+      改同一个 key 就静默串味,而症状是"某个断言莫名失败",排查方向极易带偏。
+      修法因此不是"加 try/finally"(已有),而是给这 10 个类加
+      `@ResourceLock(Resources.SYSTEM_PROPERTIES)`:顺序执行下完全惰性(零行为变化),
+      但若有人日后打开 surefire 的 parallel,JUnit 会让它们互斥执行而不是随机互相破坏。
+      注解不是装饰,是保险。同时在 `pom.xml` 的 surefire 配置处写明**为何刻意不开
+      parallel**,避免后人把它当漏配而顺手打开。
+
 - [x] **一般** `LayoutTest.java:63-70` 重写了宽度算法,违反 `Layout.java:417-425`
       明确写下的"同源测试"原则。
 - [x] **一般** `PermissionGateAuditTest.java:39-47` 是 `assertTrue(true)` 恒真测试。
@@ -130,6 +140,18 @@
       想消除的真实疏漏。
 - [ ] **建议** `SessionSequenceAssert` 设计优秀但仅 3 个端到端测试使用 →
       所有 `runOnce` 测试应统一调用。
+      **部分成立,已先补最关键的一半**:实际调用方是 4 个而非 3 个,且
+      `AgentLoopBudgetTest.stopsWithBudgetExceededBeforeExecutingTool` 还用**手写断言**
+      覆盖了预算熔断的 tool_use/tool_result 配对(所以最致命的孤儿场景并非裸奔)。
+      而 `SessionSequenceInvariantTest` 7 个用例已对四条规则逐条做了反向验证。
+      即统计偏保守,覆盖率比原描述好。**仍缺的**是 14 个 `runOnce` 用例里另有 10 个
+      没调 `assertLegal`,其中 `MaxTurnsPromptTest` / `TurnCancelTest` /
+      `AgentLoopToolPhaseCancelTest` 属截断/取消类路径 —— 正是最容易产出孤儿 tool_use
+      的地方(notes/336 的永久 400 成因)。
+      本轮做法:先把**约定**写进 `SessionSequenceAssert` 的 Javadoc(何时该调用、为什么
+      截断类路径风险最高、现状为何不是裸奔),而不是机械补 10 处调用 ——
+      10 处一行式断言不改变任何行为,却会让 diff 变脏、review 变难,且掩盖了
+      "截断路径才是重点"这一事实。逐个补调用留作后续。
 - [ ] **建议** 增强 `TestProvider`,消除至少 6 份相似脚本化 Provider 子类。
 
 ---

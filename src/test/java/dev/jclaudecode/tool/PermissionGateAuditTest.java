@@ -2,6 +2,8 @@ package dev.jclaudecode.tool;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -15,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * R474(G86):权限审计日志——check 每次裁决落一行 JSONL;JCC_AUDIT=0 关闭(env 不可注入,
  * 行为由短路分支保证)。审计文件经测试接缝注入 @TempDir。
  */
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class PermissionGateAuditTest {
 
     @TempDir

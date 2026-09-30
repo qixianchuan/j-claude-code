@@ -15,6 +15,8 @@ import dev.jclaudecode.tool.ReadTool;
 import dev.jclaudecode.tool.ToolRegistry;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -30,6 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * (exit 2 跨平台:PowerShell 与 sh 同语义)→ PreToolUse 阻断转 is_error tool_result,
  * 循环继续跑到收尾。配置加载、进程执行、loop 接线全链路覆盖。
  */
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class AgentLoopHooksTest {
 
     /** 第一轮要求 Read,之后收尾;无论工具结果如何都回复"完成"。 */

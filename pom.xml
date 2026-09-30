@@ -72,6 +72,18 @@
           <systemPropertyVariables>
             <jcc.home>${project.build.directory}/test-home</jcc.home>
           </systemPropertyVariables>
+          <!-- 刻意**不**开 parallel(审查批次 12)。
+               原因:10 个测试类会 System.setProperty 改全局状态(jcc.trust.file、
+               jcc.webfetch.allowPrivate、jcc.audit.maxBytes、jcc.api.idle.timeout.ms、
+               JCC_API_MODEL 等)。这些用例目前都在 @BeforeEach/@AfterEach 里保存并恢复,
+               顺序执行下不会互相污染;但一旦开并行,System properties 是 JVM 全局的,
+               两个用例同时改同一个 key 就会静默串味 —— 而且症状是"某个断言莫名其妙
+               失败",排查方向极易带偏。
+
+               正因如此,那 10 个类都加了 @ResourceLock(Resources.SYSTEM_PROPERTIES):
+               顺序执行下该注解完全惰性(零开销、零行为变化),但若有人日后打开并行,
+               JUnit 会让这些用例互斥执行,而不是让它们随机互相破坏。
+               换句话说:注解不是装饰,是"将来开并行时不会静默腐化"的保险。 -->
         </configuration>
       </plugin>
       <!-- 覆盖率测量(工程化收尾 round 20) -->

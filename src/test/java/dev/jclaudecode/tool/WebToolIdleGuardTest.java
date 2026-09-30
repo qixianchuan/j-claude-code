@@ -5,6 +5,8 @@ import dev.jclaudecode.testing.TestHttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -33,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.fail;
  * 那样只能真等 120 秒。已按同文件 {@code stdioMillis()} 的既有做法加上系统属性
  * {@code jcc.api.idle.timeout.ms} 优先(该处的注释已写明同样理由)。
  */
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class WebToolIdleGuardTest {
 
     private TestHttpServer server;

@@ -7,6 +7,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -26,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * HTML 粗提取(剥 script/style/标签、实体解码、标题)、纯文本直通、
  * 非 2xx 可读报错、scheme 校验、maxChars 截断。本地 HttpServer 全链路。
  */
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class WebFetchToolTest {
 
     private static TestHttpServer server;

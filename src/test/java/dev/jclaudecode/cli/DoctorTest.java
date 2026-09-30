@@ -4,6 +4,8 @@ import dev.jclaudecode.JccPaths;
 import dev.jclaudecode.llm.ProviderInfo;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -23,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 扩展清单走 Skills/AgentRoles 的真实加载器)——诊断如果自己另算一套,
  * 那它给出的结论就只是"看起来对"。
  */
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class DoctorTest {
 
     @TempDir
