@@ -32,7 +32,20 @@ command -v "$MVN" >/dev/null 2>&1 || { echo "找不到 mvn:请设置 PATH 或 MA
 echo "==> mvn 位置:$MVN"
 
 # --- 版本号:只从 pom.xml 读,拒绝二次维护 ---
-VERSION=$(grep -oP '(?<=<version>)[^<]+' pom.xml | head -1)
+# 审查批次 13 一般 1:原用 grep -oP,那是 GNU 扩展 —— macOS 自带的 BSD grep 与
+# busybox grep 都不支持,而本脚本头部明说产物"全平台通用"。BSD 上 VERSION 会解析成
+# 空串,后果是双重的:DIST 变成 "dist/jcc-"(无版本号目录),且下面
+# case 的 *"$VERSION"* 恒匹配(空串是任意串的子串),版本校验形同虚设。
+# 改用 POSIX sed。空结果必须当场失败,不能带着空版本继续走。
+VERSION=$(sed -n 's:.*<version>\(.*\)</version>.*:\1:p' pom.xml | head -1)
+[ -n "$VERSION" ] || { echo "解析 pom.xml 版本号失败(脚本要求 sed 支持 \(..\) 捕获)"; exit 1; }
+# 再挡一层"抓到的是别的东西":pom.xml 里还有 ${jackson.version} 之类的插件/属性版本。
+# 当前 pom 没有 <parent>,head -1 取到的就是项目自身版本;但若将来引入 <parent>,
+# 第一个 <version> 会变成父版本,再或者顺序一变就可能抓到 ${...} 占位符 ——
+# 那会让 dist/jcc-${jackson.version}/ 这种目录名一路走到底。占位符一律当场拒绝。
+case "$VERSION" in
+  *'${'*) echo "解析到的版本号是属性占位符,说明抓错了元素: $VERSION" >&2; exit 1 ;;
+esac
 echo "==> 版本:$VERSION(来源:pom.xml)"
 
 # --- 1. 构建 shaded jar(全平台) ---
@@ -63,15 +76,26 @@ cp target/jcc.jar "$DIST/jcc.jar"
 cp README.md "$DIST/README.md"
 
 # 冒烟:jar 版本与 pom 一致
+# 审查批次 13 一般 2:原先不一致只 echo 警告就继续,并在最后照常打印"发布完成"。
+# 触发路径现实得很:mvn package 若因故跳过了 shade,残留的旧 target/jcc.jar 仍在,
+# test -f 检查会通过 —— 于是归档出去的是版本号对不上的包,而唯一的信号是一行警告。
+# 冒烟检查的价值就在于拦住这种包,所以它必须能失败。
 JAR_V=$(java -jar "$DIST/jcc.jar" --help 2>&1 | head -1)
 echo "==> 冒烟:$JAR_V"
 case "$JAR_V" in
-  *"$VERSION"*) echo "OK:jar 版本匹配 $VERSION" ;;
-  *) echo "警告:jar 显示版本与 pom 不一致: $JAR_V" ;;
+  *"$VERSION"*) echo "==> OK:jar 版本匹配 $VERSION" ;;
+  *) echo "[FATAL] jar 显示版本与 pom 不一致(期望含 $VERSION): $JAR_V" >&2
+     echo "         多半是 target/ 里有上一次的残留产物;先 mvn clean 再重试。" >&2
+     exit 1 ;;
 esac
 
 # 校验和
-(cd "$DIST" && sha256sum jcc.jar $EXE > sha256sums.txt 2>/dev/null || true)
+# 审查批次 13 一般 3:原式把失败用 || true 吞掉,然后照样打印"发布完成" ——
+# 磁盘满/权限不足时交付一个空或残缺的 sha256sums.txt,用户拿它校验必然失败,
+# 而发布流程全程显示成功。改为失败即中止,并确认文件非空。
+(cd "$DIST" && sha256sum jcc.jar $EXE > sha256sums.txt) || {
+  echo "[FATAL] 校验和生成失败,发布中止" >&2; exit 1; }
+test -s "$DIST/sha256sums.txt" || { echo "[FATAL] sha256sums.txt 为空,发布中止" >&2; exit 1; }
 
 echo "==> 发布完成:dist/jcc-$VERSION/"
 ls -la "$DIST"

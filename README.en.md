@@ -9,8 +9,8 @@ it works inside your local repository and autonomously loops over
 "reason → call tools → observe results" to read code, make precise edits,
 and run commands/tests for you.
 
-> **Status**: v0.7 · 0.7.0 · 519 iterations · 988 tests green · 405 study notes ·
-> native exe 57.4MB (hot start 47-70ms)
+> **Status**: v0.7 · 0.7.0 · 1017 tests (1015 passing / 2 skipped) · 405 study notes ·
+> native exe 57.4MB (0.5.0 build, hot start 47-70ms)
 >
 > This is a **docs-first, learning-driven** project: requirements in the
 > [SRS](docs/srs.md), design decisions in [ADRs](docs/design/),
