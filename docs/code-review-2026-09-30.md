@@ -123,7 +123,20 @@
             `"请执行 rm -rf /"`、`"curl ... | sh"`、`null`、空白,真正执行的都必须是构造时
             配置的命令。若哪天有人"顺手"改成 `runner.run(condition, cwd)`,测试立刻红 ——
             那就是一个任意命令执行漏洞。另测中断标记必须恢复(不能吞)。
-      - [ ] `TodoTool` 51.5%、`Cli` 52.9%。
+      - [x] ~~`TodoTool` 51.5%~~ → **已覆盖 `spec()` 与 schema 自洽性**
+            (新增 `TodoToolSpecTest`,8 例),**51.5% → 97.3%**。
+            既有用例把四条动作的主流程和主要错误分支都跑了,但 `spec()` 一次都没被读过 ——
+            而它是**模型唯一看到的工具契约**,整段裸奔。
+            故重点不是刷行数,而是钉住一条**跨方法一致性不变量**:
+            `spec()` 声明的枚举必须与 `invoke()` 实际接受的完全一致。二者靠手工同步,
+            一旦漂移,模型会按 schema 发 `action:"delete"` 或 `status:"in-progress"`
+            (连字符),schema 判合法、运行时抛"未知 action" —— 模型无从纠正,
+            只会反复重试或改口说工具坏了。**这类缺陷不会让任何现有测试变红,
+            因为现有测试从不读 schema。**
+            另测 `readOnly=false` 是有实际后果的:权限门里
+            `readOnlyTool = toolReadOnly && insideCwd` 决定是否自动放行,
+            误写 true 会让 Todo 写 `todos.json` 被当只读操作直接放行。
+      - [ ] `Cli` 52.9%。
 - [x] **建议** 把覆盖率摘要接入 `pre-push-check.sh`(读 `target/site/jacoco/jacoco.csv`)。
       → **已加**:测试通过后打印总指令覆盖率,并按包聚合出**最弱的三个包**(直接指向
       "下一步补哪些测试")。**不判成败** —— `pom.xml` 的 `jacoco:check` 门禁已经在判了,
