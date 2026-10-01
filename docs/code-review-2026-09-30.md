@@ -95,9 +95,17 @@
 - [x] **一般** `pom.xml` 无 jacoco `check` goal / `<rule>` / `<limit>` → 覆盖率可静默回退。
       **已修**:加 `jacoco:check`,BUNDLE ≥ 0.75(实测 0.766)、PACKAGE ≥ 0.50(最差 tui
       实测 0.540)。已验证门禁真的会失败(临时把阈值调到 0.99,构建按预期变红)。
-- [ ] **建议** 覆盖率最低的类:`GoalRunner` 10.2%、`Fullscreen` 24.9%、`Providers` 43.5%、
-      `TestsPassValidator` 45.6%、`TodoTool` 51.5%、`Cli` 52.9%。按"缺陷严重度 × 未覆盖量"
-      排序补测。
+- [ ] **建议** 覆盖率最低的类。按"缺陷严重度 × 未覆盖量"排序补测,已推进一部分:
+      - [x] `GoalRunner` **10.2% → 36.1%**(missed 291 → 207):新增 `GoalRunnerTest` 8 例,
+            覆盖命令分派层(`/goal` 带参/裸命令、`pause`/`resume`/`stop`/`status`
+            在无目标时的优雅降级)与可观测接口(`active`/`statusLine`/`progressTag`),
+            并锁住构造器 `Math.max(1, maxIterations)` 的下限契约。
+            选它是因为它是全仓最低覆盖的类,且是 REPL 里**唯一会自动连续跑多轮**的驱动
+            (while + 迭代上限 + 熔断)—— 逻辑不轻却无用例守着,属"出事很难查"那类。
+            剩余 207 条未覆盖集中在 `runLoop` 的循环体(需真实 AgentLoop 往返),成本高。
+      - [ ] `Fullscreen` 24.9%(missed 2373/3158)—— 体量最大,且大部分是终端渲染分支,
+            需 headless harness,暂缓。
+      - [ ] `Providers` 43.5%、`TestsPassValidator` 45.6%、`TodoTool` 51.5%、`Cli` 52.9%。
 - [x] **建议** 把覆盖率摘要接入 `pre-push-check.sh`(读 `target/site/jacoco/jacoco.csv`)。
       → **已加**:测试通过后打印总指令覆盖率,并按包聚合出**最弱的三个包**(直接指向
       "下一步补哪些测试")。**不判成败** —— `pom.xml` 的 `jacoco:check` 门禁已经在判了,
