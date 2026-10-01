@@ -119,6 +119,10 @@ class AgentLoopToolPhaseCancelTest {
         assertTrue(r1.content().contains("ok-StepOne"), "已执行工具的真实结果应保留: " + r1.content());
         assertTrue(r2.content().contains("已取消"), "未执行槽位应有取消说明: " + r2.content());
         assertFalse(r2.content().contains("ok-StepTwo"), "取消的工具不得产出真实结果");
+        // 上面是针对配对的定点断言;这里再整体过一遍四条不变量,覆盖另外三条
+        // (不得以 user 开头 / 结果必须有 tool_use / 一次回答不能有两个 user)。
+        dev.jclaudecode.session.SessionSequenceAssert.assertLegal(messages,
+                "ESC 打断串行工具阶段后,会话序列必须完整合法");
     }
 
     /**
@@ -194,5 +198,7 @@ class AgentLoopToolPhaseCancelTest {
         assertTrue(r1.content().contains("取消") || r1.content().contains("ESC"),
                 "被打断的工具应返回取消说明: " + r1.content());
         assertTrue(r2.content().contains("已取消"), "未执行槽位应有取消说明: " + r2.content());
+        dev.jclaudecode.session.SessionSequenceAssert.assertLegal(messages,
+                "ESC 打断阻塞中的串行工具后,会话序列必须完整合法");
     }
 }

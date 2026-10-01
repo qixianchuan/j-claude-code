@@ -80,5 +80,10 @@ class MaxTurnsPromptTest {
         assertTrue(text.contains("/compact"),
                 "max_turns 提示应含 /compact 建议(notes/164 D1): " + text);
         assertTrue(callCount.get() >= 1, "工具应至少执行一次: " + callCount.get());
+        // max_turns=1 是最典型的"截断在工具轮次边界上"的路径:本用例此前只断言提示文案,
+        // 完全没有验会话不变量 —— 若截断把 tool_use 落盘却没写回配对的 tool_result,
+        // 它照样全绿,而下一次请求必然 400 且不可重试(notes/336 的永久卡死成因)。
+        dev.jclaudecode.session.SessionSequenceAssert.assertLegal(session.messages(),
+                "max_turns 截断后不得留下孤儿 tool_use");
     }
 }

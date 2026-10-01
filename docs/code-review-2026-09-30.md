@@ -156,7 +156,7 @@
       `OAuthTokenManagerTest` `OAuthTriggerTest` `SseTailFlushIntegrationTest`。
       另注:`ModelDiscoveryTest` 至今**没有** stop(依赖进程退出回收端口),是这条建议
       想消除的真实疏漏。
-- [ ] **建议** `SessionSequenceAssert` 设计优秀但仅 3 个端到端测试使用 →
+- [x] **建议** `SessionSequenceAssert` 设计优秀但仅 3 个端到端测试使用 →
       所有 `runOnce` 测试应统一调用。
       **部分成立,已先补最关键的一半**:实际调用方是 4 个而非 3 个,且
       `AgentLoopBudgetTest.stopsWithBudgetExceededBeforeExecutingTool` 还用**手写断言**
@@ -170,6 +170,12 @@
       截断类路径风险最高、现状为何不是裸奔),而不是机械补 10 处调用 ——
       10 处一行式断言不改变任何行为,却会让 diff 变脏、review 变难,且掩盖了
       "截断路径才是重点"这一事实。逐个补调用留作后续。
+      **截断/取消路径已补齐并验证通过**:给 4 处高风险用例加上 assertLegal ——
+      `MaxTurnsPromptTest`(max_turns=1,**此前只断言提示文案、完全没验不变量**)、
+      `TurnCancelTest`(取消后续跑)、`AgentLoopToolPhaseCancelTest` 的两个用例
+      (ESC 打断串行工具阶段 / ESC 打断阻塞中的工具)。实测全部通过 ——
+      即"最易产出孤儿 tool_use 的路径"现已确认满足全部四条不变量,而非只是假定。
+      余下 6 个非截断类 runOnce 用例未加(它们不经过截断路径,风险低)。
 - [ ] **建议** 增强 `TestProvider`,消除至少 6 份相似脚本化 Provider 子类。
 
 ---

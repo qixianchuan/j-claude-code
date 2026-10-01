@@ -85,5 +85,10 @@ class TurnCancelTest {
         // 取消后 loop 可继续正常使用(标志被下一轮开头清零)
         loop.runOnce("继续", delta -> { });
         assertFalse(loop.isCancelRequested(), "下一轮开头取消标志应清零");
+
+        // 取消也是截断路径:assistant 可能已带 tool_use 落盘,却没走到写回 tool_result。
+        // 那样下一轮请求必 400 且不可重试(notes/336),故显式验会话不变量。
+        dev.jclaudecode.session.SessionSequenceAssert.assertLegal(session.messages(),
+                "取消 + 续跑之后不得留下孤儿 tool_use");
     }
 }
