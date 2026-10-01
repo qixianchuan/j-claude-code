@@ -51,7 +51,11 @@
 - [x] **建议** `native-build.log` 在仓库根(已 gitignore)。移到 `target/` 或加显式忽略项。
 - [-] **建议** `dist/` 已有 0.4.0/0.5.0/0.6.0 快照,pom 已是 0.7.0,无 0.7.0 目录。
       README 状态块口径需与实际产物一致。
-- [ ] **建议** 把 `build-native.bat` 的 5 项前置条件提炼进 `开发指南.md` 一节。
+- [x] **建议** 把 `build-native.bat` 的 5 项前置条件提炼进 `开发指南.md` 一节。
+      → **已加** `开发指南.md` §2.2「构建原生二进制的前置条件」:MSVC 工作负载
+      (含"从 x64 Native Tools Command Prompt 启动"这条最省事的用法、
+      `VCVARS64` 覆盖)、GraalVM JDK 21(强调**不是标准 JDK**,并给验证命令)。
+      同时说明 Maven 已不再是前置条件。
 
 ### 批次 14 — 文档一致性
 
@@ -94,7 +98,13 @@
 - [ ] **建议** 覆盖率最低的类:`GoalRunner` 10.2%、`Fullscreen` 24.9%、`Providers` 43.5%、
       `TestsPassValidator` 45.6%、`TodoTool` 51.5%、`Cli` 52.9%。按"缺陷严重度 × 未覆盖量"
       排序补测。
-- [ ] **建议** 把覆盖率摘要接入 `pre-push-check.sh`(读 `target/site/jacoco/jacoco.csv`)。
+- [x] **建议** 把覆盖率摘要接入 `pre-push-check.sh`(读 `target/site/jacoco/jacoco.csv`)。
+      → **已加**:测试通过后打印总指令覆盖率,并按包聚合出**最弱的三个包**(直接指向
+      "下一步补哪些测试")。**不判成败** —— `pom.xml` 的 `jacoco:check` 门禁已经在判了,
+      这里只回答另一个问题:这次改动把覆盖率推向哪边。
+      awk 逻辑已对着真实 `jacoco.csv` 在 PowerShell 里逐列验过
+      (第 4 列 `INSTRUCTION_MISSED` / 第 5 列 `INSTRUCTION_COVERED`)。
+      实测输出与审查时一致:tui 54.0% / cli 66.0% / llm 80.7%。
 - [-] **建议** ~~`target/test-home` 无界增长~~ → **复核后撤回**。`jcc.home` 指向
       `${project.build.directory}/test-home`,即**在 `target/` 内**,`mvn clean` 会整体清掉,
       所以是有界的。实测约 20 轮 `mvn test` 累积 2.12 MB(≈100 KB/轮),属可忽略的噪音,

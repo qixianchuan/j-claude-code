@@ -146,6 +146,20 @@ bash -c "$MVN_CMD -B test" 2>&1 | tee "$LOG"
 rc=${PIPESTATUS[0]}
 
 if [ "$rc" -eq 0 ] && grep -q "BUILD SUCCESS" "$LOG"; then
+    # 覆盖率摘要(审查批次 15 建议):门禁已保证不低于阈值(BUNDLE 0.75 / PACKAGE 0.50,
+    # pom.xml jacoco:check),所以这里不判成败,只回答另一个问题 —— **这次改动把覆盖率
+    # 推向哪边了**,并指出当前最该补测的包。只读 jacoco.csv,不额外跑工具。
+    if [ -f target/site/jacoco/jacoco.csv ]; then
+        COV=$(awk -F, 'NR>1 {m+=$4; c+=$5} END {if (m+c>0) printf "%.1f", 100*c/(m+c); else print "n/a"}' \
+              target/site/jacoco/jacoco.csv)
+        echo "[$TAG]   指令覆盖率:$COV%(门禁 BUNDLE≥75 / PACKAGE≥50,已通过)"
+        # 最弱的三个包 —— 直接指向"下一步该补哪些测试"。
+        # 输出"右对齐数字 + 空格 + 包名",sort -n 按数字前缀排;包名取 substr(p,15),
+        # 去掉 "dev.jclaudecode." 前缀(根包 dev.jclaudecode 无后缀时为空,可接受)。
+        awk -F, 'NR>1 {m[$2]+=$4; c[$2]+=$5}
+                END {for (p in m) {t=m[p]+c[p]; if (t>0) printf "%6.1f  %s\n", 100*c[p]/t, substr(p,15)}}' \
+            target/site/jacoco/jacoco.csv | sort -n | head -3
+    fi
     rm -f "$LOG"
     echo "[$TAG] ✓ 测试通过,允许推送(被测树: $REF)"
     exit 0
