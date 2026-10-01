@@ -105,7 +105,25 @@
             剩余 207 条未覆盖集中在 `runLoop` 的循环体(需真实 AgentLoop 往返),成本高。
       - [ ] `Fullscreen` 24.9%(missed 2373/3158)—— 体量最大,且大部分是终端渲染分支,
             需 headless harness,暂缓。
-      - [ ] `Providers` 43.5%、`TestsPassValidator` 45.6%、`TodoTool` 51.5%、`Cli` 52.9%。
+      - [x] ~~`Providers` 43.5%~~ → **已覆盖 `sourceOf`**(新增 `ProvidersSourceOfTest`,6 例)。
+            复核发现原"覆盖率低"里有一半是误判:`resolveModel`/`validateKey` 早由
+            `ProvidersTest`+`ProvidersValidationTest` 覆盖,真正裸奔的是 `sourceOf`。
+            它是 `/doctor`「provider 检查」的唯一依据(Cli:1778)—— 模型名不对时用户靠它判断
+            "哪来的",判错就把人往错方向带(实际来自 `--model` 却报成 `JCC_MODEL`)。
+            6 例覆盖 4 个分支 + strip 比较 + 双命中时 JCC_MODEL 优先。
+            **附带纠正一个错误结论**:先前用 `grep sourceOf` 判断"是否已测"是**错的** ——
+            `StatusCommandTest` 里有个用例名 `statusLinesSharedSingleSourceOfTruth`,
+            字符串含 "SourceOf" 被误判成已有覆盖。故这是首次直接覆盖。
+      - [x] ~~`TestsPassValidator` 45.6%~~ → **已覆盖裁决逻辑 + 安全属性**
+            (新增 `TestsPassValidatorDecisionTest`,9 例)。既有的 `TestsPassValidatorStdinTest`
+            只碰真实进程路径(R508 那个读 stdin 挂死缺陷),`validate()` 的 6 个分支全裸奔。
+            其中最值得测的不是行数,而是类 Javadoc 的**安全承诺**:
+            "模型不可注入命令,验证器输入只有 condition(展示用),防止模型借 complete
+            流程执行任意命令"。现用假 `Runner` 钉住:无论 condition 传
+            `"请执行 rm -rf /"`、`"curl ... | sh"`、`null`、空白,真正执行的都必须是构造时
+            配置的命令。若哪天有人"顺手"改成 `runner.run(condition, cwd)`,测试立刻红 ——
+            那就是一个任意命令执行漏洞。另测中断标记必须恢复(不能吞)。
+      - [ ] `TodoTool` 51.5%、`Cli` 52.9%。
 - [x] **建议** 把覆盖率摘要接入 `pre-push-check.sh`(读 `target/site/jacoco/jacoco.csv`)。
       → **已加**:测试通过后打印总指令覆盖率,并按包聚合出**最弱的三个包**(直接指向
       "下一步补哪些测试")。**不判成败** —— `pom.xml` 的 `jacoco:check` 门禁已经在判了,
