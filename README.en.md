@@ -9,7 +9,7 @@ it works inside your local repository and autonomously loops over
 "reason → call tools → observe results" to read code, make precise edits,
 and run commands/tests for you.
 
-> **Status**: v0.7 · 0.7.0 · 1017 tests (1015 passing / 2 skipped) · 405 study notes ·
+> **Status**: v0.7 · 0.7.0 · 1052 tests (1050 passing / 2 skipped) · 405 study notes ·
 > native exe 57.4MB (0.5.0 build, hot start 47-70ms)
 >
 > This is a **docs-first, learning-driven** project: requirements in the
