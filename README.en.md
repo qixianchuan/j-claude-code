@@ -50,6 +50,9 @@ and run commands/tests for you.
   - [Session management](#session-management)
   - [Auto compaction](#auto-compaction)
   - [Fullscreen TUI](#fullscreen-tui)
+- [Known limitations](#known-limitations)
+  - [Coverage is not verification](#coverage-is-not-verification)
+  - [Project content the trust gate does not cover](#project-content-the-trust-gate-does-not-cover)
 - [Configuration reference](#configuration-reference)
   - [Environment variables](#environment-variables)
   - [Project configuration](#project-configuration)
@@ -422,6 +425,55 @@ Default on real tty:
   (`goal:PURSUING 3/10`) while a goal is active
 - **Theme**: `/theme` switches palette, persisted to `.jcc/settings.json`
 - **Fallback**: `JCC_TUI=0` or non-tty auto-falls back to block CLI
+
+---
+
+## Known limitations
+
+### Coverage is not verification
+
+All 1064 tests pass and the JaCoCo gate enforces BUNDLE ≥75%, yet the
+2026-10-01 review still found a defect that left **every** Anthropic streaming
+tool call without its arguments (`e305787`).
+
+`AnthropicProvider` concatenated the `input:{}` from `content_block_start`
+(official docs call it a **placeholder**) with the following
+`input_json_delta` fragments, producing `{}{"path":"a.txt"}`. Jackson's
+`readTree` does **not** reject that — it parses the leading `{}` and silently
+ignores the trailing content.
+
+It stayed green because `input_json_delta` / `thinking_delta` appeared **0
+times** in the test suite. All 82 existing `"tool_use"` assertions live
+**downstream** (AgentLoop constructs objects directly), so nothing ever
+exercised the **upstream** "parse into a ContentBlock" path.
+
+So do not judge a blind spot by a class's coverage percentage — check whether
+the **protocol literals at the assembly points** ever appear in tests.
+Conversely, "class name has 0 references" is not proof of a defect: distinguish
+direct calls from indirectly covered behaviour (`EventStreamGuard` and
+`Transports` both checked out fine). Method and results:
+[docs/code-review-2026-09-30.md](docs/code-review-2026-09-30.md), stage 6.
+
+### Project content the trust gate does not cover
+
+Project content falls into two categories handled **differently** — a
+distinction previously documented nowhere:
+
+| Category | What it is | Needs explicit trust |
+|---|---|---|
+| **Executable** | `settings.json` → `hooks` | ✅ `/trust-hooks` |
+| **Executable** | `.mcp.json` → `mcpServers` | ✅ `/trust-mcp` |
+| **Executable** | `settings.json` → `permissions.allow` | ✅ `JCC_TRUST_PROJECT_PERMISSIONS` |
+| **Prompt text** | `.jclaudecode/skills/*/SKILL.md` — **names & descriptions** | ❌ injected straight into the system prompt |
+| **Prompt text** | `.jclaudecode/commands/*.md` — **body** | ❌ inlined verbatim into your message when you type `/cmd` |
+| **Prompt text** | project-root `JCC.md` | ❌ injected straight into the system prompt |
+
+So a hook from an unfamiliar repo will not auto-run, but the moment you type
+`/deploy`, its body is pasted into the conversation as if you had said it. That
+is a **prompt injection** risk rather than direct execution: a repo can show you
+carefully crafted text, but acting on it still requires permission approval, and
+the read-only Bash tier already blocks symlink escapes and sensitive paths
+(`~/.ssh`, `.env`, absolute paths outside the workspace).
 
 ---
 
