@@ -585,11 +585,24 @@ public final class AnthropicProvider implements ChatProvider {
                 case "tool_use" -> {
                     this.id = startBlock.path("id").asText(null);
                     this.name = startBlock.path("name").asText(null);
-                    String initial = startBlock.path("input").isObject()
-                            ? startBlock.path("input").toString()
-                            : "";
-                    if (!initial.isEmpty()) {
-                        inputJson.append(initial);
+                    // R515(审查发现,曾静默失效):start 帧里的 input 是**空对象占位符**,
+                    // 官方文档明确 "the initial content_block_start event contains
+                    // input: {} ... This is a placeholder",累积约定是
+                    // "initialize an empty string",只追加 input_json_delta 的 partial_json。
+                    //
+                    // 此前这里把 start 的 input 也拼进缓冲区,于是累积结果变成
+                    // `{}{"path":"a.txt"}`。Jackson 的 readTree 对此**不报错** ——
+                    // 它解析出首个 `{}` 后就停止,静默忽略尾随内容(实测确认)。
+                    // 后果:Anthropic 流式返回的每一个 tool_use 都拿到空入参,
+                    // 工具因缺参报错或行为异常,而流解析层毫无察觉、也不会抛异常。
+                    // 该路径此前 0 覆盖(input_json_delta 在全仓测试中一次都没出现),
+                    // 所以这个 bug 一直没被发现。
+                    //
+                    // 现在:空对象不当初始值;只有**非空**对象才视为"入参已随 start 给出",
+                    // 以兼容自行实现的服务端真的在 start 帧带完整入参的情形。
+                    JsonNode initialInput = startBlock.path("input");
+                    if (initialInput.isObject() && !initialInput.isEmpty()) {
+                        inputJson.append(initialInput.toString());
                         inputStarted = true;
                     }
                 }
