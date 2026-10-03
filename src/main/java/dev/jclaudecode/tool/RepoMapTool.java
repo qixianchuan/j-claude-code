@@ -31,9 +31,10 @@ import java.util.stream.Collectors;
  * - 有 chat_files 时 repo-map 占 1/8;无文件时可占 8 倍(参照 aider map_mul_no_files)
  *
  * 已知偏差(不要照 schema 字面理解):
- * - schema 里声明了 {@code max_tokens} 参数(描述称"超出则截断"),但 {@link #invoke} 当前
- *   <b>并未读取该字段</b>;实际截断由 {@link #MAX_SYMBOLS} 与 {@link TruncateService} 兜底。
- *   保留该参数是为了与模型侧的调用习惯对齐,实现仍待补。
+ * - 排序用的是**最后修改时间**而非 aider 的 PageRank:后者要全仓词频统计,当前版本不引入;
+ *   效果上"最近改过的文件最可能是当前任务相关"已够用。
+ * - 符号提取是逐行正则近似(见 {@link #DEF_PATTERN} 的说明),不是 tree-sitter 精确提取 ——
+ *   跨行声明(参数折行、注解堆叠)会被漏掉。
  * - 只扫描 {@code .java},且跳过 {@code .git} / {@code target} / {@code node_modules};
  *   非 Java 仓库会直接返回"(未找到 Java 文件)"。
  */
@@ -62,8 +63,27 @@ public final class RepoMapTool implements Tool {
     private static final int MAX_SIGNATURE_CHARS = 120;
 
     /**
-     * @return 本工具的契约:{@code path} 可选;{@code max_tokens} 已声明但<b>当前未实现</b>
-     *         (见类注释"已知偏差");readOnly=true、destructive=false
+     * {@code max_tokens} 的缺省预算(FR-15 的"token 预算"):与 schema 描述保持一致。
+     *
+     * <p><b>为什么默认给 1024 而不是"不限制"</b>:schema 是模型唯一能看到的契约,模型会按
+     * 1024 预期输出;实现比契约宽松会让模型对"何时被截断"判断失准。代价是大型仓库在默认
+     * 预算下会被截断(200 符号上限约合 2500 token,故默认预算约留 80 符号),但截断处必然
+     * 标注并提示"可传更大的 max_tokens",模型据此可主动调大 —— 这正是把上限交给模型
+     * 而不是硬编死的意义。
+     */
+    static final int DEFAULT_MAX_TOKENS = 1024;
+
+    /**
+     * {@code max_tokens} 可传上限:与 {@link #MAX_SYMBOLS} 同为"防模型把整仓塞进上下文"的护栏。
+     * 取 8192(约 320 符号)已超过 {@link #MAX_SYMBOLS} 的 200,即传满上限时真正先生效的仍是
+     * 符号数上限 —— 两道护栏职责不重叠,不会出现"调大 max_tokens 却因符号上限卡住"的困惑。
+     */
+    static final int MAX_TOKENS_LIMIT = 8192;
+
+    /**
+     * @return 本工具的契约:{@code path} 与 {@code max_tokens} 均可选;readOnly=true、
+     *         destructive=false。{@code max_tokens} 的缺省/上限/非法值口径见
+     *         {@link #resolveMaxTokens}
      */
     @Override
     public ToolSpec spec() {
@@ -71,7 +91,9 @@ public final class RepoMapTool implements Tool {
         properties.putObject("path").put("type", "string")
                 .put("description", "起始目录(相对工作目录,默认 \".\")");
         properties.putObject("max_tokens").put("type", "integer")
-                .put("description", "输出 token 预算(默认 1024);超出则截断");
+                .put("description", "输出 token 预算(默认 " + DEFAULT_MAX_TOKENS
+                        + ",上限 " + MAX_TOKENS_LIMIT + ");超出则截断并标注。"
+                        + "仓库大、想看全貌就调大它;非整数或 <= 0 按默认处理");
 
         ObjectNode parameters = JsonNodeFactory.instance.objectNode();
         parameters.put("type", "object");
@@ -85,16 +107,54 @@ public final class RepoMapTool implements Tool {
     }
 
     /**
+     * 解析模型传入的 {@code max_tokens},收敛为一个确定生效的预算。
+     *
+     * <p><b>边界口径</b>(与 {@code BashTool} 的 timeout 处理同源 —— 模型入参是不可信输入,
+     * 不能让它把工具变成不可用状态):
+     * <ul>
+     *   <li>缺省 / 非整数(JSON 里写成字符串等) / {@code <= 0} → {@link #DEFAULT_MAX_TOKENS};</li>
+     *   <li>超上限 → 夹到 {@link #MAX_TOKENS_LIMIT};</li>
+     *   <li>正常值 → 原样采用。</li>
+     * </ul>
+     *
+     * <p>为什么 {@code <= 0} 走默认而不是"如实输出空":{@code max_tokens=0} 若被照做,模型会拿到
+     * 空字符串 —— 既看不到仓库长什么样,也看不出"被截断了",那比多给一点内容更糟。
+     *
+     * @param input 模型入参(可能不含该字段)
+     * @return 生效的 token 预算(&gt;= {@link #DEFAULT_MAX_TOKENS})
+     */
+    static int resolveMaxTokens(JsonNode input) {
+        if (input == null || !input.path("max_tokens").isIntegralNumber()) {
+            return DEFAULT_MAX_TOKENS;
+        }
+        long requested = input.path("max_tokens").asLong();
+        if (requested <= 0) {
+            return DEFAULT_MAX_TOKENS;
+        }
+        return (int) Math.min(requested, MAX_TOKENS_LIMIT);
+    }
+
+    /**
      * 生成仓库结构图:按文件组织输出类/方法签名与行号。
      *
      * <p>前置条件:起始目录存在且位于 cwd 内。
      *
-     * <p>边界行为:找不到 Java 文件时返回"(未找到 Java 文件)";符号总数达到
-     * {@link #MAX_SYMBOLS} 时停止并标注"符号数超限";输出末尾再经
-     * {@link TruncateService} 兜底截断。入参 {@code max_tokens} <b>当前不参与计算</b>。
+     * <p><b>边界行为</b>:
+     * <ul>
+     *   <li>找不到 Java 文件 → 返回"(未找到 Java 文件)";</li>
+     *   <li>token 预算({@code max_tokens},缺省 {@link #DEFAULT_MAX_TOKENS})用尽 →
+     *       停止并标注"max_tokens 预算已用尽";</li>
+     *   <li>符号总数达到 {@link #MAX_SYMBOLS} → 停止并标注"符号数超限";</li>
+     *   <li>输出末尾再经 {@link TruncateService} 兜底截断(字符级最后一道防线)。</li>
+     * </ul>
+     *
+     * <p><b>截断粒度是"整文件"</b>:宁可少给几个文件,也不给模型半张结构图 ——
+     * 半张文件的方法列表比没有更容易误导(模型会以为那就是该文件的全部)。
+     * 同理<b>第一个文件块无条件保留</b>:本工具的核心用途是"知道去哪找",
+     * 空输出等于没干活,也比超预算更糟。
      *
      * @param ctx   工具上下文,提供工作目录
-     * @param input 模型入参:{@code path}(可选,默认 ".")、{@code max_tokens}(预留未实现)
+     * @param input 模型入参:{@code path}(可选,默认 ".")、{@code max_tokens}(可选,口径见 {@link #resolveMaxTokens})
      * @return 形如 {@code 相对路径:} + {@code L行号: 签名} 的结构图文本
      * @throws ToolException 目录不存在或路径越界
      * @throws IOException   目录遍历失败
@@ -156,25 +216,72 @@ public final class RepoMapTool implements Tool {
             }
         }
 
-        // 构建输出
+        // 构建输出:token 预算与符号数上限两道护栏,任一先到即停(见本方法 Javadoc)
+        int budgetTokens = resolveMaxTokens(input);
         StringBuilder out = new StringBuilder();
         int symbolCount = 0;
+        int usedTokens = 0;
+        boolean budgetExhausted = false;
         for (var entry : fileSymbols.entrySet()) {
             if (symbolCount >= MAX_SYMBOLS) {
                 out.append("\n…(符号数超限 ").append(MAX_SYMBOLS).append(",已截断)");
                 break;
             }
-            out.append(entry.getKey()).append(":\n");
-            for (String symbol : entry.getValue()) {
-                if (symbolCount >= MAX_SYMBOLS) break;
-                out.append("  ").append(symbol).append("\n");
-                symbolCount++;
+            FileBlock block = renderFileBlock(entry.getKey(), entry.getValue(), MAX_SYMBOLS - symbolCount);
+            int blockTokens = dev.jclaudecode.loop.TokenEstimator.estimateText(block.text());
+            // 第一个文件块无条件保留(symbolCount == 0),此后按整文件粒度截断
+            if (symbolCount > 0 && usedTokens + blockTokens > budgetTokens) {
+                budgetExhausted = true;
+                break;
             }
-            out.append("\n");
+            out.append(block.text());
+            usedTokens += blockTokens;
+            symbolCount += block.symbols();
+        }
+        if (budgetExhausted) {
+            out.append("\n…(max_tokens 预算 ").append(budgetTokens)
+                    .append(" 已用尽,已截断;需要更完整的结构图请传更大的 max_tokens,上限 ")
+                    .append(MAX_TOKENS_LIMIT).append(")\n");
         }
 
         TruncateService.Result result = TruncateService.truncate(out.toString(), 0);
         return ToolResult.of(result.content());
+    }
+
+    /**
+     * 单个文件的渲染结果:{@code text} 是可直接拼进输出的块,{@code symbols} 是实际写出的
+     * 符号数。
+     *
+     * <p>为什么连符号数一起返回:预算扣减必须知道"这一块真的写了几个符号",而从渲染后的
+     * 文本里数行反推是脆弱的(签名本身可能含换行以外的形态,文件头也不是符号)——
+     * 反推出来的数一旦偏大,就会提前触发截断,让模型莫名丢掉后面的文件。
+     */
+    private record FileBlock(String text, int symbols) {
+    }
+
+    /**
+     * 渲染单个文件的结构图块:{@code 相对路径:} + 缩进签名行 + 尾随空行。
+     *
+     * <p>整块一次成型、不切半:{@code symbolLimit} 之外的签名直接不写(调用方随后会追加
+     * "符号数超限"标注),这样截断只可能发生在文件边界。
+     *
+     * @param relPath     相对工作目录的路径(已用 {@code /} 规范化)
+     * @param symbols     该文件的符号列表
+     * @param symbolLimit 本块最多可写出的符号数(= 剩余预算)
+     * @return 渲染结果(含实际写出的符号数)
+     */
+    private static FileBlock renderFileBlock(String relPath, List<String> symbols, int symbolLimit) {
+        StringBuilder sb = new StringBuilder(relPath).append(":\n");
+        int used = 0;
+        for (String symbol : symbols) {
+            if (used >= symbolLimit) {
+                break;
+            }
+            sb.append("  ").append(symbol).append('\n');
+            used++;
+        }
+        sb.append('\n');
+        return new FileBlock(sb.toString(), used);
     }
 
     /**

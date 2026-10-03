@@ -116,4 +116,38 @@ class TokenEstimatorTest {
         assertEquals(TokenEstimator.TokenStatus.OVER_LIMIT,
                 TokenEstimator.status(large, limit / 2), "超半窗口应为 OVER_LIMIT");
     }
+
+    // ===== estimateText(2026-10-04 新增:工具侧按 token 预算截断输出的出口) =====
+
+    @Test
+    void estimateTextIsZeroForNullAndEmpty() {
+        assertEquals(0, TokenEstimator.estimateText(null), "null 应视为 0");
+        assertEquals(0, TokenEstimator.estimateText(""), "空串应为 0");
+    }
+
+    @Test
+    void estimateTextCountsChineseHigherThanAscii() {
+        String ascii = "abcdefgh";
+        String cjk = "中文测试文字";
+        assertTrue(TokenEstimator.estimateText(cjk) > TokenEstimator.estimateText(ascii),
+                "同为 8 字符,中文应比 ASCII 更费 token(notes/34 D1)");
+    }
+
+    @Test
+    void estimateTextFollowsAsciiFourCharsPerToken() {
+        // 40 个 ASCII 字符 = 10 token(经验法则 4 字符/token);这个精度是"预算够用"的基础,
+        // 若哪天改成更粗的折算,截断就会比声明的更早发生。
+        assertEquals(10, TokenEstimator.estimateText("a".repeat(40)),
+                "ASCII 应按 ~4 字符/token 折算");
+    }
+
+    @Test
+    void estimateTextFollowsCjkOnePointTwoCharsPerToken() {
+        // 10 个 CJK 字符 = 10/1.2 ≈ 8.33 → 上取整 9 token;同长度 ASCII(10 字符)只要 3 token。
+        // 文本出口必须与 messages 版用同一套分类规则,否则"预算"在工具侧会整体偏松/偏紧。
+        assertEquals(9, TokenEstimator.estimateText("中文测试文字一二三四"),
+                "CJK 应按 ~1.2 字符/token 折算");
+        assertEquals(3, TokenEstimator.estimateText("abcdefghij"),
+                "同长度 ASCII 只需 3 token,两者差异正是分类规则的意义");
+    }
 }

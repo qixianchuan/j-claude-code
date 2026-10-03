@@ -90,6 +90,22 @@ public final class TokenEstimator {
         return (int) Math.ceil(tokensOfMessage(message));
     }
 
+    /**
+     * 估算任意一段文本的 token 数(工具侧按 token 预算截断输出时用)。
+     *
+     * <p><b>为什么需要这个入口</b>:生成输出时按预算截断是本仓多处工具的共同需求
+     * (如 {@code RepoMapTool} 的 {@code max_tokens}),而 {@link #estimate(List)} 只吃消息列表。
+     * 折算规则(ASCII 4.0 / CJK 1.2 / 其余 2.0,notes/34 D1)只有 {@link #tokensOf} 这一份实现;
+     * 工具侧若自行按字符数折算就成了第二份规则 —— 一旦两处漂移,同一个"预算"在不同工具里
+     * 含义就会不同,模型看到的截断行为也无从预期。故在此开唯一出口。
+     *
+     * @param text 待估算文本;{@code null} 或空串视为 0 token
+     * @return 估算 token 数(向上取整)
+     */
+    public static int estimateText(String text) {
+        return (text == null || text.isEmpty()) ? 0 : (int) Math.ceil(tokensOf(text));
+    }
+
     /** 按码点分类折算一段文本为 token 数(notes/34 D1)。 */
     private static double tokensOf(String text) {
         double tokens = 0;

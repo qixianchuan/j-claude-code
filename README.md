@@ -388,7 +388,7 @@ java -jar target/jcc.jar --model gpt-4o-mini
 | `Write` | 新建/覆盖文件 | `file_path`, `content` |
 | `Glob` | 按模式查找文件 | `pattern`(必需), `path` |
 | `Grep` | 正则搜索文件内容 | `pattern`(必需), `path`, `max_results` |
-| `RepoMap` | 仓库结构图 | (无参数) |
+| `RepoMap` | 仓库结构图(按最后修改时间排序;整文件粒度截断,首个文件块必留) | `path`(默认 "."), `max_tokens`(默认 1024,上限 8192;超出则截断并标注) |
 | `memory` | 长期记忆读写 | `action`(read/append), `scope`(project/global), `content` |
 | `Todo` | 任务清单维护(add/update/list/remove;三态 pending/in_progress/completed) | `action`(必需), `text`, `id`, `status` |
 | `WebFetch` | 抓取网页转纯文本(剥脚本/样式/标签;出网默认需确认;环回/内网/元数据端点默认拒绝,重定向逐跳复检) | `url`(必需), `maxChars`(默认 20000,上限 100000) |
