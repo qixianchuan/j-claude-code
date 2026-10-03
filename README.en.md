@@ -9,7 +9,7 @@ it works inside your local repository and autonomously loops over
 "reason → call tools → observe results" to read code, make precise edits,
 and run commands/tests for you.
 
-> **Status**: v0.7 · 0.7.0 · 1064 tests (1062 passing / 2 skipped) · 405 study notes ·
+> **Status**: v0.7 · 0.7.0 · 1073 tests (1071 passing / 2 skipped) · 406 study notes ·
 > native exe 57.4MB (0.5.0 build, hot start 47-70ms)
 >
 > This is a **docs-first, learning-driven** project: requirements in the
@@ -140,7 +140,7 @@ cd j-claude-code
 # Build the JAR (shaded, ~5.1MB)
 mvn -q -DskipTests package
 
-# Run tests (611 cases, 2 skipped)
+# Run tests (1073 cases, 2 skipped)
 mvn test
 ```
 
@@ -300,7 +300,7 @@ context-window pressure.
 | `Write` | Create/overwrite file | `file_path`, `content` |
 | `Glob` | Find files by pattern | `pattern` (req), `path` |
 | `Grep` | Regex search file contents | `pattern` (req), `path`, `max_results` |
-| `RepoMap` | Repository structure map | (none) |
+| `RepoMap` | Repository structure map (ordered by last-modified; truncated at whole-file granularity, first block always kept) | `path` (default "."), `max_tokens` (default 1024, max 8192; truncated with a marker when exceeded) |
 | `memory` | Long-term memory read/write | `action` (read/append), `scope` (project/global), `content` |
 | `Todo` | Task list maintenance (add/update/list/remove; three states pending/in_progress/completed) | `action` (req), `text`, `id`, `status` |
 | `WebFetch` | Fetch web page as plain text (strips scripts/styles/tags; network egress asks by default; loopback/intranet/metadata endpoints denied, redirects re-checked per hop) | `url` (req), `maxChars` (default 20000, max 100000) |
@@ -432,7 +432,7 @@ Default on real tty:
 
 ### Coverage is not verification
 
-All 1064 tests pass and the JaCoCo gate enforces BUNDLE ≥75%, yet the
+All 1073 tests pass and the JaCoCo gate enforces BUNDLE ≥75%, yet the
 2026-10-01 review still found a defect that left **every** Anthropic streaming
 tool call without its arguments (`e305787`).
 
