@@ -28,6 +28,17 @@
 #   0 = 测试通过,允许推送
 #   1 = 测试未通过,拒绝推送
 #   2 = 环境问题(没找到 Maven / 检出失败)—— 这不是测试失败,不许谎报
+#
+# 耗时与 SSH 空闲超时(2026-10-04 实测,notes/427):
+#   门禁要跑全量测试(干净 worktree 首轮全量重编,本机约 4~6 分钟),期间 git 与远端的
+#   SSH 连接一直空闲。若推送阶段退出码是 **141**(= 128+13,SIGPIPE)且门禁输出里明明
+#   写着"✓ 测试通过",那么几乎可以断定是**连接被空闲超时掐断**,而不是代码有问题。
+#   对策二选一:
+#     ① 给 SSH 加保活(治本,一次配置长期有效):
+#          git config core.sshCommand \
+#            "ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=6"
+#     ② 确需跳过(仅在测试已由别处验证过时):
+#          JCC_SKIP_PREPUSH=1 git push ...
 set -uo pipefail
 
 TAG="${JCC_CHECK_TAG:-pre-push}"
@@ -44,8 +55,26 @@ REF="${JCC_PREPUSH_REF:-HEAD}"
 TMPBASE=$(mktemp -d) || { echo "[$TAG] ✗ 无法创建临时目录" >&2; exit 2; }
 WT="$TMPBASE/wt"
 cleanup() {
-    git worktree remove --force "$WT" >/dev/null 2>&1
-    rm -rf "$TMPBASE"
+    # 退出码原样保留:本函数挂在 EXIT trap 上,"清理不该改变判定结果"是这里要显式写下的
+    # 不变量。之所以要显式:`return $rc` 比"碰巧不出事"更可靠 —— 后人若把裸 rm 加进
+    # trap,或把最后一条命令换成别的,判定与清理的耦合就断了。
+    #
+    # (2026-10-04 核对过一个错误猜想:曾怀疑"rm 失败会把 exit 0 改成非零、导致绿测试
+    #  被判失败"。实测 bash 语义 **并非如此** —— EXIT trap 里最后一条命令失败不会覆盖
+    #  脚本退出码。那次推送真正的失败原因是门禁耗时 4~6 分钟后 SSH 空闲超时,
+    #  与清理无关,见 docs/notes/427。此处保留 return $rc 是显式化,不声称修了那个 bug。)
+    #
+    # 清理失败仍要告警:Windows 上 Maven/Java 刚退出、句柄尚未完全释放(或杀毒软件正在
+    # 扫描)会让 rm 报 "Device or resource busy",临时目录会残留 —— 静默残留更难排查。
+    local rc=$?
+    git worktree remove --force "$WT" >/dev/null 2>&1 || git worktree prune >/dev/null 2>&1
+    if ! rm -rf "$TMPBASE" 2>/dev/null; then
+        echo "" >&2
+        echo "[$TAG] ⚠ 临时目录未能完全清理: $TMPBASE" >&2
+        echo "         Windows 上多为句柄短暂占用(通常几秒后释放),不影响测试判定;" >&2
+        echo "         如需回收请稍后手动删除该目录。" >&2
+    fi
+    return $rc
 }
 trap cleanup EXIT
 
