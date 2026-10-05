@@ -9,7 +9,7 @@ it works inside your local repository and autonomously loops over
 "reason → call tools → observe results" to read code, make precise edits,
 and run commands/tests for you.
 
-> **Status**: v0.7 · 0.7.0 · 1077 tests (1075 passing / 2 skipped) · 409 study notes ·
+> **Status**: v0.7 · 0.7.0 · 1079 tests (1076 passing / 3 skipped) · 410 study notes ·
 > native exe 57.4MB (0.5.0 build, hot start 47-70ms)
 >
 > This is a **docs-first, learning-driven** project: requirements in the
@@ -140,7 +140,7 @@ cd j-claude-code
 # Build the JAR (shaded, ~5.1MB)
 mvn -q -DskipTests package
 
-# Run tests (1077 cases, 2 skipped)
+# Run tests (1079 cases, 3 skipped)
 mvn test
 ```
 
@@ -432,7 +432,7 @@ Default on real tty:
 
 ### Coverage is not verification
 
-All 1077 tests pass and the JaCoCo gate enforces BUNDLE ≥75%, yet the
+All 1079 tests pass and the JaCoCo gate enforces BUNDLE ≥75%, yet the
 2026-10-01 review still found a defect that left **every** Anthropic streaming
 tool call without its arguments (`e305787`).
 
