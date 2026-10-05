@@ -416,7 +416,59 @@ class PermissionGateTest {
         }
         // 纯只读子命令不受影响
         assertTrue(PermissionGate.isReadOnlyCommand("git rev-parse HEAD"));
-        assertTrue(PermissionGate.isReadOnlyCommand("git ls-remote"));
+        // ls-remote 已移出白名单(R519/notes/428):本地只读但向任意 URL 发网络请求,
+        // 与 WebFetch/WebSearch 的"网络出口逐次确认"口径保持一致
+        assertFalse(PermissionGate.isReadOnlyCommand("git ls-remote"));
+        assertFalse(PermissionGate.isReadOnlyCommand("git ls-remote origin"));
+    }
+
+    /**
+     * R519(notes/428):只读豁免的词法判定必须对 shell 引号/变量展开/转义免疫。
+     *
+     * <p>按空白分词后的 token 字面 ≠ shell 实际语义:{@code $HOME/secret.txt} 字面上
+     * 不以 ~、/、盘符开头,文件系统检查也只看得到 cwd 下的同名(不存在)文件,而真正
+     * 执行的 sh/PowerShell 会把变量展开、把引号剥掉 —— 修复前实测(jshell)
+     * {@code cat $HOME/secret.txt} 双平台免确认放行、{@code cat '/etc/hosts'} POSIX
+     * 放行,直接违反"只读豁免不得把 cwd 之外的内容喂给模型"这条 round 488/P1-3 的
+     * 既有不变量。处置:含 $ / 引号(/ POSIX 转义)的命令一律降到 ASK。
+     */
+    @Test
+    void readOnlyCommandWithShellOpaqueCharsIsNotAutoApproved() {
+        List<String> opaque = List.of(
+                "cat $HOME/secret.txt",          // 变量展开(双平台:PowerShell $HOME 同名自动变量)
+                "cat ${HOME}/secret.txt",        // 花括号变量($({ 拦不住 ${)
+                "cat \"$HOME/secret.txt\"",      // 双引号 + 变量
+                "cat '/etc/hosts'",              // 单引号绝对路径(POSIX 生效)
+                "cat \"/etc/hosts\"",            // 双引号绝对路径(POSIX 生效)
+                "grep $pattern src/Main.java",   // 变量在参数位同样降级
+                "cat ~/\"secret\".txt");         // 引号在路径中段
+        for (String command : opaque) {
+            assertEquals(PermissionGate.Verdict.ASK,
+                    PermissionGate.defaults().check("Bash", command, false, true),
+                    "含 shell 盲区字符的命令必须降到需确认: " + command);
+        }
+        // POSIX 转义盲区(cat \/etc\/hosts):反斜杠在 POSIX 是转义符,词法探不到真实路径;
+        // Windows 上反斜杠是路径分隔符,不降级(cat .\notes.txt 保持免确认)
+        if (!ShellRunner.isWindows()) {
+            List<String> escaped = List.of("cat \\/etc\\/hosts", "cat .\\escaped.txt");
+            for (String command : escaped) {
+                assertEquals(PermissionGate.Verdict.ASK,
+                        PermissionGate.defaults().check("Bash", command, false, true),
+                        "POSIX 下含反斜杠转义的命令必须降到需确认: " + command);
+            }
+        } else {
+            assertEquals(PermissionGate.Verdict.ALLOWED,
+                    PermissionGate.defaults().check("Bash", "cat .\\src\\Main.java", false, true),
+                    "Windows 下反斜杠是路径分隔符,不应误伤");
+        }
+        // 无盲区字符的项目内只读不受误伤(与上一用例的 inside 清单互补)
+        List<String> plain = List.of("cat src/Main.java", "ls -la", "git status",
+                "git diff --stat", "head -n 5 README.md");
+        for (String command : plain) {
+            assertEquals(PermissionGate.Verdict.ALLOWED,
+                    PermissionGate.defaults().check("Bash", command, false, true),
+                    "普通只读命令不应被新防线误伤: " + command);
+        }
     }
 
     /**

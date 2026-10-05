@@ -94,10 +94,15 @@ public final class PermissionGate {
      * 带参数时全是写盘操作 —— {@code git config --global core.hooksPath <dir>} 会持久化
      * hook(下次 commit 执行任意代码),{@code git tag v1}/{@code git branch feat}/
      * {@code git remote add} 直接改仓库;不带参数的只读用法宁可多问一次。
+     *
+     * <p>{@code ls-remote} 已移除(R519 / notes/428,审查批次 1 P3):它本地只读,但会向
+     * 参数里的任意 URL 发网络请求(含内网地址)。WebFetch/WebSearch 都标了非只读、
+     * 逐次确认,网络出口口径必须一致 —— 否则 {@code git ls-remote http://internal:8080}
+     * 就是提示注入手里免确认的探测面。
      */
     private static final Set<String> GIT_READ_ONLY_SUBCOMMANDS =
             Set.of("status", "log", "diff", "show", "ls-files", "rev-parse",
-                    "describe", "blame", "ls-remote");
+                    "describe", "blame");
 
     /**
      * 出现任一子串即视为"复合/改写意图",不再享受只读免确认。
@@ -139,6 +144,33 @@ public final class PermissionGate {
             List.of(".ssh", ".env", ".aws", ".netrc", ".git-credentials", ".gitconfig",
                     "id_rsa", "passwd", "shadow", "authorized_keys", "known_hosts",
                     ".bash_history", ".zsh_history");
+
+    /**
+     * 让词法判定失真的 shell 字符(R519 / notes/428):命令里出现即放弃只读豁免。
+     *
+     * <p>此前修的三类洞(round 488 的输入重定向 {@code <}、审查批次 4 的符号链接、
+     * P1-3 的敏感路径段)都建立在"按空白分词后,token 的字面就是 shell 语义"这个
+     * 前提上。引号与变量展开打破该前提:字面 {@code $HOME/secret.txt} 不以
+     * {@code ~} / {@code /} / 盘符开头,词法探不到;文件系统补集也只看得到 cwd 下的
+     * 同名(不存在)文件;而真正执行的 shell 会展开 {@code $HOME}、剥掉引号 ——
+     * 实测(jshell 直调 isReadOnlyCommand){@code cat $HOME/secret.txt} 在
+     * Windows(PowerShell 的 {@code $HOME})与 POSIX 双双免确认放行,
+     * {@code cat '/etc/hosts'}(POSIX 引号)、{@code cat \/etc\/hosts}(POSIX 转义)
+     * 同样穿透。这违反的正是 round 488/P1-3 声明的同一条不变量:
+     * <b>只读豁免不得把 cwd 之外的内容喂给模型</b>。
+     *
+     * <p>处置:含 {@code $} / 单引号 / 双引号的命令一律不享受只读豁免(落 ASK)。
+     * 反斜杠仅在 POSIX 是转义符(词法盲区),在 Windows 是路径分隔符
+     * ({@code cat .\notes.txt} 合法且无盲区),按平台区分以免误伤。
+     * 敏感段黑名单天然补不完,不往 {@link #SENSITIVE_READ_SEGMENTS} 加条目当修法。
+     */
+    private static boolean containsShellOpaqueChars(String command) {
+        if (command.indexOf('$') >= 0 || command.indexOf('\'') >= 0 || command.indexOf('"') >= 0) {
+            return true;
+        }
+        // 反斜杠:POSIX 转义盲区(cat \/etc\/hosts 词法探不到);Windows 路径分隔符,放行
+        return !ShellRunner.isWindows() && command.indexOf('\\') >= 0;
+    }
 
     /**
      * 命令替换标记(notes/43 探针回归):出现即视为"间接执行任意命令"。
@@ -509,7 +541,11 @@ public final class PermissionGate {
         }
         // 接受编辑模式(notes/338,学自 soloncode-ref 的 acceptEdits):文件编辑不再逐个确认,
         // 但两道边界必须留住 —— ① 只免确认编辑类工具(Bash 无论何时都要问,避免"免编辑"
-        // 被顺手当成"免命令");② 仍限工作区内(区外写继续询问,不放宽爆炸半径)
+        // 被顺手当成"免命令");② 仍限工作区内:区外写不因本模式放宽 —— Edit/Write 各自的
+        // PathSafety.resolveInside 依旧直接拒绝(以 ToolException 报错,而非询问,
+        // 见 PathSafety 类注释的"严格/询问"两种策略分工),爆炸半径不变。
+        // (R519/notes/428 更正:旧注释写"区外写继续询问",与实际不符 —— 询问只发生在
+        // 工具执行前的 ASK 裁决,而 preflight 对编辑工具恒过本分支,真正拦区外的是工具内部。)
         if (mode == Mode.ACCEPT_EDITS && EDIT_TOOLS.contains(toolName) && insideCwd) {
             return Verdict.ALLOWED;
         }
@@ -679,6 +715,11 @@ public final class PermissionGate {
         }
         // 仅当命令不含任何复合/改写意图标记时,才按首词匹配
         if (containsAnyToken(trimmed, DANGEROUS_TOKENS)) {
+            return false;
+        }
+        // R519(notes/428):引号/变量展开/POSIX 转义让按空白分词的词法判定失真,
+        // 两道防线(敏感路径词法 + 真实路径解析)都会被字面与语义的错位绕过
+        if (containsShellOpaqueChars(trimmed)) {
             return false;
         }
         // 审查 P1-3:只读命令指向工作区外/敏感路径(绝对路径、~、..、.ssh/.env 等)→ 降级需确认,
