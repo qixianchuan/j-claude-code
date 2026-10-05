@@ -172,6 +172,13 @@ public final class RepoMapTool implements Tool {
         Files.walkFileTree(root, new SimpleFileVisitor<>() {
             @Override
             public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                // R521(notes/430,round 490 同族):不开 FOLLOW_LINKS 时 visitFile 也会收到
+                // 符号链接文件(属性是链接自身的),endsWith(".java") 命中后 extractSymbols
+                // 读内容时却会<b>穿过</b>链接 —— cwd 内一个指向区外源文件的软链等于把
+                // 区外内容免确认喂给模型。链接文件一律跳过。
+                if (attrs.isSymbolicLink()) {
+                    return FileVisitResult.CONTINUE;
+                }
                 if (file.toString().endsWith(".java")) {
                     javaFiles.add(file);
                 }
@@ -182,6 +189,13 @@ public final class RepoMapTool implements Tool {
             public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
                 String name = dir.getFileName() != null ? dir.getFileName().toString() : "";
                 if (name.equals(".git") || name.equals("target") || name.equals("node_modules")) {
+                    return FileVisitResult.SKIP_SUBTREE;
+                }
+                // R521(notes/430):Windows junction 在 NOFOLLOW 语义下仍是目录、
+                // walkFileTree 会照常下钻,而它指向的往往是 cwd 之外 —— 真实路径锚定
+                // 一次,越界目录整树跳过(walkFileTree 可真剪枝,不像 stream walk 只能
+                // 过滤)。POSIX 的目录符号链接本就不被跟随,此检查对它无额外影响。
+                if (!PathSafety.isInside(ctx.cwd(), dir)) {
                     return FileVisitResult.SKIP_SUBTREE;
                 }
                 return FileVisitResult.CONTINUE;

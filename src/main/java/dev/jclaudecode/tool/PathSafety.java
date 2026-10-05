@@ -103,4 +103,50 @@ public final class PathSafety {
         }
         return target;
     }
+
+    /**
+     * 目录树遍历的越界锚定过滤器(R521 / notes/430,审查批次 2 P1)。
+     *
+     * <p><b>要堵什么</b>:round 490 给 Grep/Glob 加的 {@code !Files.isSymbolicLink(p)}
+     * 防不住 Windows junction —— 实测 {@code Files.walk} 默认会<b>下钻</b> junction
+     * (它在 NOFOLLOW 语义下仍是目录),而 {@code isSymbolicLink} 对 junction 返回
+     * <b>false</b>(只认 {@code IO_REPARSE_TAG_SYMLINK})。于是 cwd 内一个指向
+     * {@code C:\\Users\\<user>\\.ssh} 的 junction 会让 walker 把区外文件当普通文件
+     * 读出来,免确认喂给模型 —— 与 round 490 堵的是同一条越界路径,只是换了链接形态。
+     *
+     * <p><b>怎么堵</b>:walk 是前序 DFS(父目录先于子条目产出),对每个<b>目录</b>做一次
+     * {@link #isInside} 真实路径锚定(junction 链会在 toRealPath 解开),被判越界的目录
+     * 记入集合,其子孙按"父目录在集合中"传染跳过 —— 文件不做 realpath(每个文件都做
+     * 是两次 syscall/文件,大仓库不可接受;目录数远小于文件数,锚定目录即可覆盖
+     * "经链接目录逃逸"这一唯一向量,文件自身的符号链接仍由调用方的
+     * {@code isSymbolicLink} 过滤负责)。POSIX 上无 junction,退化为对合法目录的
+     * 一次 realpath,无行为变化。
+     *
+     * <p><b>单次消费</b>:过滤器持有可变逃逸集合,每条 walk 必须新取一个实例,不得复用。
+     *
+     * @param cwd 工作目录(越界判定的根)
+     * @return 用于 {@code Files.walk(...).filter(...)} 的谓词
+     */
+    public static java.util.function.Predicate<Path> subtreeContainmentFilter(Path cwd) {
+        java.util.Set<Path> escaped = new java.util.HashSet<>();
+        return p -> {
+            Path parent = p.getParent();
+            if (parent != null && escaped.contains(parent)) {
+                escaped.add(p); // 子树传染:孙辈的父目录未必直接命中,自己入集供更下层判
+                return false;
+            }
+            try {
+                if (java.nio.file.Files.isDirectory(p, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                        && !isInside(cwd, p)) {
+                    escaped.add(p);
+                    return false;
+                }
+            } catch (RuntimeException ignored) {
+                // 单个目录 stat 失败(含 UncheckedIOException)按越界处理:拿不到证据就拒绝
+                escaped.add(p);
+                return false;
+            }
+            return true;
+        };
+    }
 }
