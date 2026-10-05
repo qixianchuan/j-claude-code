@@ -380,31 +380,47 @@ public final class BashTool implements Tool {
      * (append/length/toString 均同步),{@code truncated} 用 volatile:最坏情况是读到
      * 一份"稍旧但完整"的快照,不会像 {@code StringBuilder} 那样在并发 append+read 下
      * 抛 {@code ArrayIndexOutOfBoundsException} 或交出损坏内容。
+     *
+     * <p>R520(notes/429):解码改用 {@link java.io.InputStreamReader} 增量解码。此前每个
+     * 8KB 字节块独立 {@code new String(bytes, charset)},多字节字符(GBK/UTF-8)恰好
+     * 跨块边界时会被劈成两半、各自解码成替换符 U+FFFD —— 8KB 边界随输出长度周期性
+     * 出现,等于给中文输出(ShellRunner 特意选 native.encoding 就是为了它)埋了固定
+     * 几率的乱码点。Reader 在内部缓存跨块的半字符;坏字节按 JCC 整体口径替换为
+     * U+FFFD 而不是抛异常。30k 截断同理:超限丢弃发生在<b>解码后的字符</b>上,
+     * 截断点不再劈开字符。类与取值方法为包私有(测试接缝,同 setAuditFileForTest 先例)。
      */
-    private static final class StreamCapture implements Runnable {
-        private final InputStream in;
-        private final Charset charset;
+    static final class StreamCapture implements Runnable {
+        private final java.io.Reader reader;
         private final StringBuffer text = new StringBuffer();
         private volatile boolean truncated;
 
         StreamCapture(InputStream in, Charset charset) {
-            this.in = in;
-            this.charset = charset;
+            this.reader = new java.io.InputStreamReader(in, charset);
+        }
+
+        /** 已捕获文本(仅测试用;生产路径读 join 之后的快照,见类注释)。 */
+        String capturedText() {
+            return text.toString();
+        }
+
+        /** 是否发生截断(仅测试用)。 */
+        boolean truncated() {
+            return truncated;
         }
 
         @Override
         public void run() {
-            try (in) {
-                byte[] buffer = new byte[8192];
+            try (reader) {
+                char[] buffer = new char[4096];
                 int read;
-                while ((read = in.read(buffer)) != -1) {
+                while ((read = reader.read(buffer)) != -1) {
                     if (text.length() >= DEFAULT_MAX_OUTPUT_CHARS) {
                         truncated = true;
                         // 继续排空输入,避免子进程因管道写满而阻塞
                         continue;
                     }
                     int room = (int) Math.min(read, DEFAULT_MAX_OUTPUT_CHARS - text.length());
-                    text.append(new String(buffer, 0, room, charset));
+                    text.append(buffer, 0, room);
                     if (read > room) {
                         truncated = true;
                     }
