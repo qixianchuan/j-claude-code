@@ -165,7 +165,7 @@ void close();           // 幂等
 
 **并行判据**：`ToolSpec.readOnly()` 为 true 且同一批全部只读，才并行；否则串行。
 
-> ⚠️ **已知隐患**：`UiState` 的 `addToolEvent` 锁的是 `toolEvents`，而 `Fullscreen` 渲染时锁的是 `state` 对象——两把不同的锁，并发下理论上有 CME 风险。当前 worker 只在主线程回调，暂未触发。详见 [代码审查报告](代码审查报告-2026-09-07.md) §4 第 13 项。
+> ✅ **已修复(notes/342 轮16)**:`UiState` 曾因 `addToolEvent` 锁 `toolEvents`、渲染锁 `state` 两把锁无互斥,并发压测(`UiStateConcurrencyTest`)复现过 `ConcurrentModificationException`;现已统一为同一把锁(`synchronized (state)`),回归由该压测锁定。历史背景见 [代码审查报告](代码审查报告-2026-09-07.md) §4 第 13 项。
 
 ---
 
@@ -210,7 +210,7 @@ void close();           // 幂等
 | 取舍 | 原因 | 代价 |
 |---|---|---|
 | 自研 MCP 客户端而非用 SDK | 零第三方依赖 + 可原生编译 | 协议边缘情况需自己踩 |
-| token 用字符数/4 估算而非真分词器 | 原生编译下不引入分词库 | **CJK 低估 3~6 倍**，中文项目压缩触发偏晚 |
+| token 用码点分类估算而非真分词器 | 原生编译下不引入分词库 | CJK ~1.2 字符/token 逐字符折算，中文误差 ±30%(NFR-10);早期统一按字符数/4 时低估 3~6 倍、压缩触晚,已由 round 32 修订 |
 | 工具结果纯文本化 | 模型消费简单、可截断 | 结构化信息丢失（大输出走 `TruncateService` 截断） |
 | 权限规则只支持 `Tool` / `Tool(exact)` / `Tool(prefix *)` | 简化版，够用 | **不支持** wrapper 剥离（`bash -lc "…"` 里的命令需按原样写规则）。复合命令拆分**已实现**(`PermissionGate.COMMAND_CONNECTOR` + `anySegmentDenied` / `allSegmentsAllowedByRules`,round 28/340),原文此处写"不支持"已过时 |
 | 会话目录名做字符净化 | 路径要能当文件名 | **非 ASCII 路径会碰撞**（如 `D:\项目` 与 `D:\测试` 都变成 `D__`） |
