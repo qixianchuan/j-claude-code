@@ -323,6 +323,7 @@ java -jar target/jcc.jar --model gpt-4o-mini
 |---|---|---|
 | token 用量为码点分类估算,非精确计数 | `/status` 与 `/usage` 的数字是近似值 | 不接真 tokenizer(NFR-7 原生编译约束),按 ASCII 4 字符 / CJK ~1.2 字符 / 其余 2 字符每 token 折算(round 32,notes/34),中文误差 ±30% 内(NFR-10);估算偏低时有压缩安全垫兜底 |
 | 权限规则只支持 `Tool` / `Tool(精确串)` / `Tool(前缀 *)` | `bash -lc "…"` 这类 wrapper 里的命令不好写规则 | 不剥 wrapper,规则需按原样写。复合命令(`&&` / `\|` / `;` / 管道 / 换行)是**会拆段逐段校验**的,含重定向也会降级 |
+| **只读 Bash 对含 `$` / `'` / `"` 的命令一律要确认** | `cat $HOME\notes.txt`、`grep "foo" src` 这类合法只读命令也会落到确认 | 引号与变量展开会让「按空白分词后 token 字面 = shell 语义」的前提失真:字面 `$HOME/x` 不以 `~` / `/` / 盘符开头,词法探不到,而真正执行的 shell 会展开它。黑名单天然补不完,故宁可多问一次(R519,notes/428)。反斜杠仅在 POSIX 降级——Windows 上是路径分隔符,`cat .\notes.txt` 仍免确认 |
 | `--serve` 没有优雅停机 | 只能靠进程信号结束 | 全仓没有注册任何 shutdown hook,Ctrl+C 或 `kill` 时不保证把在途会话写盘 |
 | 项目层 `hooks` 需显式信任才生效 | 别人 clone 仓库后 hooks 静默不跑 | 这是有意的:仓库不能分发自动执行的 hook。跑 `/trust-hooks`(两步:先预览,再 confirm)后才生效 |
 | **信任门只管"可执行"内容,不管"提示词"内容** | clone 陌生仓库后,它的 skills / commands / `JCC.md` 会**直接进入上下文** | 见下方展开说明 —— 这是 clone 前最该知道的一条 |

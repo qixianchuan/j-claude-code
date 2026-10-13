@@ -1,0 +1,104 @@
+# 代码审查跟踪表(2026-10-05 · 分期分批)
+
+> **本文件的作用**:把「分期分批 review」的批次划分、结论与挂账落到仓库里。
+> 此前批次定义只存在于 commit message 与 notes/428~430 的正文里,无法作为复核凭据。
+> 状态图例沿用 09-30 版:`[ ]` 待办 · `[~]` 进行中 · `[x]` 已修复 · `[-]` 复核后撤回(非缺陷) · `[!]` 需外部决策
+
+## 0. 为什么必须分期
+
+| 依据 | 事实 |
+|---|---|
+| 规模 | 513 提交 / ~55k 行 / **单作者**(bus factor = 1) |
+| 一次到位不可行 | 09-30 版自己就写着:「批次 1–10 的一般与建议项已随对话压缩丢失,需对照**当前代码**重新推导,不得凭记忆补写」 |
+| 复审密度的反证 | 本文件第 3 节抽查的批次 3~6(loop+llm / mcp / cli+tui+session / 其余 tool)已覆盖大量轮次,未发现新必修缺陷 |
+
+**结论:分期是唯一可行的做法,且 2026-10-05 已由作者自行开启(6 批)。**
+本轮不另起一套编号,而是**补齐三个缺口**:批次定义不成文、批次 3~6 结论无外部核查凭据、挂账散落无台账。
+
+## 1. 六批定义与结果
+
+| 批 | 范围 | 结果 | 修复 |
+|---|---|---|---|
+| 1 | 安全与命令执行面 | **2×P3 + 1×P1** | `6cbd4ea`、`dc56ae9` |
+| 2 | 文件编辑面 | **1×P1** | `181cc18` |
+| 3 | loop + llm | 自述无必修项 | — |
+| 4 | mcp | 自述无必修项 | — |
+| 5 | cli + tui + session | 自述无必修项 | — |
+| 6 | 其余 tool | 自述无必修项 | — |
+
+### 已修复(批次 1~2)
+
+| 严重度 | 问题 | commit | 说明 |
+|---|---|---|---|
+| **P1** | 只读豁免对 shell 引号 / 变量展开 / 转义全盲:`cat $HOME/secret.txt` 双平台免确认放行 | `6cbd4ea` | 词法判定建立在「token 字面 = shell 语义」前提上,引号与变量展开打破该前提。含 `$`/`'`/`"` 一律降 ASK;`\` 仅 POSIX 降级(Windows 是路径分隔符)。黑名单天然补不完,不往清单加条目当修法 |
+| **P1** | walker 的符号链接防线对 Windows junction 失效,cwd 内 junction 即可免确认读出区外文件 | `181cc18` | `Files.walk` 会下钻 junction,而 `isSymbolicLink` 对 junction 返回 false(只认 `IO_REPARSE_TAG_SYMLINK`)。新增 `PathSafety.subtreeContainmentFilter` 按目录做真实路径锚定 + 子树传染 |
+| P3 | `git ls-remote` 在只读白名单里 | `6cbd4ea` | 本地只读但向参数里的任意 URL 发网络请求,与 WebFetch/WebSearch「网络出口逐次确认」口径不一致 → 探测面 |
+| P3 | Bash 输出按 8KB 字节块独立解码,多字节字符在块边界劈成乱码 | `dc56ae9` | 根因是「解码单元 = 读取块而非字符」。改用 `InputStreamReader` + `char[]`,解码有状态、跨块缓存半字符。中文 Windows 的 native.encoding 恰是 GBK,按块解码等于周期性埋乱码点 |
+| P3 | ACCEPT_EDITS 注释写「区外写继续询问」,与实际不符 | `6cbd4ea` | 实际拦区外写的是工具内部 `resolveInside` 直接抛 `ToolException`(而非询问),询问只发生在 preflight 裁决 |
+
+## 2. 本轮基线【实测,2026-10-13】
+
+```
+./mvnw -B verify
+[WARNING] Tests run: 1079, Failures: 0, Errors: 0, Skipped: 3
+[INFO] All coverage checks have been met.
+[INFO] BUILD SUCCESS
+```
+
+`3` 个跳过(此前 2):新增的 POSIX 分支用例在 Windows 门控跳过,符合预期。
+
+## 3. 阶段 4 · 批次 3~6 的独立抽查
+
+批次 3~6 的结论是作者**自述**的。自述结论对 ~40k 行代码不可作为凭据,故对其最承重的四条做定点核查——不重跑全量,只验「有没有被漏掉的必修缺陷」。
+
+| 抽查项 | 结论 | 证据 |
+|---|---|---|
+| WebFetch 逐跳 SSRF 校验 | **成立** | `WebFetchTool:56` 改为 `NEVER` + 手动循环;`:109` 逐跳 `assertPublicHost`;`:204` 校验**全部**解析地址(防 DNS 一条内网一条公网);`:238` 拦 loopback / link-local;另有 `jcc.webfetch.allowPrivate` 显式放行口 |
+| 路径边界是否真的全覆盖 | **成立** | 6 个路径型工具 + `Checkpoints` 全部挂 `PathSafety`:`EditTool:98`、`WriteTool:71`、`GlobTool:79`、`GrepTool:97`、`RepoMapTool:165`、`ReadTool:126`(isInside + 二次询问)、`Checkpoints:328`。`BashTool` 无 dir 入参,cwd 由 `ToolContext` 下发(`ShellRunner:95`),无逃逸向量 |
+| 孤儿 tool_use 回填覆盖全部出口 | 与 09-30 版及 R512 注释一致 | `AgentLoop.invokeTool` 把 observer 回调也纳入「任何失败都转 is_error」,避免穿透炸掉整轮留下孤儿 tool_use(与 notes/336、round 400 同源形态) |
+| 三处 P4 挂账描述准确性 | **全部准确** | `EditTool:257` / `WriteTool:86` 固定 `.tmp`;`StdioTransport:202` 用 `descendants()`;`OpenAICompatProvider:458` `computeIfAbsent(index)` |
+
+**抽查未推翻任何自述结论。** 这四批的历史审查密度确实可见一斑。
+
+### 顺带发现:一处验证盲区已被关闭
+
+`docs/接手评估-2026-10-04.md §4.4` 曾把「`PathSafetyTest.symlinkInsideCwdIsRejected` 在 Windows 恒跳过(本机无权创建符号链接,实测 `UnauthorizedAccessException`)」列为**安全验证盲区**,需查 CI 日志才能闭环。
+
+`WalkerJunctionTest:47` 用 `@EnabledOnOs(OS.WINDOWS)` + `mklink /J` —— **junction 不需要管理员权限**,因此该测试在 Windows 上真跑而非跳过。盲区已关闭,且验证的恰好是比符号链接更隐蔽的形态。评估报告 §4.4 / §5.3 第 1 条建议可据此结项。
+
+### 两处记录(非缺陷,避免后人重踩)
+
+- **[−] TOCTOU 不构成缺陷**:整个路径防线都是「先判定、后读取」两次系统调用,并发下可被换链接竞态。但威胁模型是恶意仓库 / 提示注入(攻击方在会话开始前布置好文件),没有并发写入者;且 `resolveInside` 与 `subtreeContainmentFilter` 共享同一性质,单点修不了。属已知属性,不升级。
+- **[−] Windows 的 `$` 降级是刻意取舍,但有可见代价**:`containsShellOpaqueChars` 对 `$` 双平台一致降级。PowerShell 的 `$HOME` 是合法自动变量,`cat $HOME\notes.txt` 这类**合法只读命令**现在也会落到 ASK。注释已说明「误伤成本远低于绕过成本」,取舍正确;但这是用户可感知的交互成本,**README「已知限制」未记录**,建议补一句。
+
+## 4. 挂账台账(合并自 notes/428 · notes/430 · 接手评估)
+
+此前挂账散落两处、无统一台账。合并如下:
+
+| # | 严重度 | 项 | 出处 | 状态 | 为何不现在修 |
+|---|---|---|---|---|---|
+| 1 | **P2** | `AgentLoop.preflightTool` 的 `insideCwd` 硬编码 `true`(实锤于 `gate.check(...)` 第 4 参);边界靠各 readOnly 工具自带 PathSafety 的**约定**而非机制 | notes/428 | `[!]` | 修法需重排 Read 的二次询问流,涉及交互语义,需拍板。**注意:现状零缺陷**——6 个路径型工具全挂了 PathSafety,这是「新增工具忘校验即全放行」的未来防护陷阱 |
+| 2 | P4 | `EditTool:257` / `WriteTool:86` 原子替换用**固定** `<target>.tmp`;跨进程并发编辑同一文件时可能互相覆盖或 `NoSuchFile` | notes/430 | `[ ]` | 机械修复(pid / nanoTime 唯一化),低风险 |
+| 3 | P4 | `StdioTransport:202` 用 `descendants()` 级联,与 `BashTool` R452 的 Windows `taskkill /T` 口径不一致 | notes/430 | `[ ]` | 两处口径应统一,taskkill 树杀更可靠 |
+| 4 | P4 | OpenAI 兼容网关若在单帧发完整 tool_calls 且不带 `index`,多个调用会并进同一累加器 | notes/430 | `[ ]` | 协议边缘,概率低 |
+| 5 | P4 | `PathSafety.isInside` 词法快路径用 symlink 形态 cwd、深层用 toRealPath:cwd 经符号链接进入时,指向真实位置的绝对路径被误拒 | notes/428 | `[!]` | 可用性而非安全(方向是误拒,偏保守) |
+| 6 | — | `PathSafetyTest` Windows 符号链接验证盲区 | 接手评估 §4.4 | `[x]` **已关闭** | `WalkerJunctionTest` 用 junction 在 Windows 真跑,见 §3 |
+| 7 | — | `Fullscreen` 24.9% 覆盖、命令分发 561 行去重、`dist/` 发布决策 | 接手评估 §5.3 | `[!]` | 结构性重构与发布策略,需拍板 |
+
+## 5. 下一轮建议:不再扫第 7 批,改为三个微轮
+
+批次 3~6 刚重推导过、未发现新缺陷,**再扫一轮收益趋零**。剩余 4 项挂账都是 P2/P4,且各自需要独立的设计决策。建议:
+
+1. **微轮 A · 挂账 2+3(建议先做)** —— 唯一化临时文件名 + 对齐进程树口径。两者都是机械修复、自包含、可独立验证,不涉交互语义。是这批挂账里性价比最高的一项。
+2. **微轮 B · 挂账 1(P2)** —— 把 `insideCwd` 从硬编码改为按工具解析,涉及 Read 的二次询问流重排,需要先在交互语义上拍板再动手。
+3. **微轮 C · 挂账 4** —— 协议边缘,概率低,可长期挂账,不必占用整轮。
+4. **文档债** —— README「已知限制」补一句 Windows 的 `$` 降级取舍(§3 第二条)。
+
+## 6. 文档漂移(本轮发现,待同步)
+
+| 文件 | 漂移 | 处置 |
+|---|---|---|
+| `README.md` | 「已知限制」未记录 R519 的 Windows `$` 降级取舍(用户可感知的交互成本) | **本轮已补一行**(§3 第二条) |
+| `README.en.md` | 「Known limitations」整张限制表都没有,只有两个小节——与中文版结构不同 | 既有差异,不在本轮扩表 |
+| `docs/接手评估-2026-10-04.md` | §4.4 盲区第 6 条已被 `WalkerJunctionTest` 关闭;§5.3 建议第 1 条可结项 | **本轮已加「后续更新」指针**(不动历史快照) |
+| `docs/code-review-2026-09-30.md` | 停在 10-05 之前,不含 R519~R521 的 2 个 P1 | 以本文件接续,不改写 09-30 历史 |
