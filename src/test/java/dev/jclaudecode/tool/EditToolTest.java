@@ -55,6 +55,31 @@ class EditToolTest {
         assertEquals("bye world", Files.readString(file, StandardCharsets.UTF_8));
     }
 
+    /**
+     * 编辑成功后不得在目标旁留下临时文件(R523,审查挂账)。
+     *
+     * <p>原子落盘是"写同目录唯一临时文件 → ATOMIC_MOVE 覆盖目标"。move 成功即消费掉临时文件,
+     * 目录里只应剩目标本身。这条断言同时兜住两件事:临时名唯一化没写错成"算了直接写目标",
+     * 以及清理路径没被绕过。唯一名之前残留文件无法区分是哪一次调用产生的,唯一化之后
+     * 每个残留都能追溯到具体 pid + 时间戳 —— 所以"零残留"这个判据现在才有意义。
+     */
+    @Test
+    void editLeavesNoTempResidue() throws Exception {
+        Path file = write("f.txt", "hello world");
+        EditTool tool = new EditTool();
+        ToolContext ctx = new ToolContext(dir, readCache(file));
+
+        tool.invoke(ctx, input("f.txt", "hello", "bye", null));
+
+        try (var entries = Files.list(dir)) {
+            var names = entries.map(p -> p.getFileName().toString())
+                    .filter(n -> n.endsWith(".tmp"))
+                    .toList();
+            assertTrue(names.isEmpty(), "编辑成功后不应残留临时文件,实际残留: " + names);
+        }
+        assertEquals("bye world", Files.readString(file, StandardCharsets.UTF_8));
+    }
+
     @Test
     void editProducesRestorableCheckpoint() throws Exception {
         // R507(审查 §2.1):Edit 必须在写盘前留下检查点。此前快照在独占锁内用 Files.copy 读

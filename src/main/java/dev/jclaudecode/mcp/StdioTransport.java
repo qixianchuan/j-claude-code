@@ -199,8 +199,12 @@ public final class StdioTransport implements Transport {
         // R512(审查 §4.3):连同**孙进程**一起收。MCP stdio server 常以 `npx -y <pkg>`
         // 或 `node wrapper.js` 启动,真正的 server 是直接子进程的**子进程** —— 只杀直接
         // 子进程会留下孤儿 node 继续占端口/锁/内存,直到用户手动清理。
-        process.descendants().forEach(ProcessHandle::destroy);
-        process.destroy();
+        // R523(审查挂账 3):平台口径改用 ProcessTree —— 此前这里只走 JVM 级
+        // descendants(),而 BashTool R452 在 Windows 用 taskkill /T /F 内核级树杀。
+        // descendants() 是快照,快照之后新 spawn 的孙进程会漏掉;taskkill /T 没有这个窗口。
+        // 本处保留自己的 3 秒宽限期(MCP server 需要 flush 状态/关连接,与 Bash 超时的
+        // "立刻死" 是不同语义),只统一"怎么杀"。
+        dev.jclaudecode.ProcessTree.killTree(process);
         try {
             if (!process.waitFor(3, TimeUnit.SECONDS)) {
                 process.descendants().forEach(ProcessHandle::destroyForcibly);

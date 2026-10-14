@@ -83,7 +83,9 @@ public final class WriteTool implements Tool {
         // 原地截断再写,崩溃/磁盘满时会在目标上留下截到一半的半截文件;tmp+move 让目标要么是
         // 旧内容、要么是新内容。临时文件与目标同目录保证 ATOMIC_MOVE 不跨卷;个别文件系统
         // 不支持 ATOMIC_MOVE 时退化为普通替换(仍比原地截断安全)。
-        Path tmp = target.resolveSibling(target.getFileName() + ".tmp");
+        // R523(审查挂账):临时名必须唯一 —— 固定 <目标>.tmp 会让并发编辑同一文件的两个
+        // 进程互相覆盖/撞 NoSuchFile,见 PathSafety.uniqueTempSibling。
+        Path tmp = PathSafety.uniqueTempSibling(target);
         Files.writeString(tmp, content, StandardCharsets.UTF_8);
         try {
             Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING,

@@ -105,6 +105,36 @@ public final class PathSafety {
     }
 
     /**
+     * 目标同目录下的唯一临时文件路径(R523,审查挂账:固定 {@code <目标>.tmp} 的并发缺陷)。
+     *
+     * <p><b>要堵什么</b>:Edit/Write 的原子落盘是"写同目录临时文件 → ATOMIC_MOVE 覆盖目标"。
+     * 临时名若固定成 {@code <目标>.tmp},跨进程/跨线程并发编辑<b>同一个</b>文件时会共用同一条
+     * tmp 路径:后写者把前者的内容覆盖掉,或前者的 move 把后者的 tmp 移走、让后者撞
+     * {@code NoSuchFileException}。两个 jcc 实例(或单实例的并行工具批)同时改
+     * {@code pom.xml} 是真实场景,不是理论边缘。
+     *
+     * <p><b>为什么是 pid + nanoTime</b>:pid 区分不同进程,nanoTime 区分同一进程内的多次调用
+     * (单调递增,同进程不会重现),两者合起来对"跨进程"与"同进程并发"都唯一,不需要再加随机数。
+     *
+     * <p><b>刻意不用 {@link java.nio.file.Files#createTempFile}</b>:它在 POSIX 上按 0600 建
+     * 文件,经 ATOMIC_MOVE 之后目标的权限会被静默改成 0600 —— 而 {@code Files.writeString}
+     * 走的是进程 umask(通常 0644)。那是个比并发更难发现的回归(权限悄悄收紧,别人突然读不了
+     * 你的文件)。自造唯一名 + writeString 保持原有权限语义不变。
+     *
+     * <p>与目标同目录是为了让 {@code ATOMIC_MOVE} 不跨卷 —— 换到系统临时目录会让原子移动
+     * 退化成"复制 + 删",失去原子性。
+     *
+     * @param target 即将被替换的文件
+     * @return 同一目录下、本次调用唯一的临时文件路径(**尚未创建**,由调用方写入)
+     */
+    public static Path uniqueTempSibling(Path target) {
+        Path name = target.getFileName();
+        String base = name == null ? "jcc" : name.toString();
+        return target.resolveSibling(base + "."
+                + java.lang.ProcessHandle.current().pid() + "-" + System.nanoTime() + ".tmp");
+    }
+
+    /**
      * 目录树遍历的越界锚定过滤器(R521 / notes/430,审查批次 2 P1)。
      *
      * <p><b>要堵什么</b>:round 490 给 Grep/Glob 加的 {@code !Files.isSymbolicLink(p)}

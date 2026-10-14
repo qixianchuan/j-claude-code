@@ -80,10 +80,16 @@
 
 ### 批次 15 — 测试基线与覆盖率
 
-- [x] **严重** `PathSafetyTest.symlinkInsideCwdIsRejected` 在 Windows 上恒跳过
+- [x] **严重** `PathSafetyTest.symlinkInsideCwdIsRejected` 在 Windows 上跳过
       → **本机无法创建符号链接**(实测 `UnauthorizedAccessException`,需提权)。
       已用 junction 方案为新测试绕开(`PermissionGateLinkEscapeTest` 6 例 0 跳过),
-      **但原用例仍是暗的**。`[!]` 需查 CI 日志确认。
+      **但原用例当时仍是暗的**。`[!]` 需查 CI 日志确认。
+
+      > **更正(2026-10-13,notes/431)**:"恒跳过"的措辞**不准确**。本机该用例实测为
+      > **flaky** —— 4 次全量跑里跳过 1 次,其余真跑并通过;独立 JVM 探针循环建链 25/25
+      > 成功。即本机**有**符号链接权限,跳过与否取决于创建链接时的瞬时状态(根因未定论)。
+      > 安全结论不变(两条越界路径各有稳定验证:junction 用例 + POSIX 侧),但措辞已更正。
+      > 「查 CI 日志」这一外部依赖项因此不再必要。
 - [x] **一般** README 声明"988 个用例全绿"与"988 用例,2 skipped"矛盾 → 已由实测判定,
       合并到上面那条一起改。
 - [x] **一般** `mvn` 不在 `PATH` 且仓库无 `mvnw` → `pre-push-check.sh` 很可能从未在本机

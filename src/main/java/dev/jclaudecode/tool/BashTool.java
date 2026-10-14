@@ -45,7 +45,9 @@ public final class BashTool implements Tool {
     }
 
     /**
-     * R452:Windows 判定(taskkill /T 是 Windows 内核级进程树终止,POSIX 用 ProcessHandle 级联)。
+     * Windows 判定。杀树的平台口径已抽到 {@link dev.jclaudecode.ProcessTree}(它有自己的
+     * 判定,与这里同规则);本字段保留是因为 {@code BashProcessTreeTest} 用它做平台门控
+     * ({@code assumeTrue(BashTool.IS_WINDOWS)}),删掉会连带改测试。
      *
      * <p>{@code toLowerCase} 必须指定 {@link Locale#ROOT}:与 {@link ShellRunner#isWindows()}
      * 同口径。缺省 Locale 在土耳其语区会把 {@code "WINDOWS"} 转成 {@code "wındows"}(无点 i),
@@ -60,27 +62,13 @@ public final class BashTool implements Tool {
      * 命令再 spawn 的孙进程({@code npm run dev}、{@code mvn test}、后台服务)不会被波及——
      * 它们持有管道写端、占用端口与文件锁,是"超时后环境变脏"的根源(代码注释自认的缺陷)。
      *
-     * <p>策略:Windows 走 {@code taskkill /PID <pid> /T /F}(内核级树杀,一次到位);
-     * 其余平台自底向上 {@code descendants().forEach(destroy)} 再杀本人;两级兜底后仍存活
-     * 的(被保护进程)维持既有语义:exitCode 记 -1 并在输出里如实标注。
+     * <p>杀树的平台口径已抽到 {@link dev.jclaudecode.ProcessTree#killTree(Process)}
+     * (Windows 走 {@code taskkill /T /F},其余平台自底向上 {@code descendants()});
+     * 这里只保留 Bash 自己的等待策略:2 秒内不退出就强杀,再等 5 秒收尸。
+     * 被保护进程维持既有语义:exitCode 记 -1 并在输出里如实标注。
      */
     private static void killProcessTree(Process process) {
-        if (IS_WINDOWS) {
-            try {
-                new ProcessBuilder("taskkill", "/PID", String.valueOf(process.pid()), "/T", "/F")
-                        .redirectErrorStream(true)
-                        .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                        .start()
-                        .waitFor(5, TimeUnit.SECONDS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            } catch (Exception e) {
-                // taskkill 不可用/失败不致命,继续走 JVM 兜底
-            }
-        } else {
-            process.descendants().forEach(ProcessHandle::destroy);
-        }
-        process.destroy();
+        dev.jclaudecode.ProcessTree.killTree(process);
         try {
             if (!process.waitFor(2, TimeUnit.SECONDS)) {
                 process.descendants().forEach(ProcessHandle::destroyForcibly);
@@ -99,26 +87,11 @@ public final class BashTool implements Tool {
      * 审查修复:Windows 下 {@code ProcessHandle.destroy} 只能杀直接子进程(sh/powershell
      * 包装层),孙进程会残留占端口/占锁——正是 R452 立项解决的问题,故与前台超时路径
      * {@link #killProcessTree} 统一口径:Windows 先 {@code taskkill /T /F} 树杀,
-     * 再走 JVM 级联兜底;输出丢弃,防 taskkill 输出撑满管道卡满等待窗口。
+     * 再走 JVM 级联兜底。两者现在共用 {@link dev.jclaudecode.ProcessTree#killTree(long)},
+     * 口径只有一处实现。
      */
     public static void killProcessTreeByPid(long pid) {
-        if (IS_WINDOWS) {
-            try {
-                new ProcessBuilder("taskkill", "/PID", String.valueOf(pid), "/T", "/F")
-                        .redirectErrorStream(true)
-                        .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                        .start()
-                        .waitFor(5, TimeUnit.SECONDS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            } catch (Exception e) {
-                // taskkill 不可用/失败不致命,继续走 JVM 兜底
-            }
-        }
-        ProcessHandle.of(pid).ifPresent(handle -> {
-            handle.descendants().forEach(ProcessHandle::destroy);
-            handle.destroy();
-        });
+        dev.jclaudecode.ProcessTree.killTree(pid);
     }
 
     /**

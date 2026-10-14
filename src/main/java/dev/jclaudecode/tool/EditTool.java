@@ -249,13 +249,35 @@ public final class EditTool implements Tool {
      * 临时文件与目标同目录,保证 {@code ATOMIC_MOVE} 不跨卷;个别文件系统不支持时退化为
      * 普通替换(仍比原地截断安全)。
      *
+     * <p><b>临时文件名必须唯一</b>(R523,审查挂账):此前固定 {@code <目标>.tmp},
+     * 跨进程/跨线程并发编辑<b>同一个</b>文件时会共用同一条 tmp 路径 —— 后写者把前者的
+     * 内容覆盖掉,或前者的 move 把后者的 tmp 移走、让后者撞 {@code NoSuchFileException}。
+     * 两个 jcc 实例(或一个实例里的并行工具批)同时改 {@code pom.xml} 是真实场景。
+     * {@code pid + nanoTime} 对跨进程与同进程并发都互不相同;nanoTime 单调递增,
+     * 同一进程内不会重现,故不需要再加随机数。
+     *
+     * <p><b>刻意不用 {@link Files#createTempFile}</b>:它在 POSIX 上按 0600 建文件,
+     * 经 ATOMIC_MOVE 之后目标的权限会被静默改成 0600 —— 而 {@code Files.writeString}
+     * 走的是进程 umask(通常 0644)。那是个比并发更难发现的回归(权限悄悄收紧,
+     * 别人突然读不了你的文件)。自造唯一名 + writeString 保持原有权限语义不变。
+     *
      * @param target 目标文件
      * @param text   要落盘的新全文
      * @throws IOException 写临时文件或移动失败
      */
     private static void atomicReplace(Path target, String text) throws IOException {
-        Path tmp = target.resolveSibling(target.getFileName() + ".tmp");
-        Files.writeString(tmp, text, StandardCharsets.UTF_8);
+        Path tmp = PathSafety.uniqueTempSibling(target);
+        try {
+            Files.writeString(tmp, text, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            // 落盘失败别留孤儿 tmp(唯一名之后残留文件可追溯到具体哪一次调用)
+            try {
+                Files.deleteIfExists(tmp);
+            } catch (IOException ignored) {
+                // 清理失败不影响主异常的传播
+            }
+            throw e;
+        }
         try {
             Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
                     java.nio.file.StandardCopyOption.ATOMIC_MOVE);
