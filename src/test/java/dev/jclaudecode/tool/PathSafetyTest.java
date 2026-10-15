@@ -82,6 +82,54 @@ class PathSafetyTest {
     }
 
     /**
+     * 挂账 5(notes/428):cwd 自身经链接进入时,指向真实位置的绝对路径仍须判为"内"。
+     *
+     * <p>旧实现"词法前缀不匹配 → 立即返回 false":cwd 是链接时(以 junction / symlink
+     * 路径打开项目),真实路径词法上不在 root 下,被当作越界 —— ReadTool 误弹确认、
+     * 拒写。修复后词法前缀不再是判据,统一由真实路径比较定论(见 {@link PathSafety#isInside})。
+     *
+     * <p>链接创建失败 = 平台适配缺陷,<b>fail 而非 skip</b>(junction 免特权;
+     * 静默跳过会让本回归消失,参见本类符号链接用例的教训)。
+     */
+    @Test
+    void realPathUnderLinkedCwdIsInside() throws Exception {
+        Path realProj = Files.createDirectories(dir.resolve("realproj"));
+        Files.writeString(realProj.resolve("a.txt"), "x");
+        Path outside = Files.createDirectories(dir.resolve("other"));
+        Files.writeString(outside.resolve("b.txt"), "y");
+        Path linkCwd = dirLinkTo(dir.resolve("linkproj"), realProj);
+
+        try {
+            assertTrue(Files.exists(linkCwd.resolve("a.txt")), "链接自检:应能经链接访问目标内容");
+            assertTrue(PathSafety.isInside(linkCwd, realProj.resolve("a.txt")),
+                    "cwd 经链接进入时,真实位置的文件应判为 cwd 内(修复前被词法快速判否误拒)");
+            assertTrue(PathSafety.isInside(linkCwd, linkCwd.resolve("a.txt")),
+                    "经链接形态的路径也应判为 cwd 内");
+            assertTrue(PathSafety.isInside(linkCwd, realProj.resolve("new.txt")),
+                    "新建文件(父目录真实存在于 cwd 内)应判为内,否则 Write 被误拒");
+            assertFalse(PathSafety.isInside(linkCwd, outside.resolve("b.txt")),
+                    "真实根之外仍须拒绝 —— 词法上同在父目录下不能当通行证");
+        } finally {
+            Files.deleteIfExists(linkCwd);
+        }
+    }
+
+    /** 建目录链接:Windows 走 junction(免特权),其它平台走符号链接;失败即 fail。 */
+    private static Path dirLinkTo(Path link, Path target) throws Exception {
+        boolean windows = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
+        if (windows) {
+            Process p = new ProcessBuilder("cmd", "/c", "mklink", "/J",
+                    link.toAbsolutePath().toString(), target.toAbsolutePath().toString())
+                    .redirectErrorStream(true).start();
+            assertEquals(0, p.waitFor(),
+                    "mklink /J 创建 junction 失败 —— 平台适配缺陷应修测试,不得静默跳过");
+        } else {
+            Files.createSymbolicLink(link, target.toAbsolutePath());
+        }
+        return link;
+    }
+
+    /**
      * 原子写的临时文件名必须每次不同(R523,审查挂账)。
      *
      * <p>固定 {@code <目标>.tmp} 时,两个进程并发编辑同一文件会共用同一条 tmp 路径:

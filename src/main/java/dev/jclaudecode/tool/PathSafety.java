@@ -49,9 +49,15 @@ public final class PathSafety {
     /**
      * target 是否落在 cwd 内。
      *
-     * <p>先做词法 {@code normalize()} 快速判否,再对已存在的路径解析真实路径
-     * ({@link Path#toRealPath()}),防止 cwd 内的符号链接指向 cwd 之外
-     * (词法 normalize 不解析链接,单纯 startsWith 会被 {@code link -> /etc/passwd} 绕过)。
+     * <p>沿路径向上找到"最近的已存在祖先"作为锚点,解析其真实路径
+     * ({@link Path#toRealPath()})与 cwd 的真实路径比较:词法 normalize 不解析链接,
+     * 单纯 startsWith 会被 {@code link -> /etc/passwd} 绕过。
+     *
+     * <p><b>为什么不做"词法不在 root 下就快速判否"</b>(挂账 5/notes/428 误拒,本轮修复):
+     * cwd 自身可能经符号链接进入(POSIX symlink / Windows junction)。此时指向
+     * <b>同一真实目录</b>的绝对路径词法上不在 root 下 —— 快速判否会把合法访问误拒。
+     * 词法前缀不再是可靠判据,统一由真实路径比较定论;代价是真越界的判定从"0 次 IO"
+     * 变为"沿链 1 次 exists + ≤2 次 toRealPath",而拒绝路径本就要弹确认/报错,不敏感。
      *
      * <p>target 尚不存在时(如 Write 新建文件)无法解析真实路径,退化为校验其
      * 最近的已存在祖先目录 —— 保证"新建文件的父目录"本身未被链接到 cwd 外。
@@ -60,17 +66,13 @@ public final class PathSafety {
      * 不能因为一次 IO 失败就放行可能的越界写入。
      *
      * @param cwd    工作目录
-     * @param target 待判定的目标路径
+     * @param target 待判定的目标路径(调用方均传绝对路径;相对路径按进程工作目录解析)
      * @return true 表示目标确实位于 cwd 内
      */
     public static boolean isInside(Path cwd, Path target) {
         Path root = cwd.toAbsolutePath().normalize();
         Path normalized = target.normalize();
-        // 第一道:纯词法快速判否。绝大多数越界请求在这一步就被挡掉,无需任何 IO。
-        if (!normalized.startsWith(root)) {
-            return false;
-        }
-        // 第二道:沿路径向上找到"最近的已存在祖先"作为锚点,再解析它的真实路径
+        // 沿路径向上找"最近的已存在祖先"作为锚点 —— 不做词法快速判否(见 Javadoc)
         Path anchor = normalized;
         while (anchor != null && !Files.exists(anchor)) {
             anchor = anchor.getParent();
