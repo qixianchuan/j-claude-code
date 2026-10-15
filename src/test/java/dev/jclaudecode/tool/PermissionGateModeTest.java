@@ -27,9 +27,14 @@ class PermissionGateModeTest {
                 g.check("Edit", "src/A.java", false, true), "区内编辑应免确认");
         assertEquals(PermissionGate.Verdict.ALLOWED,
                 g.check("Write", "src/B.java", false, true));
-        assertEquals(PermissionGate.Verdict.ASK,
+        // R523(挂账 1)更正:区外编辑在本模式下仍返回 ALLOWED —— 拒绝方是 Edit/Write
+        // 内部的 PathSafety.resolveInside(以可读错误回报,不是询问)。若这里因
+        // insideCwd=false 返回 ASK,用户先被问一次、批准后工具照样拒绝,是"假询问"。
+        // "边界不放宽"的保证由工具内 resolveInside 承担,集成层回归见
+        // PathToolCwdMechanismTest.acceptEditsOutsideEditRejectedByToolWithoutFakeAsk。
+        assertEquals(PermissionGate.Verdict.ALLOWED,
                 g.check("Edit", "/etc/passwd", false, false),
-                "区外编辑仍要问:免确认不等于放宽爆炸半径");
+                "区外编辑的口径是工具内直接拒绝,门不制造假询问(边界并未放宽)");
     }
 
     @Test

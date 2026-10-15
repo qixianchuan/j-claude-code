@@ -11,6 +11,7 @@ import dev.jclaudecode.model.Role;
 import dev.jclaudecode.session.Session;
 import dev.jclaudecode.tool.SettingsManager;
 import dev.jclaudecode.tool.PermissionGate;
+import dev.jclaudecode.tool.PathSafety;
 import dev.jclaudecode.tool.ReadTool;
 import dev.jclaudecode.tool.Tool;
 import dev.jclaudecode.tool.ToolContext;
@@ -20,6 +21,7 @@ import dev.jclaudecode.tool.ToolRegistry;
 import dev.jclaudecode.tool.ToolResult;
 
 import java.io.IOException;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.time.Duration;
 import dev.jclaudecode.llm.WithRetry;
@@ -704,6 +706,9 @@ public final class AgentLoop {
         int n = toolUses.size();
         List<Integer> parallelIdx = new ArrayList<>();
         List<ContentBlock.ToolUse> parallelUses = new ArrayList<>();
+        // 挂账 1:区外只读的"preflight 已问过"一次性标记。跨线程(preflight 主线程 /
+        // invoke 主线程或虚拟线程池)→ 并发集合;入库即用即删,批次局部,无跨轮残留。
+        Set<String> approvedOutsideReads = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
         for (int i = 0; i < n; i++) {
             // R502:工具相位的取消检查点(工具边界)。ESC 语义 = 本批到此为止:
@@ -718,7 +723,7 @@ public final class AgentLoop {
                 break;
             }
             ContentBlock.ToolUse tu = toolUses.get(i);
-            ContentBlock preflight = preflightTool(tu); // 未注册/deny/ask拒绝 → 直接结果;null = 可执行
+            ContentBlock preflight = preflightTool(tu, approvedOutsideReads); // 未注册/deny/ask拒绝 → 直接结果;null = 可执行
             if (preflight != null) {
                 results[i] = preflight;
                 continue;
@@ -727,7 +732,7 @@ public final class AgentLoop {
                 parallelIdx.add(i);
                 parallelUses.add(tu);
             } else {
-                results[i] = invokeTool(tu); // 写工具/非安全项:主线程串行,保持顺序
+                results[i] = invokeTool(tu, approvedOutsideReads); // 写工具/非安全项:主线程串行,保持顺序
             }
         }
         if (!parallelUses.isEmpty()) {
@@ -749,7 +754,7 @@ public final class AgentLoop {
                         Thread.interrupted();
                         break;
                     }
-                    futures.add(pool.submit(() -> invokeTool(tu)));
+                    futures.add(pool.submit(() -> invokeTool(tu, approvedOutsideReads)));
                 }
                 for (int k = 0; k < futures.size(); k++) {
                     // R502:取消后停止等待;finally 的 shutdownBounded 会 shutdownNow,
@@ -799,15 +804,61 @@ public final class AgentLoop {
     }
 
     /**
+     * 带路径参数的工具 → 入参字段名(挂账 1 机制收口,R523)。
+     *
+     * <p>preflight 按这张表计算真实的 {@code insideCwd} 传给 {@link PermissionGate#check}:
+     * 此前该参数硬编码 {@code true}("由工具自己判定"),后果是 ——
+     * ① SANDBOX / plan 模式把"区外只读"当"区内只读"放行(沙箱语义漏底);
+     * ② 默认模式的区外读绕过 preflight 询问,只依赖 ReadTool 在执行期自己再问一次;
+     * ③ 新增只读路径工具一旦忘记执行期自检,就是一条无声的越界读通道。
+     * 收口后:裁决所需的事实(in cwd 内?)由 preflight 统一计算,不再外派给各工具。
+     *
+     * <p>与工具 spec 的一致性由架构测试钉住(声明了 file_path/path 的 spec 必须登记于此,
+     * 见 {@code PathToolMechanismArchTest});新增路径工具忘了登记会在 CI 变红。
+     * 公开可见性仅供该测试与审查对照,生产代码只在本类内使用。
+     */
+    public static final java.util.Map<String, String> PATH_PARAM_FIELDS = java.util.Map.of(
+            "Read", "file_path", "Write", "file_path", "Edit", "file_path",
+            "Glob", "path", "Grep", "path", "RepoMap", "path");
+
+    /**
+     * 计算该调用路径参数的真实 insideCwd(挂账 1)。
+     *
+     * <p>非路径工具、缺参、非法路径一律返回 true:不越权预判,由工具自身按解析结果报错
+     * (也让非路径工具的裁决语义与收口前完全一致)。Glob/Grep/RepoMap 的 {@code path}
+     * 缺省为 {@code "."}(必然在内)。
+     */
+    private boolean pathInsideCwd(String toolName, JsonNode input) {
+        String field = PATH_PARAM_FIELDS.get(toolName);
+        if (field == null) {
+            return true;
+        }
+        String value = input.path(field).asText(null);
+        if (value == null || value.isBlank()) {
+            return true;
+        }
+        try {
+            Path raw = Path.of(value);
+            return PathSafety.isInside(cwd, raw.isAbsolute() ? raw : cwd.resolve(raw));
+        } catch (InvalidPathException e) {
+            return true;
+        }
+    }
+
+    /**
      * 执行前裁决(ADR-003):未注册 → 错误;deny → 错误;ask → 交互(approver),拒绝 → 错误。
      *
      * <p>为什么在主线程逐条裁决而不放进并发批:ask 需要向用户提问,终端交互本身不可并发
      * (两个提示同时打出来用户没法回答),所以 ask 的条目天然走串行路径。
      *
-     * @param toolUse 待执行的工具调用
+     * <p>挂账 1(R523):路径工具的 insideCwd 在此计算真值;区外只读被批准后打一次性标记
+     * ({@code approvedOutsideReads}),执行期工具的再次申请复用该结论,不二次弹问。
+     *
+     * @param toolUse             待执行的工具调用
+     * @param approvedOutsideReads 本批"区外只读已获批准"的一次性标记集(preflight 写、invoke 消费)
      * @return 直接结论(错误结果)或 null(= 通过裁决,进入 invoke)
      */
-    private ContentBlock preflightTool(ContentBlock.ToolUse toolUse) {
+    private ContentBlock preflightTool(ContentBlock.ToolUse toolUse, Set<String> approvedOutsideReads) {
         Tool tool = tools.get(toolUse.name());
         if (tool == null) {
             observer.onToolStartWithId(toolUse.name(), toolUse.id(), toolUse.input());
@@ -819,11 +870,13 @@ public final class AgentLoop {
                     "未知工具: " + toolUse.name() + "(未注册)。可用工具: " + available);
         }
         String primary = primaryValue(toolUse.name(), toolUse.input());
-        PermissionGate.Verdict verdict = gate.check(toolUse.name(), primary, tool.spec().readOnly(), true, cwd);
+        boolean insideCwd = pathInsideCwd(toolUse.name(), toolUse.input());
+        PermissionGate.Verdict verdict = gate.check(toolUse.name(), primary, tool.spec().readOnly(), insideCwd, cwd);
         if (verdict == PermissionGate.Verdict.DENIED) {
             observer.onToolStartWithId(toolUse.name(), toolUse.id(), toolUse.input());
-            observer.onToolEnd(toolUse.name(), toolUse.id(), false, "命中 deny 规则");
-            return ContentBlock.ToolResult.error(toolUse.id(), "权限拒绝:命中 deny 规则。");
+            observer.onToolEnd(toolUse.name(), toolUse.id(), false, "被权限策略拒绝");
+            return ContentBlock.ToolResult.error(toolUse.id(),
+                    "权限拒绝:被权限策略拒绝(deny 规则 / plan 模式 / sandbox 模式之一;可用 /status 查看当前模式)。");
         }
         if (verdict == PermissionGate.Verdict.ASK) {
             Approver.PermissionChoice choice = approveWithMemory(tool, toolUse.name(), primary, toolUse.input());
@@ -831,6 +884,11 @@ public final class AgentLoop {
                 observer.onToolStartWithId(toolUse.name(), toolUse.id(), toolUse.input());
                 observer.onToolEnd(toolUse.name(), toolUse.id(), false, "用户拒绝");
                 return ContentBlock.ToolResult.error(toolUse.id(), "用户拒绝了该操作。请换一种不越权的方式。");
+            }
+            // 挂账 1:区外只读的 preflight 询问已代表本次调用获得用户授权 ——
+            // 打一次性标记,让执行期(ReadTool)的动态询问复用结论而不是二次弹问
+            if (!insideCwd && tool.spec().readOnly()) {
+                approvedOutsideReads.add(toolUse.id());
             }
         }
         return null;
@@ -872,9 +930,10 @@ public final class AgentLoop {
      * {@code executeBatch}),因此 {@code observer} 与 {@code fileState} 的并发访问是实现方的责任。
      *
      * @param toolUse 已通过 preflightTool 裁决的工具调用
+     * @param approvedOutsideReads 本批"区外只读已获批准"的一次性标记(preflight 写;这里消费即删)
      * @return 成功或失败的 tool_result 块,始终与 toolUse.id() 配对
      */
-    private ContentBlock invokeTool(ContentBlock.ToolUse toolUse) {
+    private ContentBlock invokeTool(ContentBlock.ToolUse toolUse, Set<String> approvedOutsideReads) {
         Tool tool = tools.get(toolUse.name());
         // R512(审查 §4.5):前置回调的失败也要走"任何失败都转 is_error"的契约。
         // 此前这两行在 try 之外,而 assistant(tool_use) 早已落盘 —— 回调一旦抛未检查异常,
@@ -917,6 +976,12 @@ public final class AgentLoop {
                         }
                         if (dynamic == PermissionGate.Verdict.DENIED) {
                             return false;
+                        }
+                        // 挂账 1:preflight 已就本次区外只读调用问过用户(一次性标记)→ 复用结论,
+                        // 不再重复弹问;消费即删,工具若再次申请则走正常询问。
+                        // set 是并发集合(可能运行在虚拟线程上),remove 的原子性保证只消费一次。
+                        if (tool.spec().readOnly() && approvedOutsideReads.remove(toolUse.id())) {
+                            return true;
                         }
                         return approver.choose(tool.spec(), toolInput) != Approver.PermissionChoice.DENY;
                     },

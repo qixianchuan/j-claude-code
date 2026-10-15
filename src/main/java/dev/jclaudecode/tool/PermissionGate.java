@@ -546,7 +546,11 @@ public final class PermissionGate {
         // 见 PathSafety 类注释的"严格/询问"两种策略分工),爆炸半径不变。
         // (R519/notes/428 更正:旧注释写"区外写继续询问",与实际不符 —— 询问只发生在
         // 工具执行前的 ASK 裁决,而 preflight 对编辑工具恒过本分支,真正拦区外的是工具内部。)
-        if (mode == Mode.ACCEPT_EDITS && EDIT_TOOLS.contains(toolName) && insideCwd) {
+        // R523(挂账 1):preflight 改为传真实 insideCwd 后,此处仍不得带 `&& insideCwd` ——
+        // 区外写的拒绝方是工具内部的 resolveInside(报错),若这里因 insideCwd=false 落到
+        // ASK,用户先被问一次、批准后照样报错,变成"假询问";保持本分支无条件放行编辑工具,
+        // 工具内拒绝的口径与 R519 注释一致。
+        if (mode == Mode.ACCEPT_EDITS && EDIT_TOOLS.contains(toolName)) {
             return Verdict.ALLOWED;
         }
         if (toolReadOnly && insideCwd) {
