@@ -82,31 +82,48 @@
 
 | # | 严重度 | 项 | 出处 | 状态 | 为何不现在修 |
 |---|---|---|---|---|---|
-| 1 | **P2** | `AgentLoop.preflightTool` 的 `insideCwd` 硬编码 `true`(实锤于 `gate.check(...)` 第 4 参);边界靠各 readOnly 工具自带 PathSafety 的**约定**而非机制 | notes/428 | `[!]` | 修法需重排 Read 的二次询问流,涉及交互语义,需拍板。**注意:现状零缺陷**——6 个路径型工具全挂了 PathSafety,这是「新增工具忘校验即全放行」的未来防护陷阱 |
+| 1 | **P2** | `AgentLoop.preflightTool` 的 `insideCwd` 硬编码 `true`(实锤于 `gate.check(...)` 第 4 参);边界靠各 readOnly 工具自带 PathSafety 的**约定**而非机制 | notes/428 | `[x]` **已修 R524** | 机制收口:preflight 按 `PATH_PARAM_FIELDS` 计算真实 insideCwd;沙箱/plan 区外读 DENIED;默认/接受编辑模式 preflight 问一次 + 一次性标记供 ReadTool 复用;架构测试钉住 spec↔机制表全等;见 notes/432 |
 | 2 | P4 | `EditTool` / `WriteTool` 原子替换用**固定** `<target>.tmp`;跨进程并发编辑同一文件时可能互相覆盖或 `NoSuchFile` | notes/430 | `[x]` **已修 R523** | `PathSafety.uniqueTempSibling`(`<目标>.<pid>-<nanoTime>.tmp`);见 notes/431 |
 | 3 | P4 | `StdioTransport` 用 JVM 级 `descendants()` 级联,与 `BashTool` R452 的 Windows `taskkill /T` 口径不一致 | notes/430 | `[x]` **已修 R523** | 抽出顶层 `ProcessTree` 作唯一口径,三处共用;宽限期仍由各调用方自定(那是不同语义);见 notes/431 |
-| 4 | P4 | OpenAI 兼容网关若在单帧发完整 tool_calls 且不带 `index`,多个调用会并进同一累加器 | notes/430 | `[ ]` | 协议边缘,概率低 |
-| 5 | P4 | `PathSafety.isInside` 词法快路径用 symlink 形态 cwd、深层用 toRealPath:cwd 经符号链接进入时,指向真实位置的绝对路径被误拒 | notes/428 | `[!]` | 可用性而非安全(方向是误拒,偏保守) |
+| 4 | P4 | OpenAI 兼容网关若在单帧发完整 tool_calls 且不带 `index`,多个调用会并进同一累加器 | notes/430 | `[x]` **已修 R524** | 带 index 照旧;无 index 按 id 分界(同帧同 id 去重)、无 id 追加到最后触达累加器;合成索引自 1_000_000 起;残余"单帧无 index 无 id 多调用不可区分"已写入 Javadoc;见 notes/432 |
+| 5 | P4 | `PathSafety.isInside` 词法快路径用 symlink 形态 cwd、深层用 toRealPath:cwd 经符号链接进入时,指向真实位置的绝对路径被误拒 | notes/428 | `[x]` **已修 R524** | 删除词法快路径,统一走锚定 toRealPath 比较;`PathSafetyTest.realPathUnderLinkedCwdIsInside` 回归(fail-not-skip);见 notes/432 |
 | 6 | — | `PathSafetyTest` Windows 符号链接验证盲区 | 接手评估 §4.4 | `[x]` **已关闭** | `WalkerJunctionTest` 用 junction 在 Windows 真跑,见 §3 |
 | 7 | — | `Fullscreen` 24.9% 覆盖、命令分发 561 行去重、`dist/` 发布决策 | 接手评估 §5.3 | `[!]` | 结构性重构与发布策略,需拍板 |
 | 8 | **P3(测试可靠性)** | `PathSafetyTest.symlinkInsideCwdIsRejected` 在 Windows **flaky**(4 次全量跳 1 次),非 09-30 文档写的「恒跳过」 | 本轮实测,notes/431 | `[ ]` | 跳过判据是 Windows「创建成功但链接不可用」的瞬时状态,本机探针 25/25 成功,无法稳定复现根因。**不构成安全洞**(junction 用例稳定真跑 + POSIX 恒真跑),故只更正文档、不强行改造 |
+| 9 | **P2(功能失效)** | `Cli.runGit` 数组按 `args.length + 2` 分配但需 `+3` → `arraycopy` 对任何 args 都越界,`gitContext` 自 round 46(2026-09-08)起恒返回空串;`CliGitContextTest` 的 `assumeTrue(结果不符预期→跳过)` 把功能失效当环境依赖跳过,双盲 500+ 提交 | R524 微轮 C 诊断发现 | `[x]` **已修 R524** | 尺寸 +3;测试改口径:跳过只豁免"环境不可用",环境完整则结果必须正确;见 notes/432 |
 
 ## 4.1 挂账收口进度(R523,2026-10-13)
 
-推荐的两个微轮之一已做完:挂账 **2 + 3**(机械修复、自包含)。剩余:
-- 挂账 1(P2 `insideCwd`)—— 需先拍板 Read 二次询问流的交互语义;
-- 挂账 4(OpenAI 单帧 tool_calls)—— 协议边缘,长期挂账即可;
-- 挂账 5(P4 `isInside` 误拒)—— 可用性,方向保守;
-- 挂账 8(flaky)—— 已更正文档,根因未定论。
+R523 完成微轮 A(挂账 **2 + 3**,机械修复、自包含);微轮 B/C 见 §4.2。
+
+## 4.2 挂账收口进度(R524,2026-10-15)
+
+三个微轮全部收口,加上一个同轮新发现:
+
+- 挂账 **1**(P2 `insideCwd`)—— 机制收口完成:preflight 计算真实 insideCwd;沙箱/plan
+  区外读 DENIED;区外读 preflight 问一次 + `approvedOutsideReads` 一次性标记供 ReadTool
+  复用(不二次弹问);ACCEPT_EDITS 编辑分支维持工具内拒绝(不制造假询问);
+  `PathToolMechanismArchTest` 把 spec↔机制表全等钉在 CI 上。
+- 挂账 **4**(OpenAI 单帧无 index)—— 已修,4 例回归,残余情形写入 Javadoc。
+- 挂账 **5**("链接 cwd"误拒)—— 已修,删词法快路径统一锚定比较,junction 回归。
+- 挂账 **9**(新发现,P2 功能失效)—— `Cli.runGit` 数组越界使 `gitContext` 自 round 46
+  起恒失效;测试"结果不符预期就跳过"掩盖了它。已修:尺寸 +3 + 测试口径改为
+  "跳过只豁免环境不可用"。**这是本轮最有价值的发现:一条静态缺陷靠跳过判据伪装成
+  环境差异,双盲 500+ 提交。**
+- 挂账 **8**(flaky)—— 维持"只更正文档"结论,不动测试本体。
+- 基线:`mvn -o verify` → 1097 测试全绿(2 skipped)、覆盖率门禁通过;见 notes/432。
 
 ## 5. 下一轮建议:不再扫第 7 批,改为三个微轮
 
 批次 3~6 刚重推导过、未发现新缺陷,**再扫一轮收益趋零**。剩余挂账都是 P2/P4,且各自需要独立的设计决策。建议:
 
-1. ~~**微轮 A · 挂账 2+3(建议先做)** —— 唯一化临时文件名 + 对齐进程树口径。~~ **已完成(R523,2026-10-13)**,见 notes/431 与 §4.1。
-2. **微轮 B · 挂账 1(P2)** —— 把 `insideCwd` 从硬编码改为按工具解析,涉及 Read 的二次询问流重排,需要先在交互语义上拍板再动手。**这是剩余挂账里唯一还需要动交互语义的一项。**
-3. **微轮 C · 挂账 4 + 5** —— 协议边缘与可用性,概率低/方向保守,可长期挂账,不必占用整轮。
+1. ~~**微轮 A · 挂账 2+3(建议先做)**~~ **已完成(R523,2026-10-13)**,见 notes/431 与 §4.1。
+2. ~~**微轮 B · 挂账 1(P2)**~~ **已完成(R524,2026-10-15)** —— 交互语义已拍板为"机制收口",见 notes/432 与 §4.2。
+3. ~~**微轮 C · 挂账 4 + 5**~~ **已完成(R524,2026-10-15)** —— 并带出挂账 9(round 46 起的 gitContext 恒失效),见 notes/432。
 4. ~~**文档债** —— README「已知限制」补一句 Windows 的 `$` 降级取舍。~~ **已完成。**
+
+**挂账清理后,剩余活动项只剩挂账 8(flaky,已定"只更正文档")与 `[!]` 需外部决策的
+7(结构性重构/发布)与 CI 日志闭环。分期分批 review 主体工作到此收口。**
 
 ## 6. 文档漂移(本轮发现,待同步)
 
@@ -116,3 +133,4 @@
 | `README.en.md` | 「Known limitations」整张限制表都没有,只有两个小节——与中文版结构不同 | 既有差异,不在本轮扩表 |
 | `docs/接手评估-2026-10-04.md` | §4.4 盲区第 6 条已被 `WalkerJunctionTest` 关闭;§5.3 建议第 1 条可结项 | **本轮已加「后续更新」指针**(不动历史快照) |
 | `docs/code-review-2026-09-30.md` | 停在 10-05 之前,不含 R519~R521 的 2 个 P1 | 以本文件接续,不改写 09-30 历史 |
+| `README.md` / `README.en.md` / `docs/srs.md` | R523 加入 3 个测试后(1079→1082)计数未同步;R524 再+15(→1097),笔记数亦变 | **R524 已统一同步**:1097(1095 通过 / 2 跳过)、笔记数按实际文件数、编号到 432 |
