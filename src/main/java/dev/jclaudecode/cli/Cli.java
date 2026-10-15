@@ -647,8 +647,12 @@ public final class Cli {
     private static final long GIT_TIMEOUT_SECONDS = 10;
 
     private static String runGit(Path cwd, String... args) throws Exception {
-        // 用 git -C <dir> 语法,不依赖 ProcessBuilder.directory (更可靠,notes/47)
-        String[] cmd = new String[args.length + 2];
+        // 用 git -C <dir> 语法,不依赖 ProcessBuilder.directory (更可控,notes/47)
+        // R523 修复:此前数组按 args.length + 2 分配,但 "git" / "-C" / dir 占 3 个槽,
+        // arraycopy 从下标 3 起写 args —— 对任何 args 都越界,gitContext 自 round 46 起
+        // 恒走 catch 返回空串(功能整体失效),而测试的 assumeTrue 把空串当环境依赖跳过,
+        // 两边互相掩盖了 500+ 提交。测试侧已改为只在命令无法启动时跳过(不再是"结果不符预期就跳过")。
+        String[] cmd = new String[args.length + 3];
         cmd[0] = "git";
         cmd[1] = "-C";
         cmd[2] = cwd.toString();
