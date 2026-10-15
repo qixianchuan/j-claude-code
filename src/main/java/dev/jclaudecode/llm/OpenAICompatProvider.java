@@ -370,6 +370,8 @@ public final class OpenAICompatProvider implements ChatProvider {
     private AssistantTurn consumeSse(BufferedReader reader, ChatProvider.Listener listener) throws IOException {
         StringBuilder content = new StringBuilder();
         Map<Integer, ToolCallAcc> toolCalls = new LinkedHashMap<>();
+        // 索引缺省兜底用:最后触达的累加器(无 id 的碎片追加到它)
+        int lastToolCallIndex = 0;
         String finishReason = null;
         // 用量(notes/337):usage 帧的 choices 为空数组,必须在取 choices[0] 之前先读
         int usageInput = -1;
@@ -451,11 +453,34 @@ public final class OpenAICompatProvider implements ChatProvider {
             }
             // 工具入参(arguments)是任意切分的 JSON 碎片,且 id/name 只在首个分片出现 ——
             // 因此按 index 归集到一个累加器,后续分片只补 arguments,最后整体解析一次。
+            //
+            // index 缺省的兜底(挂账 4/R523):部分兼容网关在一帧里发完整 tool_calls 却不带
+            // index(整个数组套在 SSE 里发一次),旧代码 asInt(0) 会把所有调用并进 0 号
+            // 累加器 —— id/name 取首调用的,arguments 直接拼接,readTree 静默只解析首段,
+            // 其余调用凭空消失(与 e305787 同构的静默吞参数)。判据:带 id = 新调用边界
+            // (同 id 重复帧归同一累加器);无 id = 当前调用的后续碎片,追加到最后触达的累加器。
             JsonNode calls = delta.path("tool_calls");
             if (calls.isArray()) {
                 for (JsonNode call : calls) {
-                    int index = call.path("index").asInt(0);
-                    ToolCallAcc acc = toolCalls.computeIfAbsent(index, i -> new ToolCallAcc());
+                    ToolCallAcc acc;
+                    if (call.hasNonNull("index")) {
+                        int index = call.path("index").asInt();
+                        acc = toolCalls.computeIfAbsent(index, i -> new ToolCallAcc());
+                        lastToolCallIndex = index;
+                    } else if (!call.path("id").asText("").isEmpty()) {
+                        String callId = call.path("id").asText();
+                        ToolCallAcc existing = findToolCallById(toolCalls, callId);
+                        if (existing != null) {
+                            acc = existing;
+                        } else {
+                            int index = nextSyntheticToolCallIndex(toolCalls);
+                            acc = new ToolCallAcc();
+                            toolCalls.put(index, acc);
+                            lastToolCallIndex = index;
+                        }
+                    } else {
+                        acc = toolCalls.computeIfAbsent(lastToolCallIndex, i -> new ToolCallAcc());
+                    }
                     if (acc.id == null) {
                         String id = call.path("id").asText(null);
                         if (id != null && !id.isEmpty()) {
@@ -535,6 +560,36 @@ public final class OpenAICompatProvider implements ChatProvider {
         private String id;
         private String name;
         private final StringBuilder arguments = new StringBuilder();
+    }
+
+    /**
+     * 按 id 找已有累加器(挂账 4)。
+     *
+     * <p>网关重复在每帧带同 id 时,后续帧虽无 index 也归回同一调用,不得另起累加器
+     * ——否则一个调用会被拆成多个 tool_use,与 tool_result 配对张冠李戴。
+     */
+    private static ToolCallAcc findToolCallById(Map<Integer, ToolCallAcc> toolCalls, String id) {
+        for (ToolCallAcc acc : toolCalls.values()) {
+            if (id.equals(acc.id)) {
+                return acc;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 为无 index 的调用分配合成索引(挂账 4)。
+     *
+     * <p>基线取 1000000:排进真实 index 之后,同时保证同一流内多个合成调用之间
+     * 按<b>到达顺序</b>递增(集合按 index 自然序产出,排序即到达序)。真实网关的
+     * index 不会接近该量级,碰撞仅存于理论。
+     */
+    private static int nextSyntheticToolCallIndex(Map<Integer, ToolCallAcc> toolCalls) {
+        int index = 1_000_000;
+        while (toolCalls.containsKey(index)) {
+            index++;
+        }
+        return index;
     }
 
     /**
