@@ -138,10 +138,10 @@ git clone https://gitee.com/qixianchuan/j-claude-code.git
 cd j-claude-code
 
 # Build the JAR (shaded, ~5.1MB)
-mvn -q -DskipTests package
+./mvnw -q -DskipTests package
 
 # Run tests (1097 cases, 2 skipped)
-mvn test
+./mvnw test
 ```
 
 ### GraalVM native binary

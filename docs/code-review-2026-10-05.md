@@ -134,3 +134,77 @@ R523 完成微轮 A(挂账 **2 + 3**,机械修复、自包含);微轮 B/C 见 §
 | `docs/接手评估-2026-10-04.md` | §4.4 盲区第 6 条已被 `WalkerJunctionTest` 关闭;§5.3 建议第 1 条可结项 | **本轮已加「后续更新」指针**(不动历史快照) |
 | `docs/code-review-2026-09-30.md` | 停在 10-05 之前,不含 R519~R521 的 2 个 P1 | 以本文件接续,不改写 09-30 历史 |
 | `README.md` / `README.en.md` / `docs/srs.md` | R523 加入 3 个测试后(1079→1082)计数未同步;R524 再+15(→1097),笔记数亦变 | **R524 已统一同步**:1097(1095 通过 / 2 跳过)、笔记数按实际文件数、编号到 432 |
+
+---
+
+## 7. 阶段 5 · 构建 / CI / 脚本 / 文档(2026-10-17 推导)
+
+> **边界**:本节只做两件事 —— **验收工作区里已在途的 R525 改动**、**补齐其未覆盖的缺口**。
+> 在途文件(`pom.xml`、`build.yml`、`scripts/*`、`README.md`、`docs/开发指南.md`,部分已 `git add`)
+> **未被本节改动**,以避免与作者正在进行的编辑冲突。
+
+### 7.1 在途 R525 改动的验收(全部实测)
+
+| 改动 | 验收方式 | 结果 |
+|---|---|---|
+| `pom.xml`:新增 `skipTests` property,`jacoco:check` 加 `<skip>${skipTests}</skip>` | `./mvnw -B -DskipTests package` | ✅ 输出 `Tests are skipped` + `Skipping JaCoCo execution because property jacoco.skip is set`,BUILD SUCCESS。**修复前会读上一次遗留的 `jacoco.exec` 用陈旧数据算出"通过"** —— 这是真缺陷,修得对 |
+| `.gitee/workflows/build.yml`:统一 `./mvnw`;冒烟测试加 `set -euo pipefail` + 先取退出码 | YAML 结构扫描 | ✅ 7 个 step、`pipefail` 已加、`./mvnw` 2 处、无结构可疑行。原写法 `java … \| grep -q` 未开 pipefail 时只取 grep 退出码,**jar 崩了也可能过** —— 真缺陷,修得对 |
+| `scripts/release.sh`:sha256 工具跨平台选型;`-Pnative` 未产出 exe 必须失败 | `bash -n` + 逻辑走查 | ✅ 语法通过。BSD 分支 `"shasum -a 256"` 刻意不加引号(需词展开),处理正确;原实现 macOS 上 `sha256sum: not found` + `set -e` 当场中止,与"全平台"承诺矛盾,修得对 |
+| `scripts/pitest.sh`:`./mvnw` 优先 | `bash -n` | ✅ 语法通过,与其余三处口径统一 |
+| `mvnw` / 三个脚本的可执行位 | `ls -l` | ✅ 已设。**这是必需的** —— `pre-push-check.sh` 与 `pitest.sh` 都用 `[ -x ./mvnw ]` 判断,缺可执行位会静默退到 PATH 探测并以 exit 2 收场 |
+| `docs/开发指南.md`:`mvn` → `./mvnw`,测试数 197 → 1097 | 逐行比对 | ✅ 一并修了两个陈旧数字(197 是很早的计数) |
+
+### 7.2 本轮补齐的缺口:5 处裸 `mvn`
+
+在途改动已把中文版 `README.md` 与 `docs/开发指南.md` 改成 `./mvnw`,但**英文版与另两份文档没跟上**,形成中英不一致与需求文档口径漂移:
+
+| 文件 | 位置 | 原 | 现 |
+|---|---|---|---|
+| `README.en.md` | 构建段 | `mvn -q -DskipTests package` | `./mvnw -q -DskipTests package` |
+| `README.en.md` | 测试段 | `mvn test` | `./mvnw test` |
+| `USAGE.md` | 「构建」 | `mvn -q -DskipTests package` | `./mvnw -q -DskipTests package` |
+| `USAGE.md` | native 构建 | `mvn -Pnative -DskipTests package` | `./mvnw -Pnative -DskipTests package` |
+| `docs/srs.md` | FR-16 产出定义 | `mvn -Pnative -DskipTests package` | `./mvnw -Pnative -DskipTests package` |
+
+**刻意不改**(边界,改了等于伪造历史):`dist/jcc-0.4.0~0.6.0/README.md`(历史发布快照)、
+`docs/plan/*` 与 `docs/plan-soloncode-对标迭代.md`(历史实施计划)、既有 code-review / 接手评估报告里的 `mvn` 记述(历史记录)。
+
+### 7.3 新发现:`.gitattributes` 缺失,换行符无任何保障
+
+**先说被证伪的假设**:本轮最初推断"Windows 上 CRLF 会让 `mvnw` 的 shebang 失效(`bad interpreter: bash\r`)"。
+实测 `#!/usr/bin/env bash\r` 与 `#!/bin/sh\r` **都能正常执行** —— Git Bash 的 exec 容忍 CRLF shebang。
+**该假设不成立**,不应据此把"加 `.gitattributes`"说成修 bug。
+
+**但缺 `.gitattributes` 确实没有保障**,用 `git checkout-index -c core.autocrlf=true`(模拟新克隆)实测字节:
+
+| 文件 | 检出结果 | 期望 | 说明 |
+|---|---|---|---|
+| `mvnw` | `# ! / b i n / s h \r \n` | LF | CRLF,Git Bash 容忍但非预期 |
+| `scripts/*.sh` | 同上 | LF | 同上 |
+| `mvnw.cmd` | `<#:batchport>`(**LF**) | CRLF | **方向相反**:`cmd.exe` 对 LF 的 `.cmd` 有已知问题,这是真正值得担心的那个 |
+
+即:sh 脚本被 CRLF 化(无害),Windows 批处理反而被 LF 化(有害),**两者都由默认值决定,没有一行显式声明**。
+
+判定:**缺一道保险,而非现存缺陷。** 修法很小(`.gitattributes` 三行:`*.sh`/`mvnw` = `eol=lf`,`mvnw.cmd` = `eol=crlf`),
+但它会改变**全仓所有文件**的检出行为,属于需要单独一轮的影响面评估,不夹在本节里做。
+
+### 7.4 本节确认无需改动的
+
+- `scripts/post-push-verify.sh`:`exec pre-push-check.sh`,自动继承 `mvnw` 优先口径,自身无需改;
+- `build-native.bat`:已是 `mvnw.cmd` 优先 → PATH `mvn` 的两段 fallback(第 51、67-72 行),口径一致;
+- `.mvn/wrapper/maven-wrapper.properties`:`distributionType=only-script` + `distributionUrl` 钉死 **3.9.11**,"用哪个 Maven"的唯一来源明确;
+- `dependency-reduced-pom.xml`:已在 `.gitignore` 末尾且未被跟踪,shade 中间产物管理正确;
+- `pom.xml` 版本 → jar Manifest 的单一来源链(`Implementation-Version=${project.version}`)完整。
+
+### 7.5 阶段 5 剩余建议
+
+| # | 项 | 判断 |
+|---|---|---|
+| 1 | 补 `.gitattributes`(7.3) | 建议单独立一轮,先评估全仓 CRLF/LF 影响面 |
+| 2 | CI 是否真在跑 | 仍是外部依赖项(`[!]`),与本节无关 |
+| 3 | `dist/` 70 MB 发布决策 | 仍未处理,与本节无关 |
+
+**结论:四块(构建 / CI / 脚本 / 文档)的推导已完成。** 构建侧的覆盖率门禁语义、Maven Wrapper 口径、
+脚本的跨平台与产物完整性,在途 R525 已全部覆盖且经实测验收;文档侧的中英一致性与需求文档口径由本节补齐。
+剩下的都是需要独立决策或外部确认的项,不构成"必须再查一遍"的缺口。
+

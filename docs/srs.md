@@ -334,7 +334,7 @@ cache_control 分块留 P2(Anthropic 专属,OpenAI 兼容不可用)。
 
 | 项 | 规格 |
 |---|---|
-| 产出 | `mvn -Pnative -DskipTests package` → `target/jcc`(Windows:`jcc.exe`),单文件原生二进制,无 JVM 依赖 |
+| 产出 | `./mvnw -Pnative -DskipTests package` → `target/jcc`(Windows:`jcc.exe`),单文件原生二进制,无 JVM 依赖 |
 | 配置 | pom `native` profile:native-maven-plugin **0.11.1**(GraalVM 21.0.12 = 无 gu,需新插件;imageName=jcc / mainClass);buildArgs:`--no-fallback` / `--enable-url-protocols=http,https` / `-H:+ReportExceptionStackTraces` |
 | 验证(2026-09-06) | **GraalVM 21.0.12+7.1 已接入**:rechability 元数据自动拉取(jackson/jna),native-image 命令实际执行;**Windows 阻塞点:需 VS2022 Build Tools(C++ 桌面开发)提供 vcvarsall/cl.exe 链接工具链,本机缺失**;装好后同命令即成 |
 | 反射元数据 | `src/main/resources/META-INF/native-image/dev.jclaudecode/reflect-config.json` 等,由 native-image-agent 在测试运行期采集后入库;单测守护 JSON 可解析 |
