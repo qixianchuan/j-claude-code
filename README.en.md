@@ -9,7 +9,7 @@ it works inside your local repository and autonomously loops over
 "reason → call tools → observe results" to read code, make precise edits,
 and run commands/tests for you.
 
-> **Status**: v0.7 · 0.7.0 · 1097 tests (1095 passing / 2 skipped) · 412 study notes ·
+> **Status**: v0.7 · 0.7.0 · 1097 tests (1095 passing / 2 skipped) · 413 study notes ·
 > native exe 57.4MB (0.5.0 build, hot start 47-70ms)
 >
 > This is a **docs-first, learning-driven** project: requirements in the
@@ -76,7 +76,8 @@ and run commands/tests for you.
 ```bash
 # 1. Build
 cd j-claude-code
-mvn -q -DskipTests package
+# Uses the repo's own Maven Wrapper (no pre-installed Maven needed; on Windows use mvnw.cmd)
+./mvnw -q -DskipTests package
 
 # Integrity check (optional): release bundles ship sha256sums.txt
 # Linux/macOS/Git Bash:
@@ -137,18 +138,25 @@ java -jar target/jcc.jar -p "run mvn test" --dangerously-skip-permissions
 git clone https://gitee.com/qixianchuan/j-claude-code.git
 cd j-claude-code
 
-# Build the JAR (shaded, ~5.1MB)
+# Build the JAR (shaded, ~5.29MB; measured 5,287,236 B)
 ./mvnw -q -DskipTests package
 
 # Run tests (1097 cases, 2 skipped)
 ./mvnw test
 ```
 
+> **About `mvnw`**: this repo ships the Maven Wrapper; the Maven version is pinned
+> by `.mvn/wrapper/maven-wrapper.properties` (3.9.11). Using `./mvnw` (Windows:
+> `mvnw.cmd`) instead of a bare `mvn` means no local Maven install is required and
+> results can't diverge by Maven version. If Maven is already installed, `mvn test`
+> works just as well. On Linux/macOS, run `chmod +x mvnw` once if you get
+> `Permission denied`.
+
 ### GraalVM native binary
 
 ```bash
 # Requires GraalVM JDK (native-image) + VS2022 Build Tools (Windows) / gcc (Linux)
-mvn -Pnative -DskipTests package
+./mvnw -Pnative -DskipTests package
 # Produces target/jcc.exe (~57.4MB, hot start 47-70ms)
 ```
 

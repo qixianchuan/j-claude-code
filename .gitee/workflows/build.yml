@@ -32,15 +32,24 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-maven-
 
+      # R525(阶段 5):统一用仓库自带的 Maven Wrapper,不再依赖 runner 预装的 mvn。
+      # 理由与本地三个脚本同源 —— Wrapper 把版本钉死在 .mvn/wrapper/maven-wrapper.properties
+      # (3.9.11);用 runner 的 mvn 会让"本地绿、CI 红"(或反之)变成版本差异问题。
       - name: Build & run all tests (with jacoco)
-        run: mvn -B test
+        run: ./mvnw -B test
 
       - name: Package shaded jar
-        run: mvn -B -DskipTests package
+        run: ./mvnw -B -DskipTests package
 
+      # 冒烟必须同时验"进程退出码"与"输出内容":
+      # 原写法 `java ... | grep -q` 在未开 pipefail 时只取 grep 的退出码 ——
+      # jar 崩了但只要 stderr/stdout 里出现过关键词,步骤仍会通过。
       - name: Smoke test (jar --help)
         run: |
-          java -jar target/jcc.jar --help | grep -q "jClaudeCode" && echo "SMOKE OK"
+          set -euo pipefail
+          HELP=$(java -jar target/jcc.jar --help)
+          echo "$HELP" | head -1
+          echo "$HELP" | grep -q "jClaudeCode"
 
       - name: Verify jacoco report generated
         run: |

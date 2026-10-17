@@ -7,7 +7,7 @@
 用纯 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态**:v0.7 · 0.7.0 · 1097 个测试(1095 通过 / 2 跳过)· 412 份笔记 · 原生 exe 57.4MB(0.5.0 产物,热启 47-70ms)
+> **项目状态**:v0.7 · 0.7.0 · 1097 个测试(1095 通过 / 2 跳过)· 413 份笔记 · 原生 exe 57.4MB(0.5.0 产物,热启 47-70ms)
 > 这是一个**文档先行、学习驱动**的项目:需求见 [SRS](docs/srs.md),设计决策见 [ADR](docs/design/),
 > 输入来源见[学习笔记](docs/notes/),逐轮明细见[工程记录](docs/工程记录-迭代过程.md)。
 
@@ -135,10 +135,10 @@ java -jar target/jcc.jar -p "跑一下 mvn test" --dangerously-skip-permissions
 git clone https://gitee.com/qixianchuan/j-claude-code.git
 cd j-claude-code
 
-# 构建 JAR(约 2.3MB)
+# 构建 JAR(约 5.29MB,实测 5,287,236 B)
 ./mvnw -q -DskipTests package
 
-# 运行测试(当前 1073 用例:1071 通过 / 2 跳过;含覆盖率门禁)
+# 运行测试(当前 1097 用例:1095 通过 / 2 跳过;含覆盖率门禁)
 ./mvnw test
 ```
 
@@ -161,7 +161,7 @@ cd j-claude-code
 
 ```bash
 # 需要 GraalVM JDK + VS2022 Build Tools (Windows) / gcc (Linux)
-mvn -Pnative -DskipTests package
+./mvnw -Pnative -DskipTests package
 # 产出 target/jcc.exe(冷启动 ~42ms)
 ```
 

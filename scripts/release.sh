@@ -54,13 +54,28 @@ case "$VERSION" in
 esac
 echo "==> 版本:$VERSION(来源:pom.xml)"
 
+# --- sha256 工具选型(阶段 5)---
+# 脚本头部承诺产物"全平台通用",但 sha256sum 是 GNU coreutils 的命令 ——
+# macOS/BSD 只有 `shasum -a 256`。原实现直接在 macOS 上报 command not found,
+# 且因为 set -e 当场中止,与"全平台"的承诺矛盾。
+if command -v sha256sum >/dev/null 2>&1; then
+  SHA256="sha256sum"
+elif command -v shasum >/dev/null 2>&1; then
+  SHA256="shasum -a 256"
+else
+  echo "[FATAL] 找不到 sha256sum 或 shasum,无法生成校验和" >&2
+  exit 1
+fi
+echo "==> sha256 工具:$SHA256"
+
 # --- 1. 构建 shaded jar(全平台) ---
 echo "==> mvn package(shaded jar)..."
 "$MVN" -q -DskipTests package
 test -f target/jcc.jar || { echo "构建失败:target/jcc.jar 不存在"; exit 1; }
 
 # target 阶段校验和(notes/207 D1,round 270):发布前即可校验,不依赖 dist 归档
-(cd target && sha256sum jcc.jar > jcc.jar.sha256)
+# $SHA256 刻意不加引号:BSD 分支的值是 "shasum -a 256"(带空格),需要按词展开。
+(cd target && $SHA256 jcc.jar > jcc.jar.sha256)
 echo "==> target/jcc.jar.sha256 已生成"
 
 # --- 2. 可选:native exe(Windows,GraalVM + MSVC) ---
@@ -69,7 +84,17 @@ EXE=""
 if [ "$DO_NATIVE" = "native" ]; then
   echo "==> mvn -Pnative(native exe,需要 GraalVM + VS2022 MSVC)..."
   "$MVN" -q -Pnative -DskipTests package
-  test -f target/jcc.exe && EXE="jcc.exe" || { echo "警告:native 构建未产出 jcc.exe,跳过"; }
+  # 阶段 5:明确要求 native 却没产出 exe ≠ "可以跳过"。
+  # 原实现只 echo 一行警告就继续,最后照常打印"发布完成" —— 调用方以为拿到了 native 包,
+  # 实际只有 jar。这与本脚本下面"版本不一致必须失败"是同一类问题:
+  # 明确要求的产物没出来,发布就不能报成功。
+  if [ ! -f target/jcc.exe ]; then
+    echo "[FATAL] 指定了 native,但未产出 target/jcc.exe;发布中止" >&2
+    echo "        前置条件见开发指南 §2.2(GraalVM JDK21 + VS2022 MSVC)," >&2
+    echo "        或用 build-native.bat 先单独验证工具链是否就绪。" >&2
+    exit 1
+  fi
+  EXE="jcc.exe"
 fi
 
 # --- 3. 归档到 dist/ ---
@@ -86,6 +111,10 @@ cp README.md "$DIST/README.md"
 # 触发路径现实得很:mvn package 若因故跳过了 shade,残留的旧 target/jcc.jar 仍在,
 # test -f 检查会通过 —— 于是归档出去的是版本号对不上的包,而唯一的信号是一行警告。
 # 冒烟检查的价值就在于拦住这种包,所以它必须能失败。
+command -v java >/dev/null 2>&1 || {
+  echo "[FATAL] 找不到 java,无法做版本冒烟;请安装 JDK21+ 并加入 PATH" >&2
+  exit 1
+}
 JAR_V=$(java -jar "$DIST/jcc.jar" --help 2>&1 | head -1)
 echo "==> 冒烟:$JAR_V"
 case "$JAR_V" in
@@ -99,7 +128,7 @@ esac
 # 审查批次 13 一般 3:原式把失败用 || true 吞掉,然后照样打印"发布完成" ——
 # 磁盘满/权限不足时交付一个空或残缺的 sha256sums.txt,用户拿它校验必然失败,
 # 而发布流程全程显示成功。改为失败即中止,并确认文件非空。
-(cd "$DIST" && sha256sum jcc.jar $EXE > sha256sums.txt) || {
+(cd "$DIST" && $SHA256 jcc.jar $EXE > sha256sums.txt) || {
   echo "[FATAL] 校验和生成失败,发布中止" >&2; exit 1; }
 test -s "$DIST/sha256sums.txt" || { echo "[FATAL] sha256sums.txt 为空,发布中止" >&2; exit 1; }
 

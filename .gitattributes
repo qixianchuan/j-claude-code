@@ -1,0 +1,26 @@
+# 换行符唯一真相源(R526 · 阶段 5 §7.3 遗留项,单独一轮)。
+#
+# 为什么安全:本仓库存储侧 i/lf 已 100% 成立(2026-10-17 用
+# `git ls-files --eol` 全量实测:762 个跟踪文件全部 i/lf,零例外),
+# 且无任何二进制文件被跟踪 —— 所以本文件不改变任何已存内容,
+# 只是把"当前事实上成立"固化为"机制上保证"。
+#
+# 为什么必需:此前检出行为完全由每个人本机的 core.autocrlf 决定,
+# 同一仓库在不同机器上工作区形态不同。实测本机 autocrlf=true 时:
+# sh 脚本工作区被转 CRLF(Git Bash 容忍但非预期),而 mvnw.cmd 恰好
+# 已是 CRLF 纯属运气 —— 方向对与否全靠默认值,没有一行显式声明。
+
+# 默认:自动识别文本,仓库内一律 LF,检出也保持 LF(覆盖任何
+# 机器上的 core.autocrlf=true,新克隆的 sh 脚本不再被 CRLF 化)
+* text=auto eol=lf
+
+# Windows 批处理必须有 CRLF:cmd.exe 对 LF 的 .cmd/.bat 有已知的
+# 解析问题(静默截断/错位),这一类是本文件真正"纠偏"的方向
+*.cmd eol=crlf
+*.bat eol=crlf
+
+# 显式声明(与默认值一致,写出来是为了让口径可见、可复核,
+# 也防止未来有人把 *.sh 改成 text 时误伤构建链入口)
+*.sh text eol=lf
+mvnw text eol=lf
+.githooks/pre-push text eol=lf

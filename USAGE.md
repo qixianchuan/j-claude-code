@@ -13,7 +13,7 @@
 ```bash
 cd j-claude-code
 ./mvnw -q -DskipTests package
-# 产出 target/jcc.jar (~2.3MB)
+# 产出 target/jcc.jar (~5.29MB,实测 5,287,236 B)
 ```
 
 ## 快速上手

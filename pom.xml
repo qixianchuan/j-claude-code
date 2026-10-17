@@ -17,6 +17,9 @@
     <maven.compiler.release>21</maven.compiler.release>
     <jackson.version>2.17.2</jackson.version>
     <jline.version>3.29.0</jline.version>
+    <!-- R525:与 surefire 的 -DskipTests 同源。默认 false,CLI 传 -DskipTests 时变 true。
+         用途见 jacoco check 的 <skip> —— 让"跳过测试"与"跳过覆盖率校验"保持一致。 -->
+    <skipTests>false</skipTests>
   </properties>
 
   <dependencies>
@@ -104,13 +107,21 @@
               <goal>report</goal>
             </goals>
           </execution>
-          <!-- 覆盖率门禁(审查批次 15 一般 4):此前只生成报告、不校验,于是任何一轮
-               "为赶进度删掉几个测试"的提交都能顺利过门禁,直到覆盖率跌到没人注意。
+          <!-- 覆盖率门禁(审查批次 15 一般 4;R525 补 skip 语义):此前只生成报告、不校验,
+               于是任何一轮"为赶进度删掉几个测试"的提交都能顺利过门禁,直到覆盖率跌到没人注意。
                阈值按现状设定,不追求一步到位:
-                 BUNDLE  0.75 —— 实测 0.766,留 1.6pt 余量
+                 BUNDLE  0.75 —— 2026-10-17 实测 0.781,留约 3pt 余量
                  PACKAGE 0.50 —— 最差的 tui 实测 0.540,留 4pt 余量
                新增未测代码通常表现为总分缓降,这两个阈值的作用是在跌破前先把人叫醒。
-               想看当前实际值:mvn test 后读 target/site/jacoco/jacoco.csv。 -->
+               想看当前实际值:mvnw test 后读 target/site/jacoco/jacoco.csv。
+
+               R525(阶段 5 推导):check 绑在 test 阶段,而 prepare-agent 只对"本次 surefire
+               执行的 JVM"注入探针。-DskipTests 时 surefire 跳过,check 却仍会去读
+               target/jacoco.exec —— 那是**上一次**测试留下的文件。实测 `-DskipTests package`
+               时 report/check 照常执行且 BUILD SUCCESS,即用陈旧数据算出"通过"。
+               更糟的是 mvn clean 之后没有 exec 文件,JaCoCo 会打印 Skipping 并**成功**。
+               修法:check 的 skip 与 skipTests 同源 —— 跳过测试就明确跳过校验,
+               不再拿旧数据假装通过。真正跑门禁的入口是 `-B verify`(pre-push 门禁同款)。 -->
           <execution>
             <id>check</id>
             <phase>test</phase>
@@ -118,6 +129,7 @@
               <goal>check</goal>
             </goals>
             <configuration>
+              <skip>${skipTests}</skip>
               <rules>
                 <rule>
                   <element>BUNDLE</element>

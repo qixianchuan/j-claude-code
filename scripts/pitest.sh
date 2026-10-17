@@ -16,12 +16,18 @@ cd "$(dirname "$0")/.." || exit 1
 
 MVN="${JCC_MVN_CMD:-}"
 if [ -z "$MVN" ]; then
-    if command -v mvn >/dev/null 2>&1; then
+    # 阶段 5:与 pre-push-check.sh / release.sh / build-native.bat 保持同一口径 ——
+    # 仓库自带的 ./mvnw 优先。此前这里只看 PATH,而本机 PATH 上没有 mvn,
+    # 于是 scripts/pitest.sh 在默认环境下直接 exit 2(与其"一条命令随时可跑"的定位矛盾)。
+    if [ -x ./mvnw ]; then
+        MVN="./mvnw"
+    elif command -v mvn >/dev/null 2>&1; then
         MVN="mvn"
     elif command -v mvn.cmd >/dev/null 2>&1; then
         MVN="mvn.cmd"
     else
-        echo "[pitest] ✗ PATH 上没有 mvn;请设 JCC_MVN_CMD(例:JCC_MVN_CMD=\"F:/environment/apache-maven-3.9.11/bin/mvn.cmd\")" >&2
+        echo "[pitest] ✗ 找不到 Maven:仓库的 ./mvnw 不可用,PATH 上也没有 mvn。" >&2
+        echo "          请确认 clone 完整(mvnw 需有可执行位),或设 JCC_MVN_CMD。" >&2
         exit 2
     fi
 fi
