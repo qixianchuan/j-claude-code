@@ -582,408 +582,13 @@ public final class Fullscreen implements AutoCloseable {
      * @return {@code true} 表示输入是斜杠命令且已处理,调用方不应再起 worker
      */
     private boolean slashCommand(String text) {
-        if (text.equals("/exit") || text.equals("/quit")) {
-            running.set(false);
-            return true;
-        }
-        if (text.equals("/diff") || text.startsWith("/diff ")) {
-            // 会话变更预览(notes/384,阶段十一 G72):与 REPL 同一 ChangeDiff;
-            // notice 是单行通道,故只给计数摘要(明细到 REPL /diff 看)
-            // R517(整体审查):loop 在首个任务前为 null,此前直接 NPE 崩掉整个 TUI
-            state.notice = loop == null ? "(尚无检查点 —— 先运行一个任务)"
-                    : dev.jclaudecode.tool.ChangeDiff.summary(cwd, loop.checkpoints());
-            dirty.set(true);
-            return true;
-        }
-        if (text.equals("/usage")) {
-            // 用量(notes/380 双端拉平):单行摘要,与 REPL /usage 同源(同一 UsageTracker)
-            state.notice = loop == null ? "(尚无用量 —— 先运行一个任务)"
-                    : dev.jclaudecode.cli.Cli.usageNotice(loop.usageTracker());
-            dirty.set(true);
-            return true;
-        }
-        if (text.equals("/history")) {
-            // 输入历史(notes/380 双端拉平):REPL 一直是多行回看,TUI 只给单行摘要
-            state.notice = dev.jclaudecode.cli.Cli.historyNotice(history);
-            dirty.set(true);
-            return true;
-        }
-        if (text.equals("/mode") || text.startsWith("/mode ")) {
-            // 权限模式(notes/380 双端拉平):与 REPL 共用 applyMode,单一来源
-            String arg = text.equals("/mode") ? null : text.substring("/mode ".length()).strip();
-            state.notice = dev.jclaudecode.cli.Cli.applyMode(gate, arg);
-            dirty.set(true);
-            return true;
-        }
-        if (text.equals("/init")) {
-            // 初始化脚手架(notes/380 双端拉平):复用 REPL 同一实现,输出收集成单行 notice
-            java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
-            dev.jclaudecode.cli.Cli.handleInitCommand(cwd,
-                    new java.io.PrintStream(buf, true, java.nio.charset.StandardCharsets.UTF_8));
-            String all = buf.toString(java.nio.charset.StandardCharsets.UTF_8).strip();
-            state.notice = all.isEmpty()
-                    ? "[/init] 无输出"
-                    : "[" + all.replace("\n", "; ") + "]";
-            dirty.set(true);
-            return true;
-        }
-        if (text.equals("/doctor") || text.startsWith("/doctor ")) {
-            // 环境自检(notes/381,阶段十一 G68):静态项即时出;`/doctor net` 要出网 →
-            // 起后台线程(与 /models 同款),不阻塞渲染循环
-            String sub = text.length() > "/doctor".length()
-                    ? text.substring("/doctor".length()).strip() : "";
-            java.util.List<dev.jclaudecode.cli.Doctor.Item> items = dev.jclaudecode.cli.Cli.doctorItems(
-                    cwd, provider, dev.jclaudecode.cli.Cli.connectedMcpServers(tools));
-            state.notice = dev.jclaudecode.cli.Cli.doctorNotice(items);
-            dirty.set(true);
-            if (sub.equals("net")) {
-                Thread probe = new Thread(() -> {
-                    java.util.List<dev.jclaudecode.cli.Doctor.Item> all =
-                            new java.util.ArrayList<>(items);
-                    all.add(dev.jclaudecode.cli.Doctor.connectivity(
-                            dev.jclaudecode.cli.Cli.baseUrlForProvider(),
-                            dev.jclaudecode.cli.Cli.apiKeyForProvider(),
-                            dev.jclaudecode.cli.Cli.isAnthropicProvider()));
-                    synchronized (state) {
-                        state.notice = dev.jclaudecode.cli.Cli.doctorNotice(all);
-                    }
-                    dirty.set(true);
-                }, "jcc-tui-doctor");
-                probe.setDaemon(true);
-                probe.start();
-            } else if (!sub.isEmpty()) {
-                state.notice = "用法: /doctor(静态自检)/doctor net(追加端点连通性)";
+        // R527(阶段 5 后续/TUI 第 1 步):原 419 行 if 链拆成「命令表 + 独立 handler」。
+        // 分支体、匹配条件、**判定顺序**均逐字保留 —— 本次是纯结构搬迁,零行为变化。
+        // 顺序敏感(例如 /models 必须先于 /model);表项顺序即原 if 链顺序,不要重排。
+        for (SlashCommand cmd : slashCommands()) {
+            if (cmd.match().test(text)) {
+                return cmd.handle().test(text);
             }
-            return true;
-        }
-        if (text.equals("/help")) {
-            // 命令索引(notes/255/256,round 319):notice 是单行通道(Layout 渲染为输入行替换),
-            // 不搬 REPL 多行 /help;语义源收敛到 helpNotice 纯函数
-            state.notice = helpNotice();
-            dirty.set(true);
-            return true;
-        }
-        if (text.equals("/compact") || text.startsWith("/compact ")) {
-            try {
-                // 自定义指示(notes/383,阶段十一 G71):TUI 此前收了参数却丢弃,现与 REPL 同口径透传
-                String compactHint = text.equals("/compact") ? null
-                        : text.substring("/compact ".length()).strip();
-                var stats = loop.fullCompactNow(compactHint);
-                state.notice = stats == null ? "(无需压缩或压缩失败)"
-                        : "(已压缩: " + stats.beforeTokens() + "→" + stats.afterTokens() + " token)";
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                state.notice = "(压缩已中断)";
-            } catch (RuntimeException e) {
-                // 收窄兜底范围:原本的 catch (Exception) 会掩盖 NPE 这类编程错误
-                // (字段 loop 未赋值时 /compact 必 NPE,却只提示 "(压缩出错 null)")。
-                state.notice = "(压缩出错 " + e.getClass().getSimpleName() + ": " + e.getMessage() + ")";
-            }
-            dirty.set(true);
-            return true;
-        }
-        if (text.equals("/theme") || text.startsWith("/theme ")) {
-            String arg = text.equals("/theme") ? null : text.substring("/theme ".length()).strip();
-            Palette next = themeFor(arg);
-            if (next != null) {
-                palette = next;
-                state.notice = "已切换为 " + themeName(next) + " 主题";
-                // 主题持久化(notes/296 D1,round 360;notes/380 起实现迁到 Cli.persistTheme,
-                // 与 REPL 的 /theme 共用同一份 read-modify-write,不再各写一套)
-                if (dev.jclaudecode.cli.Cli.persistTheme(cwd, themeName(next))) {
-                    state.notice += "、已保存到 settings.json";
-                }
-            } else if (arg == null || arg.isEmpty()) {
-                state.notice = "当前主题: " + themeName(palette) + "(/theme plain|default 切换)";
-            } else {
-                state.notice = "未知主题: " + arg + "(支持: plain | default)";
-            }
-            dirty.set(true);
-            return true;
-        }
-        if (text.equals("/models") || text.startsWith("/models ")) {
-            // 模型发现(notes/327,轮7;TUI 消化 notes/348,轮23):有参转 /model 复用切换链路;
-            // 无参=后台线程拉取(notice 是单行通道,拉取结果以一行清单呈现),不阻塞渲染循环
-            String arg = text.equals("/models") ? "" : text.substring("/models ".length()).strip();
-            if (!arg.isEmpty()) {
-                return slashCommand("/model " + arg);
-            }
-            state.notice = "(正在从端点拉取模型列表...)";
-            dirty.set(true);
-            Thread fetcher = new Thread(() -> {
-                boolean anthropic = dev.jclaudecode.cli.Cli.isAnthropicProvider();
-                String base = anthropic ? System.getenv("ANTHROPIC_BASE_URL") : System.getenv("OPENAI_BASE_URL");
-                String key = anthropic ? System.getenv("ANTHROPIC_API_KEY") : System.getenv("OPENAI_API_KEY");
-                try {
-                    java.util.List<String> ids = dev.jclaudecode.llm.ModelDiscovery.list(base, key, anthropic);
-                    synchronized (state) {
-                        state.notice = modelsNotice(ids);
-                    }
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    return;
-                } catch (Exception e) {
-                    synchronized (state) {
-                        state.notice = "[拉取失败] " + e.getMessage() + " — /model <名> 手工切换仍可用";
-                    }
-                }
-                dirty.set(true);
-            }, "jcc-tui-models");
-            fetcher.setDaemon(true);
-            fetcher.start();
-            return true;
-        }
-        if (text.equals("/goal") || text.startsWith("/goal ")) {
-            // goal 持续执行(notes/328,轮8;TUI 消化 notes/348,轮23):与 REPL 同一 GoalRunner;
-            // busy 中禁止开新目标(先让当前任务跑完);status/pause/stop 快速路径内联执行,
-            // start/resume 会同步跑 runLoop(长驻)→ 后台线程驱动并把 busy 置真(运行期输入走插话)
-            if (state.busy) {
-                state.notice = "(任务运行中,结束后再操作 /goal)";
-                dirty.set(true);
-                return true;
-            }
-            dev.jclaudecode.cli.GoalRunner runner = ensureGoalRunner();
-            String arg = text.equals("/goal") ? "" : text.substring("/goal ".length()).strip();
-            boolean runsLoop = arg.isEmpty() || !(arg.equals("status") || arg.equals("pause") || arg.equals("stop"));
-            if (runsLoop && runner.active() && (arg.equals("resume") || !arg.isEmpty())) {
-                // 开新目标或 resume:runLoop 同步长驻,后台线程驱动
-                synchronized (state) {
-                    state.busy = true;
-                }
-                dirty.set(true);
-                Thread driver = new Thread(() -> {
-                    try {
-                        runner.handle(text);
-                    } finally {
-                        synchronized (state) {
-                            state.busy = false;
-                            // 进度段同步(notes/351,轮26):终态时 progressTag 为空 → 状态栏清位
-                            state.goalStatus = runner.progressTag();
-                        }
-                        dirty.set(true);
-                    }
-                }, "jcc-tui-goal");
-                driver.setDaemon(true);
-                driver.start();
-            } else {
-                runner.handle(text);
-                // 快路径(status/pause/stop)同步(notes/351,轮26):pause/stop 后状态栏即时反映
-                synchronized (state) {
-                    state.goalStatus = runner.progressTag();
-                }
-            }
-            dirty.set(true);
-            return true;
-        }
-        if (text.equals("/model") || text.startsWith("/model ")) {
-            String name = text.equals("/model") ? null : text.substring("/model ".length()).strip();
-            if (name == null || name.isEmpty()) {
-                state.notice = "当前模型: " + provider.info().displayName() + "(/model <name> 切换)";
-            } else {
-                try {
-                    ChatProvider next = Providers.fromEnv(name);
-                    loop = newLoop(next);
-                    state.model = next.info().model();
-                    onModelSwitched(); // notes/350(轮25):goalRunner 持旧模型 loop,置空待重建
-                    state.notice = "已切换模型: " + next.info().displayName();
-                } catch (RuntimeException e) {
-                    state.notice = "切换失败: " + e.getMessage();
-                }
-            }
-            dirty.set(true);
-            return true;
-        }
-        if (text.equals("/plan")) {
-            // plan 模式切换(round 267):单一来源 planToggle——REPL /plan(round 275 起)也委托本方法;
-            // ADR-003 D6 bypass 互斥(拒绝时不动 gate)
-            boolean now = !gate.isPlanMode();
-            state.notice = planToggle(gate, now);
-            dirty.set(true);
-            return true;
-        }
-        if (text.equals("/clear")) {
-            // /clear(notes/304 D3,round 368):清空会话上下文(plan 模式允许——plan 只约束工具,不约束会话管理)
-            try {
-                session.reset();
-                state.notice = "会话已清空(上下文与转写文件已重置)";
-            } catch (IOException e) {
-                state.notice = "清空失败: " + e.getMessage();
-            }
-            dirty.set(true);
-            return true;
-        }
-        if (text.equals("/rewind") || text.startsWith("/rewind ")) {
-            // /rewind(notes/322,round 382):回退最近 N 轮用户输入及其全部产物(plan 模式允许,同 /clear)
-            String arg = text.equals("/rewind") ? "" : text.substring("/rewind ".length()).strip();
-            int turns;
-            try {
-                turns = arg.isEmpty() ? 1 : Integer.parseInt(arg);
-            } catch (NumberFormatException e) {
-                state.notice = "用法: /rewind [N](N 为要回退的用户输入轮数,默认 1)";
-                dirty.set(true);
-                return true;
-            }
-            if (turns <= 0) {
-                state.notice = "N 必须为正整数";
-                dirty.set(true);
-                return true;
-            }
-            try {
-                int removed = session.rewindTurns(turns);
-                state.notice = removed == 0 ? "(无可回退的轮次)"
-                        : "(已回退 " + turns + " 轮,删除 " + removed + " 条消息)";
-            } catch (IOException e) {
-                state.notice = "回退失败: " + e.getMessage();
-            }
-            dirty.set(true);
-            return true;
-        }
-        if (text.equals("/restore") || text.startsWith("/restore ")) {
-            // /restore(notes/367,阶段十 G56):文件检查点回滚,与 /rewind 正交(会话 vs 文件);
-            // notice 是单行通道:清单只给首行+计数,恢复结果压成一行(换行→分号)
-            String arg = text.equals("/restore") ? "" : text.substring("/restore ".length()).strip();
-            if (arg.isEmpty()) {
-                // R517(整体审查):loop 首个任务前为 null,此前直接 NPE 崩掉整个 TUI
-                String listing = loop == null ? "(无检查点)" : loop.checkpoints().list();
-                String[] lines = listing.split("\n");
-                state.notice = lines.length == 1
-                        ? listing
-                        : lines[0] + "(共 " + (lines.length - 2) + " 项;恢复: /restore <编号>)";
-                dirty.set(true);
-                return true;
-            }
-            try {
-                int seq = Integer.parseInt(arg);
-                state.notice = loop.checkpoints().restore(seq).replace("\n", "; ");
-            } catch (NumberFormatException e) {
-                state.notice = "用法: /restore(列出检查点)或 /restore <编号>";
-            } catch (IllegalArgumentException | dev.jclaudecode.tool.ToolException
-                    | java.io.IOException e) {
-                state.notice = "恢复失败: " + e.getMessage();
-            }
-            dirty.set(true);
-            return true;
-        }
-        if (text.equals("/todo")) {
-            // /todo(notes/372,阶段十 G58):单行清单(≤3 条全显,更多给计数)
-            state.notice = todoNotice(new dev.jclaudecode.tool.TodoStore(cwd));
-            dirty.set(true);
-            return true;
-        }
-        if (text.equals("/effort") || text.startsWith("/effort ")) {
-            // /effort(notes/376,阶段十 G62):会话内调推理强度;REPL 与 TUI 同一 effortLine
-            String arg = text.equals("/effort") ? "" : text.substring("/effort ".length()).strip();
-            state.notice = dev.jclaudecode.cli.Cli.effortLine(arg,
-                    dev.jclaudecode.cli.Cli::modelSupportsEffort, provider.info().model());
-            dirty.set(true);
-            return true;
-        }
-        if (text.equals("/tasks") || text.startsWith("/tasks kill")) {
-            // R462:kill <n> 终止后台任务;无参=列表(既有)
-            if (text.startsWith("/tasks kill")) {
-                String num = text.substring("/tasks kill".length()).strip();
-                try {
-                    state.notice = new dev.jclaudecode.tool.BackgroundTasks(cwd)
-                            .kill(Integer.parseInt(num));
-                } catch (NumberFormatException e) {
-                    state.notice = "[/tasks] 用法: /tasks kill <编号>";
-                }
-                dirty.set(true);
-                return true;
-            }
-            // /tasks(notes/374,阶段十 G59):后台任务首行 + 运行中数量
-            String listing = new dev.jclaudecode.tool.BackgroundTasks(cwd).list();
-            String[] lines = listing.split("\n");
-            long running = java.util.Arrays.stream(lines).filter(l -> l.contains("[运行中]")).count();
-            state.notice = lines.length == 1 ? listing
-                    : lines[0] + "(运行中 " + running + ";详情: /tasks 需 REPL 或 Read 任务日志)";
-            dirty.set(true);
-            return true;
-        }
-        if (text.equals("/trust-hooks") || text.equals("/trust-hooks confirm")) {
-            // R488:授权项目层 hooks(两步制:先预览原文不落账,confirm 才写台账);
-            // notice 是单行通道,多行结果只留首行
-            String result = text.endsWith("confirm")
-                    ? dev.jclaudecode.cli.Cli.handleTrustHooksConfirm(cwd)
-                    : dev.jclaudecode.cli.Cli.handleTrustHooks(cwd);
-            String[] lines = result.split("\n");
-            state.notice = lines.length <= 1 ? result
-                    : lines[0].strip() + "(hooks 原文见 REPL 的 /trust-hooks 输出)";
-            dirty.set(true);
-            return true;
-        }
-        if (text.equals("/trust-mcp") || text.equals("/trust-mcp confirm")) {
-            // R489:与 /trust-hooks 同款两步制——notice 是单行通道,多行结果只留首行
-            String result = text.endsWith("confirm")
-                    ? dev.jclaudecode.cli.Cli.handleTrustMcpConfirm(cwd)
-                    : dev.jclaudecode.cli.Cli.handleTrustMcp(cwd);
-            String[] lines = result.split("\n");
-            state.notice = lines.length <= 1 ? result
-                    : lines[0].strip() + "(MCP 原文见 REPL 的 /trust-mcp 输出)";
-            dirty.set(true);
-            return true;
-        }
-        if (text.equals("/sessions") || text.startsWith("/sessions ")) {
-            // R460/461:会话管理;notice 是单行通道,多行结果压成首行+条数(rename/rm/find 是单行反馈,完整显示)
-            String result = dev.jclaudecode.cli.Cli.handleSessions(cwd,
-                    text.equals("/sessions") ? "" : text.substring("/sessions ".length()));
-            String[] lines = result.split("\n");
-            state.notice = lines.length <= 1 ? result
-                    : lines[0].strip() + "(列表需 REPL 或 /sessions rename|rm|find 精确操作)";
-            dirty.set(true);
-            return true;
-        }
-        if (text.equals("/cleanup") || text.startsWith("/cleanup ")) {
-            // R493:会话目录垃圾清理;多行报告压成首行(apply 的单行结论也会完整显示)
-            String result = dev.jclaudecode.cli.Cli.handleCleanup(
-                    text.equals("/cleanup") ? "" : text.substring("/cleanup ".length()));
-            String[] lines = result.split("\n");
-            state.notice = lines.length <= 1 ? result
-                    : lines[0].strip() + "(确认可清理后执行 /cleanup apply)";
-            dirty.set(true);
-            return true;
-        }
-        if (text.equals("/audit") || text.startsWith("/audit ")) {
-            // R506:权限审计查看;多行结果压成首行(计数行),全文见 REPL 的 /audit
-            String result = dev.jclaudecode.cli.Cli.handleAudit(
-                    text.equals("/audit") ? "" : text.substring("/audit ".length()));
-            String[] lines = result.split("\n");
-            state.notice = lines.length <= 1 ? result : lines[0].strip() + "(全文见 REPL /audit)";
-            dirty.set(true);
-            return true;
-        }
-        if (text.equals("/mcp")) {
-            // R514:MCP 连接面板 —— TUI 不持有连接句柄,降级为注册表归组
-            // (连接状态/延迟/最近错误见 REPL 的 /mcp)。
-            // R517(整体审查):loop 首个任务前为 null,此前直接 NPE 崩掉整个 TUI
-            String result = loop == null
-                    ? "[/mcp] 未连接任何 MCP server(尚无注册表 —— 先运行一个任务)。"
-                    : dev.jclaudecode.cli.Cli.handleMcpPanel(loop.registry(), null);
-            String[] lines = result.split("\n");
-            state.notice = lines.length <= 1 ? result : lines[0].strip() + "(详情见 REPL /mcp)";
-            dirty.set(true);
-            return true;
-        }
-        if (text.equals("/export") || text.startsWith("/export ")) {
-            // /export(notes/373,阶段十 G61):默认名导出,notice 报路径
-            String arg = text.equals("/export") ? "" : text.substring("/export ".length()).strip();
-            try {
-                Path exported = dev.jclaudecode.cli.Cli.exportMarkdown(
-                        session, cwd, arg.isEmpty() ? null : arg);
-                state.notice = "已导出: " + exported;
-            } catch (java.io.IOException e) {
-                state.notice = "导出失败: " + e.getMessage();
-            }
-            dirty.set(true);
-            return true;
-        }
-        if (text.equals("/status")) {
-            // 状态一览(notes/200 D1/D2,round 263):与 CLI /status 共用 statusLines 单一口径;
-            // notice 是单行提示 → 逐行以 " ; " 连接;主题取运行期 palette(比 env 准);
-            // planFeatures=true(TUI 无该开关,plan 模式由 gate.isPlanMode() 直接反映)
-            state.notice = statusNotice(provider, session, gate, palette);
-            dirty.set(true);
-            return true;
         }
         // 未知命令兜底(审查批次 10 严重 1 修复):slash 开头却没匹配上面任何一条时,
         // 以前直接返回未处理,于是原文被当普通用户消息**发给模型**。后果有三:
@@ -1000,6 +605,577 @@ public final class Fullscreen implements AutoCloseable {
         }
         return false;
     }
+
+    /**
+     * 斜杠命令表项:{@code match} 决定是否命中,{@code handle} 返回"是否已处理"。
+     *
+     * <p>为什么用表而不是 if 链:原 {@code slashCommand} 是 419 行(占本类 27%)的单体 if 链,
+     * 每个分支都无法单独驱动 —— 要验一条命令就得把整个渲染循环跑起来。拆成表之后,
+     * 每个 handler 都是普通实例方法,可以直接调用断言;表本身也能与
+     * {@link dev.jclaudecode.cli.SlashCommandParityTest} 的命令名集合对齐。
+     *
+     * <p><b>顺序敏感</b>:{@code List.of} 的次序就是原 if 链的判定次序(如 /models 先于 /model),
+     * 不要为了"看起来整齐"而重排 —— 那会改变匹配结果。
+     */
+    private record SlashCommand(String name,
+                                java.util.function.Predicate<String> match,
+                                java.util.function.Predicate<String> handle) {
+    }
+
+    /**
+     * 命令表(顺序即判定顺序,见 {@link SlashCommand} 的说明)。
+     *
+     * <p>每次调用新建:斜杠命令由用户手动触发、频率是"每轮最多一次",28 个短生命周期对象的
+     * 开销可忽略;换成字段会引入初始化顺序与线程安全问题,不值。
+     */
+    private java.util.List<SlashCommand> slashCommands() {
+        return java.util.List.of(
+                new SlashCommand("/exit", t -> t.equals("/exit") || t.equals("/quit"), this::hExit),
+                new SlashCommand("/diff", t -> t.equals("/diff") || t.startsWith("/diff "), this::hDiff),
+                new SlashCommand("/usage", t -> t.equals("/usage"), this::hUsage),
+                new SlashCommand("/history", t -> t.equals("/history"), this::hHistory),
+                new SlashCommand("/mode", t -> t.equals("/mode") || t.startsWith("/mode "), this::hMode),
+                new SlashCommand("/init", t -> t.equals("/init"), this::hInit),
+                new SlashCommand("/doctor", t -> t.equals("/doctor") || t.startsWith("/doctor "), this::hDoctor),
+                new SlashCommand("/help", t -> t.equals("/help"), this::hHelp),
+                new SlashCommand("/compact", t -> t.equals("/compact") || t.startsWith("/compact "), this::hCompact),
+                new SlashCommand("/theme", t -> t.equals("/theme") || t.startsWith("/theme "), this::hTheme),
+                new SlashCommand("/models", t -> t.equals("/models") || t.startsWith("/models "), this::hModels),
+                new SlashCommand("/goal", t -> t.equals("/goal") || t.startsWith("/goal "), this::hGoal),
+                new SlashCommand("/model", t -> t.equals("/model") || t.startsWith("/model "), this::hModel),
+                new SlashCommand("/plan", t -> t.equals("/plan"), this::hPlan),
+                new SlashCommand("/clear", t -> t.equals("/clear"), this::hClear),
+                new SlashCommand("/rewind", t -> t.equals("/rewind") || t.startsWith("/rewind "), this::hRewind),
+                new SlashCommand("/restore", t -> t.equals("/restore") || t.startsWith("/restore "), this::hRestore),
+                new SlashCommand("/todo", t -> t.equals("/todo"), this::hTodo),
+                new SlashCommand("/effort", t -> t.equals("/effort") || t.startsWith("/effort "), this::hEffort),
+                new SlashCommand("/tasks", t -> t.equals("/tasks") || t.startsWith("/tasks kill"), this::hTasks),
+                new SlashCommand("/trust-hooks", t -> t.equals("/trust-hooks") || t.equals("/trust-hooks confirm"), this::hTrustHooks),
+                new SlashCommand("/trust-mcp", t -> t.equals("/trust-mcp") || t.equals("/trust-mcp confirm"), this::hTrustMcp),
+                new SlashCommand("/sessions", t -> t.equals("/sessions") || t.startsWith("/sessions "), this::hSessions),
+                new SlashCommand("/cleanup", t -> t.equals("/cleanup") || t.startsWith("/cleanup "), this::hCleanup),
+                new SlashCommand("/audit", t -> t.equals("/audit") || t.startsWith("/audit "), this::hAudit),
+                new SlashCommand("/mcp", t -> t.equals("/mcp"), this::hMcp),
+                new SlashCommand("/export", t -> t.equals("/export") || t.startsWith("/export "), this::hExport),
+                new SlashCommand("/status", t -> t.equals("/status"), this::hStatus)
+        );
+    }
+
+    /**
+     * 斜杠命令分支:if (text.equals("/exit") || text.equals("/quit")) {
+     */
+    private boolean hExit(String text) {
+        running.set(false);
+        return true;
+    }
+
+    /**
+     * 斜杠命令分支:if (text.equals("/diff") || text.startsWith("/diff ")) {
+     */
+    private boolean hDiff(String text) {
+        // 会话变更预览(notes/384,阶段十一 G72):与 REPL 同一 ChangeDiff;
+        // notice 是单行通道,故只给计数摘要(明细到 REPL /diff 看)
+        // R517(整体审查):loop 在首个任务前为 null,此前直接 NPE 崩掉整个 TUI
+        state.notice = loop == null ? "(尚无检查点 —— 先运行一个任务)"
+                : dev.jclaudecode.tool.ChangeDiff.summary(cwd, loop.checkpoints());
+        dirty.set(true);
+        return true;
+    }
+
+    /**
+     * 斜杠命令分支:if (text.equals("/usage")) {
+     */
+    private boolean hUsage(String text) {
+        // 用量(notes/380 双端拉平):单行摘要,与 REPL /usage 同源(同一 UsageTracker)
+        state.notice = loop == null ? "(尚无用量 —— 先运行一个任务)"
+                : dev.jclaudecode.cli.Cli.usageNotice(loop.usageTracker());
+        dirty.set(true);
+        return true;
+    }
+
+    /**
+     * 斜杠命令分支:if (text.equals("/history")) {
+     */
+    private boolean hHistory(String text) {
+        // 输入历史(notes/380 双端拉平):REPL 一直是多行回看,TUI 只给单行摘要
+        state.notice = dev.jclaudecode.cli.Cli.historyNotice(history);
+        dirty.set(true);
+        return true;
+    }
+
+    /**
+     * 斜杠命令分支:if (text.equals("/mode") || text.startsWith("/mode ")) {
+     */
+    private boolean hMode(String text) {
+        // 权限模式(notes/380 双端拉平):与 REPL 共用 applyMode,单一来源
+        String arg = text.equals("/mode") ? null : text.substring("/mode ".length()).strip();
+        state.notice = dev.jclaudecode.cli.Cli.applyMode(gate, arg);
+        dirty.set(true);
+        return true;
+    }
+
+    /**
+     * 斜杠命令分支:if (text.equals("/init")) {
+     */
+    private boolean hInit(String text) {
+        // 初始化脚手架(notes/380 双端拉平):复用 REPL 同一实现,输出收集成单行 notice
+        java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+        dev.jclaudecode.cli.Cli.handleInitCommand(cwd,
+                new java.io.PrintStream(buf, true, java.nio.charset.StandardCharsets.UTF_8));
+        String all = buf.toString(java.nio.charset.StandardCharsets.UTF_8).strip();
+        state.notice = all.isEmpty()
+                ? "[/init] 无输出"
+                : "[" + all.replace("\n", "; ") + "]";
+        dirty.set(true);
+        return true;
+    }
+
+    /**
+     * 斜杠命令分支:if (text.equals("/doctor") || text.startsWith("/doctor ")) {
+     */
+    private boolean hDoctor(String text) {
+        // 环境自检(notes/381,阶段十一 G68):静态项即时出;`/doctor net` 要出网 →
+        // 起后台线程(与 /models 同款),不阻塞渲染循环
+        String sub = text.length() > "/doctor".length()
+                ? text.substring("/doctor".length()).strip() : "";
+        java.util.List<dev.jclaudecode.cli.Doctor.Item> items = dev.jclaudecode.cli.Cli.doctorItems(
+                cwd, provider, dev.jclaudecode.cli.Cli.connectedMcpServers(tools));
+        state.notice = dev.jclaudecode.cli.Cli.doctorNotice(items);
+        dirty.set(true);
+        if (sub.equals("net")) {
+            Thread probe = new Thread(() -> {
+                java.util.List<dev.jclaudecode.cli.Doctor.Item> all =
+                        new java.util.ArrayList<>(items);
+                all.add(dev.jclaudecode.cli.Doctor.connectivity(
+                        dev.jclaudecode.cli.Cli.baseUrlForProvider(),
+                        dev.jclaudecode.cli.Cli.apiKeyForProvider(),
+                        dev.jclaudecode.cli.Cli.isAnthropicProvider()));
+                synchronized (state) {
+                    state.notice = dev.jclaudecode.cli.Cli.doctorNotice(all);
+                }
+                dirty.set(true);
+            }, "jcc-tui-doctor");
+            probe.setDaemon(true);
+            probe.start();
+        } else if (!sub.isEmpty()) {
+            state.notice = "用法: /doctor(静态自检)/doctor net(追加端点连通性)";
+        }
+        return true;
+    }
+
+    /**
+     * 斜杠命令分支:if (text.equals("/help")) {
+     */
+    private boolean hHelp(String text) {
+        // 命令索引(notes/255/256,round 319):notice 是单行通道(Layout 渲染为输入行替换),
+        // 不搬 REPL 多行 /help;语义源收敛到 helpNotice 纯函数
+        state.notice = helpNotice();
+        dirty.set(true);
+        return true;
+    }
+
+    /**
+     * 斜杠命令分支:if (text.equals("/compact") || text.startsWith("/compact ")) {
+     */
+    private boolean hCompact(String text) {
+        try {
+            // 自定义指示(notes/383,阶段十一 G71):TUI 此前收了参数却丢弃,现与 REPL 同口径透传
+            String compactHint = text.equals("/compact") ? null
+                    : text.substring("/compact ".length()).strip();
+            var stats = loop.fullCompactNow(compactHint);
+            state.notice = stats == null ? "(无需压缩或压缩失败)"
+                    : "(已压缩: " + stats.beforeTokens() + "→" + stats.afterTokens() + " token)";
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            state.notice = "(压缩已中断)";
+        } catch (RuntimeException e) {
+            // 收窄兜底范围:原本的 catch (Exception) 会掩盖 NPE 这类编程错误
+            // (字段 loop 未赋值时 /compact 必 NPE,却只提示 "(压缩出错 null)")。
+            state.notice = "(压缩出错 " + e.getClass().getSimpleName() + ": " + e.getMessage() + ")";
+        }
+        dirty.set(true);
+        return true;
+    }
+
+    /**
+     * 斜杠命令分支:if (text.equals("/theme") || text.startsWith("/theme ")) {
+     */
+    private boolean hTheme(String text) {
+        String arg = text.equals("/theme") ? null : text.substring("/theme ".length()).strip();
+        Palette next = themeFor(arg);
+        if (next != null) {
+            palette = next;
+            state.notice = "已切换为 " + themeName(next) + " 主题";
+            // 主题持久化(notes/296 D1,round 360;notes/380 起实现迁到 Cli.persistTheme,
+            // 与 REPL 的 /theme 共用同一份 read-modify-write,不再各写一套)
+            if (dev.jclaudecode.cli.Cli.persistTheme(cwd, themeName(next))) {
+                state.notice += "、已保存到 settings.json";
+            }
+        } else if (arg == null || arg.isEmpty()) {
+            state.notice = "当前主题: " + themeName(palette) + "(/theme plain|default 切换)";
+        } else {
+            state.notice = "未知主题: " + arg + "(支持: plain | default)";
+        }
+        dirty.set(true);
+        return true;
+    }
+
+    /**
+     * 斜杠命令分支:if (text.equals("/models") || text.startsWith("/models ")) {
+     */
+    private boolean hModels(String text) {
+        // 模型发现(notes/327,轮7;TUI 消化 notes/348,轮23):有参转 /model 复用切换链路;
+        // 无参=后台线程拉取(notice 是单行通道,拉取结果以一行清单呈现),不阻塞渲染循环
+        String arg = text.equals("/models") ? "" : text.substring("/models ".length()).strip();
+        if (!arg.isEmpty()) {
+            return slashCommand("/model " + arg);
+        }
+        state.notice = "(正在从端点拉取模型列表...)";
+        dirty.set(true);
+        Thread fetcher = new Thread(() -> {
+            boolean anthropic = dev.jclaudecode.cli.Cli.isAnthropicProvider();
+            String base = anthropic ? System.getenv("ANTHROPIC_BASE_URL") : System.getenv("OPENAI_BASE_URL");
+            String key = anthropic ? System.getenv("ANTHROPIC_API_KEY") : System.getenv("OPENAI_API_KEY");
+            try {
+                java.util.List<String> ids = dev.jclaudecode.llm.ModelDiscovery.list(base, key, anthropic);
+                synchronized (state) {
+                    state.notice = modelsNotice(ids);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            } catch (Exception e) {
+                synchronized (state) {
+                    state.notice = "[拉取失败] " + e.getMessage() + " — /model <名> 手工切换仍可用";
+                }
+            }
+            dirty.set(true);
+        }, "jcc-tui-models");
+        fetcher.setDaemon(true);
+        fetcher.start();
+        return true;
+    }
+
+    /**
+     * 斜杠命令分支:if (text.equals("/goal") || text.startsWith("/goal ")) {
+     */
+    private boolean hGoal(String text) {
+        // goal 持续执行(notes/328,轮8;TUI 消化 notes/348,轮23):与 REPL 同一 GoalRunner;
+        // busy 中禁止开新目标(先让当前任务跑完);status/pause/stop 快速路径内联执行,
+        // start/resume 会同步跑 runLoop(长驻)→ 后台线程驱动并把 busy 置真(运行期输入走插话)
+        if (state.busy) {
+            state.notice = "(任务运行中,结束后再操作 /goal)";
+            dirty.set(true);
+            return true;
+        }
+        dev.jclaudecode.cli.GoalRunner runner = ensureGoalRunner();
+        String arg = text.equals("/goal") ? "" : text.substring("/goal ".length()).strip();
+        boolean runsLoop = arg.isEmpty() || !(arg.equals("status") || arg.equals("pause") || arg.equals("stop"));
+        if (runsLoop && runner.active() && (arg.equals("resume") || !arg.isEmpty())) {
+            // 开新目标或 resume:runLoop 同步长驻,后台线程驱动
+            synchronized (state) {
+                state.busy = true;
+            }
+            dirty.set(true);
+            Thread driver = new Thread(() -> {
+                try {
+                    runner.handle(text);
+                } finally {
+                    synchronized (state) {
+                        state.busy = false;
+                        // 进度段同步(notes/351,轮26):终态时 progressTag 为空 → 状态栏清位
+                        state.goalStatus = runner.progressTag();
+                    }
+                    dirty.set(true);
+                }
+            }, "jcc-tui-goal");
+            driver.setDaemon(true);
+            driver.start();
+        } else {
+            runner.handle(text);
+            // 快路径(status/pause/stop)同步(notes/351,轮26):pause/stop 后状态栏即时反映
+            synchronized (state) {
+                state.goalStatus = runner.progressTag();
+            }
+        }
+        dirty.set(true);
+        return true;
+    }
+
+    /**
+     * 斜杠命令分支:if (text.equals("/model") || text.startsWith("/model ")) {
+     */
+    private boolean hModel(String text) {
+        String name = text.equals("/model") ? null : text.substring("/model ".length()).strip();
+        if (name == null || name.isEmpty()) {
+            state.notice = "当前模型: " + provider.info().displayName() + "(/model <name> 切换)";
+        } else {
+            try {
+                ChatProvider next = Providers.fromEnv(name);
+                loop = newLoop(next);
+                state.model = next.info().model();
+                onModelSwitched(); // notes/350(轮25):goalRunner 持旧模型 loop,置空待重建
+                state.notice = "已切换模型: " + next.info().displayName();
+            } catch (RuntimeException e) {
+                state.notice = "切换失败: " + e.getMessage();
+            }
+        }
+        dirty.set(true);
+        return true;
+    }
+
+    /**
+     * 斜杠命令分支:if (text.equals("/plan")) {
+     */
+    private boolean hPlan(String text) {
+        // plan 模式切换(round 267):单一来源 planToggle——REPL /plan(round 275 起)也委托本方法;
+        // ADR-003 D6 bypass 互斥(拒绝时不动 gate)
+        boolean now = !gate.isPlanMode();
+        state.notice = planToggle(gate, now);
+        dirty.set(true);
+        return true;
+    }
+
+    /**
+     * 斜杠命令分支:if (text.equals("/clear")) {
+     */
+    private boolean hClear(String text) {
+        // /clear(notes/304 D3,round 368):清空会话上下文(plan 模式允许——plan 只约束工具,不约束会话管理)
+        try {
+            session.reset();
+            state.notice = "会话已清空(上下文与转写文件已重置)";
+        } catch (IOException e) {
+            state.notice = "清空失败: " + e.getMessage();
+        }
+        dirty.set(true);
+        return true;
+    }
+
+    /**
+     * 斜杠命令分支:if (text.equals("/rewind") || text.startsWith("/rewind ")) {
+     */
+    private boolean hRewind(String text) {
+        // /rewind(notes/322,round 382):回退最近 N 轮用户输入及其全部产物(plan 模式允许,同 /clear)
+        String arg = text.equals("/rewind") ? "" : text.substring("/rewind ".length()).strip();
+        int turns;
+        try {
+            turns = arg.isEmpty() ? 1 : Integer.parseInt(arg);
+        } catch (NumberFormatException e) {
+            state.notice = "用法: /rewind [N](N 为要回退的用户输入轮数,默认 1)";
+            dirty.set(true);
+            return true;
+        }
+        if (turns <= 0) {
+            state.notice = "N 必须为正整数";
+            dirty.set(true);
+            return true;
+        }
+        try {
+            int removed = session.rewindTurns(turns);
+            state.notice = removed == 0 ? "(无可回退的轮次)"
+                    : "(已回退 " + turns + " 轮,删除 " + removed + " 条消息)";
+        } catch (IOException e) {
+            state.notice = "回退失败: " + e.getMessage();
+        }
+        dirty.set(true);
+        return true;
+    }
+
+    /**
+     * 斜杠命令分支:if (text.equals("/restore") || text.startsWith("/restore ")) {
+     */
+    private boolean hRestore(String text) {
+        // /restore(notes/367,阶段十 G56):文件检查点回滚,与 /rewind 正交(会话 vs 文件);
+        // notice 是单行通道:清单只给首行+计数,恢复结果压成一行(换行→分号)
+        String arg = text.equals("/restore") ? "" : text.substring("/restore ".length()).strip();
+        if (arg.isEmpty()) {
+            // R517(整体审查):loop 首个任务前为 null,此前直接 NPE 崩掉整个 TUI
+            String listing = loop == null ? "(无检查点)" : loop.checkpoints().list();
+            String[] lines = listing.split("\n");
+            state.notice = lines.length == 1
+                    ? listing
+                    : lines[0] + "(共 " + (lines.length - 2) + " 项;恢复: /restore <编号>)";
+            dirty.set(true);
+            return true;
+        }
+        try {
+            int seq = Integer.parseInt(arg);
+            state.notice = loop.checkpoints().restore(seq).replace("\n", "; ");
+        } catch (NumberFormatException e) {
+            state.notice = "用法: /restore(列出检查点)或 /restore <编号>";
+        } catch (IllegalArgumentException | dev.jclaudecode.tool.ToolException
+                | java.io.IOException e) {
+            state.notice = "恢复失败: " + e.getMessage();
+        }
+        dirty.set(true);
+        return true;
+    }
+
+    /**
+     * 斜杠命令分支:if (text.equals("/todo")) {
+     */
+    private boolean hTodo(String text) {
+        // /todo(notes/372,阶段十 G58):单行清单(≤3 条全显,更多给计数)
+        state.notice = todoNotice(new dev.jclaudecode.tool.TodoStore(cwd));
+        dirty.set(true);
+        return true;
+    }
+
+    /**
+     * 斜杠命令分支:if (text.equals("/effort") || text.startsWith("/effort ")) {
+     */
+    private boolean hEffort(String text) {
+        // /effort(notes/376,阶段十 G62):会话内调推理强度;REPL 与 TUI 同一 effortLine
+        String arg = text.equals("/effort") ? "" : text.substring("/effort ".length()).strip();
+        state.notice = dev.jclaudecode.cli.Cli.effortLine(arg,
+                dev.jclaudecode.cli.Cli::modelSupportsEffort, provider.info().model());
+        dirty.set(true);
+        return true;
+    }
+
+    /**
+     * 斜杠命令分支:if (text.equals("/tasks") || text.startsWith("/tasks kill")) {
+     */
+    private boolean hTasks(String text) {
+        // R462:kill <n> 终止后台任务;无参=列表(既有)
+        if (text.startsWith("/tasks kill")) {
+            String num = text.substring("/tasks kill".length()).strip();
+            try {
+                state.notice = new dev.jclaudecode.tool.BackgroundTasks(cwd)
+                        .kill(Integer.parseInt(num));
+            } catch (NumberFormatException e) {
+                state.notice = "[/tasks] 用法: /tasks kill <编号>";
+            }
+            dirty.set(true);
+            return true;
+        }
+        // /tasks(notes/374,阶段十 G59):后台任务首行 + 运行中数量
+        String listing = new dev.jclaudecode.tool.BackgroundTasks(cwd).list();
+        String[] lines = listing.split("\n");
+        long running = java.util.Arrays.stream(lines).filter(l -> l.contains("[运行中]")).count();
+        state.notice = lines.length == 1 ? listing
+                : lines[0] + "(运行中 " + running + ";详情: /tasks 需 REPL 或 Read 任务日志)";
+        dirty.set(true);
+        return true;
+    }
+
+    /**
+     * 斜杠命令分支:if (text.equals("/trust-hooks") || text.equals("/trust-hooks confirm")) {
+     */
+    private boolean hTrustHooks(String text) {
+        // R488:授权项目层 hooks(两步制:先预览原文不落账,confirm 才写台账);
+        // notice 是单行通道,多行结果只留首行
+        String result = text.endsWith("confirm")
+                ? dev.jclaudecode.cli.Cli.handleTrustHooksConfirm(cwd)
+                : dev.jclaudecode.cli.Cli.handleTrustHooks(cwd);
+        String[] lines = result.split("\n");
+        state.notice = lines.length <= 1 ? result
+                : lines[0].strip() + "(hooks 原文见 REPL 的 /trust-hooks 输出)";
+        dirty.set(true);
+        return true;
+    }
+
+    /**
+     * 斜杠命令分支:if (text.equals("/trust-mcp") || text.equals("/trust-mcp confirm")) {
+     */
+    private boolean hTrustMcp(String text) {
+        // R489:与 /trust-hooks 同款两步制——notice 是单行通道,多行结果只留首行
+        String result = text.endsWith("confirm")
+                ? dev.jclaudecode.cli.Cli.handleTrustMcpConfirm(cwd)
+                : dev.jclaudecode.cli.Cli.handleTrustMcp(cwd);
+        String[] lines = result.split("\n");
+        state.notice = lines.length <= 1 ? result
+                : lines[0].strip() + "(MCP 原文见 REPL 的 /trust-mcp 输出)";
+        dirty.set(true);
+        return true;
+    }
+
+    /**
+     * 斜杠命令分支:if (text.equals("/sessions") || text.startsWith("/sessions ")) {
+     */
+    private boolean hSessions(String text) {
+        // R460/461:会话管理;notice 是单行通道,多行结果压成首行+条数(rename/rm/find 是单行反馈,完整显示)
+        String result = dev.jclaudecode.cli.Cli.handleSessions(cwd,
+                text.equals("/sessions") ? "" : text.substring("/sessions ".length()));
+        String[] lines = result.split("\n");
+        state.notice = lines.length <= 1 ? result
+                : lines[0].strip() + "(列表需 REPL 或 /sessions rename|rm|find 精确操作)";
+        dirty.set(true);
+        return true;
+    }
+
+    /**
+     * 斜杠命令分支:if (text.equals("/cleanup") || text.startsWith("/cleanup ")) {
+     */
+    private boolean hCleanup(String text) {
+        // R493:会话目录垃圾清理;多行报告压成首行(apply 的单行结论也会完整显示)
+        String result = dev.jclaudecode.cli.Cli.handleCleanup(
+                text.equals("/cleanup") ? "" : text.substring("/cleanup ".length()));
+        String[] lines = result.split("\n");
+        state.notice = lines.length <= 1 ? result
+                : lines[0].strip() + "(确认可清理后执行 /cleanup apply)";
+        dirty.set(true);
+        return true;
+    }
+
+    /**
+     * 斜杠命令分支:if (text.equals("/audit") || text.startsWith("/audit ")) {
+     */
+    private boolean hAudit(String text) {
+        // R506:权限审计查看;多行结果压成首行(计数行),全文见 REPL 的 /audit
+        String result = dev.jclaudecode.cli.Cli.handleAudit(
+                text.equals("/audit") ? "" : text.substring("/audit ".length()));
+        String[] lines = result.split("\n");
+        state.notice = lines.length <= 1 ? result : lines[0].strip() + "(全文见 REPL /audit)";
+        dirty.set(true);
+        return true;
+    }
+
+    /**
+     * 斜杠命令分支:if (text.equals("/mcp")) {
+     */
+    private boolean hMcp(String text) {
+        // R514:MCP 连接面板 —— TUI 不持有连接句柄,降级为注册表归组
+        // (连接状态/延迟/最近错误见 REPL 的 /mcp)。
+        // R517(整体审查):loop 首个任务前为 null,此前直接 NPE 崩掉整个 TUI
+        String result = loop == null
+                ? "[/mcp] 未连接任何 MCP server(尚无注册表 —— 先运行一个任务)。"
+                : dev.jclaudecode.cli.Cli.handleMcpPanel(loop.registry(), null);
+        String[] lines = result.split("\n");
+        state.notice = lines.length <= 1 ? result : lines[0].strip() + "(详情见 REPL /mcp)";
+        dirty.set(true);
+        return true;
+    }
+
+    /**
+     * 斜杠命令分支:if (text.equals("/export") || text.startsWith("/export ")) {
+     */
+    private boolean hExport(String text) {
+        // /export(notes/373,阶段十 G61):默认名导出,notice 报路径
+        String arg = text.equals("/export") ? "" : text.substring("/export ".length()).strip();
+        try {
+            Path exported = dev.jclaudecode.cli.Cli.exportMarkdown(
+                    session, cwd, arg.isEmpty() ? null : arg);
+            state.notice = "已导出: " + exported;
+        } catch (java.io.IOException e) {
+            state.notice = "导出失败: " + e.getMessage();
+        }
+        dirty.set(true);
+        return true;
+    }
+
+    /**
+     * 斜杠命令分支:if (text.equals("/status")) {
+     */
+    private boolean hStatus(String text) {
+        // 状态一览(notes/200 D1/D2,round 263):与 CLI /status 共用 statusLines 单一口径;
+        // notice 是单行提示 → 逐行以 " ; " 连接;主题取运行期 palette(比 env 准);
+        // planFeatures=true(TUI 无该开关,plan 模式由 gate.isPlanMode() 直接反映)
+        state.notice = statusNotice(provider, session, gate, palette);
+        dirty.set(true);
+        return true;
+    }
+
 
     /**
      * /models 的 notice 文本(notes/348,轮23):拉取结果压成单行清单(notice 是单行通道);
