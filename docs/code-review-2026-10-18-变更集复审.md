@@ -176,4 +176,21 @@ try (var stream = Files.walk(dir)) {
 
 **下一步**:第 2 步(渲染分支参数化矩阵测试)/ 第 3 步(与 `Cli.run()` 合并共享命令表,单独立项)。
 
+### 6.1 第 2、3 步也已落地(同日)
+
+详见 [notes/435](notes/435-TUI第2-3步分支覆盖与命令清单收敛.md)。
+
+| 步 | 做了什么 | 结果 |
+|---|---|---|
+| **第 2 步** | `BranchNoticeIntegrationTest` 从 3 个分支扩到 **15 个**(新增 6 例):含 R517 修的 4 个"loop 为 null 降级"分支、`/rewind` 三种参数校验、`/export`、未知命令兜底、`/exit` | 该测试类 4 → **10 例**。`/models` `/goal` `/doctor net` 刻意排除(起线程/出网会 flaky),边界已写进注释 |
+| **第 3 步** | 新增 `dev.jclaudecode.cli.SlashCommands` 作**规格**;`SlashCommandParityTest` 从"两侧字面量互比"升级为"实现 vs 规格双向校验" | 新增命令忘加规格、或加了规格漏实现,都会红 |
+
+**第 3 步刻意没做的**:
+- 不加 `summary` / `mutating` 字段 —— 当前无消费者,加了是死字段;
+- 不碰执行逻辑(REPL `PrintStream` vs TUI `state.notice` 的输出槽抽象) —— 属独立重构;
+- `Cli.run()` 的 42 处判定**没有**改成表驱动 —— 那里混着参数解析与副作用,机械搬迁收益不如 TUI 侧,等输出槽抽象立项时一起做。
+
+**验证**:全量 **1103 / 0 / 0 / 2**,BUILD SUCCESS;BUNDLE 覆盖率 **78.21% → 79.20%**(+0.99pp)。
+
+
 

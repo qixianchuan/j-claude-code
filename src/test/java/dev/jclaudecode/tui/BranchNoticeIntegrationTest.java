@@ -9,6 +9,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -79,5 +80,67 @@ class BranchNoticeIntegrationTest {
         legacy.stateForTest().input = "旧签名输入";
         legacy.submit();
         assertTrue(new dev.jclaudecode.cli.InputHistory(histDir.resolve("none")).recent(5).isEmpty());
+    }
+
+    // ===== R527 第 2 步:把分支覆盖从 3 个扩到 15 个 =====
+    // 命令表拆分(notes/434)让每个 handler 成了可独立驱动的方法;这里用同一套
+    // forTest + submit() 直驱,逐个钉住"分支真的执行了、notice 真的赋值了"。
+    // 只挑**不依赖网络/长驻线程**的分支 —— 起线程的 /models、/goal、/doctor net 不在此列
+    // (它们的行为由各自的集成测试守,混进来会让本类变慢且 flaky)。
+
+    /** fresh app 上执行一条输入,返回 state.notice。 */
+    private String noticeOf(String input) throws Exception {
+        Fullscreen app = app();
+        app.stateForTest().input = input;
+        app.submit();
+        return app.stateForTest().notice;
+    }
+
+    @Test
+    void loopDependentBranchesDegradeInsteadOfNpe() throws Exception {
+        // R517 修的就是这四个分支:loop 在首个任务前为 null,此前直接 NPE 崩掉整个 TUI。
+        // 光读注释不算证据,逐个跑一遍。
+        assertTrue(noticeOf("/usage").contains("尚无用量"), "/usage 应降级");
+        assertTrue(noticeOf("/diff").contains("尚无检查点"), "/diff 应降级");
+        assertTrue(noticeOf("/restore").contains("无检查点"), "/restore 应降级");
+        assertTrue(noticeOf("/mcp").contains("未连接任何 MCP"), "/mcp 应降级");
+    }
+
+    @Test
+    void localBranchesAssignNotice() throws Exception {
+        assertTrue(noticeOf("/history").contains("暂无历史记录"), "/history 应给空历史提示");
+        assertTrue(noticeOf("/todo").contains("任务清单为空"), "/todo 应给空清单提示");
+        assertTrue(noticeOf("/clear").contains("会话已清空"), "/clear 应确认重置");
+        assertFalse(noticeOf("/tasks").isBlank(), "/tasks 应给列表或空提示");
+        assertFalse(noticeOf("/effort").isBlank(), "/effort 应给当前强度");
+        assertFalse(noticeOf("/mode").isBlank(), "/mode 应给当前模式");
+        assertFalse(noticeOf("/plan").isBlank(), "/plan 应给切换结果");
+    }
+
+    @Test
+    void rewindValidatesArgumentBeforeTouchingSession() throws Exception {
+        assertTrue(noticeOf("/rewind abc").contains("用法: /rewind"), "非数字应先给用法");
+        assertTrue(noticeOf("/rewind 0").contains("N 必须为正整数"), "0 应被拒绝");
+        assertTrue(noticeOf("/rewind").contains("无可回退"), "空会话应提示无内容可退");
+    }
+
+    @Test
+    void exportWritesFileAndReportsPath() throws Exception {
+        assertTrue(noticeOf("/export").contains("已导出:"), "/export 应报出导出路径");
+    }
+
+    @Test
+    void unknownSlashCommandIsSurfacedNotSentToModel() throws Exception {
+        assertTrue(noticeOf("/nope-xyz").contains("未知命令: /nope-xyz"),
+                "未知斜杠命令必须被拦下提示,不能原样发给模型");
+    }
+
+    @Test
+    void exitClearsInputWithoutStartingATurn() throws Exception {
+        Fullscreen app = app();
+        app.stateForTest().input = "/exit";
+        app.submit();
+        assertEquals("", app.stateForTest().input, "/exit 后输入应被清空");
+        assertTrue(!app.stateForTest().busy, "/exit 不应把会话置为 busy");
     }
 }

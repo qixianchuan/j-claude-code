@@ -12,6 +12,7 @@ import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -58,20 +59,21 @@ class SlashCommandParityTest {
         Set<String> repl = new TreeSet<>(commandsIn(Path.of("cli", "Cli.java").toString()));
         Set<String> tui = new TreeSet<>(commandsIn(Path.of("tui", "Fullscreen.java").toString()));
 
-        Set<String> onlyRepl = new TreeSet<>(repl);
-        onlyRepl.removeAll(tui);
-        Set<String> onlyTui = new TreeSet<>(tui);
-        onlyTui.removeAll(repl);
+        // R527 第 3 步:命令名改成由 dev.jclaudecode.cli.SlashCommands 作**单一来源**。
+        // 本测试从"两侧字面量互相比对"升级为"两侧实现 vs 共享规格"的双向校验 ——
+        // 这样新增命令若忘了加规格、或加了规格却漏实现,都会红。
+        Set<String> spec = new TreeSet<>(dev.jclaudecode.cli.SlashCommands.names());
+        Set<String> primary = new TreeSet<>(dev.jclaudecode.cli.SlashCommands.ALL.stream()
+                .map(dev.jclaudecode.cli.SlashCommands.Entry::name).toList());
 
-        // 已知且可接受的差异:/quit 只在 TUI 有;REPL 侧接受不带斜杠的 "quit"/"exit"
-        // (见 Cli 的 input.equals("exit") || input.equals("/exit") || input.equals("quit")),
-        // 是 REPL 的刻意便利,不是漂移。
-        onlyTui.remove("/quit");
+        assertEquals(primary, repl,
+                "REPL 必须实现全部**主名**、且不得出现规格外的命令(差异即漂移)");
+        assertEquals(spec, tui,
+                "TUI 必须实现全部主名与别名、且不得出现规格外的命令");
 
-        assertTrue(onlyRepl.isEmpty(),
-                "REPL 有而 TUI 没有的命令(新增命令时两处都要实现): " + onlyRepl);
-        assertTrue(onlyTui.isEmpty(),
-                "TUI 有而 REPL 没有的命令(新增命令时两处都要实现): " + onlyTui);
+        // 已知且可接受的差异:/quit 是 /exit 的别名,只在 TUI 有斜杠形式;
+        // REPL 侧用不带斜杠的 exit/quit 覆盖(见 Cli 的 input.equals("exit") …),是刻意便利。
+        assertTrue(spec.containsAll(primary), "规格里的主名必须都在 names() 中");
     }
 
     @Test
