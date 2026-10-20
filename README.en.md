@@ -270,8 +270,10 @@ a local JSON Schema).
 **Rule format**:
 ```json
 {
-  "deny": ["Bash(rm -rf *)"],
-  "allow": ["Bash(git commit*)", "Bash(npm test*)"]
+  "permissions": {
+    "deny": ["Bash(rm -rf *)"],
+    "allow": ["Bash(git commit*)", "Bash(npm test*)"]
+  }
 }
 ```
 
@@ -528,8 +530,10 @@ Full template in [`.env.example`](.env.example).
 **`.jcc/settings.json`**:
 ```json
 {
-  "deny": ["Bash(rm -rf *)"],
-  "allow": ["Bash(git commit*)"],
+  "permissions": {
+    "deny": ["Bash(rm -rf *)"],
+    "allow": ["Bash(git commit*)"]
+  },
   "systemAppend": "You may reply in Chinese unless the user specifies English."
 }
 ```
@@ -622,5 +626,3 @@ Layered details, data flow and key invariants: [docs/ARCHITECTURE.md](docs/ARCHI
 ## License
 
 Follows the original repo template license; see file headers and repository settings.
-
-

@@ -289,8 +289,10 @@ REPL 与全屏 TUI **命令面一致**(notes/380 起拉平,此前 `/usage` `/mod
 **规则格式**:
 ```json
 {
-  "deny": ["Bash(rm -rf *)"],
-  "allow": ["Bash(git commit*)", "Bash(npm test*)"]
+  "permissions": {
+    "deny": ["Bash(rm -rf *)"],
+    "allow": ["Bash(git commit*)", "Bash(npm test*)"]
+  }
 }
 ```
 
@@ -625,8 +627,10 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 **`.jcc/settings.json`**:
 ```json
 {
-  "deny": ["Bash(rm -rf *)"],
-  "allow": ["Bash(git commit*)"],
+  "permissions": {
+    "deny": ["Bash(rm -rf *)"],
+    "allow": ["Bash(git commit*)"]
+  },
   "systemAppend": "你可以用中文回复,除非用户指定英文。"
 }
 ```
