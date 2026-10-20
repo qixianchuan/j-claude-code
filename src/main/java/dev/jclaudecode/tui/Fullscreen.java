@@ -72,7 +72,7 @@ public final class Fullscreen implements AutoCloseable {
     /** 翻页步长(PgUp/PgDn 一次滚动的行数)。 */
     private static final int PAGE = 10;
 
-    private final ChatProvider provider;
+    private ChatProvider provider;
     private final ToolRegistry tools;
     private final PermissionGate gate;
     private final Session session;
@@ -398,9 +398,6 @@ public final class Fullscreen implements AutoCloseable {
      * @param c 字符码点(由 {@link Keys#charKey} 传入,已是解码后的完整码点)
      */
     private void insertChar(int c) {
-        if (state.busy) {
-            return;
-        }
         if (c < 0 || c > Character.MAX_CODE_POINT) {
             return;
         }
@@ -439,7 +436,7 @@ public final class Fullscreen implements AutoCloseable {
      * (审查 §3.1,round 508)。
      */
     void insertText(String text) {
-        if (state.busy || text == null || text.isEmpty()) {
+        if (text == null || text.isEmpty()) {
             return;
         }
         int pos = Math.min(state.cursor, state.input.length());
@@ -451,7 +448,7 @@ public final class Fullscreen implements AutoCloseable {
 
     /** 删除光标前一个字符(Backspace);运行中输入为空或光标在行首时无操作。 */
     private void deleteChar() {
-        if (state.busy || state.input.isEmpty()) {
+        if (state.input.isEmpty()) {
             return;
         }
         int pos = Math.min(state.cursor, state.input.length());
@@ -469,7 +466,7 @@ public final class Fullscreen implements AutoCloseable {
      * 互为反向;光标已在末尾时无操作。
      */
     private void deleteForward() {
-        if (state.busy || state.input.isEmpty()) {
+        if (state.input.isEmpty()) {
             return;
         }
         int pos = Math.max(0, Math.min(state.cursor, state.input.length()));
@@ -487,9 +484,6 @@ public final class Fullscreen implements AutoCloseable {
      * @param delta 位移量,负数向左、正数向右
      */
     private void moveCursor(int delta) {
-        if (state.busy) {
-            return;
-        }
         state.cursor = Math.max(0, Math.min(state.input.length(), state.cursor + delta));
         dirty.set(true);
     }
@@ -517,13 +511,18 @@ public final class Fullscreen implements AutoCloseable {
             // 运行中插话(notes/321,学自 soloncode-ref SteerInterceptor):
             // busy 时输入不再直接丢弃,转为插话进邮箱,由 AgentLoop 在下一推理回合注入;
             // 任务已结束(loop 为 null 或 worker 已退出)时入箱的插话由出口兜底转排队输入。
+            // R532(第 5 批):输入编辑不再因 busy 早退,steer 分支恢复可达。
             String text = state.input.strip();
             state.input = "";
             state.cursor = 0;
-            if (!text.isEmpty() && this.loop != null && this.loop.steer(text)) {
+            if (text.isEmpty()) {
+                state.notice = "(任务运行中;输入文本可插话,ESC 取消当前轮)";
+            } else if (text.startsWith("/")) {
+                state.notice = "(任务运行中不执行斜杠命令;按 ESC 取消当前轮,任务结束后再操作)";
+            } else if (this.loop != null && this.loop.steer(text)) {
                 state.notice = "(插话已提交,将在下一轮生效)";
             } else {
-                state.notice = "(任务未在运行,输入未生效)";
+                state.notice = "(任务运行中,输入未生效;按 ESC 取消当前轮)";
             }
             dirty.set(true);
             return;
@@ -603,6 +602,12 @@ public final class Fullscreen implements AutoCloseable {
         // 于是 "/tasks xyz"、"/model xxx yy" 之类全部漏网。
         // REPL 侧本来就有等价处理(未知斜杠命令会提示用法),这里补齐 TUI 侧。
         if (text.startsWith("/")) {
+            // R532(第 5 批):自定义命令也以 / 开头。此前未知命令兜底在
+            // Skills.expandCommand 之前返回 true,导致 TUI 的 /<cmd> 永远被拦截。
+            // 命中自定义命令时交回 submit,由它展开为普通任务。
+            if (dev.jclaudecode.cli.Skills.expandCommand(text, cwd) != null) {
+                return false;
+            }
             String word = text.split("\\s+", 2)[0];
             state.notice = "未知命令: " + word + "(输入 /help 查看可用命令)";
             dirty.set(true);
@@ -654,7 +659,7 @@ public final class Fullscreen implements AutoCloseable {
                 new SlashCommand("/restore", t -> t.equals("/restore") || t.startsWith("/restore "), this::hRestore),
                 new SlashCommand("/todo", t -> t.equals("/todo"), this::hTodo),
                 new SlashCommand("/effort", t -> t.equals("/effort") || t.startsWith("/effort "), this::hEffort),
-                new SlashCommand("/tasks", t -> t.equals("/tasks") || t.startsWith("/tasks kill"), this::hTasks),
+                new SlashCommand("/tasks", t -> t.equals("/tasks") || t.startsWith("/tasks "), this::hTasks),
                 new SlashCommand("/trust-hooks", t -> t.equals("/trust-hooks") || t.equals("/trust-hooks confirm"), this::hTrustHooks),
                 new SlashCommand("/trust-mcp", t -> t.equals("/trust-mcp") || t.equals("/trust-mcp confirm"), this::hTrustMcp),
                 new SlashCommand("/sessions", t -> t.equals("/sessions") || t.startsWith("/sessions "), this::hSessions),
@@ -681,8 +686,15 @@ public final class Fullscreen implements AutoCloseable {
         // 会话变更预览(notes/384,阶段十一 G72):与 REPL 同一 ChangeDiff;
         // notice 是单行通道,故只给计数摘要(明细到 REPL /diff 看)
         // R517(整体审查):loop 在首个任务前为 null,此前直接 NPE 崩掉整个 TUI
-        state.notice = loop == null ? "(尚无检查点 —— 先运行一个任务)"
-                : dev.jclaudecode.tool.ChangeDiff.summary(cwd, loop.checkpoints());
+        String arg = text.equals("/diff") ? "" : text.substring("/diff ".length()).strip();
+        if (!arg.isEmpty()) {
+            // TUI 没有多行 diff 面板;明确指路,避免“以为在看单文件 diff,实际只有总览”。
+            state.notice = "(TUI 仅支持 /diff 会话总览;单文件明细请在 REPL 执行 /diff " + arg + ")";
+        } else if (loop == null) {
+            state.notice = "(尚无检查点 —— 先运行一个任务)";
+        } else {
+            state.notice = dev.jclaudecode.tool.ChangeDiff.summary(cwd, loop.checkpoints());
+        }
         dirty.set(true);
         return true;
     }
@@ -772,9 +784,12 @@ public final class Fullscreen implements AutoCloseable {
      * 斜杠命令分支:if (text.equals("/help")) {
      */
     private boolean hHelp(String text) {
-        // 命令索引(notes/255/256,round 319):notice 是单行通道(Layout 渲染为输入行替换),
-        // 不搬 REPL 多行 /help;语义源收敛到 helpNotice 纯函数
-        state.notice = helpNotice();
+        // R532(第 5 批):本 help 从单行 notice 改为消息区块,避免 520 显示列被 truncate 静默截断;
+        // 命令名由 SlashCommands.ALL 生成,不再手工维护第二份清单。
+        synchronized (state) {
+            state.appendBlock(UiState.Block.of("帮助", Tui.GREEN, helpText()));
+            state.notice = "";
+        }
         dirty.set(true);
         return true;
     }
@@ -783,6 +798,11 @@ public final class Fullscreen implements AutoCloseable {
      * 斜杠命令分支:if (text.equals("/compact") || text.startsWith("/compact ")) {
      */
     private boolean hCompact(String text) {
+        if (loop == null) {
+            state.notice = "(尚无上下文可压缩 —— 先运行一个任务)";
+            dirty.set(true);
+            return true;
+        }
         try {
             // 自定义指示(notes/383,阶段十一 G71):TUI 此前收了参数却丢弃,现与 REPL 同口径透传
             String compactHint = text.equals("/compact") ? null
@@ -798,6 +818,7 @@ public final class Fullscreen implements AutoCloseable {
             // (字段 loop 未赋值时 /compact 必 NPE,却只提示 "(压缩出错 null)")。
             state.notice = "(压缩出错 " + e.getClass().getSimpleName() + ": " + e.getMessage() + ")";
         }
+        refreshSessionStats(); // 压缩后消息/压缩计数/token 即时刷新
         dirty.set(true);
         return true;
     }
@@ -815,6 +836,8 @@ public final class Fullscreen implements AutoCloseable {
             // 与 REPL 的 /theme 共用同一份 read-modify-write,不再各写一套)
             if (dev.jclaudecode.cli.Cli.persistTheme(cwd, themeName(next))) {
                 state.notice += "、已保存到 settings.json";
+            } else {
+                state.notice += "、保存失败(仅本进程有效)";
             }
         } else if (arg == null || arg.isEmpty()) {
             state.notice = "当前主题: " + themeName(palette) + "(/theme plain|default 切换)";
@@ -875,8 +898,12 @@ public final class Fullscreen implements AutoCloseable {
         }
         dev.jclaudecode.cli.GoalRunner runner = ensureGoalRunner();
         String arg = text.equals("/goal") ? "" : text.substring("/goal ".length()).strip();
-        boolean runsLoop = arg.isEmpty() || !(arg.equals("status") || arg.equals("pause") || arg.equals("stop"));
-        if (runsLoop && runner.active() && (arg.equals("resume") || !arg.isEmpty())) {
+        // 只有真正会跑 runLoop 的输入才后台化:新目标 / 有目标时的 resume。
+        // 空参是用法查询;status/pause/stop 是同步快路径;无目标 resume 只输出“无可恢复”。
+        boolean controlOnly = arg.equals("status") || arg.equals("pause") || arg.equals("stop");
+        boolean resumeWithoutTarget = arg.equals("resume") && !runner.active();
+        boolean runsLoop = !arg.isEmpty() && !controlOnly && !resumeWithoutTarget;
+        if (runsLoop) {
             // 开新目标或 resume:runLoop 同步长驻,后台线程驱动
             synchronized (state) {
                 state.busy = true;
@@ -917,10 +944,24 @@ public final class Fullscreen implements AutoCloseable {
         } else {
             try {
                 ChatProvider next = Providers.fromEnv(name);
-                loop = newLoop(next);
+                // 先构建成功再发布字段:newLoop 若抛异常,不留“provider 已换、loop 仍旧”的半状态。
+                AgentLoop nextLoop = newLoop(next);
+                // R532(第 5 批):此前 provider 字段是 final,只换了 loop/state.model,
+                // 导致 /model 无参、/status、TaskTool 仍看旧 provider。这里一并更新,
+                // 并复用 REPL 的 meta 写入与 TaskTool 重绑,避免子代理继续用旧模型。
+                provider = next;
+                loop = nextLoop;
                 state.model = next.info().model();
+                // 内存态先全部收敛(provider/loop/TaskTool/goalRunner),即使 meta 落盘失败,
+                // 当前会话也不会出现“界面新模型、子代理旧模型”的半切换状态。
+                dev.jclaudecode.cli.Cli.registerTaskTool(tools, gate, cwd, provider);
                 onModelSwitched(); // notes/350(轮25):goalRunner 持旧模型 loop,置空待重建
-                state.notice = "已切换模型: " + next.info().displayName();
+                try {
+                    session.writeMeta(dev.jclaudecode.cli.Cli.metaFor(provider, session));
+                    state.notice = "已切换模型: " + next.info().displayName();
+                } catch (java.io.IOException e) {
+                    state.notice = "已切换模型,但保存会话元数据失败: " + e.getMessage();
+                }
             } catch (RuntimeException e) {
                 state.notice = "切换失败: " + e.getMessage();
             }
@@ -952,6 +993,7 @@ public final class Fullscreen implements AutoCloseable {
         } catch (IOException e) {
             state.notice = "清空失败: " + e.getMessage();
         }
+        refreshSessionStats();
         dirty.set(true);
         return true;
     }
@@ -982,6 +1024,7 @@ public final class Fullscreen implements AutoCloseable {
         } catch (IOException e) {
             state.notice = "回退失败: " + e.getMessage();
         }
+        refreshSessionStats();
         dirty.set(true);
         return true;
     }
@@ -992,14 +1035,25 @@ public final class Fullscreen implements AutoCloseable {
     private boolean hRestore(String text) {
         // /restore(notes/367,阶段十 G56):文件检查点回滚,与 /rewind 正交(会话 vs 文件);
         // notice 是单行通道:清单只给首行+计数,恢复结果压成一行(换行→分号)
+        // R531(第 4 批复审 P1):无参分支有 loop 守卫,带参分支此前仍会 NPE
+        // (首个任务前输入 /restore 1 → NPE 逃出 handle → 回退区块模式)。
+        if (loop == null) {
+            state.notice = "(尚无检查点 —— 先运行一个任务)";
+            dirty.set(true);
+            return true;
+        }
         String arg = text.equals("/restore") ? "" : text.substring("/restore ".length()).strip();
         if (arg.isEmpty()) {
-            // R517(整体审查):loop 首个任务前为 null,此前直接 NPE 崩掉整个 TUI
-            String listing = loop == null ? "(无检查点)" : loop.checkpoints().list();
+            String listing = loop.checkpoints().list();
             String[] lines = listing.split("\n");
+            // 每个检查点首行形如 "  #12  Edit ...";此前用 lines.length-2 会把文件路径行
+            // 也算成检查点。按行首编号计数,与 Checkpoints.list 的结构同源。
+            long count = java.util.Arrays.stream(lines)
+                    .filter(l -> l.stripLeading().startsWith("#"))
+                    .count();
             state.notice = lines.length == 1
                     ? listing
-                    : lines[0] + "(共 " + (lines.length - 2) + " 项;恢复: /restore <编号>)";
+                    : lines[0] + "(共 " + count + " 项;恢复: /restore <编号>)";
             dirty.set(true);
             return true;
         }
@@ -1059,7 +1113,7 @@ public final class Fullscreen implements AutoCloseable {
         String[] lines = listing.split("\n");
         long running = java.util.Arrays.stream(lines).filter(l -> l.contains("[运行中]")).count();
         state.notice = lines.length == 1 ? listing
-                : lines[0] + "(运行中 " + running + ";详情: /tasks 需 REPL 或 Read 任务日志)";
+                : lines[0] + "(运行中 " + running + ";详情: Read 任务日志,终止: /tasks kill <编号>)";
         dirty.set(true);
         return true;
     }
@@ -1069,10 +1123,14 @@ public final class Fullscreen implements AutoCloseable {
      */
     private boolean hTrustHooks(String text) {
         // R488:授权项目层 hooks(两步制:先预览原文不落账,confirm 才写台账);
-        // notice 是单行通道,多行结果只留首行
-        String result = text.endsWith("confirm")
-                ? dev.jclaudecode.cli.Cli.handleTrustHooksConfirm(cwd)
-                : dev.jclaudecode.cli.Cli.handleTrustHooks(cwd);
+        // notice 是单行通道,多行结果只留首行。
+        // R531(第 4 批复审 P2):TUI 看不到完整原文,拒绝直接 confirm —— 两步制不能退化成盲授权。
+        if (text.endsWith("confirm")) {
+            state.notice = "TUI 不展示授权原文,未执行 confirm;请到 REPL 执行 /trust-hooks confirm";
+            dirty.set(true);
+            return true;
+        }
+        String result = dev.jclaudecode.cli.Cli.handleTrustHooks(cwd);
         String[] lines = result.split("\n");
         state.notice = lines.length <= 1 ? result
                 : lines[0].strip() + "(hooks 原文见 REPL 的 /trust-hooks 输出)";
@@ -1084,10 +1142,14 @@ public final class Fullscreen implements AutoCloseable {
      * 斜杠命令分支:if (text.equals("/trust-mcp") || text.equals("/trust-mcp confirm")) {
      */
     private boolean hTrustMcp(String text) {
-        // R489:与 /trust-hooks 同款两步制——notice 是单行通道,多行结果只留首行
-        String result = text.endsWith("confirm")
-                ? dev.jclaudecode.cli.Cli.handleTrustMcpConfirm(cwd)
-                : dev.jclaudecode.cli.Cli.handleTrustMcp(cwd);
+        // R489:与 /trust-hooks 同款两步制——notice 是单行通道,多行结果只留首行。
+        // R531(第 4 批复审 P2):与 hooks 同口径,TUI 拒绝盲 confirm。
+        if (text.endsWith("confirm")) {
+            state.notice = "TUI 不展示授权原文,未执行 confirm;请到 REPL 执行 /trust-mcp confirm";
+            dirty.set(true);
+            return true;
+        }
+        String result = dev.jclaudecode.cli.Cli.handleTrustMcp(cwd);
         String[] lines = result.split("\n");
         state.notice = lines.length <= 1 ? result
                 : lines[0].strip() + "(MCP 原文见 REPL 的 /trust-mcp 输出)";
@@ -1103,8 +1165,13 @@ public final class Fullscreen implements AutoCloseable {
         String result = dev.jclaudecode.cli.Cli.handleSessions(cwd,
                 text.equals("/sessions") ? "" : text.substring("/sessions ".length()));
         String[] lines = result.split("\n");
-        state.notice = lines.length <= 1 ? result
-                : lines[0].strip() + "(列表需 REPL 或 /sessions rename|rm|find 精确操作)";
+        if (lines.length <= 1) {
+            state.notice = result;
+        } else {
+            // 展示首条会话摘要(含 id 前缀),否则 TUI 用户看不到 id,rename/rm 无法操作。
+            state.notice = lines[0].strip() + " 首条: " + shortText(lines[1].strip())
+                    + "(完整列表见 REPL /sessions)";
+        }
         dirty.set(true);
         return true;
     }
@@ -1117,8 +1184,15 @@ public final class Fullscreen implements AutoCloseable {
         String result = dev.jclaudecode.cli.Cli.handleCleanup(
                 text.equals("/cleanup") ? "" : text.substring("/cleanup ".length()));
         String[] lines = result.split("\n");
-        state.notice = lines.length <= 1 ? result
-                : lines[0].strip() + "(确认可清理后执行 /cleanup apply)";
+        if (lines.length <= 1) {
+            state.notice = result;
+        } else {
+            String first = lines[0].strip();
+            String next = lines[1].strip();
+            // 只有“只读报告且有可清理项”才提示 apply;无需清理/apply 成功后不再自指。
+            String hint = next.startsWith("(只读报告") ? "(确认后执行 /cleanup apply)" : "";
+            state.notice = first + hint;
+        }
         dirty.set(true);
         return true;
     }
@@ -1251,6 +1325,9 @@ public final class Fullscreen implements AutoCloseable {
         if (goalRunner == null) {
             String validateCmd = System.getenv("JCC_GOAL_VALIDATE_CMD");
             AgentLoop goalLoop = loop != null ? loop : newLoop(provider);
+            // 首个任务前直接 /goal 时,把 goal 专用 loop 发布到字段,
+            // 否则 busy 期间的 steer 分支拿不到 AgentLoop,插话会静默失败。
+            loop = goalLoop;
             goalRunner = new dev.jclaudecode.cli.GoalRunner(goalLoop, tools,
                     validateCmd != null && !validateCmd.isBlank()
                             ? new dev.jclaudecode.tool.TestsPassValidator(validateCmd, cwd)
@@ -1273,6 +1350,20 @@ public final class Fullscreen implements AutoCloseable {
         dirty.set(true);
     }
 
+    /**
+     * 主线程同步会话统计:clear/rewind/compact 会改变消息数/压缩数,不能等下一轮 worker 结束。
+     * 与 worker 结束块同一数据源(Session + TokenEstimator),避免状态栏长期显示旧值。
+     */
+    private void refreshSessionStats() {
+        synchronized (state) {
+            state.messageCount = session.messages().size();
+            state.compactionCount = session.compactions().size();
+            state.tokenStatus = dev.jclaudecode.loop.TokenEstimator.statusText(
+                    session.messages(), 200_000);
+        }
+        dirty.set(true);
+    }
+
     /** /model 切换后的同步点(notes/350,轮25):goalRunner 已创建时重建,避免持旧模型 loop。 */
     private void onModelSwitched() {
         goalRunner = null; // 下次 /goal 重新 ensure(取新 loop)
@@ -1291,21 +1382,22 @@ public final class Fullscreen implements AutoCloseable {
     }
 
     /**
-     * /help 的 notice 文本(notes/255 D2,round 319):单行命令索引——notice 是单行通道
-     * (Layout.compose 渲染为输入行替换),不搬 REPL 多行 /help;详情指引 README。
+     * /help 的文本(R532 第 5 批):多行命令索引,由消息区块渲染。
+     * 命令名由 {@code SlashCommands.ALL} 生成,避免手工清单漏命令与单行 notice 截断。
      * 包私有纯函数,便于测试(与 statusNotice/planToggle 同款)。
      *
-     * @return 含全部 TUI 命令名与 README 指引的单行文本
+     * @return 含全部命令名(含别名)与操作提示的多行文本
      */
-    static String helpNotice() {
-        return "命令: /quit 退出 /help 本索引 /model 切换模型 /models 模型列表 /compact 压缩上下文 /ESC 运行中取消当前轮"
-                + " /clear 清空会话 /rewind [N] 回退轮次 /restore [编号] 文件回滚"
-                + " /todo 任务清单 /tasks 后台任务 /export 导出会话 /effort 推理强度"
-                + " /goal <条件> 持续执行(status|pause|resume|stop)"
-                + " /theme 切主题 /plan 规划模式 /status 状态一览"
-                + " /usage 用量 /mode 权限模式 /history 输入历史 /init 初始化骨架 /doctor 环境自检 /diff 会话变更"
-                + " /trust-hooks 信任项目层 hooks /trust-mcp 信任项目层 MCP"
-                + " — 运行中直接输入即插话;详情见 README 命令表";
+    static String helpText() {
+        StringBuilder sb = new StringBuilder("命令索引(详情见 README 命令表):");
+        for (dev.jclaudecode.cli.SlashCommands.Entry e : dev.jclaudecode.cli.SlashCommands.ALL) {
+            sb.append("\n  ").append(e.name());
+            if (!e.aliases().isEmpty()) {
+                sb.append(" (别名: ").append(String.join(", ", e.aliases())).append(")");
+            }
+        }
+        sb.append("\nESC: 运行中取消当前轮;运行中直接输入文本即插话");
+        return sb.toString();
     }
 
     /**

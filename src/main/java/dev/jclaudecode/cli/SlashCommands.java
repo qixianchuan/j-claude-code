@@ -18,10 +18,10 @@ import java.util.Set;
  *
  * <p><b>校验边界</b>:
  * <ul>
- *   <li>{@code Cli} 只校验<b>主名</b>;REPL 的 {@code exit}/{@code quit} 是不带斜杠的
- *       便捷退出,不属于斜杠命令面;</li>
- *   <li>TUI 校验<b>主名 + 别名</b>;{@code /quit} 是 TUI 独有别名,其行为由
- *       {@code BranchNoticeIntegrationTest} 验证与 {@code /exit} 等价;</li>
+ *   <li>REPL 与 TUI 都校验<b>主名 + 别名</b>;{@code /quit} 是 {@code /exit} 的别名,
+ *       两端都接受(REPL 另支持不带斜杠的 {@code exit}/{@code quit} 便捷退出);</li>
+ *   <li>{@code /quit} 与 {@code /exit} 的行为等价性由 {@code BranchNoticeIntegrationTest}
+ *       直驱验证;</li>
  *   <li>只守命令名集合。参数解析、副作用与输出文案仍由各自用例守。</li>
  * </ul>
  *

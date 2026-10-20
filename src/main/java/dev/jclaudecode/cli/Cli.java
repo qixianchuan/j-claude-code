@@ -439,7 +439,7 @@ public final class Cli {
      * 注册子代理工具(notes/323):headless/interactive/resume 共用一套注册时机——
      * 在 provider 就绪后的调用方侧执行。子会话文件落在 {@code .jcc/subagents/}。
      */
-    static void registerTaskTool(ToolRegistry tools, PermissionGate gate, Path cwd, ChatProvider provider) {
+    public static void registerTaskTool(ToolRegistry tools, PermissionGate gate, Path cwd, ChatProvider provider) {
         tools.register(new TaskTool(new SubAgents(
                 () -> provider, () -> ToolObserver.noop(), gate, cwd, cwd.resolve(".jcc"))));
     }
@@ -701,7 +701,7 @@ public final class Cli {
     private static final ObjectMapper META = new ObjectMapper();
 
     /** session_meta 首行(JSON):provider/model/createdAt/cwd(notes/14 D3 + notes/94 D1)。 */
-    static String metaFor(ChatProvider provider, Session session) {
+    public static String metaFor(ChatProvider provider, Session session) {
         ObjectNode node = META.createObjectNode();
         node.put("type", "session_meta");
         node.put("sessionId", session.sessionId());
@@ -829,7 +829,7 @@ public final class Cli {
         if (modelName == null || modelName.isEmpty()) {
             out.println("当前模型: " + current.info().displayName());
             out.println("用法: /model <模型名> 切换模型(会话与历史保留)");
-            out.println("提示: /compact 压缩上下文 | /init 初始化项目 | /theme 仅 TUI 可用(切换并持久化)");
+            out.println("提示: /compact 压缩上下文 | /init 初始化项目 | /theme 切换主题(两端可用并持久化)");
             // 可用模型列表(notes/86 D1):帮用户快速选择
             out.println("可用模型: claude-sonnet-4-6 / gpt-4o-mini");
             return current;
@@ -1075,7 +1075,6 @@ public final class Cli {
                     out.println("[请输入任务描述,如 \"看看这个仓库结构\"]");
                     continue;
                 }
-                history.append(input);
                 if (input.equals("/help")) {
                     // 命令索引(notes/380,双端拉平):TUI 一直有 /help,REPL 此前只能靠启动 --help
                     help(out);
@@ -1094,7 +1093,9 @@ public final class Cli {
                     }
                     continue;
                 }
-                if (input.equals("exit") || input.equals("/exit") || input.equals("quit")) {
+                if (input.equals("exit") || input.equals("/exit") || input.equals("quit")
+                        || input.equals("/quit")) {
+                    // /quit 是 TUI 的 /exit 别名;REPL 也接受,避免落到“未知命令”或发给模型
                     break;
                 }
                 // Goal 持续执行(notes/328,轮8):/goal 全部子命令在普通对话前拦截;
@@ -1403,9 +1404,22 @@ public final class Cli {
                     out.println(notice);
                     continue;
                 }
+                if (!planFeatures && input.equals("/plan")) {
+                    // resume 路径不启用 plan 切换/轮末审批(planFeatures=false)。
+                    // 明确解释,而不是落入“未知命令”或发给模型。
+                    out.println("[/plan] resume 模式不支持 plan 切换;请用交互模式启动后再 /plan");
+                    continue;
+                }
                 // 自定义命令展开(notes/325,轮5):内置命令全部未命中后,查 commands/<name>.md;
-                // 命中则以展开后的正文作为用户消息发送;未命中原样走模型对话(不误吞斜杠输入)
+                // 命中则以展开后的正文作为用户消息发送。
+                // R531(第 4 批复审 P2):未命中的“/xxx”必须提示,不能原样发给模型
+                // (此前 /nope 会白烧一个回合并污染转写;TUI 早已有等价兜底)。
                 String expanded = Skills.expandCommand(input, cwd);
+                if (expanded == null && input.startsWith("/")) {
+                    String word = input.split("\\s+", 2)[0];
+                    out.println("[未知命令] " + word + "(输入 /help 查看可用命令)");
+                    continue;
+                }
                 String effective = expanded != null ? expanded : input;
                 // @文件引用展开(notes/373,阶段十 G61):存在的文件就地注入引用块,
                 // 无命中时逐字不变(防误伤邮箱等 @ 字样)
@@ -1426,6 +1440,9 @@ public final class Cli {
                 if (verdict.extraContext() != null) {
                     effective = effective + "\n\n" + verdict.extraContext();
                 }
+                // 输入历史只记非命令输入(与 TUI 同口径):此前在分发前 append,
+                // 会把 /help /status 等命令也写进历史,污染 /history 与上翻键。
+                history.append(input);
                 out.println(Tui.userHeader(ansi));
                 out.println(effective);
                 out.println(Tui.assistantHeader(ansi));

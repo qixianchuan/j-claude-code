@@ -1,12 +1,23 @@
 package dev.jclaudecode.tui;
 
 import dev.jclaudecode.TestProvider;
+import dev.jclaudecode.llm.AssistantTurn;
+import dev.jclaudecode.llm.ChatProvider;
+import dev.jclaudecode.llm.ProviderInfo;
+import dev.jclaudecode.llm.TurnRequest;
+import dev.jclaudecode.model.ContentBlock;
 import dev.jclaudecode.session.Session;
 import dev.jclaudecode.tool.PermissionGate;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -23,19 +34,32 @@ class BranchNoticeIntegrationTest {
     Path dir;
 
     private Fullscreen app() throws Exception {
-        return Fullscreen.forTest(new TestProvider(false), new dev.jclaudecode.tool.ToolRegistry(),
+        return app(new TestProvider(false));
+    }
+
+    private Fullscreen app(ChatProvider provider) throws Exception {
+        return Fullscreen.forTest(provider, new dev.jclaudecode.tool.ToolRegistry(),
                 PermissionGate.defaults(), Session.create(dir), dir, false, null);
     }
 
     @Test
-    void helpBranchAssignsNotice() throws Exception {
+    void helpBranchAppendsMultilineBlock() throws Exception {
         Fullscreen app = app();
         app.stateForTest().input = "/help";
         app.submit();
-        String notice = app.stateForTest().notice;
-        assertTrue(notice.contains("/quit") && notice.contains("README"),
-                "/help 分支应把命令索引赋给 state.notice: " + notice);
-        assertEquals(Fullscreen.helpNotice(), notice, "分支 notice 应与纯函数口径一致");
+
+        assertTrue(app.stateForTest().notice.isEmpty(),
+                "帮助改走消息区块后不应再占用 notice");
+        String helpBlock = app.stateForTest().blocks.stream()
+                .filter(b -> "帮助".equals(b.title()))
+                .map(b -> String.join("\n", b.lines()))
+                .findFirst()
+                .orElse("");
+        for (String name : dev.jclaudecode.cli.SlashCommands.names()) {
+            assertTrue(helpBlock.contains(name),
+                    "帮助区块应含规格命令 " + name + ": " + helpBlock);
+        }
+        assertTrue(helpBlock.contains("README"), "帮助区块应指引 README");
     }
 
     @Test
@@ -155,5 +179,167 @@ class BranchNoticeIntegrationTest {
         alias.submit();
         assertEquals("", alias.stateForTest().notice, "命中 /quit 别名时不应写兜底提示");
         assertFalse(alias.runningForTest(), "/quit 应与 /exit 等价");
+    }
+
+    // ===== R531 第 4 批复审:P1/P2 回归 =====
+
+    @Test
+    void restoreWithArgBeforeFirstTaskDegradesInsteadOfNpe() throws Exception {
+        Fullscreen app = app();
+        app.stateForTest().input = "/restore 1";
+        app.submit();
+        assertTrue(app.stateForTest().notice.contains("尚无检查点"),
+                "首个任务前 /restore <n> 应给中文降级提示: " + app.stateForTest().notice);
+        assertTrue(app.runningForTest(), "NPE 不应把 TUI 踢出");
+    }
+
+    @Test
+    void compactBeforeFirstTaskDegradesInsteadOfNpe() throws Exception {
+        assertTrue(noticeOf("/compact").contains("尚无上下文"),
+                "首个任务前 /compact 应给中文降级提示");
+    }
+
+    @Test
+    void diffWithPathInTuiExplainsOnlySummaryIsSupported() throws Exception {
+        String notice = noticeOf("/diff README.md");
+        assertTrue(notice.contains("仅支持 /diff 会话总览"),
+                "TUI 应明确不支持单文件 diff: " + notice);
+        assertTrue(notice.contains("REPL"), "应指路 REPL: " + notice);
+    }
+
+    @Test
+    void trustConfirmIsRefusedWithoutShowingOriginal() throws Exception {
+        assertTrue(noticeOf("/trust-hooks confirm").contains("REPL"),
+                "TUI 不应盲确认 hooks");
+        assertTrue(noticeOf("/trust-mcp confirm").contains("REPL"),
+                "TUI 不应盲确认 MCP");
+    }
+
+    @Test
+    void tasksWithExtraArgStillGoesToList() throws Exception {
+        assertTrue(noticeOf("/tasks xyz").contains("暂无后台任务"),
+                "/tasks <非 kill 参数> 应仍走列表,而不是报未知命令");
+    }
+
+    @Test
+    void goalNewTargetRunsOffTheSubmitThread() throws Exception {
+        BlockingProvider provider = new BlockingProvider();
+        Fullscreen app = app(provider);
+        app.stateForTest().input = "/goal 所有测试通过";
+        Thread submitter = new Thread(app::submit, "test-goal-submit");
+        try {
+            submitter.start();
+            submitter.join(1000);
+            assertFalse(submitter.isAlive(), "submit 不应同步跑 goal 循环");
+            assertTrue(provider.entered.await(2, TimeUnit.SECONDS), "goal 应启动后台轮次");
+            assertTrue(app.stateForTest().busy, "goal 运行中应置 busy");
+        } finally {
+            provider.release.countDown();
+            submitter.join(2000);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            while (app.stateForTest().busy && System.nanoTime() < deadline) {
+                Thread.sleep(20);
+            }
+        }
+    }
+
+    @Test
+    void inputEditingWorksWhileBusy() throws Exception {
+        Fullscreen app = app();
+        app.stateForTest().busy = true;
+        app.insertText("插话");
+        assertEquals("插话", app.stateForTest().input,
+                "busy 时输入编辑不应被禁用(否则 steer 永远不可达)");
+    }
+
+    @Test
+    void steerDuringBusyTaskIsSubmitted() throws Exception {
+        BlockingProvider provider = new BlockingProvider();
+        Fullscreen app = app(provider);
+        app.stateForTest().input = "长任务";
+        Thread submitter = new Thread(app::submit, "test-steer-submit");
+        try {
+            submitter.start();
+            assertTrue(provider.entered.await(2, TimeUnit.SECONDS), "任务应进入 provider");
+            app.stateForTest().input = "补充说明";
+            app.submit();
+            assertTrue(app.stateForTest().notice.contains("插话已提交"),
+                    "busy 时普通文本应进 steer 邮箱: " + app.stateForTest().notice);
+        } finally {
+            provider.release.countDown();
+            submitter.join(2000);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            while (app.stateForTest().busy && System.nanoTime() < deadline) {
+                Thread.sleep(20);
+            }
+        }
+    }
+
+    @Test
+    void slashCommandDuringBusyIsRejectedInsteadOfSteered() throws Exception {
+        Fullscreen app = app();
+        app.stateForTest().busy = true;
+        app.stateForTest().input = "/status";
+        app.submit();
+        assertTrue(app.stateForTest().notice.contains("不执行斜杠命令"),
+                "busy 时斜杠命令应明确拒绝,不能当插话发给模型: " + app.stateForTest().notice);
+    }
+
+    @Test
+    void customSlashCommandExpandsInTui() throws Exception {
+        CountingProvider provider = new CountingProvider();
+        Fullscreen app = app(provider);
+        Path cmdDir = Files.createDirectories(dir.resolve(".jclaudecode").resolve("commands"));
+        Files.writeString(cmdDir.resolve("hello.md"), "自定义命令正文");
+
+        app.stateForTest().input = "/hello 参数";
+        app.submit();
+
+        assertTrue(provider.called.await(2, TimeUnit.SECONDS),
+                "TUI 自定义命令应展开并启动一轮");
+        assertTrue(provider.calls.get() > 0, "provider 应被调用");
+        assertFalse(app.stateForTest().notice.contains("未知命令"),
+                "自定义命令不应被未知命令兜底拦截: " + app.stateForTest().notice);
+    }
+
+    /** 只计数、不阻塞的 provider,用 latch 提供跨线程可见性。 */
+    private static final class CountingProvider implements ChatProvider {
+        final CountDownLatch called = new CountDownLatch(1);
+        final AtomicInteger calls = new AtomicInteger();
+
+        @Override
+        public ProviderInfo info() {
+            return new ProviderInfo("test", "test", "test-model");
+        }
+
+        @Override
+        public AssistantTurn stream(TurnRequest request, ChatProvider.Listener listener) {
+            calls.incrementAndGet();
+            called.countDown();
+            return new AssistantTurn(List.of(new ContentBlock.Text("完成")), "end_turn");
+        }
+    }
+
+    /** 阻塞到 release 的 provider:证明 /goal 新目标不在 submit 线程同步跑 runLoop。 */
+    private static final class BlockingProvider implements ChatProvider {
+        final CountDownLatch entered = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+
+        @Override
+        public ProviderInfo info() {
+            return new ProviderInfo("test", "test", "test-model");
+        }
+
+        @Override
+        public AssistantTurn stream(TurnRequest request, ChatProvider.Listener listener)
+                throws IOException {
+            entered.countDown();
+            try {
+                release.await(2, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return new AssistantTurn(List.of(new ContentBlock.Text("完成")), "end_turn");
+        }
     }
 }

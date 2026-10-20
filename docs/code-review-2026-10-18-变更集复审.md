@@ -252,8 +252,63 @@ try (var stream = Files.walk(dir)) {
 
 详见 [notes/438](notes/438-TUI渲染参数化矩阵.md)。
 
-**第 4 批(未做)**:§5.3 第 3 步的结构性重构 —— 输出槽抽象(REPL `PrintStream` vs
-TUI `state.notice`)+ `Cli.run()` 与命令表合并。该批会改生产分发逻辑,需单独成批、单独验证。
+**结构性重构(仍未做)**:§5.3 第 3 步 —— 输出槽抽象(REPL `PrintStream` vs
+TUI `state.notice`)+ `Cli.run()` 与命令表合并。该批会改生产分发逻辑,需单独成批、单独验证;
+本页 §10 的“批次 4”是复审 + P1/P2 修复,不等同于这次重构。
+
+---
+
+## 10. 批次 4:命令分发复审与 P1 修复(2026-10-20)
+
+对 `Cli.runRepl` 的斜杠命令分发、`Fullscreen.slashCommands()`/handler、`SlashCommands`
+规格与输出槽做定向复审。**无 P0;2 项 P1、7 项 P2**。
+
+### 10.1 已修复
+
+| 级别 | 问题 | 修复 |
+|---|---|---|
+| P1 | TUI `/restore <编号>` 首个任务前 `loop == null` → NPE 逃出 handle → 回退区块模式 | 前置 loop 守卫,统一中文降级 |
+| P1 | TUI `/goal <条件>` 新开目标时 `active()==false`,落入同步 `runLoop`,界面冻结、ESC 失效 | 改为“只有真正会跑 runLoop 的输入才后台化” |
+| P2 | REPL 未命中的 `/xxx` 直接发给模型;TUI `/tasks xyz` 报“未知命令”;REPL 不认 `/quit` | REPL 加未知斜杠兜底;`/tasks` matcher 改 `startsWith("/tasks ")`;REPL 接受 `/quit` |
+| P2 | TUI `/trust-hooks confirm`、`/trust-mcp confirm` 在看不到原文时允许盲授权 | TUI 拒绝 confirm,提示到 REPL 查看原文后授权 |
+| P2 | TUI `/diff <路径>` 静默忽略参数 | 明确提示“仅支持会话总览,单文件请到 REPL” |
+| P2 | TUI `/compact` 首个任务前 NPE,异常类名暴露给用户 | 前置 loop 守卫,统一中文降级 |
+
+### 10.2 验证
+
+| 项 | 结果 |
+|---|---|
+| 定向 | `BranchNoticeIntegrationTest` **16** + `CliReplTest` **10** + `SlashCommandParityTest` **2**,全过 |
+| 全量 | `./mvnw -B -o verify` → **2400** / 0 失败 / 0 错误 / 3 跳过,BUILD SUCCESS |
+| 覆盖率 | BUNDLE **80.04%**(36084/45080 指令;较上轮 79.31% **+0.73pp**) |
+
+详见 [notes/439](notes/439-命令分发复审与P1修复.md)。
+
+### 10.3 第 5 批收尾(2026-10-20)
+
+- **P2-1 steer**:busy 时输入编辑不再早退;普通文本进 `loop.steer`;busy 斜杠命令明确拒绝
+  并提示先 ESC;`/goal` 首任务前把 goal loop 发布到字段,steer 可用。
+- **P2-2 模型切换**:TUI `/model` 同步更新 `provider`、写 session meta、重绑 TaskTool,
+  子代理不再持旧模型。
+- **P2-3 `/help`**:改消息区多行区块,命令名由 `SlashCommands.ALL` 生成;`HelpNoticeTest`
+  由 `HelpTextTest` 取代,断言规格内全部名字。
+- **P3-1~P3-9**:restore 计数、cleanup 提示、sessions 首条 id、状态栏统计、REPL model 提示、
+  TUI theme 失败提示、REPL 历史污染、resume `/plan` 均已处理。
+- **额外**:TUI 自定义命令此前被未知命令兜底拦截;现在先查 `Skills.expandCommand`,
+  命中则交回 submit 展开,并有回归用例。
+
+详见 [notes/440](notes/440-命令分发收尾与P2-P3闭环.md)。
+
+### 10.4 验证
+
+| 项 | 结果 |
+|---|---|
+| 定向 | `BranchNoticeIntegrationTest` **20** + `CliReplTest` **10** + `SlashCommandParityTest` **2** + `HelpTextTest` **3**,全过 |
+| 全量 | `./mvnw -B -o verify` → **2403** / 0 失败 / 0 错误 / 3 跳过,BUILD SUCCESS |
+| 覆盖率 | BUNDLE **79.96%**(36192/45261 指令;较第 4 批 80.04% 略降,因新增分支/文案) |
+
+**剩余唯一事项**:输出槽抽象 + `Cli.runRepl`/TUI 命令表合并(§5.3 第 3 步)。
+这是独立的结构性重构,不再有已知的功能性 review 缺陷。
 
 
 

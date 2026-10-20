@@ -148,7 +148,7 @@ class CliReplTest {
     }
 
     @Test
-    void runReplUnknownSlashFallsThroughToLoop() throws Exception {
+    void runReplPlainTextFallsThroughToLoop() throws Exception {
         Path dir = Files.createTempDirectory("jcc-repl");
         Session session = Session.create(dir);
         ToolRegistry tools = Cli.defaultTools();
@@ -165,6 +165,31 @@ class CliReplTest {
         String text = bos.toString(StandardCharsets.UTF_8);
         assertTrue(text.contains("┌─") && text.contains("模型: m"),
                 "普通输入应走 runOnce 并回显 assistant 头部与状态行:" + text);
+    }
+
+    @Test
+    void runReplUnknownSlashIsRejectedWithoutModelCall() throws Exception {
+        Path dir = Files.createTempDirectory("jcc-repl");
+        Session session = Session.create(dir);
+        ToolRegistry tools = Cli.defaultTools();
+        PermissionGate gate = PermissionGate.defaults();
+        dev.jclaudecode.TestProvider provider = new dev.jclaudecode.TestProvider(false);
+        // /nope 应被拦下;/quit 应作为 /exit 别名直接退出,不能再报一次未知命令
+        BufferedReader reader = new BufferedReader(new StringReader("/nope\n/quit\n"));
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        PrintStream out = new PrintStream(bos, true, StandardCharsets.UTF_8);
+        Approver approver = Cli.approverFor(false, reader);
+
+        int code = Cli.runRepl(provider, tools, gate, approver, session, dir,
+                ToolObserver.noop(), "system", reader, out, false, false);
+
+        assertEquals(0, code);
+        assertEquals(0, provider.mainCalls, "未知斜杠命令不得发给模型");
+        String text = bos.toString(StandardCharsets.UTF_8);
+        assertTrue(text.contains("[未知命令] /nope"),
+                "REPL 应提示未知斜杠命令: " + text);
+        assertFalse(text.contains("[未知命令] /quit"),
+                "/quit 应作为 /exit 别名被识别: " + text);
     }
 
     @Test

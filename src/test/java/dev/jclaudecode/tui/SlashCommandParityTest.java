@@ -29,7 +29,7 @@ import static org.junit.jupiter.api.Assertions.fail;
  *       输出文案仍可能不同 —— 那类漂移要靠各自的用例守。</li>
  *   <li>源码侧仍按 {@code equals("/xxx")} 字面量抽取:若某处改成常量而非字面量,
  *       本测试会<b>误报</b>缺失。真发生时请同步更新抽取正则,而不是删测试。</li>
- *   <li>{@code /quit} 只存在于 TUI 斜杠命令面;它与 {@code /exit} 的行为等价性由
+ *   <li>{@code /quit} 是 {@code /exit} 的别名,REPL/TUI 两端都接受;其行为等价性由
  *       {@code BranchNoticeIntegrationTest} 直驱验证。</li>
  * </ul>
  */
@@ -67,8 +67,8 @@ class SlashCommandParityTest {
         Set<String> primary = new TreeSet<>(dev.jclaudecode.cli.SlashCommands.ALL.stream()
                 .map(dev.jclaudecode.cli.SlashCommands.Entry::name).toList());
 
-        assertEquals(primary, repl,
-                "REPL 必须实现全部**主名**、且不得出现规格外的命令(差异即漂移)");
+        assertEquals(spec, repl,
+                "REPL 必须实现全部主名与别名、且不得出现规格外的命令(差异即漂移)");
         assertEquals(spec, tui,
                 "TUI 必须实现全部主名与别名、且不得出现规格外的命令");
 
