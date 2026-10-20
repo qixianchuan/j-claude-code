@@ -103,6 +103,8 @@ try (var stream = Files.walk(dir)) {
 
 **不需要第 7 批全量 review。** 下一步应转向:① 防护实现收敛(§2.3);② 删路径补锚定(§2.2,可并入 ①);③ TUI 可测性(见 TUI 专项)。
 
+> **状态更新(2026-10-20)**:§2.2/§2.3 已落地,见 §8 与 [notes/437](notes/437-删路径锚定与walker收敛.md)。
+
 ---
 
 ## 5. TUI 专项("前端"提升评估)
@@ -133,23 +135,23 @@ try (var stream = Files.walk(dir)) {
 
 | 瓶颈 | 证据 |
 |---|---|
-| **命令分发是一整块 if 链** | `slashCommand` 占 **L584~L1002 = 419 行**,即 Fullscreen 的 **27%**;`SlashCommandParityTest`(88 行)只验命令名集合 42:42 对齐,不验任何分支行为 |
+| **命令分发是一整块 if 链** | `slashCommand` 占 **L584~L1002 = 419 行**,即 Fullscreen 的 **27%**;`SlashCommandParityTest`(88 行)只验命令名集合(28 主名 + `/quit` 别名)对齐,不验任何分支行为 |
 | **渲染分支靠组合爆炸** | `Fullscreen` 指令覆盖 **24.8%**(missed 2396);四个匿名实现尤其低:`Approver` 10.5%、`ChatProvider.Listener` 18.8%、`ToolObserver` 11.5%、`PermRequest` **0%** |
 
 ### 5.3 提升顺序(按 ROI,不要倒着做)
 
 | 步 | 做什么 | 为什么是这个顺序 | 风险 |
 |---|---|---|---|
-| **1** | **把 `slashCommand` 的 419 行拆成"命令表 + 独立 handler"**:每个 `if (cmd.equals("x"))` 的体抽成私有方法,登记进 `Map<String, Handler>`。**纯机械转换,零行为变化** | 拆完立刻能对每个 handler 单测(不需要驱动整个 loop),是把 24.8% 拉起来的最短路径 | 低。可用"命令名集合不变 + SlashCommandParityTest 仍 42:42"作为过程断言 |
+| **1** | **把 `slashCommand` 的 419 行拆成"命令表 + 独立 handler"**:每个 `if (cmd.equals("x"))` 的体抽成私有方法,登记进 `Map<String, Handler>`。**纯机械转换,零行为变化** | 拆完立刻能对每个 handler 单测(不需要驱动整个 loop),是把 24.8% 拉起来的最短路径 | 低。可用"命令名集合不变 + SlashCommandParityTest 仍 28+1 对齐"作为过程断言 |
 | **2** | **给渲染分支补参数化矩阵测试**:复用已有的 `forTest` + dumb terminal,给定 (UiState, width, height, palette) 断言输出行 | `Layout` 已有 332 行 LayoutTest 的先例,这套范式可以平移到 Fullscreen 的状态行/提示区/权限面板 | 低 |
-| **3** | **与 `Cli.run()` 的 42 处判定合并为共享命令表** | 这是台账定性"单独立项"的结构性重构;放在 1 之后,因为 1 已把 TUI 侧整理成可机械合并的形态 | 中 |
+| **3** | **与 `Cli.run()` 的 28 条主命令判定(源码 42 处 `equals`)合并为共享命令表** | 这是台账定性"单独立项"的结构性重构;放在 1 之后,因为 1 已把 TUI 侧整理成可机械合并的形态 | 中 |
 | **4** | 新特性(主题/布局/滚动等) | **最后**。在 24.8% 覆盖上叠特性 = 放大回归面 | — |
 
 ### 5.4 我的判断
 
 **能提升,但提升点是"可测性与结构",不是"更好看"。**
 
-- 现在的 TUI 功能是完整的(全屏、steering、权限面板、主题、命令面 42 个),缺的不是特性;
+- 现在的 TUI 功能是完整的(全屏、steering、权限面板、主题、命令面 28 主名 + 1 别名),缺的不是特性;
 - 真正的债是**419 行 if 链**和**24.8% 覆盖**——前者让每个命令分支都无法独立验证,后者让渲染回归只能靠手点;
 - 第 1 步是**纯机械拆分**,可以一次做完且不改变任何行为,做完覆盖率会立刻抬升。这是投入产出比最高的一步,也是后续所有工作的前提。
 
@@ -168,7 +170,7 @@ try (var stream = Files.walk(dir)) {
 | 分支 | 28 个 if → **28 个 `hXxx(String)` 方法** + 28 个表项 |
 | 类总量 | 1525 → 1701 行(+176,方法签名/表项/Javadoc 的结构开销) |
 | 行为 | **零变化**:分支体逐字搬迁、匹配条件逐字复制、表项顺序 = 原 if 链顺序 |
-| 验证 | 1097 / 0 失败 / 0 错误 / 2 跳过;`SlashCommandParityTest` 42:42 仍对齐;覆盖率 **78.10% → 78.21%** |
+| 验证 | 1097 / 0 失败 / 0 错误 / 2 跳过;`SlashCommandParityTest` 28 主名 + 1 别名仍对齐;覆盖率 **78.10% → 78.21%** |
 
 **未做**(有意):没有加"表结构不变量"单测 —— 构造 `Fullscreen` 需要 provider/registry/gate/session
 整套依赖,而 `SlashCommandParityTest` 已守住命令名集合。等第 3 步把表抽成可独立构造的值对象时再加,
@@ -182,15 +184,76 @@ try (var stream = Files.walk(dir)) {
 
 | 步 | 做了什么 | 结果 |
 |---|---|---|
-| **第 2 步** | `BranchNoticeIntegrationTest` 从 3 个分支扩到 **15 个**(新增 6 例):含 R517 修的 4 个"loop 为 null 降级"分支、`/rewind` 三种参数校验、`/export`、未知命令兜底、`/exit` | 该测试类 4 → **10 例**。`/models` `/goal` `/doctor net` 刻意排除(起线程/出网会 flaky),边界已写进注释 |
-| **第 3 步** | 新增 `dev.jclaudecode.cli.SlashCommands` 作**规格**;`SlashCommandParityTest` 从"两侧字面量互比"升级为"实现 vs 规格双向校验" | 新增命令忘加规格、或加了规格漏实现,都会红 |
+| **第 2 步** | `BranchNoticeIntegrationTest` 从 3 个分支扩到 **18 个**(新增 15 个,6 例):含 R517 修的 4 个"loop 为 null 降级"分支、`/rewind` 三种参数校验、`/export`、未知命令兜底、`/exit` | 该测试类 4 → **10 例**。`/models` `/goal` `/doctor net` 刻意排除(起线程/出网会 flaky),边界已写进注释 |
+| **第 3 步** | 新增 `dev.jclaudecode.cli.SlashCommands` 作**测试期规格**;`SlashCommandParityTest` 从"两侧字面量互比"升级为"实现 vs 规格" | 新增命令忘加规格、或加了规格漏实现,都会红;别名归属也有显式断言 |
 
 **第 3 步刻意没做的**:
 - 不加 `summary` / `mutating` 字段 —— 当前无消费者,加了是死字段;
 - 不碰执行逻辑(REPL `PrintStream` vs TUI `state.notice` 的输出槽抽象) —— 属独立重构;
-- `Cli.run()` 的 42 处判定**没有**改成表驱动 —— 那里混着参数解析与副作用,机械搬迁收益不如 TUI 侧,等输出槽抽象立项时一起做。
+- `Cli.run()` 的 28 条主命令判定(源码 42 处 `equals` 出现)**没有**改成表驱动 —— 那里混着参数解析与副作用,机械搬迁收益不如 TUI 侧,等输出槽抽象立项时一起做。
 
 **验证**:全量 **1103 / 0 / 0 / 2**,BUILD SUCCESS;BUNDLE 覆盖率 **78.21% → 79.20%**(+0.99pp)。
+
+---
+
+## 7. R527 定向复审与修复(2026-10-20)
+
+对 `cadce20..HEAD`(R527 第 1/2/3 步)做一次定向复审:**无 P0/P1**,逐分支核对后
+“零行为变化”成立。发现 1 项 P2 与 5 项 P3,已全部修复:
+
+| 级别 | 问题 | 修复 |
+|---|---|---|
+| P2 | `BranchNoticeIntegrationTest` 的 `/tasks` `/effort` `/mode` `/plan` 只断言 `notice` 非空;未命中时会落到未知命令兜底(同样非空),断言可能空转 | 改为断言各分支特有文案:`暂无后台任务` / `推理强度:` / `当前权限模式:` / `[plan 模式` |
+| P3 | `/exit` 测试只验证 `input` 被清空;而 `submit()` 对任何斜杠输入都会清空 input,唯一副作用 `running=false` 无断言;`/quit` 别名也无行为验证 | `Fullscreen` 增加包私有 `runningForTest()`;同一用例验证 `/exit` 与 `/quit` 都置 false 且不写兜底 notice |
+| P3 | `SlashCommands` 的 Javadoc 称“单一来源”,实际仅测试引用;`names()` 声称不可变却返回可变集合;`aliases` 声明可空却直接 `addAll`;`isKnown()` 无调用方 | 改为“测试期规格”并写清校验边界;`names()` / `allNames()` 返回 `Set.copyOf`;`Entry` 紧凑构造器做 null 规整与防御性复制;删除死 API |
+| P3 | `SlashCommandParityTest` 的 `assertTrue(spec.containsAll(primary))` 恒真;别名归属未校验 | 删除恒真断言;增加主名唯一性与 `/exit -> /quit` 别名归属断言 |
+| P3 | `Fullscreen` Javadoc 的 `@link` 指向 `src/test` 中不存在的包路径 | 改为 `{@code SlashCommandParityTest}`(主源码不硬链测试类) |
+| P3 | 文档计数口径:把源码 `equals` 出现次数 42 当成命令数;分支数写成 3→15 / 新增 12 | 统一为“28 主名 + 1 别名”“3→18(新增 15)”;根因与过程见 notes/436 |
+
+### 7.1 验证
+
+| 项 | 结果 |
+|---|---|
+| 定向测试 | `BranchNoticeIntegrationTest` **10** 例 + `SlashCommandParityTest` **2** 例,0 失败 |
+| 全量 | `./mvnw -B -o verify` → **1103** / 0 失败 / 0 错误 / 2 跳过,BUILD SUCCESS |
+| 覆盖率 | BUNDLE **79.22%**(35625/44968 指令;本轮 +0.02pp) |
+| 计数复核 | `Cli.java`:`equals("/x")` 42 处、去重 **28**;`Fullscreen.java`:71 处、去重 **29**(28 + `/quit`) |
+
+---
+
+## 8. 批次 2:删路径锚定与 walker 收敛(2026-10-20)
+
+承接 §2.2/§2.3。无 P0/P1;两项结构性遗留均已落地:
+
+| 项 | 改法 | 验证 |
+|---|---|---|
+| 删路径越界 | `PathSafety.deleteRecursively(containmentRoot, dir)`:`walkFileTree` + `isInside`;越界子目录 `SKIP_SUBTREE` 并只删链接;目标自身越界抛 `IOException` | Windows junction 正反向用例:区外文件保留、任务目录删净 |
+| 实现收敛 | 新增 `PathSafety.containedWalk(cwd, start)`;Glob/Grep 改走统一入口;BackgroundTasks/Checkpoints 的 4 处删除改走统一入口 | 原有工具测试 22 例全过 |
+| 文档 | notes/437;notes/436 §5 标记已落地 | — |
+
+**验证**:`./mvnw -B -o verify` → **1107** / 0 失败 / 0 错误 / 3 跳过,BUILD SUCCESS;
+覆盖率 **79.30%**(35677/44992 指令,较上轮 +0.08pp)。
+
+**实测教训**:仅靠 `postVisitDirectory` 删除被跳过的 junction 会残留链接,导致父目录非空;
+改为在 `preVisitDirectory` 判定越界时先删链接本身。详见 notes/437 §2.3。
+
+---
+
+## 9. 批次 3:渲染参数化矩阵(2026-10-20)
+
+§5.3 第 2 步落地。新增 `LayoutMatrixTest`,复用 `Layout.compose` 纯函数,不启动终端。
+
+| 项 | 结果 |
+|---|---|
+| 矩阵 | 8 状态 × 5 高度 × 4 宽度 × 2 ANSI × 2 主题 = **640** 组;两个参数化用例 + 6 个定向用例 = **1286** 个测试调用 |
+| 断言 | 行数恒等于 height、每行宽度恒等于 width、主题只改颜色、状态栏保留行、权限提示优先于斜杠提示、notice 抑制输入、面板行数上限、滚到底可见最后正文 |
+| 新缺陷 | **0**(本轮只补测试,未改生产代码) |
+| 验证 | 全量 **2393** / 0 失败 / 0 错误 / 3 跳过,BUILD SUCCESS;覆盖率 **79.31%**(+0.01pp) |
+
+详见 [notes/438](notes/438-TUI渲染参数化矩阵.md)。
+
+**第 4 批(未做)**:§5.3 第 3 步的结构性重构 —— 输出槽抽象(REPL `PrintStream` vs
+TUI `state.notice`)+ `Cli.run()` 与命令表合并。该批会改生产分发逻辑,需单独成批、单独验证。
 
 
 

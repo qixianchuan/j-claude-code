@@ -5,23 +5,24 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 斜杠命令清单:REPL({@code Cli})与全屏 TUI({@code Fullscreen})的<b>单一来源</b>。
+ * 斜杠命令清单:REPL({@code Cli})与全屏 TUI({@code Fullscreen})的<b>测试期规格</b>。
  *
- * <p><b>要解决什么</b>:两套命令面各自实现(REPL 在 {@code Cli.run()} 的 if 链,TUI 在
- * {@code Fullscreen.slashCommands()} 的表),历史上出现过漂移。此前的守护手段是
- * {@code SlashCommandParityTest} 用正则从两侧源码里抽 {@code equals("/xxx")} 字面量再比对 ——
- * 能挡住"漏实现",但有两个问题:
- * <ul>
- *   <li>它守的是<b>字面量形态</b>:任一侧改用常量或表驱动(如 R527 把 TUI 改成命令表)就会误报;</li>
- *   <li>它是<b>事后检测</b>:新增命令仍然要人记住"两处都要写",漏了才发现。</li>
- * </ul>
+ * <p><b>它不是什么</b>:不是运行时单一来源。两侧仍各自硬编码命令分派
+ * (REPL 在 {@code Cli.run()} 的 if 链,TUI 在 {@code Fullscreen.slashCommands()} 的表),
+ * 本类也未被生产代码引用。它的价值是把"应该有哪些命令"变成可执行断言。
  *
- * <p><b>现在的分工</b>:
+ * <p><b>要解决什么</b>:两套命令面历史上出现过漂移。此前 {@code SlashCommandParityTest}
+ * 用正则从两侧源码抽 {@code equals("/xxx")} 字面量再互相比对 —— 能挡住"漏实现",
+ * 但守的是字面量形态,且没有独立规格:两侧同时漏掉同一个命令时测试仍绿。
+ * 现在测试改为"实现 vs 本表",漏加规格或加了规格漏实现都会红。
+ *
+ * <p><b>校验边界</b>:
  * <ul>
- *   <li>本类 = <b>规格</b>(有哪些命令、各自有哪些别名);</li>
- *   <li>两侧源码 = <b>实现</b>(各自怎么执行、输出到哪里);</li>
- *   <li>{@code SlashCommandParityTest} 做双向校验:源码里出现的命令名必须都在本表,
- *       本表里的也必须都在两侧出现 —— 新增命令若忘了加表,或加了表却没实现,都会红。</li>
+ *   <li>{@code Cli} 只校验<b>主名</b>;REPL 的 {@code exit}/{@code quit} 是不带斜杠的
+ *       便捷退出,不属于斜杠命令面;</li>
+ *   <li>TUI 校验<b>主名 + 别名</b>;{@code /quit} 是 TUI 独有别名,其行为由
+ *       {@code BranchNoticeIntegrationTest} 验证与 {@code /exit} 等价;</li>
+ *   <li>只守命令名集合。参数解析、副作用与输出文案仍由各自用例守。</li>
  * </ul>
  *
  * <p><b>刻意不包含什么</b>:不含 {@code summary} / {@code mutating}(副作用等级)等字段。
@@ -42,16 +43,20 @@ public final class SlashCommands {
      * 一条命令的规格。
      *
      * @param name    主名(带斜杠)
-     * @param aliases 别名(可空列表);别名与主名一样会被计入手头命令集合
+     * @param aliases 别名;null 视为空列表,构造时防御性复制
      */
     public record Entry(String name, List<String> aliases) {
 
-        /** 主名 + 别名的扁平集合。 */
+        public Entry {
+            aliases = aliases == null ? List.of() : List.copyOf(aliases);
+        }
+
+        /** 主名 + 别名的扁平集合(不可变)。 */
         public Set<String> allNames() {
             Set<String> out = new LinkedHashSet<>();
             out.add(name);
             out.addAll(aliases);
-            return out;
+            return Set.copyOf(out);
         }
     }
 
@@ -100,19 +105,6 @@ public final class SlashCommands {
         for (Entry e : ALL) {
             out.addAll(e.allNames());
         }
-        return out;
-    }
-
-    /**
-     * 判断一个名称是否是已知命令(含别名)。
-     *
-     * <p>注意:它只回答"这个名字存不存在",不代表当前侧已实现 —— 是否实现由
-     * {@code SlashCommandParityTest} 双向校验。
-     *
-     * @param name 带斜杠的命令名
-     * @return true 表示在规格内
-     */
-    public static boolean isKnown(String name) {
-        return name != null && names().contains(name);
+        return Set.copyOf(out);
     }
 }

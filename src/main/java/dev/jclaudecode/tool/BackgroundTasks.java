@@ -102,7 +102,8 @@ public final class BackgroundTasks {
             // 故"进程未起"时本方法仍独占地拥有该目录,删它安全。
             if (dir != null && !processStarted) {
                 try {
-                    deleteRecursively(dir);
+                    // R529:与 prune 同一锚定口径,防止占位目录被链接到区外
+                    PathSafety.deleteRecursively(root, dir);
                 } catch (IOException ignored) {
                     // 清理失败不掩盖真正的启动错误
                 }
@@ -251,7 +252,8 @@ public final class BackgroundTasks {
     private void prune() throws IOException {
         List<Path> dirs = taskDirs(); // 新→旧
         for (int i = MAX_KEEP; i < dirs.size(); i++) {
-            deleteRecursively(dirs.get(i));
+            // R529:删除与读路径同一锚定口径,防止目录内 junction 把清理带到区外
+            PathSafety.deleteRecursively(root, dirs.get(i));
         }
     }
 
@@ -267,22 +269,4 @@ public final class BackgroundTasks {
         }
     }
 
-    private static void deleteRecursively(Path dir) throws IOException {
-        try (var stream = Files.walk(dir)) {
-            // R518 同口径(审查 R3):walk 惰性遍历,不可读子目录/坏符号链接在终端操作
-            // (.sorted().forEach())时抛 UncheckedIOException —— 转成 IOException,
-            // 让调用方按"清理失败"处理,而不是以 RuntimeException 形态炸掉回合。
-            try {
-                stream.sorted(Comparator.reverseOrder()).forEach(p -> {
-                    try {
-                        Files.delete(p);
-                    } catch (IOException ignored) {
-                        // 单项删不掉就留下
-                    }
-                });
-            } catch (java.io.UncheckedIOException e) {
-                throw e.getCause();
-            }
-        }
-    }
 }

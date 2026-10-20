@@ -93,15 +93,14 @@ public final class GlobTool implements Tool {
         int total = 0;
         int shown = 0;
         List<Path> files;
-        try (Stream<Path> walk = Files.walk(root)) {
-        // 审查 §2.21(round 490):walk 默认不跟随<b>目录</b>符号链接,但 isRegularFile
-        // 会跟随<b>文件</b>链接 —— cwd 内一个指向 /etc/passwd 的软链会被当成普通文件,
-        // 随后被读入并回填给模型。而权限门因 readOnly + 起点在 cwd 内自动放行,
-        // 等于绕过 PathSafety 读了工作目录之外的内容。这里显式跳过符号链接。
-        // R521(notes/430):isSymbolicLink 对 Windows junction 返回 false、walk 又会
-        // 下钻 junction,单靠上一行防不住 —— 追加子树锚定过滤器,越界目录整树跳过。
-            files = walk.filter(PathSafety.subtreeContainmentFilter(ctx.cwd()))
-                    .filter(p -> !Files.isSymbolicLink(p)).filter(Files::isRegularFile)
+        try (Stream<Path> walk = PathSafety.containedWalk(ctx.cwd(), root)) {
+            // 审查 §2.21(round 490):walk 默认不跟随<b>目录</b>符号链接,但 isRegularFile
+            // 会跟随<b>文件</b>链接 —— cwd 内一个指向 /etc/passwd 的软链会被当成普通文件,
+            // 随后被读入并回填给模型。而权限门因 readOnly + 起点在 cwd 内自动放行,
+            // 等于绕过 PathSafety 读了工作目录之外的内容。这里显式跳过符号链接。
+            // R521(notes/430):isSymbolicLink 对 Windows junction 返回 false、walk 又会
+            // 下钻 junction,单靠上一行防不住 —— containedWalk 内部已做子树锚定。
+            files = walk.filter(p -> !Files.isSymbolicLink(p)).filter(Files::isRegularFile)
                     .sorted(Comparator.comparing(p -> p.getFileName().toString()))
                     .toList();
         } catch (java.io.UncheckedIOException e) {

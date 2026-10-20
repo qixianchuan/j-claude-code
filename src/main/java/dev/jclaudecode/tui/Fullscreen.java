@@ -140,6 +140,11 @@ public final class Fullscreen implements AutoCloseable {
         return state;
     }
 
+    /** 包私有访问器(round 528):/exit 分支测试断言 running 已置 false(与 stateForTest 同款测试缝隙)。 */
+    boolean runningForTest() {
+        return running.get();
+    }
+
     /**
      * 可注入构造器(notes/273,round 337):测试经 {@code terminal} 注入 jline dumb 终端
      * (非 system,不碰真实 tty)以驱动分支逻辑;生产路径传 {@code null},loop() 自行构建
@@ -612,7 +617,7 @@ public final class Fullscreen implements AutoCloseable {
      * <p>为什么用表而不是 if 链:原 {@code slashCommand} 是 419 行(占本类 27%)的单体 if 链,
      * 每个分支都无法单独驱动 —— 要验一条命令就得把整个渲染循环跑起来。拆成表之后,
      * 每个 handler 都是普通实例方法,可以直接调用断言;表本身也能与
-     * {@link dev.jclaudecode.cli.SlashCommandParityTest} 的命令名集合对齐。
+     * {@code SlashCommandParityTest} 的命令名集合对齐。
      *
      * <p><b>顺序敏感</b>:{@code List.of} 的次序就是原 if 链的判定次序(如 /models 先于 /model),
      * 不要为了"看起来整齐"而重排 —— 那会改变匹配结果。

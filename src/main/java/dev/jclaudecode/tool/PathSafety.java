@@ -1,8 +1,12 @@
 package dev.jclaudecode.tool;
 
 import java.io.IOException;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.stream.Stream;
 
 /**
  * 路径安全(FR-22 / notes/13 D6):
@@ -137,6 +141,22 @@ public final class PathSafety {
     }
 
     /**
+     * 目录树遍历的统一入口:从 {@code start} 向下 walk,并用 {@link #subtreeContainmentFilter}
+     * 锚定到 {@code cwd} 的真实路径边界。
+     *
+     * <p>与直接 {@code Files.walk(start)} 的区别只有一个:越界目录整树跳过。
+     * 调用方仍需自行按文件类型/符号链接过滤(见 GlobTool/GrepTool)。
+     *
+     * @param cwd   工作目录(越界判定的根)
+     * @param start 遍历起点(调用方已确认在 cwd 内)
+     * @return 惰性流;调用方负责关闭
+     * @throws IOException 起点不可遍历
+     */
+    public static Stream<Path> containedWalk(Path cwd, Path start) throws IOException {
+        return Files.walk(start).filter(subtreeContainmentFilter(cwd));
+    }
+
+    /**
      * 目录树遍历的越界锚定过滤器(R521 / notes/430,审查批次 2 P1)。
      *
      * <p><b>要堵什么</b>:round 490 给 Grep/Glob 加的 {@code !Files.isSymbolicLink(p)}
@@ -168,7 +188,7 @@ public final class PathSafety {
                 return false;
             }
             try {
-                if (java.nio.file.Files.isDirectory(p, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                if (Files.isDirectory(p, java.nio.file.LinkOption.NOFOLLOW_LINKS)
                         && !isInside(cwd, p)) {
                     escaped.add(p);
                     return false;
@@ -180,5 +200,75 @@ public final class PathSafety {
             }
             return true;
         };
+    }
+
+    /**
+     * 递归删除目录树,但<b>不越过 {@code containmentRoot} 的真实路径边界</b>。
+     *
+     * <p><b>要堵什么</b>:R521/notes/430 已证明 Windows junction 在 NOFOLLOW 语义下仍是目录,
+     * {@code Files.walk} 会下钻。清理路径此前直接 {@code walk → sorted(reverse) → delete},
+     * 若目录内(或目录本身)有指向区外的 junction,会先删掉目标目录里的真实文件,
+     * 再删 junction —— 把“读越界”升级成“删越界”。
+     *
+     * <p><b>怎么堵</b>:{@code walkFileTree} 不跟随链接;对每个目录再用 {@link #isInside}
+     * 做真实路径锚定,越界目录返回 {@code SKIP_SUBTREE} —— 不删其内容,只删 junction 本身
+     * (删除 reparse point 不会动目标)。单项删除失败按“留下”处理,不中断其余清理。
+     *
+     * <p><b>边界</b>:{@code containmentRoot}/{@code dir} 会先归一化;{@code dir} 自身越界时
+     * 抛 {@link IOException},调用方按“清理失败”处理 —— 宁可留下,不可误删。
+     *
+     * @param containmentRoot 允许删除的根(真实路径边界)
+     * @param dir             待删除目录(应位于 containmentRoot 内)
+     * @throws IOException dir 越界,或根目录不可遍历
+     */
+    public static void deleteRecursively(Path containmentRoot, Path dir) throws IOException {
+        Path root = containmentRoot.toAbsolutePath().normalize();
+        Path target = dir.toAbsolutePath().normalize();
+        if (!isInside(root, target)) {
+            throw new IOException("拒绝删除越界路径: " + target);
+        }
+        Files.walkFileTree(target, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path d, BasicFileAttributes attrs) {
+                // 根已在上方校验;子目录逐个锚定,junction 链会在 toRealPath 解开
+                if (!d.equals(target) && !isInside(root, d)) {
+                    // 只删链接本身(reparse point),不进入目标;
+                    // 不能只靠 postVisitDirectory —— 实测返回 SKIP_SUBTREE 后不保证回调它,
+                    // 残留的 junction 会让父目录非空、整体清理失败。
+                    deleteQuietly(d);
+                    return FileVisitResult.SKIP_SUBTREE;
+                }
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                deleteQuietly(file);
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFileFailed(Path file, IOException exc) throws IOException {
+                if (file.equals(target)) {
+                    throw exc; // 根不可遍历:保留原有“清理失败”语义
+                }
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult postVisitDirectory(Path d, IOException exc) {
+                deleteQuietly(d);
+                return FileVisitResult.CONTINUE;
+            }
+        });
+    }
+
+    /** 单项删除:失败只留下,不中断整树清理。 */
+    private static void deleteQuietly(Path p) {
+        try {
+            Files.deleteIfExists(p);
+        } catch (IOException ignored) {
+            // 删不掉就留下(权限/占用),不影响其余项
+        }
     }
 }

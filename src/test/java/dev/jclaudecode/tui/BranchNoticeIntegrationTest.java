@@ -111,10 +111,12 @@ class BranchNoticeIntegrationTest {
         assertTrue(noticeOf("/history").contains("暂无历史记录"), "/history 应给空历史提示");
         assertTrue(noticeOf("/todo").contains("任务清单为空"), "/todo 应给空清单提示");
         assertTrue(noticeOf("/clear").contains("会话已清空"), "/clear 应确认重置");
-        assertFalse(noticeOf("/tasks").isBlank(), "/tasks 应给列表或空提示");
-        assertFalse(noticeOf("/effort").isBlank(), "/effort 应给当前强度");
-        assertFalse(noticeOf("/mode").isBlank(), "/mode 应给当前模式");
-        assertFalse(noticeOf("/plan").isBlank(), "/plan 应给切换结果");
+        // 不能只断言非空:submit() 会把 notice 置空,而未命中时会落到未知命令兜底(同样非空)。
+        // 必须断言各分支特有的文案,才能区分"handler 真的执行了"与"兜底提示"。
+        assertTrue(noticeOf("/tasks").contains("暂无后台任务"), "/tasks 应走任务列表分支");
+        assertTrue(noticeOf("/effort").contains("推理强度:"), "/effort 应给当前强度");
+        assertTrue(noticeOf("/mode").contains("当前权限模式:"), "/mode 应给当前模式");
+        assertTrue(noticeOf("/plan").contains("[plan 模式"), "/plan 应给切换结果");
     }
 
     @Test
@@ -141,6 +143,17 @@ class BranchNoticeIntegrationTest {
         app.stateForTest().input = "/exit";
         app.submit();
         assertEquals("", app.stateForTest().input, "/exit 后输入应被清空");
-        assertTrue(!app.stateForTest().busy, "/exit 不应把会话置为 busy");
+        assertFalse(app.stateForTest().busy, "/exit 不应把会话置为 busy");
+        // submit() 对任何斜杠输入都会清空 input;真正的分支证据是 running 被置 false,
+        // 且没有落到未知命令兜底(兜底会写 notice)。
+        assertEquals("", app.stateForTest().notice, "命中 /exit 时不应写兜底提示");
+        assertFalse(app.runningForTest(), "/exit 应停止 TUI 循环");
+
+        // /quit 是 /exit 的别名:必须与主名等价,不能靠兜底或 TUI 另写一份逻辑。
+        Fullscreen alias = app();
+        alias.stateForTest().input = "/quit";
+        alias.submit();
+        assertEquals("", alias.stateForTest().notice, "命中 /quit 别名时不应写兜底提示");
+        assertFalse(alias.runningForTest(), "/quit 应与 /exit 等价");
     }
 }
