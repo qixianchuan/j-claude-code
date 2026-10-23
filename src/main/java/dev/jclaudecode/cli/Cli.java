@@ -309,7 +309,8 @@ public final class Cli {
         }
         ToolRegistry tools = defaultTools();
         // Todo 工具(notes/372,阶段十 G58):需要 cwd 定位清单文件,在 registry 建好后补注册
-        // (与 task 同款"provider/cwd 就绪后注册"模式);工具总数 defaultTools 9 + task + todo
+        // (与 task 同款"provider/cwd 就绪后注册"模式);工具总数 defaultTools 11 + task + todo
+        // + goal(goal 模式激活时动态注册)= 14(R535 文档轮校正:旧注释停在 9)
         tools.register(new dev.jclaudecode.tool.TodoTool(new dev.jclaudecode.tool.TodoStore(cwd)));
         PermissionGate gate = PermissionGate.defaults();
         gate.setBypassAll(bypass);
