@@ -193,9 +193,17 @@ public final class PermissionGate {
      * <p>{@code \r} 必须纳入(审查 round 340):Windows 下 PowerShell 词法把裸 CR
      * 当语句分隔符,{@code ls\rrm -rf x} 若不算复合命令就会按首词 {@code ls}
      * 免确认放行,实际执行两条语句。
+     *
+     * <p><b>单个 {@code &} 必须纳入(R533 复审)</b>:POSIX 的后台/连接符与 Windows cmd 的
+     * 语句分隔符都是它,而此前只列了 {@code &&}。<b>实测后果</b>:
+     * {@code git status & rm -rf build} 拆不开,整串被前缀规则 {@code Bash(git status*)}
+     * 命中后返回 ALLOWED —— allow 规则被放大成"任意命令免确认执行";deny 侧的尾段
+     * 探测同样漏判(尾段 {@code rm -rf} 命中 deny 却只落到 ASK)。
+     * 注意 {@code &&} 必须排在 {@code &} 之前:alternation 从左到右,先匹配两字符形态,
+     * 否则 {@code a && b} 会被拆成空段(空段一律判未命中,虽不误放行但会误伤合法命令)。
      */
     private static final java.util.regex.Pattern COMMAND_CONNECTOR =
-            java.util.regex.Pattern.compile("&&|\\|\\||;|\\||\n|\r");
+            java.util.regex.Pattern.compile("&&|\\|\\||;|\\||&|\n|\r");
 
     /** 裁决结果:放行 / 拒绝 / 需询问(三态而非布尔,便于交互层区分"不许做"与"要确认")。 */
     public enum Verdict {

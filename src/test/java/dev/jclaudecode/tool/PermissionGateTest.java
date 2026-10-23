@@ -294,6 +294,36 @@ class PermissionGateTest {
                 gate.check("Bash", "git status --short", false, true), "单段命中仍放行");
     }
 
+    /**
+     * R533 复审:`&` 是 POSIX 与 Windows cmd 的命令连接符,但 {@code COMMAND_CONNECTOR}
+     * 只列了 {@code &&}、没列单个 {@code &} —— {@code git status & rm -rf build} 拆不开,
+     * 整串被前缀规则 {@code Bash(git status*)} 命中后免确认放行,等于把 allow 规则变成
+     * 任意命令执行。
+     *
+     * <p>为什么单测这里:{@code isReadOnlyCommand} 那条路径已经由
+     * {@code DANGEROUS_TOKENS} 拦住 {@code &},但 allow 规则走的是
+     * {@code allSegmentsAllowedByRules} 的另一套拆段逻辑 —— 两条路径必须同口径。
+     */
+    @Test
+    void allowPrefixRuleDoesNotApproveAmpersandConnectedCommand() {
+        PermissionGate gate = PermissionGate.defaults();
+        gate.addAllowRule("Bash(git status*)");
+        assertEquals(PermissionGate.Verdict.ASK,
+                gate.check("Bash", "git status & rm -rf build", false, true),
+                "& 连接的第二条命令不得借第一段的 allow 规则免确认");
+        assertEquals(PermissionGate.Verdict.ALLOWED,
+                gate.check("Bash", "git status --short", false, true), "单段命中仍放行(修复不误伤)");
+    }
+
+    /** deny 侧同口径:{@code &} 连接的尾段命中 deny 时必须 DENIED,而不是落到 ASK 或 bypass。 */
+    @Test
+    void ampersandConnectedCommandIsDeniedByTailSegmentRule() {
+        PermissionGate gate = new PermissionGate(List.of(), List.of("Bash(rm -rf *)"));
+        assertEquals(PermissionGate.Verdict.DENIED,
+                gate.check("Bash", "echo hi & rm -rf /tmp/x", false, true),
+                "deny 压倒一切:& 连接的尾段命中 deny 也必须 DENIED");
+    }
+
     /** 探针:管道同样是连接符;会话记忆(sessionAllows)路径与 settings allow 同口径。 */
     @Test
     void sessionAllowDoesNotApproveCompoundCommand() {
