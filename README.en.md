@@ -9,7 +9,7 @@ it works inside your local repository and autonomously loops over
 "reason → call tools → observe results" to read code, make precise edits,
 and run commands/tests for you.
 
-> **Status**: v0.7 · 0.7.0 · 1097 tests (1095 passing / 2 skipped) · 413 study notes ·
+> **Status**: v0.7 · 0.7.0 · 2404 tests (2401 passing / 3 skipped) · 421 study notes ·
 > native exe 57.4MB (0.5.0 build, hot start 47-70ms)
 >
 > This is a **docs-first, learning-driven** project: requirements in the
@@ -22,7 +22,7 @@ and run commands/tests for you.
 | Category | Capabilities |
 |---|---|
 | **Interaction** | REPL + fullscreen TUI · mid-run steering · multi-line input (Alt+Enter / bracketed paste / REPL continuation) · ESC cancels the current turn mid-run (instant in model stream; at tool boundaries for the tool phase — Bash can be interrupted and its process tree killed; partial output kept) |
-| **Slash commands** | /rewind /restore /todo /tasks (with kill) /sessions (note/search/soft-delete) /export /effort /goal /models /status /usage /mode /history /init /theme /help |
+| **Slash commands** | /rewind /restore /todo /tasks (with kill) /sessions (note/search/soft-delete) /export /effort /goal /models /status /usage /mode /history /init /theme /help and more, 28 in total (full list below) |
 | **Input & knowledge** | @file mention expansion + image attachments (`@shot.png` / `@img:path`) · skills & custom commands · long-term memory · layered JCC.md conventions · permission audit log (off with JCC_AUDIT=0) |
 | **Sub-agents & hooks** | task sub-agents (serial/parallel/custom roles) · lifecycle hooks, six events (PreToolUse block / PostToolUse / Stop / UserPromptSubmit / PreCompact / SessionStart) |
 | **Protocol & integration** | headless 3 formats (text/json/stream-json) + --continue + --json-schema · --serve HTTP SSE · MCP (stdio/HTTP) · OAuth (PKCE+state) · WebFetch · WebSearch · Bash background tasks |
@@ -141,7 +141,7 @@ cd j-claude-code
 # Build the JAR (shaded, ~5.29MB; measured 5,287,236 B)
 ./mvnw -q -DskipTests package
 
-# Run tests (1097 cases, 2 skipped)
+# Run tests (2404 cases, 3 skipped)
 ./mvnw test
 ```
 
@@ -235,7 +235,7 @@ a local JSON Schema).
 
 | Command | Usage | Description |
 |---|---|---|
-| `/exit` | `/exit` | Quit interactive mode |
+| `/exit` | `/exit` | Quit interactive mode (`/quit` is an alias) |
 | `/model` | `/model` | Show current model, token usage, available models |
 | `/model` | `/model <name>` | Switch model (session & history preserved) |
 | `/models` | `/models` / `/models <name>` | Fetch available models from endpoint / switch (same as `/model <name>`) |
@@ -247,8 +247,8 @@ a local JSON Schema).
 | `/usage` | `/usage` | Session usage & cost (measured/estimated split; costs need `JCC_PRICE_*_PER_MTOK`) |
 | `/mode` | `/mode [mode]` | Permission mode: `default` / `acceptEdits` (edits auto-approved, Bash still asks) / `sandbox` (read-only + workspace writes) |
 | `/plan` | `/plan` | Enter/exit plan mode (read-only exploration) |
-| `/theme` | `/theme [plain\|default]` | Switch theme, persisted to settings.json (TUI only) |
-| `/init` | `/init` | Create `.jcc/settings.json` + `.mcp.json` templates |
+| `/theme` | `/theme [plain\|default]` | Switch theme and persist it to `.jclaudecode/settings.json` (works in both REPL and TUI; TUI applies immediately) |
+| `/init` | `/init` | Create the `.jclaudecode/` skeleton (`settings.json` + `skills/` `commands/` `agents/`) and `.mcp.json` |
 | `ToolSearch` | `ToolSearch <keyword>` | Search tool capabilities (by name/description) |
 
 ### Permissions
@@ -263,9 +263,11 @@ a local JSON Schema).
 
 **Rule layering**:
 ```
-~/.jcc/settings.json          # global
-<project>/.jcc/settings.json  # project-level (lists merged, deny wins)
+<JCC_HOME|home>/.jclaudecode/settings.json   # global
+<project>/.jclaudecode/settings.json         # project-level (lists merged, deny wins)
 ```
+Reads prefer the new locations and fall back to the legacy `~/.jcc/settings.json` /
+`<project>/.jcc/settings.json`; writes always go to `.jclaudecode/` (dual-read, single-write).
 
 **Rule format**:
 ```json
@@ -429,11 +431,11 @@ Manual trigger: `/compact`
 ### Fullscreen TUI
 
 Default on real tty:
-- **Keys**: ↑↓/PgUp/PgDn scroll, Ctrl+L redraw, ESC quit
+- **Keys**: ↑↓/PgUp/PgDn scroll, Ctrl+L redraw, ESC quits when idle (cancels the current turn when busy)
 - **Permission prompts**: approval panel pops up on tool calls
 - **Goal progress**: persistent status segment in the header line
   (`goal:PURSUING 3/10`) while a goal is active
-- **Theme**: `/theme` switches palette, persisted to `.jcc/settings.json`
+- **Theme**: `/theme` switches palette, persisted to `.jclaudecode/settings.json`
 - **Fallback**: `JCC_TUI=0` or non-tty auto-falls back to block CLI
 
 ---
@@ -442,7 +444,7 @@ Default on real tty:
 
 ### Coverage is not verification
 
-All 1097 tests pass and the JaCoCo gate enforces BUNDLE ≥75%, yet the
+All 2404 tests pass and the JaCoCo gate enforces BUNDLE ≥75%, yet the
 2026-10-01 review still found a defect that left **every** Anthropic streaming
 tool call without its arguments (`e305787`).
 
@@ -527,7 +529,7 @@ Full template in [`.env.example`](.env.example).
 
 ### Project configuration
 
-**`.jcc/settings.json`**:
+**`.jclaudecode/settings.json`**:
 ```json
 {
   "permissions": {

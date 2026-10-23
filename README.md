@@ -7,7 +7,7 @@
 用纯 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态**:v0.7 · 0.7.0 · 1097 个测试(1095 通过 / 2 跳过)· 413 份笔记 · 原生 exe 57.4MB(0.5.0 产物,热启 47-70ms)
+> **项目状态**:v0.7 · 0.7.0 · 2404 个测试(2401 通过 / 3 跳过)· 421 份笔记 · 原生 exe 57.4MB(0.5.0 产物,热启 47-70ms)
 > 这是一个**文档先行、学习驱动**的项目:需求见 [SRS](docs/srs.md),设计决策见 [ADR](docs/design/),
 > 输入来源见[学习笔记](docs/notes/),逐轮明细见[工程记录](docs/工程记录-迭代过程.md)。
 
@@ -16,7 +16,7 @@
 | 类别 | 能力 |
 |---|---|
 | **交互** | REPL + 全屏 TUI · steer 插话 · 多行输入(Alt+Enter / 括号粘贴 / REPL 续行)· 运行中 ESC 取消当前轮(模型流内即时生效;工具阶段在工具边界生效,Bash 可打断并终止进程树;部分输出保留) |
-| **斜杠命令** | /rewind /restore /todo /tasks(含 kill) /sessions(备注/搜索/软删) /export /effort /goal /models /status /usage /mode /history /init /theme /help |
+| **斜杠命令** | /rewind /restore /todo /tasks(含 kill) /sessions(备注/搜索/软删) /export /effort /goal /models /status /usage /mode /history /init /theme /help 等 28 条(完整列表见下文) |
 | **输入与知识** | @文件 引用展开 + 图片附件(`@shot.png` / `@img:路径`) · Skills/自定义命令 · memory 记忆 · JCC.md 分层约定 · 权限审计日志(JCC_AUDIT=0 关) |
 | **子代理与 hooks** | task 子代理(串行/并行/自定义角色) · 生命周期 hooks 六事件(PreToolUse 阻断 / PostToolUse / Stop / UserPromptSubmit / PreCompact / SessionStart) |
 | **协议与集成** | 无头三格式(text/json/stream-json)+ --continue + --json-schema · --serve HTTP SSE · MCP(stdio/HTTP) · OAuth(PKCE+state) · WebFetch · WebSearch · Bash 后台任务 |
@@ -138,7 +138,7 @@ cd j-claude-code
 # 构建 JAR(约 5.29MB,实测 5,287,236 B)
 ./mvnw -q -DskipTests package
 
-# 运行测试(当前 1097 用例:1095 通过 / 2 跳过;含覆盖率门禁)
+# 运行测试(当前 2404 用例:2401 通过 / 3 跳过;含覆盖率门禁)
 ./mvnw test
 ```
 
@@ -257,13 +257,14 @@ java -jar target/jcc.jar -p "任务描述" --model gpt-4o-mini
 | `/history` | `/history` | 最近输入历史(持久化 `<JCC_HOME\|家目录>/.jcc/history`) |
 | `/doctor` | `/doctor` / `/doctor net` | 环境自检:模型来源、密钥(**只显前 4 位+长度**)、配置根与旧布局、设置与 hooks 各层、扩展清单、MCP、会话、代理;`net` 追加端点连通性(默认不出网) |
 | `/diff` | `/diff` / `/diff <路径>` | 本会话改了哪些文件/改成什么样(基线=该文件最早的检查点快照;只读;与 `/restore` 同一数据源、方向相反) |
-| `/help` | `/help` | 命令索引(REPL 打印全文;TUI 给单行索引) |
+| `/help` | `/help` | 命令索引(两端均给全文;TUI 以消息区块展示,由 `SlashCommands.ALL` 生成) |
 | `ToolSearch` | `ToolSearch <关键词>` | 搜索工具能力(按名称/描述匹配) |
 | `ToolSearch` | `ToolSearch search` | 示例:搜索含 "search" 的工具 |
 
 REPL 与全屏 TUI **命令面一致**(notes/380 起拉平,此前 `/usage` `/mode` `/init` `/history` 只有 REPL、
-`/help` `/theme` 只有 TUI):上表命令两端皆可用,差异只在呈现——REPL 输出多行、TUI 压成单行 notice。
-逻辑收敛在 `Cli` 的静态纯函数里,不存在两份实现(改一处两端同时生效)。
+`/help` `/theme` 只有 TUI):上表命令两端皆可用,差异主要在呈现——REPL 输出多行、TUI 多数压成单行 notice
+(`/help` 已改消息区块)。底层能力尽量复用 `Cli` 的静态函数;命令分派本身仍是两侧各一份实现
+(收敛计划见[变更集复审 §5.3](docs/code-review-2026-10-18-变更集复审.md))。
 
 ### 权限管理
 
@@ -336,7 +337,7 @@ java -jar target/jcc.jar --model gpt-4o-mini
 
 ### 覆盖率不等于验证
 
-本仓 1097 个测试全绿、JaCoCo 门禁 BUNDLE ≥75% 强制生效,但在 2026-10-01 那轮审查中
+本仓 2404 个测试全绿、JaCoCo 门禁 BUNDLE ≥75% 强制生效,但在 2026-10-01 那轮审查中
 仍发现一个让**所有** Anthropic 流式工具调用拿不到参数的缺陷(`e305787`):
 
 `AnthropicProvider` 把 `content_block_start` 里的 `input:{}`(官方文档明示是**占位符**)
@@ -624,7 +625,7 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 
 ### 项目配置
 
-**`.jcc/settings.json`**:
+**`.jclaudecode/settings.json`**:
 ```json
 {
   "permissions": {

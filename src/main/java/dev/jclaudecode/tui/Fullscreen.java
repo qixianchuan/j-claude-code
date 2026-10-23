@@ -538,9 +538,12 @@ public final class Fullscreen implements AutoCloseable {
             return;
         }
         // 目标模式拦截(notes/348,轮23):goal 活跃时普通输入转插话语义与 REPL 一致——
-        // REPL 是直接拦截,TUI 有 steer 邮箱所以放行为插话,但要明确告知用户这是插话不是新对话
+        // 但 busy 分支已在上面返回,能走到这里的活跃 goal 只可能是 PAUSED/BLOCKED/
+        // 异常中断(PURSUING 但 runLoop 已退出)。此时没有可插话的 runLoop,
+        // 输入会由 startWorker 起一轮普通对话,文案必须如实说明(R532 复审)。
         if (goalRunner != null && goalRunner.active()) {
-            state.notice = "[目标模式进行中] " + goalRunner.statusLine() + " — 输入将作为插话注入下一轮;控制: /goal status|pause|resume|stop";
+            state.notice = "[目标模式未运行] " + goalRunner.statusLine()
+                    + " — 本次输入作为普通对话执行;恢复: /goal resume;放弃: /goal stop";
         }
         // 自定义命令展开(notes/325,轮5):内置命令未命中后查 commands/<name>.md;
         // 命中以展开正文作为用户消息;未命中原样走模型对话(与 REPL 同口径)
@@ -955,12 +958,20 @@ public final class Fullscreen implements AutoCloseable {
                 // 内存态先全部收敛(provider/loop/TaskTool/goalRunner),即使 meta 落盘失败,
                 // 当前会话也不会出现“界面新模型、子代理旧模型”的半切换状态。
                 dev.jclaudecode.cli.Cli.registerTaskTool(tools, gate, cwd, provider);
-                onModelSwitched(); // notes/350(轮25):goalRunner 持旧模型 loop,置空待重建
+                boolean goalDropped = onModelSwitched(); // notes/350(轮25):goalRunner 持旧模型 loop,置空待重建
                 try {
                     session.writeMeta(dev.jclaudecode.cli.Cli.metaFor(provider, session));
                     state.notice = "已切换模型: " + next.info().displayName();
                 } catch (java.io.IOException e) {
                     state.notice = "已切换模型,但保存会话元数据失败: " + e.getMessage();
+                }
+                if (goalDropped) {
+                    // runner 的 loop 属于旧模型,无法安全迁移;明确告知用户,并清掉状态栏
+                    // 残留的 goal 进度段,避免“界面还在跑 goal、实际 runner 已被丢弃”。
+                    synchronized (state) {
+                        state.goalStatus = "";
+                    }
+                    state.notice += "。原 goal 已停止,需重新 /goal";
                 }
             } catch (RuntimeException e) {
                 state.notice = "切换失败: " + e.getMessage();
@@ -1364,9 +1375,22 @@ public final class Fullscreen implements AutoCloseable {
         dirty.set(true);
     }
 
-    /** /model 切换后的同步点(notes/350,轮25):goalRunner 已创建时重建,避免持旧模型 loop。 */
-    private void onModelSwitched() {
+    /**
+     * /model 切换后的同步点(notes/350,轮25):goalRunner 持旧模型 loop,置空待下次 /goal 重建。
+     *
+     * <p>丢弃 runner 必须同时摘掉它注册的 {@code GoalTool}:否则注册表里仍留着一个
+     * 绑定旧 {@code GoalState} 的工具,下一轮模型还能调用到已废弃的目标(R532 复审)。
+     *
+     * @return {@code true} 表示丢弃了一个仍在推进(PAUSED/BLOCKED 也算)的目标
+     */
+    private boolean onModelSwitched() {
+        if (goalRunner == null) {
+            return false;
+        }
+        boolean active = goalRunner.active();
+        tools.unregister("goal");
         goalRunner = null; // 下次 /goal 重新 ensure(取新 loop)
+        return active;
     }
 
     /**
@@ -1734,7 +1758,7 @@ public final class Fullscreen implements AutoCloseable {
                     tools.register(new McpPromptTool(client));
                 }
                 mcpClients.add(client);
-                } catch (Exception e) {
+            } catch (Exception e) {
                 state.notice = "[警告] MCP " + server.name() + " 连接失败,已跳过: " + e.getMessage();
             }
         }

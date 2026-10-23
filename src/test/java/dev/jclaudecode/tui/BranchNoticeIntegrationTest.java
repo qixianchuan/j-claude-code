@@ -286,6 +286,39 @@ class BranchNoticeIntegrationTest {
     }
 
     @Test
+    void pausedGoalInputRunsAsPlainConversation() throws Exception {
+        // R532 复审:goal 处于 PAUSED(无 runLoop 在跑)时,输入不可能是“插话”,
+        // 实际会起一轮普通对话。旧文案写“输入将作为插话注入下一轮”,与行为不符。
+        BlockingProvider provider = new BlockingProvider();
+        Fullscreen app = app(provider);
+        app.stateForTest().input = "/goal 所有测试通过";
+        app.submit();
+        assertTrue(provider.entered.await(2, TimeUnit.SECONDS), "goal 应进入 provider");
+
+        // 伪造“两轮之间”(pause/stop 是同步快路径,生产路径由 busy=false 保证可达)
+        app.stateForTest().busy = false;
+        app.stateForTest().input = "/goal pause";
+        app.submit();
+        provider.release.countDown();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        while (app.stateForTest().busy && System.nanoTime() < deadline) {
+            Thread.sleep(20);
+        }
+
+        app.stateForTest().input = "普通问题";
+        app.submit();
+        assertTrue(app.stateForTest().notice.contains("普通对话"),
+                "paused goal 下的输入应按普通对话执行并如实提示: " + app.stateForTest().notice);
+
+        deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        while (app.stateForTest().busy && System.nanoTime() < deadline) {
+            Thread.sleep(20);
+        }
+        app.stateForTest().input = "/goal stop";
+        app.submit();
+    }
+
+    @Test
     void customSlashCommandExpandsInTui() throws Exception {
         CountingProvider provider = new CountingProvider();
         Fullscreen app = app(provider);

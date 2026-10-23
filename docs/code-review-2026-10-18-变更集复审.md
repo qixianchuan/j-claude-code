@@ -310,5 +310,37 @@ TUI `state.notice`)+ `Cli.run()` 与命令表合并。该批会改生产分发�
 **剩余唯一事项**:输出槽抽象 + `Cli.runRepl`/TUI 命令表合并(§5.3 第 3 步)。
 这是独立的结构性重构,不再有已知的功能性 review 缺陷。
 
+---
+
+## 11. 批次 6:R531~R532 收尾 + live 文档一致性(2026-10-23)
+
+对 `cadce20..HEAD`(R527~R532)做定向复审,并单独核对 HEAD `013b730`(软著材料包 +
+README 权限示例)。**无 P0/P1;4 项 P3**(3 代码 / 1 注释)+ 一批 live 文档漂移。
+
+### 11.1 结论
+
+| 项 | 结论 |
+|---|---|
+| README/README.en 权限示例 | ✅ 与 `SettingsManager` 的 `permissions.allow/deny` 一致(HEAD 修正正确) |
+| 软著 `01/02/03/05` 行数口径 | ✅ 不矛盾:总行数 26,727(`wc -l`)、去空行 25,083 + 107 条分隔注释;测试调用数 2,393 为 10-20 快照 |
+| `PathSafety.containedWalk` / `deleteRecursively` | ✅ 4 个 walker + 4 处删除全部挂同一锚定口径;`PathSafetyDeleteTest` 覆盖区内 junction / 目标即 junction / POSIX 软链 |
+| TUI goal 状态文案 | ⚠️ PAUSED/BLOCKED 时文案仍写“插话”,实际起普通对话 → 已改并补回归 |
+| TUI `/model` 与活跃 goal | ⚠️ 静默丢弃 goal,`GoalTool` 仍注册、状态栏残留 → 已清理并提示 |
+| `SlashCommands` Javadoc | ⚠️ “未被生产代码引用”已不成立(`/help` 文本消费) → 已改 |
+| live 文档计数/路径 | ⚠️ README/EN/srs/ARCHITECTURE/USAGE 多处停留在 1097 测试、413 笔记、`.jcc/settings.json` → 已同步 |
+
+### 11.2 验证
+
+| 项 | 结果 |
+|---|---|
+| 定向 | `BranchNoticeIntegrationTest` **21** + `SlashCommandParityTest` 2 + `HelpTextTest` 3,全过 |
+| 全量 | `./mvnw -B -o verify` → **2404** / 0 失败 / 0 错误 / 3 跳过,BUILD SUCCESS |
+| 覆盖率 | BUNDLE **79.96%**(36192/45263 指令) |
+
+详见 [notes/441](notes/441-R532复审收尾-goal状态与文档计数.md)。
+
+**方法提醒**:Grep 结果里的代码摘录会裁剪行首缩进,格式结论必须回读原文;
+本轮差点据此把 4 处正常缩进误报为缺陷。
+
 
 

@@ -45,9 +45,10 @@ java -jar target/jcc.jar --model gpt-4o-mini
 
 支持的命令:
 - 直接输入任务描述,模型自动选择工具执行
-- `/exit` 或 `quit` 退出
+- `/exit` 或 `quit` 退出(REPL 也接受 `/quit`,与 TUI 的别名一致)
 - `/compact` 手动压缩上下文(早期对话压成摘要,摘要前置 system,继续对话不受影响)
 - `/model` 查看当前模型;`/model <模型名>` 立即切换(会话与历史保留)
+- 完整命令面(28 条主名)见 [README 斜杠命令表](README.md#斜杠命令)
 
 ### 2.1 权限询问(交互四档)
 
@@ -58,7 +59,7 @@ java -jar target/jcc.jar --model gpt-4o-mini
 ```
 
 - `y` 只放行这一次;`s` 本次会话记住(仅当前进程);`p` 永久允许(仅 Bash 命令,写入
-  `<cwd>/.jcc/settings.json`);`n` 拒绝(模型会收到 is_error 并换策略)。
+  `<cwd>/.jclaudecode/settings.json`);`n` 拒绝(模型会收到 is_error 并换策略)。
 - 文件修改(Edit/Write)不提供永久允许(官方口径:文件修改只到会话结束)。
 
 ### 3. Headless 模式(CI / 脚本)
@@ -173,7 +174,7 @@ java -jar target/jcc.jar --dangerously-skip-permissions
 
 - 工具名 = `<server>_<tool>`(如 `filesystem_read_file`);调用前经权限门确认(默认询问)
 - 单 server 连接失败只警告跳过,不影响会话;headless(-p)模式不连接 MCP
-- 自研最小 stdio 客户端,零第三方依赖,只支持 tools(不做 resources/prompts)
+- 自研最小 stdio 客户端,零第三方依赖;支持 tools,server 声明 capability 时同时包装 resources/prompts
 
 ## 权限设置文件
 
@@ -186,8 +187,8 @@ java -jar target/jcc.jar --dangerously-skip-permissions
 }
 ```
 
-- 两层合并:全局 `~/.jcc/settings.json` → 项目 `<cwd>/.jcc/settings.json`;列表**累加**,
-  **deny 优先**;破 JSON 会警告并跳过该层。
+- 两层合并:全局 `<JCC_HOME|家目录>/.jclaudecode/settings.json` → 项目 `<cwd>/.jclaudecode/settings.json`;列表**累加**,
+  **deny 优先**;破 JSON 会警告并跳过该层。旧 `.jcc/settings.json` 仍可读(双读单写),写永远落 `.jclaudecode/`。
 - 交互里选 `p`(永久允许)会往项目文件追加一条 `allow` 规则。
 - 读工具(Read)允许越界读取,但会先询问(工具内 ask);Edit/Write 越界一律拒绝。
 

@@ -174,7 +174,7 @@ void close();           // 幂等
 | 状态 | 位置 | 说明 |
 |---|---|---|
 | 会话消息 | `~/.jcc/projects/<项目>/<会话>.jsonl` | **每条消息立即落盘**，崩溃可恢复 |
-| 权限规则 | `~/.jcc/settings.json`（全局）→ `<cwd>/.jcc/settings.json`（项目） | 列表合并、deny 优先 |
+| 权限规则 | `<JCC_HOME\|家目录>/.jclaudecode/settings.json`（全局）→ `<cwd>/.jclaudecode/settings.json`（项目）；旧 `.jcc/settings.json` 双读兼容 | 列表合并、deny 优先；写永远落 `.jclaudecode/` |
 | "本次会话允许" | 内存 `PermissionGate.sessionAllows` | 不落盘 |
 | 文件读取状态 | 内存 `FileStateCache`（路径 → mtime + size） | 支撑 Edit 的 read-before-write 校验 |
 | MCP 配置 | `<cwd>/.mcp.json` | 启动时读取 |

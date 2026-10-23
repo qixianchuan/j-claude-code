@@ -1,8 +1,8 @@
 # jClaudeCode 软件需求规格说明书(SRS)
 
 > 版本:v0.88(推送门禁修复 R511:区分"环境没 Maven"与"测试未过",版本倒序挑 Maven、路径转 Windows 风格;第三轮审查 P3 批 R512:runGit 超时 / StdioTransport 收孙进程 / Hooks StringBuffer / AgentLoop 前置回调兜底 / GET 流置终态 / MCP-Protocol-Version 接线 · 2026-09-17)
-> 状态:v0.7.0 —— 516 轮迭代 · 1097 测试全绿(2 skipped) · 413 份笔记(编号至 433) · 版本 **0.7.0**(pom=VERSION=dist 校验链 OK,jar 路径已归档;native exe 待真实终端重建) · GraalVM 原生 jcc.exe(0.5.0 版本产物 57.4MB,热启 47-70ms)
-> 能力面(含 R488:项目层 hooks 信任门 /trust-hooks + 只读判定双向加固 + 检查点恢复越界防护):REPL + 全屏 TUI 双前端(**命令面一致**,notes/380 拉平:逻辑收敛为 Cli 静态纯函数,两端只差呈现) · AgentLoop 自主循环 · steer 插话 · /rewind 回退 · /restore 文件检查点 · 生命周期 hooks(PreToolUse exit 2 可阻断/PostToolUse/Stop) · **配置根统一(notes/379)**:`JCC_HOME` 贯通全部根(设置/会话/历史/约定),配置与扩展在 `.jclaudecode/`、程序数据在 `.jcc/`,旧项目 `.jcc/settings.json` 双读单写兼容 · **`JCC_MODEL` 落实**(优先级 `--model` > `JCC_MODEL` > 各家 `*_MODEL`) · **会话目录键 = 可读前缀 + SHA-256 前 16 位**(notes/380,修非 ASCII 路径碰撞;旧目录只读不迁) · Todo 清单 · /export 会话导出 + @文件引用 · Bash 后台任务 + /tasks · WebFetch(HTML 粗提取) · /effort 推理强度(OpenAI 侧) · JCC.md 分层约定(全局+项目根启动注入、子目录按需) · task 子代理 · Skills/自定义命令/自定义角色 · memory · /models 模型发现 · --serve HTTP SSE · 无头三格式(--continue/--json-schema) · OAuth(PKCE+state) · MCP(stdio/HTTP,tools+resources+prompts) · HTTP 代理 · 分层超时+SSE 看门狗 · 提示词缓存(JCC_PROMPT_CACHE) · 用量/预算熔断 · 权限模式(acceptEdits/sandbox) · Bash 安全加固 · 内置工具 12 个 · **/doctor 环境自检**(notes/381:模型来源/密钥掩码/配置根与旧布局/设置与 hooks 各层/扩展清单/MCP(区分声明/已授权/已连接)/会话/代理;`/doctor net` 才出网) · **项目层 MCP 信任门 `/trust-mcp`**(notes/398:`ProjectTrust` 泛化到 hooks+MCP 两类,`.mcp.json` 未授权不启动 stdio 子进程;台账记指纹而非布尔) · **MCP 子进程环境变量净化**(notes/398:`McpProcessEnv` 按变量名剥除机密,`JCC_MCP_PASS_ENV` 显式放行,告警只列变量名不列值) · **命令占位符 `$ARGUMENTS`/`$1..$9`**(notes/382:无占位符时行为逐字不变) · **UserPromptSubmit hook**(notes/382:exit 2 拒绝本次输入、stdout 作附加上下文、不参与 matcher) · **`/compact <指示>`**(notes/383:指示追加、不替换摘要模板) · **`/diff` 会话变更预览**(notes/384:基线=最早检查点快照,零依赖 LCS,与 /restore 同源反向) · **图片输入**(notes/385:内容块 `ContentBlock.Image` + 双 Provider 序列化,**只做 user 侧**——OpenAI 的 role:tool 不能带图,工具结果图片明确不做;`@shot.png` / `@img:路径` 附件,白名单+5MB+4 张闸;token 估算按固定成本避免 base64 撑爆预算) · **Anthropic thinking 预算**(notes/386:`/effort` 按方言落地,强度→budget_tokens 1k/4k/16k/32k,自动抬高 max_tokens 满足 budget<max_tokens,`JCC_ANTHROPIC_THINKING` 可强制开关)
+> 状态:v0.7.0 —— 532 轮迭代 · 2404 测试全绿(3 skipped) · 421 份笔记(编号至 440) · 版本 **0.7.0**(pom=VERSION=dist 校验链 OK,jar 路径已归档;native exe 待真实终端重建) · GraalVM 原生 jcc.exe(0.5.0 版本产物 57.4MB,热启 47-70ms)
+> 能力面(含 R488:项目层 hooks 信任门 /trust-hooks + 只读判定双向加固 + 检查点恢复越界防护):REPL + 全屏 TUI 双前端(**命令面一致**,notes/380 拉平:底层能力尽量复用 Cli 静态纯函数,呈现各自适配;分派表的完全收敛仍是结构性项) · AgentLoop 自主循环 · steer 插话 · /rewind 回退 · /restore 文件检查点 · 生命周期 hooks(PreToolUse exit 2 可阻断/PostToolUse/Stop) · **配置根统一(notes/379)**:`JCC_HOME` 贯通全部根(设置/会话/历史/约定),配置与扩展在 `.jclaudecode/`、程序数据在 `.jcc/`,旧项目 `.jcc/settings.json` 双读单写兼容 · **`JCC_MODEL` 落实**(优先级 `--model` > `JCC_MODEL` > 各家 `*_MODEL`) · **会话目录键 = 可读前缀 + SHA-256 前 16 位**(notes/380,修非 ASCII 路径碰撞;旧目录只读不迁) · Todo 清单 · /export 会话导出 + @文件引用 · Bash 后台任务 + /tasks · WebFetch(HTML 粗提取) · /effort 推理强度(OpenAI 侧) · JCC.md 分层约定(全局+项目根启动注入、子目录按需) · task 子代理 · Skills/自定义命令/自定义角色 · memory · /models 模型发现 · --serve HTTP SSE · 无头三格式(--continue/--json-schema) · OAuth(PKCE+state) · MCP(stdio/HTTP,tools+resources+prompts) · HTTP 代理 · 分层超时+SSE 看门狗 · 提示词缓存(JCC_PROMPT_CACHE) · 用量/预算熔断 · 权限模式(acceptEdits/sandbox) · Bash 安全加固 · 内置工具 14 个(含按需注册的 task/Todo/Goal) · **/doctor 环境自检**(notes/381:模型来源/密钥掩码/配置根与旧布局/设置与 hooks 各层/扩展清单/MCP(区分声明/已授权/已连接)/会话/代理;`/doctor net` 才出网) · **项目层 MCP 信任门 `/trust-mcp`**(notes/398:`ProjectTrust` 泛化到 hooks+MCP 两类,`.mcp.json` 未授权不启动 stdio 子进程;台账记指纹而非布尔) · **MCP 子进程环境变量净化**(notes/398:`McpProcessEnv` 按变量名剥除机密,`JCC_MCP_PASS_ENV` 显式放行,告警只列变量名不列值) · **命令占位符 `$ARGUMENTS`/`$1..$9`**(notes/382:无占位符时行为逐字不变) · **UserPromptSubmit hook**(notes/382:exit 2 拒绝本次输入、stdout 作附加上下文、不参与 matcher) · **`/compact <指示>`**(notes/383:指示追加、不替换摘要模板) · **`/diff` 会话变更预览**(notes/384:基线=最早检查点快照,零依赖 LCS,与 /restore 同源反向) · **图片输入**(notes/385:内容块 `ContentBlock.Image` + 双 Provider 序列化,**只做 user 侧**——OpenAI 的 role:tool 不能带图,工具结果图片明确不做;`@shot.png` / `@img:路径` 附件,白名单+5MB+4 张闸;token 估算按固定成本避免 base64 撑爆预算) · **Anthropic thinking 预算**(notes/386:`/effort` 按方言落地,强度→budget_tokens 1k/4k/16k/32k,自动抬高 max_tokens 满足 budget<max_tokens,`JCC_ANTHROPIC_THINKING` 可强制开关)
 > 质量面:外部 review P0/P1 全量核销 · 并发回归锁定(UiStateConcurrencyTest) · 触发式收官扫描 · release 双路径演练零缺口(jar+native) · **缺陷修复配反向断言**(先证明缺陷存在、再证明修复生效)
 > 规划:**阶段十一已收官**(notes/387:13 个编号 G63~G75 全部落地,2 项带明确范围声明/待环境;候选池按触发条件排序:worktree 隔离、statusline/output-styles、MCP server→client 响应、剪贴板图片、导出落盘图片;native exe 重建待真实终端执行 `scripts/release.sh native`)
 > 历史:逐轮明细见[工程记录节奏表](工程记录-迭代过程.md)(↔notes/321~387 一一对应);本状态行为**覆盖制**(notes/361)——只反映当前态,不再追加历史段
@@ -200,7 +200,7 @@
 // 非交互层(headless)默认拒绝;Edit/Write 越界仍硬拒(FR-22)
 ToolContext.PermissionAsker askPermission:  bool ask(toolName, input, reason)
 ```
-- 规则来源合并:全局 `~/.jcc/settings.json` → 项目 `<cwd>/.jcc/settings.json`(列表累加,deny 优先)
+- 规则来源合并:全局 `<JCC_HOME|家目录>/.jclaudecode/settings.json` → 项目 `<cwd>/.jclaudecode/settings.json`(列表累加,deny 优先;旧 `.jcc/settings.json` 双读兼容)
 - 会话记忆:"本次会话允许"存 PermissionGate 内存(Set,`Tool(exact)` 形态,不落盘)
 - 永久允许:仅 Bash 命令可写进项目 settings(Edit/Write 拒绝,官方口径 notes/04 §1)
 
@@ -209,7 +209,7 @@ ToolContext.PermissionAsker askPermission:  bool ask(toolName, input, reason)
 | 20 | P0 | 默认:只读自动/写和命令问;**v0.2 已实现**:决策枚举(允许一次/本次会话/永久允许/拒绝);"本次会话"存 PermissionGate 内存;永久仅 Bash 命令写项目 settings | notes/04, notes/05b §25, notes/13 §3 |
 | 21 | P0 | 工具被拒/抛异常→`{type:'tool_result',tool_use_id,content:'...',is_error:true}`回给模型 | notes/02 §D |
 | 22 | P0 | 文件类工具默认只操作cwd内;路径逃逸→DENIED+可读错误提示 | notes/04 §4 |
-| 23 | P1 | 命令级规则(前缀匹配);**v0.2 已实现**:设置分层 `<cwd>/.jcc/settings.json` → 全局 `~/.jcc/settings.json`,列表合并、deny 优先;破 JSON 警告跳过不崩 | notes/05b §25, notes/13 §1/§3 |
+| 23 | P1 | 命令级规则(前缀匹配);**v0.2 已实现**:设置分层 `<cwd>/.jclaudecode/settings.json` → 全局 `<JCC_HOME\|家目录>/.jclaudecode/settings.json`,列表合并、deny 优先;破 JSON 警告跳过不崩(旧 `.jcc/` 双读兼容,notes/379) | notes/05b §25, notes/13 §1/§3 |
 
 **权限主值提取**:
 - Bash: `input.command`
@@ -231,7 +231,7 @@ ToolContext.PermissionAsker askPermission:  bool ask(toolName, input, reason)
   }
 }
 ```
-- 分层:全局 `~/.jcc/settings.json` → 项目 `<cwd>/.jcc/settings.json`;列表**合并**,deny 优先
+- 分层:全局 `<JCC_HOME|家目录>/.jclaudecode/settings.json` → 项目 `<cwd>/.jclaudecode/settings.json`;列表**合并**,deny 优先;写永远落 `.jclaudecode/`
 - "永久允许"由交互层写入项目文件 `permissions.allow`(仅 Bash 命令,exact 规则)
 - 会话记忆(`Tool(exact)`)不落盘,仅当前进程内存
 
@@ -408,7 +408,7 @@ cache_control 分块留 P2(Anthropic 专属,OpenAI 兼容不可用)。
 
 ## 8. 开放问题
 
-- **/init 命令(round 35,notes/36)**:交互 `/init` 斜杠命令,创建 `.jcc/settings.json` + `.mcp.json` 默认模板;文件已存在时提示跳过(不覆盖);FR-01 补 `/init`。
+- **/init 命令(round 35,notes/36;notes/379 起路径更新)**:交互 `/init` 斜杠命令,创建项目 `.jclaudecode/` 骨架(`settings.json` + `skills/` `commands/` `agents/`)+ `.mcp.json` 默认模板;文件已存在时提示跳过(不覆盖);FR-01 补 `/init`。
 
 1. 系统提示词默认文案(v0.1中文版已写;英文版是否需要?可选)
 2. 本机api.anthropic.com / 各家端点连通性(需实测;不确定可配HTTP_PROXY)

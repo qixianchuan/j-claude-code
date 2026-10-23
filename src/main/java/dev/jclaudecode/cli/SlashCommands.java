@@ -7,9 +7,10 @@ import java.util.Set;
 /**
  * 斜杠命令清单:REPL({@code Cli})与全屏 TUI({@code Fullscreen})的<b>测试期规格</b>。
  *
- * <p><b>它不是什么</b>:不是运行时单一来源。两侧仍各自硬编码命令分派
- * (REPL 在 {@code Cli.run()} 的 if 链,TUI 在 {@code Fullscreen.slashCommands()} 的表),
- * 本类也未被生产代码引用。它的价值是把"应该有哪些命令"变成可执行断言。
+ * <p><b>它不是什么</b>:不是命令分派的运行时单一来源。两侧仍各自硬编码分派
+ * (REPL 在 {@code Cli.run()} 的 if 链,TUI 在 {@code Fullscreen.slashCommands()} 的表)。
+ * 生产代码只有 TUI 的 {@code /help}({@code Fullscreen.helpText()})消费 {@link #ALL}
+ * 生成帮助文本,分派逻辑本身不引用本表。它的主要价值是把"应该有哪些命令"变成可执行断言。
  *
  * <p><b>要解决什么</b>:两套命令面历史上出现过漂移。此前 {@code SlashCommandParityTest}
  * 用正则从两侧源码抽 {@code equals("/xxx")} 字面量再互相比对 —— 能挡住"漏实现",
