@@ -12,9 +12,11 @@ import java.io.IOException;
  * Goal 持续执行驱动(notes/328,学自 soloncode-ref LoopScheduler 的循环口径,同步简化版):
  * while 活跃态 → 组装带目标上下文的提示 → 跑一轮 → 检查状态机。
  *
- * <p><b>线程口径</b>:REPL 主线程同步推进(目标模式是长驻前台任务);
- * goal 工具动态注册/移除,{@code ToolRegistry} 约定"启动期登记后只读",
- * 运行期变更由 GoalRunner 自持同步(REPL 单线程访问,无并发)。</p>
+ * <p><b>线程口径</b>:REPL 主线程同步推进(目标模式是长驻前台任务);TUI 由
+ * {@code jcc-tui-goal} 线程跑 runLoop,输入线程经 {@code /goal status|pause|stop}
+ * 旁路读写(R534 复审 P1:控制命令必须在 busy 期间可达)。共享状态均已具备安全语义:
+ * {@code goal} 为 volatile,{@link GoalState} 的 status 为 volatile、iterations 为
+ * AtomicInteger,{@code ToolRegistry} 方法级同步 —— 控制命令与推进线程可并发。</p>
  */
 public final class GoalRunner {
 
@@ -132,7 +134,11 @@ public final class GoalRunner {
             try {
                 loop.runOnce(goalPrompt(iteration), delta -> { });
             } catch (IOException | InterruptedException e) {
-                out.accept("[goal 异常中断: " + e.getMessage() + " — 目标保持 PURSUING,可 /goal resume 或 /goal stop]");
+                // R534:/goal stop 会同时置 goal=null 并取消当前轮 —— 此时不得再说
+                // "目标保持 PURSUING",否则与 handle("stop") 的"目标已停止"自相矛盾。
+                out.accept(goal == null
+                        ? "[goal 已停止]"
+                        : "[goal 异常中断: " + e.getMessage() + " — 目标保持 PURSUING,可 /goal resume 或 /goal stop]");
                 return;
             }
             if (goal.status() == GoalState.Status.PURSUING && goal.isIterationExceeded()) {

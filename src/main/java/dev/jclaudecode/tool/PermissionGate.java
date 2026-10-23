@@ -201,6 +201,12 @@ public final class PermissionGate {
      * 探测同样漏判(尾段 {@code rm -rf} 命中 deny 却只落到 ASK)。
      * 注意 {@code &&} 必须排在 {@code &} 之前:alternation 从左到右,先匹配两字符形态,
      * 否则 {@code a && b} 会被拆成空段(空段一律判未命中,虽不误放行但会误伤合法命令)。
+     *
+     * <p><b>引号内的连接符是数据(R534 复审)</b>:{@code git commit -m "fix: a & b"} 里的
+     * {@code &} 不会被 shell 当连接符。本正则不识别引号,故"是否复合"与"按段拆分"
+     * 一律经 {@link #hasCommandConnector} / {@link #commandSegments} 先用
+     * {@link #maskQuotedSegments} 遮蔽引号内容,再回到本正则判定 —— 正则仍是
+     * "什么是连接符"的唯一来源,引号处理不另立一份列表。
      */
     private static final java.util.regex.Pattern COMMAND_CONNECTOR =
             java.util.regex.Pattern.compile("&&|\\|\\||;|\\||&|\n|\r");
@@ -519,7 +525,7 @@ public final class PermissionGate {
         // round 340 补漏:deny 规则(前缀形态)只对整串命令匹配一次,复合命令中段的
         // deny 命中探测不到 —— 拆段逐段复查,任一段命中即 DENIED("deny 压倒一切")
         if ("Bash".equals(toolName) && primaryValue != null
-                && COMMAND_CONNECTOR.matcher(primaryValue).find()
+                && hasCommandConnector(primaryValue)
                 && anySegmentDenied(primaryValue, toolName)) {
             return Verdict.DENIED;
         }
@@ -585,8 +591,9 @@ public final class PermissionGate {
      * 因此仅对 Bash 工具(其他工具的 primaryValue 是文件路径,不含复合语义):
      * <ul>
      *   <li>含命令替换({@code $(} / 反引号)= 间接执行任意命令,即使规则命中也不放行;</li>
-     *   <li>含连接符({@code &&} {@code ||} {@code ;} {@code |} 换行)的命令按连接符拆段,
-     *       每段单独过规则且不得含重定向,全部命中才 ALLOWED,任一段未命中落到 ASK;</li>
+     *   <li>含连接符({@code &&} {@code ||} {@code ;} {@code |} {@code &} 换行)的命令按连接符拆段,
+     *       每段单独过规则且不得含重定向,全部命中才 ALLOWED,任一段未命中落到 ASK;
+     *       引号内的连接符是参数数据,不参与拆段(R534);</li>
      *   <li>其余(单段命令 / 非 Bash 工具)维持原整串匹配语义不变。</li>
      * </ul>
      *
@@ -609,7 +616,7 @@ public final class PermissionGate {
         // 规则匹配只看得到命令开头,看不到输出已被改道写盘。复合分支在
         // allSegmentsAllowedByRules 里逐段查的就是同一份 REDIRECT_TOKENS,两处必须一致,
         // 否则"复合堵了、单段漏了"就是同一个洞的两种形态。
-        if (!COMMAND_CONNECTOR.matcher(primaryValue).find()) {
+        if (!hasCommandConnector(primaryValue)) {
             if (containsAnyToken(primaryValue, REDIRECT_TOKENS)) {
                 return false;
             }
@@ -635,7 +642,7 @@ public final class PermissionGate {
      * @return true 表示每段都被 allow 规则覆盖
      */
     private boolean allSegmentsAllowedByRules(String command, String toolName) {
-        for (String segment : COMMAND_CONNECTOR.split(command)) {
+        for (String segment : commandSegments(command)) {
             String trimmed = segment.strip();
             if (trimmed.isEmpty() || containsAnyToken(trimmed, REDIRECT_TOKENS)) {
                 return false;
@@ -661,13 +668,114 @@ public final class PermissionGate {
      * @return true 表示任一段命中 deny
      */
     private boolean anySegmentDenied(String command, String toolName) {
-        for (String segment : COMMAND_CONNECTOR.split(command)) {
+        for (String segment : commandSegments(command)) {
             String trimmed = segment.strip();
             if (!trimmed.isEmpty() && matchesAny(denyRules, toolName, trimmed)) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * 是否含<b>会被 shell 解释的</b>连接符(引号内的 {@code &} 是参数数据,不算)。
+     *
+     * <p>R534 复审:拆分正则不识别引号 —— {@code git commit -m "fix: a & b"} 被切成
+     * 两段,第二段匹配不上 {@code Bash(git commit*)} 就从"静默放行"退化为"弹确认";
+     * deny 侧更糟,{@code echo "a & rm -rf x"} 的引号内容会被当成独立命令判 DENIED。
+     * 方向虽是 fail-safe(多问/误拒),但语义不对:引号里的是数据,不参与命令结构。
+     *
+     * @param command 待判定命令串
+     * @return true 表示存在引号外连接符
+     */
+    private static boolean hasCommandConnector(String command) {
+        String masked = maskQuotedSegments(command);
+        return COMMAND_CONNECTOR.matcher(masked != null ? masked : command).find();
+    }
+
+    /**
+     * 按连接符拆段,引号内的连接符不拆。
+     *
+     * <p>遮蔽串与原串等长,切点下标直接回落到原串 —— 各段仍是用户原文,
+     * 规则匹配看到的不是占位符。引号不配对时退回按原文拆段(宁可多问,不误放行)。
+     *
+     * @param command 待拆分命令串
+     * @return 各段(可能含空段,由调用方判未命中)
+     */
+    private static List<String> commandSegments(String command) {
+        String masked = maskQuotedSegments(command);
+        String scan = masked != null ? masked : command;
+        List<String> segments = new ArrayList<>();
+        int start = 0;
+        int i = 0;
+        while (i < scan.length()) {
+            if (!isConnectorChar(scan.charAt(i))) {
+                i++;
+                continue;
+            }
+            segments.add(command.substring(start, i));
+            // && / || 是一个连接符:连续字符合并成一个切点,不制造空段
+            while (i < scan.length() && isConnectorChar(scan.charAt(i))) {
+                i++;
+            }
+            start = i;
+        }
+        segments.add(command.substring(start));
+        return segments;
+    }
+
+    /** 连接符单字符判定(与 {@link #COMMAND_CONNECTOR} 的字符集一一对应)。 */
+    private static boolean isConnectorChar(char c) {
+        return c == '&' || c == '|' || c == ';' || c == '\n' || c == '\r';
+    }
+
+    /**
+     * 把引号内的字符替换为等长占位符,只留下 shell 真正会解释的字符。
+     *
+     * <p>转义口径按平台分(与 {@link #containsShellOpaqueChars} 一致):POSIX 下
+     * 引号外的 {@code \x} 是字面字符,不开启引号也不当连接符;Windows 下
+     * {@code \} 是路径分隔符,不吞后一个字符。双引号内的 {@code \"}(POSIX)与
+     * {@code `"}(PowerShell)是转义引号,不结束字符串。
+     *
+     * @param command 原始命令串
+     * @return 等长遮蔽串;引号不配对返回 {@code null}(调用方退回原文口径)
+     */
+    private static String maskQuotedSegments(String command) {
+        StringBuilder masked = new StringBuilder(command.length());
+        boolean posixEscapes = !ShellRunner.isWindows();
+        char quote = 0;
+        for (int i = 0; i < command.length(); i++) {
+            char c = command.charAt(i);
+            if (quote == 0) {
+                if (posixEscapes && c == '\\' && i + 1 < command.length()) {
+                    masked.append('\\').append('x'); // 转义后的字符不是结构字符
+                    i++;
+                } else if (c == '\'' || c == '"') {
+                    quote = c;
+                    masked.append('x');
+                } else {
+                    masked.append(c);
+                }
+                continue;
+            }
+            if (quote == '"' && c == '\\' && i + 1 < command.length()
+                    && command.charAt(i + 1) == '"') {
+                masked.append("xx");
+                i++;
+                continue;
+            }
+            if (quote == '"' && c == '`' && i + 1 < command.length()
+                    && command.charAt(i + 1) == '"') {
+                masked.append("xx");
+                i++;
+                continue;
+            }
+            if (c == quote) {
+                quote = 0;
+            }
+            masked.append('x');
+        }
+        return quote == 0 ? masked.toString() : null;
     }
 
     /**

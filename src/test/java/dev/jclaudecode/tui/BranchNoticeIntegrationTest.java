@@ -252,6 +252,59 @@ class BranchNoticeIntegrationTest {
                 "busy 时输入编辑不应被禁用(否则 steer 永远不可达)");
     }
 
+    /**
+     * R534 复审 P1:goal 由后台线程跑 runLoop 时 {@code state.busy} 恒为真。
+     *
+     * <p>此前 {@code submit()} 的 busy 分支一律拒绝斜杠命令,{@code /goal status|pause|stop}
+     * 整组控制命令在目标运行期间不可达;而 ESC 只取消当前轮,{@code runLoop} 会立刻进
+     * 下一轮 —— 用户除了等满迭代上限别无他法。这里用阻塞 provider 把"运行中"钉住,
+     * 断言控制命令真的直达 handler。
+     */
+    @Test
+    void goalControlCommandsRemainReachableWhileGoalRuns() throws Exception {
+        BlockingProvider provider = new BlockingProvider();
+        Fullscreen app = app(provider);
+        app.stateForTest().input = "/goal 所有测试通过";
+        app.submit();
+        assertTrue(provider.entered.await(2, TimeUnit.SECONDS), "goal 应进入 provider");
+        assertTrue(app.stateForTest().busy, "goal 运行中应置 busy");
+
+        try {
+            app.stateForTest().input = "/goal pause";
+            app.submit();
+            assertFalse(app.stateForTest().notice.contains("不执行斜杠命令"),
+                    "运行中 /goal pause 不应被 busy 分支拒绝: " + app.stateForTest().notice);
+            assertTrue(goalLines(app).contains("已暂停"),
+                    "pause 应真正执行并回显: " + goalLines(app));
+
+            app.stateForTest().input = "/goal status";
+            app.submit();
+            assertTrue(goalLines(app).contains("状态: PAUSED"),
+                    "status 应看到刚设置的暂停态: " + goalLines(app));
+
+            app.stateForTest().input = "/goal stop";
+            app.submit();
+            assertTrue(goalLines(app).contains("目标已停止"),
+                    "stop 应真正执行并回显: " + goalLines(app));
+            assertTrue(app.stateForTest().goalStatus.isEmpty(),
+                    "stop 后状态栏 goal 段应清位: " + app.stateForTest().goalStatus);
+        } finally {
+            provider.release.countDown();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            while (app.stateForTest().busy && System.nanoTime() < deadline) {
+                Thread.sleep(20);
+            }
+        }
+    }
+
+    /** 汇总 goal 输出块的正文(控制命令的回显通道)。 */
+    private static String goalLines(Fullscreen app) {
+        return app.stateForTest().blocks.stream()
+                .filter(b -> "goal".equals(b.title()))
+                .map(b -> String.join("\n", b.lines()))
+                .collect(java.util.stream.Collectors.joining("\n"));
+    }
+
     @Test
     void steerDuringBusyTaskIsSubmitted() throws Exception {
         BlockingProvider provider = new BlockingProvider();

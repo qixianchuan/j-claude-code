@@ -324,6 +324,47 @@ class PermissionGateTest {
                 "deny 压倒一切:& 连接的尾段命中 deny 也必须 DENIED");
     }
 
+    /**
+     * R534 复审:引号内的 {@code &} 是参数数据,不是连接符。
+     *
+     * <p>此前拆段不识别引号:{@code git commit -m "fix: a & b"} 被切成两段,第二段
+     * 匹配不上前缀规则就从"免确认"退化为"弹确认";deny 侧更糟,{@code echo "a & rm -rf x"}
+     * 的引号内容会被当成独立命令判 DENIED。方向虽是 fail-safe(多问/误拒),但语义不对。
+     */
+    @Test
+    void quotedAmpersandIsNotACommandConnector() {
+        PermissionGate allowGate = PermissionGate.defaults();
+        allowGate.addAllowRule("Bash(git commit*)");
+        assertEquals(PermissionGate.Verdict.ALLOWED,
+                allowGate.check("Bash", "git commit -m \"fix: a & b\"", false, true),
+                "引号里的 & 是提交信息,不应把命令拆段");
+
+        PermissionGate denyGate = new PermissionGate(List.of(), List.of("Bash(rm -rf *)"));
+        assertEquals(PermissionGate.Verdict.ASK,
+                denyGate.check("Bash", "echo \"a & rm -rf x\"", false, true),
+                "引号里的 rm -rf 只是文本,不得判 DENIED");
+    }
+
+    /** 引号外连接符语义不变:引号参数不能把真实连接符藏起来。 */
+    @Test
+    void unquotedConnectorAfterQuotedArgumentStillSplits() {
+        PermissionGate gate = PermissionGate.defaults();
+        gate.addAllowRule("Bash(git commit*)");
+        assertEquals(PermissionGate.Verdict.ASK,
+                gate.check("Bash", "git commit -m \"ok\" && rm -rf build", false, true),
+                "引号参数之后的 && 仍是连接符,第二段必须单独过规则");
+    }
+
+    /** 引号不配对 → 退回按原文拆段(宁可多问,不误放行)。 */
+    @Test
+    void unterminatedQuoteFallsBackToRawSplitting() {
+        PermissionGate gate = PermissionGate.defaults();
+        gate.addAllowRule("Bash(git status*)");
+        assertEquals(PermissionGate.Verdict.ASK,
+                gate.check("Bash", "git status \" & rm -rf build", false, true),
+                "引号不配对时不得把 & 当数据藏掉");
+    }
+
     /** 探针:管道同样是连接符;会话记忆(sessionAllows)路径与 settings allow 同口径。 */
     @Test
     void sessionAllowDoesNotApproveCompoundCommand() {

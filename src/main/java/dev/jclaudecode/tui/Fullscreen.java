@@ -518,7 +518,15 @@ public final class Fullscreen implements AutoCloseable {
             if (text.isEmpty()) {
                 state.notice = "(任务运行中;输入文本可插话,ESC 取消当前轮)";
             } else if (text.startsWith("/")) {
-                state.notice = "(任务运行中不执行斜杠命令;按 ESC 取消当前轮,任务结束后再操作)";
+                // R534 复审 P1:goal 在后台跑 runLoop 期间 busy 恒为真,原先"一律拒绝"
+                // 让 /goal status|pause|stop 整组控制命令不可达 —— ESC 又只取消单轮,
+                // 用户只能等满迭代上限。控制命令只读写状态、不跑 runLoop,必须放行;
+                // 其余斜杠命令仍拒绝(避免被当插话发给模型)。
+                if (isGoalControlCommand(text) && goalRunner != null && goalRunner.active()) {
+                    slashCommand(text);
+                } else {
+                    state.notice = "(任务运行中不执行斜杠命令;按 ESC 取消当前轮,任务结束后再操作)";
+                }
             } else if (this.loop != null && this.loop.steer(text)) {
                 state.notice = "(插话已提交,将在下一轮生效)";
             } else {
@@ -888,22 +896,44 @@ public final class Fullscreen implements AutoCloseable {
     }
 
     /**
+     * busy 期间仍可执行的 goal 控制命令(status/pause/stop 与无参用法查询)。
+     *
+     * <p>R534 复审 P1:这些命令只读写 {@code GoalState},不启动 runLoop;若跟着
+     * 其余斜杠命令一起被 busy 分支拒绝,goal 运行期间就没有任何 UI 出口。
+     * 用精确等值而非前缀: {@code /goal <新条件>} 是长驻任务,不能顺手放进来。
+     *
+     * @param text 已 strip 的输入行
+     * @return true 表示是控制/用法命令
+     */
+    static boolean isGoalControlCommand(String text) {
+        return text.equals("/goal") || text.equals("/goal status")
+                || text.equals("/goal pause") || text.equals("/goal stop");
+    }
+
+    /** goal 子命令中只读写状态、不跑 runLoop 的那些(空串=用法查询)。 */
+    private static boolean isGoalControlArg(String arg) {
+        return arg.equals("status") || arg.equals("pause") || arg.equals("stop");
+    }
+
+    /**
      * 斜杠命令分支:if (text.equals("/goal") || text.startsWith("/goal ")) {
      */
     private boolean hGoal(String text) {
-        // goal 持续执行(notes/328,轮8;TUI 消化 notes/348,轮23):与 REPL 同一 GoalRunner;
-        // busy 中禁止开新目标(先让当前任务跑完);status/pause/stop 快速路径内联执行,
-        // start/resume 会同步跑 runLoop(长驻)→ 后台线程驱动并把 busy 置真(运行期输入走插话)
-        if (state.busy) {
-            state.notice = "(任务运行中,结束后再操作 /goal)";
-            dirty.set(true);
-            return true;
-        }
+        // goal 持续执行(notes/328,轮8;TUI 消化 notes/348,轮23):与 REPL 同一 GoalRunner。
+        // R534 复审 P1:goal 由后台线程跑 runLoop 时 state.busy 恒为真 —— 原先的
+        // "busy 一律拒绝"把 /goal status|pause|stop 也挡在外面,而 ESC 只取消当前轮
+        // (runLoop 会立刻进下一轮),用户除了等满迭代上限别无他法。控制命令只读写
+        // 目标状态、不跑 runLoop,必须放行;开新目标/resume 仍等当前任务结束。
         dev.jclaudecode.cli.GoalRunner runner = ensureGoalRunner();
         String arg = text.equals("/goal") ? "" : text.substring("/goal ".length()).strip();
         // 只有真正会跑 runLoop 的输入才后台化:新目标 / 有目标时的 resume。
         // 空参是用法查询;status/pause/stop 是同步快路径;无目标 resume 只输出“无可恢复”。
-        boolean controlOnly = arg.equals("status") || arg.equals("pause") || arg.equals("stop");
+        boolean controlOnly = arg.isEmpty() || isGoalControlArg(arg);
+        if (state.busy && !controlOnly) {
+            state.notice = "(任务运行中,仅 /goal status|pause|stop 可用;结束后再开新目标)";
+            dirty.set(true);
+            return true;
+        }
         boolean resumeWithoutTarget = arg.equals("resume") && !runner.active();
         boolean runsLoop = !arg.isEmpty() && !controlOnly && !resumeWithoutTarget;
         if (runsLoop) {
@@ -916,6 +946,9 @@ public final class Fullscreen implements AutoCloseable {
                 try {
                     runner.handle(text);
                 } finally {
+                    if (goalDriver == Thread.currentThread()) {
+                        goalDriver = null;
+                    }
                     synchronized (state) {
                         state.busy = false;
                         // 进度段同步(notes/351,轮26):终态时 progressTag 为空 → 状态栏清位
@@ -924,10 +957,16 @@ public final class Fullscreen implements AutoCloseable {
                     dirty.set(true);
                 }
             }, "jcc-tui-goal");
+            goalDriver = driver;
             driver.setDaemon(true);
             driver.start();
         } else {
             runner.handle(text);
+            // R534:stop 时驱动线程可能正卡在一轮里。runner.handle 只置 goal=null,
+            // runLoop 要等这一轮自然跑完才看得到;补一次取消,让当前轮立刻收口。
+            if ("stop".equals(arg) && goalDriver != null && goalDriver.isAlive() && loop != null) {
+                loop.cancelCurrentTurn();
+            }
             // 快路径(status/pause/stop)同步(notes/351,轮26):pause/stop 后状态栏即时反映
             synchronized (state) {
                 state.goalStatus = runner.progressTag();
@@ -1327,6 +1366,12 @@ public final class Fullscreen implements AutoCloseable {
     private dev.jclaudecode.cli.GoalRunner goalRunner;
 
     /**
+     * 正在跑 runLoop 的驱动线程(R534):/goal stop 据此判断"当前轮是否需要取消"。
+     * volatile:TUI 输入线程读、驱动线程在 finally 里清。
+     */
+    private volatile Thread goalDriver;
+
+    /**
      * 惰性创建 GoalRunner(notes/348,轮23):与 REPL 同口径(JCC_GOAL_VALIDATE_CMD 决定验证器)。
      * <p>notes/350(轮25 修复):loop 字段仅在实际跑任务/模型切换时赋值,首个任务前为 null——
      * 此前直接捕获会 NPE;现在 null 时现建 goal 专用 loop。/model 切换经
@@ -1421,6 +1466,7 @@ public final class Fullscreen implements AutoCloseable {
             }
         }
         sb.append("\nESC: 运行中取消当前轮;运行中直接输入文本即插话");
+        sb.append("\n运行中仍可用: /goal status|pause|stop");
         return sb.toString();
     }
 
