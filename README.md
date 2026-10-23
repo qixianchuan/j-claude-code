@@ -7,7 +7,7 @@
 用纯 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态**:v0.7 · 0.7.0 · 2406 个测试(2403 通过 / 3 跳过)· 421 份笔记 · 原生 exe 57.4MB(0.5.0 产物,热启 47-70ms)
+> **项目状态**:v0.7 · 0.7.0 · 2410 个测试(2407 通过 / 3 跳过)· 423 份笔记 · 原生 exe 57.4MB(0.5.0 产物,热启 47-70ms)
 > 这是一个**文档先行、学习驱动**的项目:需求见 [SRS](docs/srs.md),设计决策见 [ADR](docs/design/),
 > 输入来源见[学习笔记](docs/notes/),逐轮明细见[工程记录](docs/工程记录-迭代过程.md)。
 
@@ -135,10 +135,10 @@ java -jar target/jcc.jar -p "跑一下 mvn test" --dangerously-skip-permissions
 git clone https://gitee.com/qixianchuan/j-claude-code.git
 cd j-claude-code
 
-# 构建 JAR(约 5.29MB,实测 5,287,236 B)
+# 构建 JAR(约 5.30MB,实测 5,296,585 B)
 ./mvnw -q -DskipTests package
 
-# 运行测试(当前 2406 用例:2403 通过 / 3 跳过;含覆盖率门禁)
+# 运行测试(当前 2410 用例:2407 通过 / 3 跳过;含覆盖率门禁)
 ./mvnw test
 ```
 
@@ -205,7 +205,8 @@ source .env
 
 **界面说明**:
 - **区块模式**(默认):每条消息一个彩色标题区块,工具行缩进显示
-- **全屏 TUI**(真机 tty):JLine3 渲染的全屏界面,支持 ↑↓/PgUp/PgDn 滚动、ESC 退出
+- **全屏 TUI**(真机 tty):JLine3 渲染的全屏界面,支持 ↑↓/PgUp/PgDn 滚动;空闲时 ESC 退出,运行中 ESC 取消当前轮
+- **运行中插话**:任务运行时输入一行即进 steer 邮箱,在下一轮推理生效
 - 禁用彩色:`JCC_ANSI=0`
 - 禁用全屏 TUI:`JCC_TUI=0`
 
@@ -248,7 +249,7 @@ java -jar target/jcc.jar -p "任务描述" --model gpt-4o-mini
 | `/audit [N] [verdict]` | `/audit` | 查看权限审计日志最近条目(默认 20 条,新→旧;按 ALLOWED/ASK/DENIED 过滤) |
 | `/mcp` | `/mcp` | MCP 连接面板(每 server 状态/传输/清单规模/最近调用延迟/最近错误;TUI 端精简) |
 | `/models` | `/models` / `/models <模型名>` | 从端点拉取可用模型列表 / 切换(等效 `/model <模型名>`) |
-| `/goal` | `/goal <条件>` | 开启持续执行(默认上限 10 轮;`/goal status\|pause\|resume\|stop` 控制;`JCC_GOAL_VALIDATE_CMD` 配置客观验证命令) |
+| `/goal` | `/goal <条件>` | 开启持续执行(默认上限 10 轮;`/goal status\|pause\|resume\|stop` 控制,运行中控制命令仍可用;`JCC_GOAL_VALIDATE_CMD` 配置客观验证命令) |
 | `/status` | `/status` | 状态一览(provider/model、权限模式、会话、上下文占用) |
 | `/mode` | `/mode [模式]` | 权限模式:`default` / `acceptEdits`(编辑免确认,Bash 仍问) / `sandbox`(只读+工作区内写) |
 | `/plan` | `/plan` | 进入/退出 plan 模式(只读探索) |
@@ -325,7 +326,7 @@ java -jar target/jcc.jar --model gpt-4o-mini
 | 限制 | 影响 | 说明 |
 |---|---|---|
 | token 用量为码点分类估算,非精确计数 | `/status` 与 `/usage` 的数字是近似值 | 不接真 tokenizer(NFR-7 原生编译约束),按 ASCII 4 字符 / CJK ~1.2 字符 / 其余 2 字符每 token 折算(round 32,notes/34),中文误差 ±30% 内(NFR-10);估算偏低时有压缩安全垫兜底 |
-| 权限规则只支持 `Tool` / `Tool(精确串)` / `Tool(前缀 *)` | `bash -lc "…"` 这类 wrapper 里的命令不好写规则 | 不剥 wrapper,规则需按原样写。复合命令(`&&` / `\|` / `;` / 管道 / 换行)是**会拆段逐段校验**的,含重定向也会降级 |
+| 权限规则只支持 `Tool` / `Tool(精确串)` / `Tool(前缀 *)` | `bash -lc "…"` 这类 wrapper 里的命令不好写规则 | 不剥 wrapper,规则需按原样写。复合命令(`&&` / `&` / `\|` / `;` / 换行)是**会拆段逐段校验**的,引号内的连接符是参数数据、不拆段;含重定向也会降级 |
 | **只读 Bash 对含 `$` / `'` / `"` 的命令一律要确认** | `cat $HOME\notes.txt`、`grep "foo" src` 这类合法只读命令也会落到确认 | 引号与变量展开会让「按空白分词后 token 字面 = shell 语义」的前提失真:字面 `$HOME/x` 不以 `~` / `/` / 盘符开头,词法探不到,而真正执行的 shell 会展开它。黑名单天然补不完,故宁可多问一次(R519,notes/428)。反斜杠仅在 POSIX 降级——Windows 上是路径分隔符,`cat .\notes.txt` 仍免确认 |
 | `--serve` 没有优雅停机 | 只能靠进程信号结束 | 全仓没有注册任何 shutdown hook,Ctrl+C 或 `kill` 时不保证把在途会话写盘 |
 | 项目层 `hooks` 需显式信任才生效 | 别人 clone 仓库后 hooks 静默不跑 | 这是有意的:仓库不能分发自动执行的 hook。跑 `/trust-hooks`(两步:先预览,再 confirm)后才生效 |
@@ -337,7 +338,7 @@ java -jar target/jcc.jar --model gpt-4o-mini
 
 ### 覆盖率不等于验证
 
-本仓 2406 个测试全绿、JaCoCo 门禁 BUNDLE ≥75% 强制生效,但在 2026-10-01 那轮审查中
+本仓 2410 个测试全绿、JaCoCo 门禁 BUNDLE ≥75% 强制生效,但在 2026-10-01 那轮审查中
 仍发现一个让**所有** Anthropic 流式工具调用拿不到参数的缺陷(`e305787`):
 
 `AnthropicProvider` 把 `content_block_start` 里的 `input:{}`(官方文档明示是**占位符**)
@@ -575,7 +576,7 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 ### 全屏 TUI
 
 真机 tty 下默认全屏 TUI:
-- **快捷键**:↑↓/PgUp/PgDn 滚动, Ctrl+L 重绘, ESC 退出
+- **快捷键**:↑↓/PgUp/PgDn 滚动, Ctrl+L 重绘;空闲时 ESC 退出,运行中 ESC 取消当前轮(输入文本即插话)
 - **权限弹窗**:工具调用时弹出审批界面
 - **主题切换**:`/theme [plain|default]` 切换配色,持久化到 `<项目>/.jclaudecode/settings.json`(重启保持;REPL 里也可执行,设置后 TUI 生效)
 - **降级**:`JCC_TUI=0` 或非 tty 自动回退区块 CLI

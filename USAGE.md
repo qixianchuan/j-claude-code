@@ -1,7 +1,7 @@
 # jClaudeCode 使用文档
 
-> 版本:v0.7(0.7.0,519 轮迭代;全量功能清单见 README 状态行)
-> 更新时间:2026-09-25
+> 版本:v0.7(0.7.0,535 轮迭代;全量功能清单见 README 状态行)
+> 更新时间:2026-10-24
 
 ## 环境要求
 
@@ -13,7 +13,7 @@
 ```bash
 cd j-claude-code
 ./mvnw -q -DskipTests package
-# 产出 target/jcc.jar (~5.29MB,实测 5,287,236 B)
+# 产出 target/jcc.jar (~5.30MB,实测 5,296,585 B)
 ```
 
 ## 快速上手
@@ -75,14 +75,15 @@ java -jar target/jcc.jar -p "修改 README 标题" --dangerously-skip-permission
 # {"stopReason":"end_turn","toolTurns":3,"text":"..."}
 ```
 
-> **注意**:headless 模式 `-p` 不支持交互式权限确认,如果模型请求写操作会被拒绝导致卡死。
-> 必须搭配 `--dangerously-skip-permissions` 才能稳定运行涉及写操作的任务。
+> **注意**:headless 模式 `-p` 没有人可问 —— 权限策略是"一律拒绝"
+> (`Approver.alwaysDeny()`),写操作以 `is_error` 回给模型,由它换策略,不会挂起等输入。
+> 需要写操作时显式加 `--dangerously-skip-permissions`,或先用 `--plan` 看它想干什么。
 
 ### 4. 恢复会话
 
 ```bash
-# 列出当前项目的历史会话
-ls ~/.jcc/projects/<项目哈希>/
+# 列出当前项目的历史会话(项目键 = 可读前缀 + 绝对路径 SHA-256 前 16 位)
+ls <JCC_HOME|家目录>/.jcc/projects/<项目键>/
 
 # 恢复指定会话(传 session ID 前缀)
 java -jar target/jcc.jar --resume 21ed136d
@@ -100,36 +101,47 @@ java -jar target/jcc.jar --dangerously-skip-permissions
 # 所有操作自动通过,不再询问(危险!仅用于信任环境)
 ```
 
-## 工具列表(7 个)
+## 工具列表(14 个)
 
 | 工具 | 功能 | 权限 |
 |---|---|---|
-| **Bash** | 执行 shell 命令 | 内置只读命令(ls/cat/grep等)免问;其余确认 |
-| **Read** | 读文件/列目录 | 自动(工作目录内) |
-| **Edit** | 精确字符串替换(old_string 唯一) | 确认(需先 Read) |
-| **Write** | 新建/覆盖文件 | 确认 |
+| **Bash** | 执行 shell 命令(可后台) | 内置只读命令免问;复合命令逐段校验;其余确认 |
+| **Read** | 读文件/列目录 | 自动(工作目录内);区外先询问 |
+| **Edit** | 精确字符串替换(old_string 唯一) | 确认(需先 Read);越界拒绝 |
+| **Write** | 新建/覆盖文件 | 确认;越界拒绝 |
 | **Glob** | 按模式找文件 | 自动 |
 | **Grep** | 正则搜索文件内容 | 自动 |
 | **RepoMap** | 生成仓库结构图(类/方法签名) | 自动 |
+| **memory** | 长期记忆读写(project/global) | 确认(读/写均需) |
+| **Todo** | 任务清单三态维护(add/update/list/remove) | 确认 |
+| **WebFetch** | 抓网页转纯文本(环回/内网默认拒绝) | 确认(出网) |
+| **WebSearch** | 网页搜索(默认 DuckDuckGo) | 确认(出网) |
+| **task** | 派发只读子代理(独立上下文) | 自动(子代理静态只读) |
+| **Goal** | goal 模式每轮核对退出条件 | 自动(仅状态查询/迁移) |
+| **ToolSearch** | 按名称/描述检索工具 | 自动 |
 
-## 全屏区块式 TUI(v0.4 SP2a)
+`task` 在 provider 就绪后、`Todo` 在 registry 建好后、`Goal` 在 goal 模式激活时按需注册;
+`memory` / `ToolSearch` 由内置注册表直接提供。
+
+## 全屏 TUI(默认)
 
 真机真实终端(非管道)下,`java -jar target/jcc.jar` 默认进入**全屏模式**:
 
-- 顶部状态栏:模型 · token · 会话
+- 顶部 header:模型 · token · 会话 · 运行中(⏳) · goal 进度(活跃时显示 `[goal:PURSUING 3/10]`)
 - 消息列表:↑↓ 逐行滚动,PgUp/PgDn 翻页,Home/End 跳顶/底
-- 输入行:编辑(←→ 移光标),Enter 提交;空闲时 ESC 或 Ctrl+C 退出
-- 工具面板:底部面板展示最近工具事件(黄色),**Tab 折叠/展开**
-- 主题:`JCC_THEME=plain` 或会话内 `/theme [default|plain]` 切换配色;输入以 `/` 开头时显示斜杠命令提示;**Ctrl+U** 清空输入行;空会话有欢迎占位
-- 权限询问:弹出提示行"允许执行 X? [y=一次 / s=会话 / p=永久(Bash) / n=拒绝]"(SP2b)
-- 斜杠命令全屏内可用:/exit /compact /model [name]
-- Ctrl+L 强制重绘;窗口 resize 自动重建
+- 输入行:←→ 移光标,Enter 提交,Alt+Enter 换行,括号粘贴;**空闲时** ESC 或 Ctrl+C 退出
+- 运行中:ESC 取消当前轮(已生成的部分输出保留),直接输入文本即插话(steer);
+  `/goal status|pause|stop` 仍可用,其余斜杠命令等本轮结束再执行
+- 工具面板:底部展示最近工具事件(黄色),**Tab 折叠/展开**
+- 斜杠命令:28 条主名全部可用,`/help` 输出完整索引(由 `SlashCommands.ALL` 生成)
+- 权限询问:弹出提示行"允许执行 X? [y=一次 / s=会话 / p=永久(Bash) / n=拒绝]"
+- 主题:`JCC_THEME=plain` 或会话内 `/theme [default|plain]` 切换配色;Ctrl+L 强制重绘;窗口 resize 自动重建
 
 切换/降级:
 
 - `JCC_TUI=0` 或非 tty(管道/重定向)或 `JCC_ANSI=0` → 自动回退下方的滚动区块界面
 - 全屏初始化失败会打印原因并回退,不中断使用
-- ~/.jcc/mcp(项目根 .mcp.json)在两个模式下都生效
+- 项目根 `.mcp.json` 在两种模式下都生效(stdio server 需先 `/trust-mcp` 授权)
 
 ## 区块式交互界面
 
@@ -211,16 +223,18 @@ java -jar target/jcc.jar --dangerously-skip-permissions
 ## 会话存储
 
 ```
-~/.jcc/projects/<项目路径哈希>/
-├── <session-id>.jsonl   # 会话转写(NDJSON,一条消息一行)
+<JCC_HOME|家目录>/.jcc/projects/<项目键>/
+├── <session-id>.jsonl   # 会话转写(NDJSON,首行 session_meta,一条消息一行)
 └── ...
 ```
 
-会话按项目隔离,文件路径中的特殊字符归一化为下划线。
+项目键 = 可读前缀 + 绝对路径 SHA-256 前 16 位(notes/380),例 `D:/项目/甲` →
+`D_____-8a3bfb34f9e9b1a1`。旧规则只做字符替换,非 ASCII 路径会落到同一目录;升级后旧目录
+仍可被 `--resume` 找到,但不迁移。
 
 ## 命令的副作用等级
 
-26 个斜杠命令里有相当一部分会改磁盘或改会话状态。按"出事后的可恢复性"分三档,
+28 个斜杠命令里有相当一部分会改磁盘或改会话状态。按"出事后的可恢复性"分三档,
 免得把只读查询和有破坏性的操作混在一起看。完整清单见 README 状态表。
 
 | 等级 | 命令 | 说明 |
@@ -236,15 +250,17 @@ java -jar target/jcc.jar --dangerously-skip-permissions
   防止误把仓库里的 hook 直接变成自动执行。
 - `/goal` 不是"设置一个值"那么简单:`GoalRunner` 是个 while 循环调度器
   (装填目标 → 校验 → 展示状态 → 再装填),会**连续多轮**推进目标,每轮都可能触发
-  工具调用,**成本不受单轮预算约束**。用 `/goal stop` / `/goal pause` 退出。
+  工具调用,**成本不受单轮预算约束**。运行中仍可用 `/goal status|pause|stop` 控制
+  (REPL/TUI 同口径);pause 后可 resume,stop 丢弃当前目标(需重新下条件)。
 - 非交互场景(headless)下**没有确认机会**,所有需要询问的操作要么被直接拒绝、
   要么在 `--dangerously-skip-permissions` 下全部放行。用 `--plan` 先看它想干什么。
 
 ## 已知限制
 
 - 自动压缩:上下文超窗自动触发(先微压缩视图,仍超走 LLM 全量总结);总结失败自动跳过,不中断
-- 权限规则:支持复合命令拆分校验与重定向检查;wrapper 剥离、参数级规则仍未实现(规划见 notes/04 §2)- 模型别名表(opus/sonnet/haiku)未实现,直接透传给端点
-
+- 权限规则:支持复合命令拆分校验(`&&` / `&` / `|` / `;` / 换行;引号内的连接符按数据不拆)
+  与重定向检查;wrapper 剥离、参数级规则仍未实现(规划见 notes/04 §2)
+- 模型别名表(opus/sonnet/haiku)未实现,直接透传给端点
 - Windows 下 PowerShell 不支持 `-la` 等 POSIX 选项,请用 `ls` 或 `dir`
 - sensenova 等免费端点有 429 限流,大任务可能超时
-- MCP / hooks / plan mode / 多 agent 均已支持(v0.3+ 范围已落地;用法见 README 与 docs/srs.md)
+- MCP / hooks / plan mode / 多 agent 均已支持(v0.7 范围已落地;用法见 README 与 docs/srs.md)
