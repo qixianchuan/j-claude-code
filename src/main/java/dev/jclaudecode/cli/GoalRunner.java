@@ -16,7 +16,9 @@ import java.io.IOException;
  * {@code jcc-tui-goal} 线程跑 runLoop,输入线程经 {@code /goal status|pause|stop}
  * 旁路读写(R534 复审 P1:控制命令必须在 busy 期间可达)。共享状态均已具备安全语义:
  * {@code goal} 为 volatile,{@link GoalState} 的 status 为 volatile、iterations 为
- * AtomicInteger,{@code ToolRegistry} 方法级同步 —— 控制命令与推进线程可并发。</p>
+ * AtomicInteger,{@code ToolRegistry} 方法级同步 —— 控制命令与推进线程可并发。
+ * volatile 只保证可见性不保证原子性,故 runLoop 循环体内一律使用<b>入口快照</b>
+ * (R537:直接多次解引用 volatile 字段会在 stop 置空的窗口内 NPE,见 runLoop 注释)。</p>
  */
 public final class GoalRunner {
 
@@ -126,13 +128,22 @@ public final class GoalRunner {
     /**
      * 持续执行主循环:活跃态 → 注入目标上下文跑一轮 → 终态/迭代检查。
      * 插话(notes/321)与压缩照常工作——runOnce 内部机制不变。
+     *
+     * <p>R537(TOCTOU 修复):TUI 下 stop 在输入线程置 {@code goal=null},与本线程的
+     * 循环体并发。旧代码 while 条件与 catch 都判了空,但 try 块<b>之后</b>的
+     * {@code goal.status()} 没有 —— stop 恰好落在 runOnce 返回与该行之间时 NPE,
+     * 驱动线程裸死(全量测试输出里实际出现过)。现在循环体开头把 {@code goal}
+     * 快照进局部变量 {@code g},体内一律用快照;try 后的迭代检查以 {@code goal == g}
+     * 守卫(已 stop 的目标不再做任何状态迁移),while 条件继续读 volatile 原字段,
+     * 下一轮自然退出。
      */
     private void runLoop() {
         while (goal != null && goal.status() == GoalState.Status.PURSUING) {
-            int iteration = goal.incrementIterations();
-            out.accept("[goal 第 " + iteration + "/" + goal.maxIterations() + " 轮]");
+            GoalState g = goal; // 快照:此后本循环体的所有解引用都不再受 stop 竞态影响
+            int iteration = g.incrementIterations();
+            out.accept("[goal 第 " + iteration + "/" + g.maxIterations() + " 轮]");
             try {
-                loop.runOnce(goalPrompt(iteration), delta -> { });
+                loop.runOnce(goalPrompt(g, iteration), delta -> { });
             } catch (IOException | InterruptedException e) {
                 // R534:/goal stop 会同时置 goal=null 并取消当前轮 —— 此时不得再说
                 // "目标保持 PURSUING",否则与 handle("stop") 的"目标已停止"自相矛盾。
@@ -141,8 +152,10 @@ public final class GoalRunner {
                         : "[goal 异常中断: " + e.getMessage() + " — 目标保持 PURSUING,可 /goal resume 或 /goal stop]");
                 return;
             }
-            if (goal.status() == GoalState.Status.PURSUING && goal.isIterationExceeded()) {
-                goal.markIterationLimited();
+            // goal == g = 这轮跑完时目标仍是当前目标(没被 stop);被 stop 的目标
+            // 不做迭代上限迁移 —— stop 语义是"立即退出",不是"又多跑了一轮"
+            if (goal == g && g.status() == GoalState.Status.PURSUING && g.isIterationExceeded()) {
+                g.markIterationLimited();
             }
         }
         if (goal != null && goal.status().isTerminal()) {
@@ -155,9 +168,9 @@ public final class GoalRunner {
         }
     }
 
-    /** 每轮注入的目标上下文提示(参照 LoopPromptBuilder 的状态感知口径)。 */
-    private String goalPrompt(int iteration) {
-        return "[持续执行·第 " + iteration + "/" + goal.maxIterations() + " 轮] 目标条件: " + goal.condition()
+    /** 每轮注入的目标上下文提示(参照 LoopPromptBuilder 的状态感知口径;R537 起用循环体快照)。 */
+    private String goalPrompt(GoalState g, int iteration) {
+        return "[持续执行·第 " + iteration + "/" + g.maxIterations() + " 轮] 目标条件: " + g.condition()
                 + "\n继续朝目标推进。可用 goal 工具: action=get 查看状态;"
                 + " 认为已达成时 action=complete(会触发客观校验,未通过会退回继续);"
                 + " 同一困境反复失败时 action=blocked。";
