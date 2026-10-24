@@ -970,7 +970,10 @@ public final class AgentLoop {
             ToolContext toolContext = new ToolContext(cwd, fileState,
                     (toolName, toolInput, reason) -> {
                         String pv = primaryValue(toolName, toolInput);
-                        PermissionGate.Verdict dynamic = gate.check(toolName, pv, tool.spec().readOnly(), false);
+                        // R538:5 参带 cwd —— 此前用丢 cwd 的 4 参重载,Bash 只读豁免在
+                        // 这条动态路径上不做符号链接/junction 真实路径解析,与 preflight
+                        // 主路径口径不一致(第 1 批 review P4 挂账,给未来埋的雷)
+                        PermissionGate.Verdict dynamic = gate.check(toolName, pv, tool.spec().readOnly(), false, cwd);
                         if (dynamic == PermissionGate.Verdict.ALLOWED) {
                             return true;
                         }

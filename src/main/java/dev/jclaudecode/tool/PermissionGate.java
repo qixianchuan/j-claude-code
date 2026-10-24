@@ -218,20 +218,9 @@ public final class PermissionGate {
         ASK
     }
 
-    /** 需要执行前询问的候选(供交互层使用)。 */
-    public record Request(String toolName, String description, JsonArgument input) {
-    }
-
-    /**
-     * 规则匹配用的参数载体。
-     *
-     * <p>简化占位:规则一律以字符串承载(命令串 / 文件路径),避免本类依赖 JSON 实现,
-     * 也让 settings.json 里的规则可以被人直接读懂。
-     *
-     * @param value 原始参数值
-     */
-    public record JsonArgument(Object value) {
-    }
+    // (R538 清理)此处原有 Request / JsonArgument 两个 record —— 历史设计的
+    // "询问候选"载体,main/test 均无使用点,属死代码,已删。交互层实际经
+    // Approver.choose(ToolSpec, JsonNode) 传递参数,不走这两个类型。
 
     // R504:三个规则容器用写时复制(CopyOnWriteArrayList/Set)——规则读多写少
     // (每次 check 都要遍历,增删只在"永久允许"落账/设置加载时发生),快照语义让
@@ -442,7 +431,7 @@ public final class PermissionGate {
                     target = target.substring(0, 200) + "…";
                 }
                 com.fasterxml.jackson.databind.node.ObjectNode entry =
-                        new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode()
+                        AUDIT_MAPPER.createObjectNode()
                                 .put("time", java.time.Instant.now().toString())
                                 .put("tool", toolName)
                                 .put("target", target)
@@ -458,6 +447,14 @@ public final class PermissionGate {
 
     /** R502:审计文件软上限(5MB)。 */
     static final long DEFAULT_MAX_AUDIT_BYTES = 5L * 1024 * 1024;
+
+    /**
+     * R538:审计专用的静态 ObjectMapper。此前每次 writeAudit 都 new 一个 —— ObjectNode
+     * 的构造并不依赖 mapper 状态,复用零风险;审计频率 = 每工具调用一次,省下的是
+     * 纯分配开销。与全仓"MAPPER 静态常量"的既有口径一致(各 Provider/Session 同款)。
+     */
+    private static final com.fasterxml.jackson.databind.ObjectMapper AUDIT_MAPPER =
+            new com.fasterxml.jackson.databind.ObjectMapper();
 
     /** R502:轮转+追加的互斥锁(实例级:gate 单实例持有全部审计写入)。 */
     private final Object auditLock = new Object();
@@ -540,11 +537,12 @@ public final class PermissionGate {
             return (readOnlyTool || writeInsideCwd || readOnlyCommand)
                     ? Verdict.ALLOWED : Verdict.DENIED;
         }
-        if (bypassAll) {
-            return Verdict.ALLOWED;
-        }
-        // ADR-003 round 25 step 2.5:plan 模式只允许探索(只读工具 + Bash 只读命令),
-        // 写工具/写命令一律拒绝("规划不落盘");只读豁免在 plan 块内自含
+        // plan 模式(ADR-003 round 25 step 2.5)只允许探索(只读工具 + Bash 只读命令),
+        // 写工具/写命令一律拒绝("规划不落盘");只读豁免在 plan 块内自含。
+        // R538:刻意排在 bypassAll **之前** —— 与 SANDBOX 同理,"更严"的档位不能被
+        // --dangerously-skip-permissions 顺手压掉。此前互斥只靠交互层 planToggle
+        // 拒绝"bypass 下开 plan",但状态可能经并发设置变成两者同开,旧顺序下
+        // bypass 静默压过 plan,plan 的"只读探索"承诺无声失效。
         if (planMode) {
             boolean readOnlyTool = toolReadOnly && insideCwd;
             boolean readOnlyCommand = toolName.equals("Bash") && primaryValue != null
@@ -552,6 +550,9 @@ public final class PermissionGate {
             if (!readOnlyTool && !readOnlyCommand) {
                 return Verdict.DENIED;
             }
+        }
+        if (bypassAll) {
+            return Verdict.ALLOWED;
         }
         // 接受编辑模式(notes/338,学自 soloncode-ref 的 acceptEdits):文件编辑不再逐个确认,
         // 但两道边界必须留住 —— ① 只免确认编辑类工具(Bash 无论何时都要问,避免"免编辑"

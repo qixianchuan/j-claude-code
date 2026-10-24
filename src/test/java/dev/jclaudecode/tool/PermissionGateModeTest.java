@@ -115,6 +115,34 @@ class PermissionGateModeTest {
         assertEquals("plan", g.modeName(), "回到 default 后,plan 状态才显现");
     }
 
+    /**
+     * R538:plan 压过 bypass(机制化互斥)。此前互斥只靠交互层 planToggle 拒绝
+     * "bypass 下开 plan",checkInner 里 bypassAll 排在 planMode 之前 —— 两者一旦
+     * 同开(并发设置/状态残留),bypass 静默压过 plan,"只读探索"承诺无声失效。
+     * 现在 planMode 块排在 bypassAll 之前(与 SANDBOX 同理:更严的档位不被绕过)。
+     */
+    @Test
+    void planModeSilencesBypassEvenWhenBothOn() {
+        PermissionGate g = PermissionGate.defaults();
+        g.setBypassAll(true);
+        g.setPlanMode(true);
+
+        assertEquals(PermissionGate.Verdict.DENIED,
+                g.check("Edit", "src/A.java", false, true),
+                "bypass+plan 同开时写工具必须仍被拒(plan 承诺不被 bypass 无声压掉)");
+        assertEquals(PermissionGate.Verdict.DENIED,
+                g.check("Bash", "rm -rf build", false, true),
+                "非只读命令同理");
+        // plan 允许的只读探索不受影响(仍是 ALLOWED,不因 bypass 同开而变化)
+        assertEquals(PermissionGate.Verdict.ALLOWED,
+                g.check("Read", "src/A.java", true, true));
+        assertEquals(PermissionGate.Verdict.ALLOWED,
+                g.check("Bash", "ls -la", false, true));
+        // deny 仍压倒一切(双重危险状态也不例外)
+        g.addDenyRule("Read");
+        assertEquals(PermissionGate.Verdict.DENIED, g.check("Read", "src/A.java", true, true));
+    }
+
     @Test
     void unknownModeFallsBackToDefault() {
         PermissionGate g = PermissionGate.defaults();

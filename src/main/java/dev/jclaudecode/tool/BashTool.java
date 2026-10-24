@@ -180,15 +180,11 @@ public final class BashTool implements Tool {
         if (input.path("background").asBoolean(false)) {
             return ToolResult.of(new BackgroundTasks(ctx.cwd()).start(command));
         }
-        // description 验证(notes/60 D1/D2):超长截断;空值用 command 首行替代
-        String description = input.path("description").asText("").strip();
-        if (description.isBlank()) {
-            String fallback = command.strip().split("\\s+", 2)[0];
-            ((com.fasterxml.jackson.databind.node.ObjectNode) input).put("description", fallback);
-        } else if (description.length() > 200) {
-            ((com.fasterxml.jackson.databind.node.ObjectNode) input).put("description",
-                    description.substring(0, 200) + "…");
-        }
+        // (R538 清理)此处原有"description 空值回填/超长截断后写回 input 节点"的逻辑
+        // (notes/60 D1/D2)—— 但写回无任何消费者:observer.onToolStartWithId 在 invoke
+        // 之前就拿到了原始 input,PostToolUse hook 只收 (name,id,success,outcome),
+        // 测试也无断言;它还是共享节点变异(非 ObjectNode 节点强转即 CCE → is_error)。
+        // 规整语义随写回一并移除;将来 UI 若要展示 description,应从调用参数另走通道。
         // 生效超时 = min(requested(>0) ?: 默认, 上限);超上限被截断并提示(notes/57 D1/D2)
         long requested = input.path("timeout").isIntegralNumber() && input.path("timeout").asLong() > 0
                 ? input.path("timeout").asLong()

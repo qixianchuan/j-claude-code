@@ -90,13 +90,21 @@ class PermissionGateTest {
     }
 
     @Test
-    void planModeYieldsToBypass() {
-        // plan 与 bypass 互斥:bypass 时不进 plan(ADR-003 round 25 D6)
+    void planModeSilencesBypassWhenBothOn() {
+        // plan 与 bypass 互斥(ADR-003 round 25 D6):交互层 planToggle 拒绝"bypass 下
+        // 开 plan"。本用例原断言"同开时 bypass 赢"(ALLOWED)—— 与交互层口径矛盾,
+        // 且让 plan 的"只读探索"承诺在状态同开时无声失效。R538 机制化互斥:
+        // checkInner 里 planMode 排到 bypassAll 之前(与 SANDBOX 同理,更严者赢),
+        // 双方本就不该同开,一旦同开按更严方向收敛。
         PermissionGate gate = PermissionGate.defaults();
         gate.setPlanMode(true);
         gate.setBypassAll(true);
+        assertEquals(PermissionGate.Verdict.DENIED,
+                gate.check("Edit", "src/a.java", false, true),
+                "bypass+plan 同开:写工具仍拒(R538 起 plan 压过 bypass)");
         assertEquals(PermissionGate.Verdict.ALLOWED,
-                gate.check("Edit", "src/a.java", false, true));
+                gate.check("Bash", "ls", false, true),
+                "plan 允许的只读探索不受影响");
     }
 
     @Test
