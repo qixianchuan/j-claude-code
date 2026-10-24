@@ -59,14 +59,14 @@ jClaudeCode 是用 Java 复刻 Claude Code 的终端 AI 编码 Agent。三条贯
 
 | 包 | 职责 | 关键类 |
 |---|---|---|
-| `dev.jclaudecode` | 进程入口 | `Main`（参数透传、退出码）、`Cli`（REPL / headless / resume） |
+| `dev.jclaudecode` | 进程入口 | `Main`（参数透传、退出码）、`Cli`（REPL / headless / resume）、`SlashCommands`（28 条斜杠命令的单一来源，R527 起 REPL 与 TUI 共用） |
 | `loop` | Agent 循环编排 | `AgentLoop`、`AutoCompactor`、`MicroCompactor`、`TokenEstimator`、`SystemPrompts` |
 | `llm` | 模型供应商抽象 | `ChatProvider`、`AnthropicProvider`、`OpenAICompatProvider`、`WithRetry` |
 | `tool` | 工具框架 + 内置工具 | `Tool`、`ToolRegistry`、`PermissionGate`、`PathSafety`、14 个内置工具(Bash/Read/Edit/Write/Glob/Grep/RepoMap/memory/Todo/WebFetch/WebSearch/task/Goal/ToolSearch;Goal 于 goal 模式激活时动态注册) |
 | `mcp` | MCP 客户端 | `McpClient`、`JsonRpcClient`、`Transport`、`HttpTransport`、`StdioTransport` |
 | `model` | 中立消息模型 | `Message`、`ContentBlock`、`Role` |
 | `session` | 会话持久化 | `Session`（JSONL 追加 + compaction 记录） |
-| `tui` | 终端 UI | `Fullscreen`（事件循环）、`Layout`（纯函数渲染）、`UiState`、`Keys`、`Palette` |
+| `tui` | 终端 UI | `Fullscreen`（事件循环）、`Layout`（纯函数渲染）、`UiState`、`Keys`、`Palette`、`Tui`（协议无关渲染接缝）、`MarkdownHighlighter` |
 
 ---
 
@@ -162,6 +162,8 @@ void close();           // 幂等
 | 虚拟线程池 | 并行执行一批只读工具（`AgentLoop.executeBatch`） | 一批调用 |
 | Bash 捕获线程 ×2 | 分别排空子进程 stdout / stderr（daemon） | 一条命令 |
 | MCP LEGACY 读线程 | 旧 HTTP+SSE 长连读取（有界线程池） | 一个 server |
+| MCP GET 下行守护线程 | Streamable HTTP 的 GET SSE 流（`jcc-mcp-get-stream`），帧入推送队列；服务端拒绝（405/404）时静默不开 | 一个 server |
+| MCP stdio 读超时虚拟线程 | `receiveLine` 的限时等待（超时即置通道失效，防双线程错读） | 一次读取 |
 
 **并行判据**：`ToolSpec.readOnly()` 为 true 且同一批全部只读，才并行；否则串行。
 
@@ -176,7 +178,7 @@ void close();           // 幂等
 | 会话消息 | `~/.jcc/projects/<项目>/<会话>.jsonl` | **每条消息立即落盘**，崩溃可恢复 |
 | 权限规则 | `<JCC_HOME\|家目录>/.jclaudecode/settings.json`（全局）→ `<cwd>/.jclaudecode/settings.json`（项目）；旧 `.jcc/settings.json` 双读兼容 | 列表合并、deny 优先；写永远落 `.jclaudecode/` |
 | "本次会话允许" | 内存 `PermissionGate.sessionAllows` | 不落盘 |
-| 文件读取状态 | 内存 `FileStateCache`（路径 → mtime + size） | 支撑 Edit 的 read-before-write 校验 |
+| 文件读取状态 | 内存 `FileStateCache`（路径 → mtime + size + 内容 SHA-256 指纹） | 支撑 Edit 的 read-before-write 校验；指纹挡"同大小改写/mtime 粒度粗"两类漏检（R497） |
 | MCP 配置 | `<cwd>/.mcp.json` | 启动时读取 |
 
 ---
@@ -186,19 +188,19 @@ void close();           // 幂等
 这些是**跨模块的隐式契约**，破坏它们会导致难以定位的 bug：
 
 1. **`assistant` 消息里的 `tool_use` 必须紧随配对的 `tool_result`。**
-   Anthropic API 强制要求，违反直接 400。在 `max_turns` 退出、异常中断等路径上尤其容易漏——详见审查报告 §4 第 3 项（当前仍存在此风险）。
+   Anthropic API 强制要求，违反直接 400。`max_turns` 退出、异常中断、预算熔断、取消等所有出口均已由孤儿回填覆盖（`backfillOrphanToolResults`，notes/336/R502）；新增出口时必须同样补齐配对，resume 侧也有兜底修复（`repairOrphanToolUses`）。
 
 2. **`Layout.compose(height, ...)` 必须返回恰好 `height` 行，末行固定为输入行。**
    `Fullscreen` 依赖此不变量做光标定位。工具面板展开、`height` 过小时最容易破坏。
 
 3. **任何文件写入前必须过 `PathSafety`。**
-   且不能只做词法 `normalize()`——必须解析真实路径，否则符号链接可逃出工作目录。
+   且不能只做词法 `normalize()`——必须解析真实路径，否则符号链接可逃出工作目录。目录树遍历（Grep/Glob/RepoMap）同样要做真实路径锚定，且要防 Windows junction（`isSymbolicLink` 对 junction 返回 false，R521/notes/430）。
 
 4. **Edit 必须先 Read。**
-   `FileStateCache` 记录 `(mtime, size)`，Edit 时校验文件未被外部改动，防止覆盖丢失。
+   `FileStateCache` 记录 `(mtime, size, 内容指纹)`，Edit 时校验文件未被外部改动，防止覆盖丢失；指纹缺失（超大文件/读失败）时退回 mtime+size 口径。
 
 5. **工具失败不要抛底层异常，转为 `is_error` 的 `tool_result`。**
-   `AgentLoop.invokeTool` 只捕获 `InterruptedException` / `ToolException` / `IOException`；未检查异常（如 `PatternSyntaxException`）会穿透整个循环炸掉回合。
+   `AgentLoop.invokeTool` 除 `InterruptedException` / `ToolException` / `IOException` 外还有 `RuntimeException` 兜底（round 400），不会炸穿循环——但兜底文案只有异常类名，模型难以据以纠正，故实现仍应主动抛带可读消息的 `ToolException`。
 
 6. **公开方法的 Javadoc 要与实现一致。**
    已多次发现注释描述与实际行为不符（如 `GlobTool` 声称按路径排序、实际按文件名）。
@@ -212,7 +214,7 @@ void close();           // 幂等
 | 自研 MCP 客户端而非用 SDK | 零第三方依赖 + 可原生编译 | 协议边缘情况需自己踩 |
 | token 用码点分类估算而非真分词器 | 原生编译下不引入分词库 | CJK ~1.2 字符/token 逐字符折算，中文误差 ±30%(NFR-10);早期统一按字符数/4 时低估 3~6 倍、压缩触晚,已由 round 32 修订 |
 | 工具结果纯文本化 | 模型消费简单、可截断 | 结构化信息丢失（大输出走 `TruncateService` 截断） |
-| 权限规则只支持 `Tool` / `Tool(exact)` / `Tool(prefix *)` | 简化版，够用 | **不支持** wrapper 剥离（`bash -lc "…"` 里的命令需按原样写规则）。复合命令拆分**已实现**(`PermissionGate.COMMAND_CONNECTOR` + `anySegmentDenied` / `allSegmentsAllowedByRules`,round 28/340),原文此处写"不支持"已过时 |
+| 权限规则只支持 `Tool` / `Tool(exact)` / `Tool(prefix *)` | 简化版，够用 | **不支持** wrapper 剥离（`bash -lc "…"` 里的命令需按原样写规则）。复合命令拆分**已实现**(`PermissionGate.COMMAND_CONNECTOR` + `anySegmentDenied` / `allSegmentsAllowedByRules`;连接符含 `&&`/`\|\|`/`;`/`\|`/`&`/换行——`&` 为 R533 补,引号内的连接符按数据不拆段为 R534 定),原文此处写"不支持"已过时 |
 | 会话目录名做字符净化 | 路径要能当文件名 | **非 ASCII 路径会碰撞**（如 `D:\项目` 与 `D:\测试` 都变成 `D__`） |
 | 测试以行为断言为主,不追求覆盖率数字 | 行覆盖不能证明关键路径被验证 | **上游装配点可能长期 0 覆盖而不自知**:`e305787` 里 `input_json_delta` 在 1052 个测试中 0 次出现,一个让所有流式工具调用失效的缺陷照样全绿。判定盲区要看装配点的协议字面量是否被引用,详见 [README 已知限制](../README.md#覆盖率不等于验证) |
 
