@@ -113,10 +113,28 @@ final class OAuthCallbackServer implements AutoCloseable {
         for (String pair : query.split("&")) {
             int eq = pair.indexOf('=');
             if (eq > 0 && pair.substring(0, eq).equals(key)) {
-                return pair.substring(eq + 1);
+                // R543(P2-4)：取的是 rawQuery，必须按百分号解码一次。此前不解码，而
+                // OAuthFlow 发往 token 端点时又对结果 urlEncode —— code 里真实存在的
+                // + / = （Microsoft/Google/企业 IdP 常见）会被二次编码（abc%2Bdef → abc%252Bdef），
+                // 服务端解出的是错 code → 永远 invalid_grant，且表现为“授权页成功、CLI 一直失败”。
+                return decodePercent(pair.substring(eq + 1));
             }
         }
         return null;
+    }
+
+    /**
+     * 百分号解码（按 RFC 6749：回调 query 以 application/x-www-form-urlencoded 语义解析，
+     * 故 '+' 当空格）。解出的是**真实值**；下游 {@code OAuthFlow.urlEncode} 是手写 RFC 3986
+     * 百分号编码（'+' 会被转成 %2B），因此两边口径合一："abc%2Bdef" → "abc+def" → "abc%2Bdef"。
+     */
+    private static String decodePercent(String raw) {
+        try {
+            return java.net.URLDecoder.decode(raw, StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException e) {
+            // 畸形百分号序列（如 %zz）：退回原串，不抛
+            return raw;
+        }
     }
 
     private static void respond(HttpExchange exchange, int status, String text) throws IOException {

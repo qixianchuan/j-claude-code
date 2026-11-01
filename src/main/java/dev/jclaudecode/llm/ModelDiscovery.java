@@ -42,10 +42,27 @@ public final class ModelDiscovery {
         String root = baseUrl == null || baseUrl.isBlank()
                 ? (anthropicStyle ? "https://api.anthropic.com" : "https://api.openai.com")
                 : dirnameOf(baseUrl);
-        HttpRequest.Builder builder = HttpRequest.newBuilder()
-                .uri(URI.create(root + "/v1/models"))
-                .timeout(Duration.ofSeconds(TIMEOUT_SECONDS))
-                .GET();
+        // R543(P1-2)：URI.create 抛的是未检查的 IllegalArgumentException，而 /models 的调用方
+        // 只 catch InterruptedException / IOException —— BASE_URL 写成 `api.openai.com/v1`（缺 scheme）、
+        // 含空格或中文时，REPL 主循环无 RuntimeException 兜底，进程直接退出。
+        // 同一方法下面（JSON 解析分支）早已为同样问题把 ISE 转成 IOException，URL 分支是漏网的那一处。
+        java.net.URI uri;
+        try {
+            uri = java.net.URI.create(root + "/v1/models");
+        } catch (IllegalArgumentException e) {
+            throw new IOException("模型列表端点不是合法 URL: " + root
+                    + " —— 需含 http:// 或 https:// 且不含空格/中文", e);
+        }
+        HttpRequest.Builder builder;
+        try {
+            builder = HttpRequest.newBuilder()
+                    .uri(uri)
+                    .timeout(Duration.ofSeconds(TIMEOUT_SECONDS))
+                    .GET();
+        } catch (IllegalArgumentException e) {
+            // HttpRequest 对无 scheme 的 URI 也抛 IAE（同一族）
+            throw new IOException("模型列表请求无法构造（URL 缺 scheme 或形态非法）: " + root, e);
+        }
         if (anthropicStyle) {
             builder.header("x-api-key", apiKey == null ? "" : apiKey);
             builder.header("anthropic-version", "2023-06-01");
@@ -112,7 +129,7 @@ public final class ModelDiscovery {
             // 于是网关返回 200 + 非 JSON(企业代理登录页是典型)时,未检查异常会
             // 穿透 REPL 主循环直接把进程打挂。解析失败本来就是 IO 语义的一部分。
             throw new IOException("模型列表解析失败(响应不是合法 JSON): "
-                    + (json == null ? "(空响应)" : json.length() > 120 ? json.substring(0, 120) + "…" : json), e);
+                    + (json == null ? "(空响应)" : json.length() > 120 ? dev.jclaudecode.tool.TruncateService.safeCut(json, 120) + "…" : json), e);
         }
         return new ArrayList<>(ids);
     }

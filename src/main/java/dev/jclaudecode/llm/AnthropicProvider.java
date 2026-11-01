@@ -293,7 +293,7 @@ public final class AnthropicProvider implements ChatProvider {
                     .collect(java.util.stream.Collectors.toMap(
                             Map.Entry::getKey, e -> String.join("; ", e.getValue()), (a, b) -> a));
             throw new HttpStatusException(response.statusCode(), hdrs,
-                    errorBody.length() > 500 ? errorBody.substring(0, 500) + "…" : errorBody);
+                    errorBody.length() > 500 ? dev.jclaudecode.tool.TruncateService.safeCut(errorBody, 500) + "…" : errorBody);
         }
         // R491(审查 §2.13):200 但 Content-Type 不是 SSE —— 典型是代理的登录页/拦截页。
         // 此前会一路读到 EOF、一个 data: 帧都没有,最终当成"模型回了空答复"静默落盘。
@@ -566,6 +566,11 @@ public final class AnthropicProvider implements ChatProvider {
         private final String name;
         private final StringBuilder text = new StringBuilder();
         private final StringBuilder thinking = new StringBuilder();
+        // R543(P0-1)：扩展思考的加密签名。官方契约：多轮与 tool-use 回传时必须原样带回，
+        // 丢了它第二轮起就是 400 invalid_request_error（不可重试 → 会话内永久卡死）。
+        // 此前 signature_delta 落到 default 被静默丢弃，全仓 `signature` 0 命中。
+        private final StringBuilder signature = new StringBuilder();
+        private String redactedData;          // redacted_thinking 的不透明密文（同样需原样回传）
         private final StringBuilder inputJson = new StringBuilder();
         private boolean inputStarted;
 
@@ -581,6 +586,13 @@ public final class AnthropicProvider implements ChatProvider {
                     this.id = null;
                     this.name = null;
                     thinking.append(startBlock.path("thinking").asText(""));
+                    // 部分实现会在 start 帧就给出 signature（其余靠 signature_delta 补齐）
+                    signature.append(startBlock.path("signature").asText(""));
+                }
+                case "redacted_thinking" -> {
+                    this.id = null;
+                    this.name = null;
+                    redactedData = startBlock.path("data").asText("");
                 }
                 case "tool_use" -> {
                     this.id = startBlock.path("id").asText(null);
@@ -623,6 +635,8 @@ public final class AnthropicProvider implements ChatProvider {
                     }
                 }
                 case "thinking_delta" -> thinking.append(delta.path("thinking").asText(""));
+                // R543(P0-1)：每个 thinking 块末尾必发 signature_delta，以前落在 default 被丢
+                case "signature_delta" -> signature.append(delta.path("signature").asText(""));
                 // 工具入参被切成任意位置的 JSON 碎片(可能把一个字符串字面量劈成两半),
                 // 只有全部拼完才是合法 JSON,所以这里只累积、不解析。
                 case "input_json_delta" -> {
@@ -647,7 +661,9 @@ public final class AnthropicProvider implements ChatProvider {
         ContentBlock toBlock() {
             return switch (type) {
                 case "text" -> new ContentBlock.Text(text.toString());
-                case "thinking" -> new ContentBlock.Thinking(thinking.toString());
+                case "thinking" -> new ContentBlock.Thinking(thinking.toString(),
+                        signature.isEmpty() ? null : signature.toString());
+                case "redacted_thinking" -> new ContentBlock.Redacted(redactedData == null ? "" : redactedData);
                 case "tool_use" -> {
                     JsonNode input = NODES.objectNode();
                     if (inputStarted) {

@@ -37,23 +37,43 @@ public final class McpTool implements Tool {
      * @return 净化后的注册名
      */
     public static String registeredToolName(String serverName, String toolName) {
-        return sanitizedServerName(serverName) + "_" + toolName;
+        // R543(P1-1)：净化此前只做了一半 —— server 名净化并截到 40，toolName 却原样拼接
+        // 且无总长上限，而上面注释自己写着“不净化会让每轮请求 400 且不可重试”。
+        // 现实里 server 声明的工具名常含 . / 空格 / 中文 / :（如 `GitHub: Create Issue`），
+        // 一旦接入这种 server 就是每轮 400；OpenAI 侧网关多宽容，于是表现为
+        // “同一个 server 在 OpenAI 能用、在 Claude 全线崩”，极难定位。
+        String server = sanitizedServerName(serverName);
+        int budget = MAX_REGISTERED_NAME - server.length() - 1;
+        if (budget < 1) {
+            budget = 1;
+        }
+        String tool = sanitizeIdentifier(
+                toolName == null || toolName.isBlank() ? "unnamed" : toolName, budget, "tool");
+        return server + "_" + tool;
     }
+
+    /** Anthropic 对工具名的硬上限（{@code [a-zA-Z0-9_-]{1,128}}）。 */
+    static final int MAX_REGISTERED_NAME = 128;
 
     /**
      * server 名净化:非法字符替换为 '_',截断到 40 字符(全名 128 上限的余量留给 toolName)。
      * 全部非法时回退 "mcp"。净化只影响注册名,错误信息等场景仍用原始名。
      */
     public static String sanitizedServerName(String serverName) {
-        String s = serverName == null ? "" : serverName;
+        return sanitizeIdentifier(serverName, 40, "mcp");
+    }
+
+    /** 标识符净化器唯一实现：非法字符转 '_'、截到 maxLen、全非法回退 fallback。 */
+    private static String sanitizeIdentifier(String raw, int maxLen, String fallback) {
+        String s = raw == null ? "" : raw;
         StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < s.length() && sb.length() < 40; i++) {
+        for (int i = 0; i < s.length() && sb.length() < maxLen; i++) {
             char c = s.charAt(i);
             boolean ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
                     || (c >= '0' && c <= '9') || c == '_' || c == '-';
             sb.append(ok ? c : '_');
         }
-        return sb.length() == 0 ? "mcp" : sb.toString();
+        return sb.length() == 0 ? fallback : sb.toString();
     }
 
     private final McpClient client;
@@ -104,10 +124,14 @@ public final class McpTool implements Tool {
                                                String serverName,
                                                dev.jclaudecode.tool.Tool tool) {
         String prevServer = serverNameOf(tools.get(tool.spec().name()));
-        if (prevServer != null && !prevServer.equals(serverName)) {
-            System.err.println("[警告] MCP 工具 " + tool.spec().name() + " 同时由 server \""
-                    + prevServer + "\" 与 \"" + serverName
-                    + "\" 提供(注册名前缀净化后冲突),后注册的覆盖先注册的;建议在 .mcp.json 改名区分");
+        if (prevServer != null) {
+            // R543(P3-6)：旧条件排除“同一个 server 内部”碰撞。但 toolName 现在也参与净化，
+            // `x.y`/`x_y` 这类同 server 碰撞概率反而上升 —— 不告警就是静默覆盖。
+            boolean sameServer = serverName.equals(prevServer);
+            System.err.println("[警告] MCP 工具注册名 " + tool.spec().name() + " 发生碰撞"
+                    + (sameServer ? "（同一 server \"" + serverName + "\" 内两个工具净化后同名）"
+                            : "（server \"" + prevServer + "\" 与 \"" + serverName + "\" 前缀净化后冲突）")
+                    + "，后注册的覆盖先注册的；建议在 .mcp.json 或 server 侧改名区分");
         }
         tools.register(tool);
     }

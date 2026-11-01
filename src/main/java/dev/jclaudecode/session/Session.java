@@ -301,6 +301,15 @@ public final class Session {
                             block.path("source_path").asText(null)));
                     case "tool_result" -> blocks.add(new ContentBlock.ToolResult(
                             block.path("tool_use_id").asText(), block.path("content").asText(""), block.path("is_error").asBoolean(false)));
+                    // R543(P0-1)：读写必须对称。此前 switch 没有 thinking 分支，于是落盘的思考块
+                    // 在 --resume 时被静默丢弃 —— 它反倒消除了“回传缺 signature”的症状（看起来能自愈），
+                    // 代价是：① 写得出、读不回（/export 却能导出 [思考]）；② 一补上 signature 就必须同时
+                    // 补这里，否则新存的签名块仍旧读不回来。redacted_thinking 同理。
+                    case "thinking" -> blocks.add(new ContentBlock.Thinking(
+                            block.path("thinking").asText(""),
+                            block.hasNonNull("signature") ? block.path("signature").asText("") : null));
+                    case "redacted_thinking" -> blocks.add(new ContentBlock.Redacted(
+                            block.path("data").asText("")));
                 }
             }
         }

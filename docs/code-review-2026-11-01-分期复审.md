@@ -12,7 +12,7 @@
 |---|---|---|---|
 | **A** | 安全与权限面：`PermissionGate` / `PathSafety` / `ProjectTrust` / `Hooks` / `SettingsManager` / `BashTool` / `ShellRunner` / `Goal*` / `Web*` / `SubAgents` / `JsonSchemaGuard` | **P0×1 + P1×5 + P2×5 + P3×3** | ✅ 本轮全修 P0/P1 + P2 两项，余下入挂账 |
 | **B** | 核心循环与工具执行面（`loop` + 工具执行/状态侧） | **P1×1 + P2×9 + P3×4** | ✅ R542 已修（P1+P2 全修、P3 全修） |
-| **C** | LLM 协议 / 网络 / MCP 面（`llm` / `net` / `mcp`） | — | ⏳ |
+| **C** | LLM 协议 / 网络 / MCP 面（`llm` / `net` / `mcp`） | **P0×1 + P1×2 + P2×4 + P3×11** | ✅ R543 已修（P0/P1/P2 全修 + P3 中 4 项），余下入挂账 |
 | **D** | 交互层与会话状态面（`tui` / `cli` / `session` / `model`） | — | ⏳ |
 
 ---
@@ -246,3 +246,98 @@ P2-9（RepoMap 整读大文件）与 P3-3（FileStateCache 无上限）在 `docs
 **挂账（B 批未修，需接口面变更或真机验证）**：`normalizeMessages` 与压缩后序列的**端到端**`SessionSequenceAssert`
 用例（评审测试锚点 1/3，需构造必触发压缩的长会话）；ToolRegistry 重名覆盖维持现状（类注释已声明取舍，
 当前注册源不产生重名）；A 批遗留的 P2-8/P2-9/P2-10 仍在台账。
+
+---
+
+## 4. 批次 C：LLM 协议 / 网络 / MCP 面（R543，2026-11-01）
+
+范围：`llm/` 16 个、`net/` 3 个、`mcp/` 17 个（共 36 个文件）。结论：**P0×1 / P1×2 / P2×4 / P3×11**；
+本轮修完 P0+P1+P2 全部以及 P3 中 4 项，其余入挂账。会话协议不变量的历史坑（e305787/R512/R517/R518-批次3/R491）
+**全部回归通过**；`JsonRpcClient` 配对、stdio 双流/进程树、`McpProcessEnv` 只列名不列值、PKCE/state、
+代理凭据掩码、R507 `sameOriginEndpoint` 均确认封住。
+
+### 4.1 P0-1：Anthropic 扩展思考回传缺 `signature` → 开 `/effort` 后同会话第二轮起必 400且不可自愈
+
+官方硬契约：“signature 是加密后的完整推理，多轮与 tool-use 回传时必须原样带回”。本仓把它整条丢了：
+
+- `AnthropicProvider.applyDelta` 无 `signature_delta` 分支 → 落到 `default` 静默丢弃
+- `ContentBlock.Thinking(String thinking)` 无该字段，`toJsonNode()` 只写 `{type, thinking}`
+- 全仓 `signature` 关键字 **0 命中**（含测试）——删掉累积逻辑不会有任何用例变红
+- 后果：第二轮请求体里的 thinking 块无 signature → `400 invalid_request_error` →
+  `WithRetry` 对 400 返回 -1（不重试）→ **该会话内彻底不可用**（即 notes/386 已发布的 `/effort` 能力）
+- 更阴险的是“看似能恢复”来自**巧合**：`Session.parseMessage` 的 switch 没有 `case "thinking"`，
+  `--resume` 时思考块被静默丢弃——不能把它当拦截点（一旦有人补齐 Session 而不补 signature，
+  缺陷会从“会话内失败”升级为“会话永久损坏”）
+
+**修复**（四处同源，一批改齐）：`Thinking(thinking, signature)`（单参构造保留兼容）、
+`toJsonNode` 仅在签名非空时写（**写空串会被服务端当成篡改拒绝**）、`BlockBuilder` 累积
+`signature_delta`（并从 start 帧收已有签名）、`Session` 补 `case "thinking"/"redacted_thinking"` 使读写对称。
+**P3-9（`redacted_thinking` 落 `default -> null` 被整块丢）属同一契约**，本轮一并修：
+新增 `ContentBlock.Redacted(data)` 并原样回传。
+
+### 4.2 P1 两项
+
+- **P1-1** `McpTool.registeredToolName` 净化只做了一半：server 名截 40，**toolName 原样拼接且无 128 总长上限**，
+  而同函数注释自己写着“不净化会让每轮请求 400 且不可重试”。server 声明的工具名常含 `.`/空格/中文/`:`
+  （如 `GitHub: Create Issue`）——一旦接入就是每轮 400，而 OpenAI 侧网关宽容，表现为
+  “同一个 server 在 OpenAI 能用、在 Claude 全线崩”。测试只用干净的 `echo` 做 toolName，两条都无覆盖。
+  → 抽 `sanitizeIdentifier(raw, maxLen, fallback)` 单一实现，toolName 按 128 余量净化截断；
+  注册/注销本就共用 `registeredToolName`，改完自动一致（不会重演 R539 幽灵工具）。
+  **P3-6 同批修**：旧告警条件排除“同一个 server 内部”碰撞，而 toolName 现在参与净化使这类碰撞概率
+  上升（`x.y`/`x_y`），现同/跨 server 两类都告警。
+- **P1-2** `/models` 的 `URI.create`/`HttpRequest.newBuilder` 抛未检查 `IllegalArgumentException`，
+  而调用方只 catch `InterruptedException`/`IOException` → BASE_URL 写成 `api.openai.com/v1`（缺 scheme）
+  或含空格时 **REPL 进程直接退出**。同一方法的 JSON 解析分支早已为同样问题把 ISE 转 IOException，
+  URL 分支是漏网的那一处 → 两处各自包成可读 IOException。（B 批“未检查异常不得炸穿”在本面的同族漏网）
+
+### 4.3 P2 四项
+
+| 项 | 位置 | 缺陷 | 修法 |
+|---|---|---|---|
+| P2-1 | `AgentLoop:540` vs `WithRetry:46` | 重试口径两张表：`WithRetry` 在 `attempt>=MAX_ATTEMPTS` 才返回 -1，而循环上界正是 `MAX_ATTEMPTS` ⇒ **末次失败仍为退避睡觉**（网关 `Retry-After: 30` 时用户白等 30 秒才拿到本可立即给出的错误） | 加“已无下一次请求则 break”；`MAX_TURN_DURATION` 不再被末次空等白吃 |
+| P2-2 | `McpClient:457/498` | R508 的会话过期自愈只封了 `tools/call`/`tools/list`；`resources/read` 与 `prompts/get` 仍直调裸 `rpc.call` → server 重启/TTL 到期后这两个入口永久失败，且绕过 `lastError` 记账→面板显示“正常” | 改走 `rpcCall`（自愈+记账入口） |
+| P2-3 | 本面 6 处 + `readLimited` | B 批 `TruncateService.safeCut` 同族漏网：Anthropic/OpenAI 错误体截 500、`HttpTransport` 截 `TRUNCATE_LIMIT`、`McpClient.recordError` 截 200、`OAuthFlow` 3 处截 200、`ModelDiscovery` 截 120 —— 错误消息在 MCP/OAuth 场景几乎必然含中文 | 全部改走 `safeCut`（`readLimited` 的按字节切属更底层同族形态，入挂账） |
+| P2-4 | `OAuthCallbackServer:109` | 取 `rawQuery` 却**不解码**，而 `OAuthFlow` 发 token 请求时又 `urlEncode` 一次 → code 里的 `+`/`=`（Microsoft/Google/企业 IdP 常见）被二次编码（`abc%2Bdef`→`abc%252Bdef`）→ 永远 `invalid_grant`，表现为“授权页成功、CLI 一直失败”。旧测试 5 条用例的 code 全是字母数字 | 按 RFC 6749（form 语义）百分号解码一次，得**真实值**；下游 `urlEncode` 是手写 RFC 3986（`+`→`%2B`）→ 两侧口径合一；畸形序列退回原串不抛 |
+
+### 4.4 P3 本轮顺手修的 4 项
+
+- **P3-2** `HttpTransport.maybeOpenGetStream` 用 `catch (Exception)` 吞掉 `http.send` 的
+  `InterruptedException` 且**不恢复中断位**（同文件另三处都做对了，单点口径漂移）→ 单独分支恢复标志；
+  顺手把内联的关流代码抽成 `closeGetStreamQuietly()`（两处内联＝“新增分支容易忘了关”）。
+- **P3-3** 同函数**被中断分支不关底层流**（超时分支做了）→ 违反其 javadoc 自陈纪律（“中断线程不足以
+  唤醒阻塞在 socket 上的 readLine”）⇒ 连接泄漏；现与超时分支对齐。
+- **P3-9** `redacted_thinking` 丢弃→随 P0-1 一并修（见 4.1）。
+- **P3-11/P3-10 文档债**：`ContentBlock` 类注释仍写“当前上游 provider 不会产出该块”（早已在产出，
+  正是“回传契约没被认真想过”的心理暗示来源）→ 重写；`Transports`/`HttpTransport` 把“IAE 穿透、
+  调用方自行捕获”写成已知偏差，而两个真实调用方其实都拦住了 → 本批已把 `/models` 补齐（不再依赖该偏差）。
+
+### 4.5 未修（入挂账，本批有意不动）
+
+| 项 | 内容 | 为什么不改 |
+|---|---|---|
+| P3-1 | `AnthropicProvider:510` 注释说“index 缺失直接丢弃”，实现 `asInt()` 缺失即 **0** → 多块响应里网关省略 index 会把 block-1 的入参碎片静默拼进 block-0（工具拿到别人的入参） | 修法明确（缺 index 就跳过该帧 + 告警），但要改流解析主分支，与 P0-1 同文不同点，单独一轮更安全 |
+| P3-4 | `rawPost` 硬编码 `Duration.ofSeconds(120)`，未走 `Timeouts`（同面还有 30s/60s/LEGACY_READ_TIMEOUT_MS/stdio 四个数字） | 一致性债，改前需确认服务端对长请求的真实上限 |
+| P3-5 | OpenAI `role:tool` 无 `is_error` 字段，失败信号丢失（模型无从分辨“工具失败”与“成功但输出像报错”，倾向原样重试同一个坏调用） | 协议本身没这个字段（取舍合理）；建议的 `[tool_error] ` 前缀会改变提示词面貌，单独定 |
+| P3-7 | legacy 握手不看 `event:` 字段；`SseFrameParser.feedLine` 在产出事件**前一行**就清了 `eventType`，所 `eventType()` 恒为空串（能力就位但 API 上不可用） | 后果有限（`sameOriginEndpoint`+`JsonRpcClient` 两道兜底把坏帧转成可读错误），但会把格式问题误报成“疑似凭据外发”的安全告警；需改 `SseEvent` 形状 |
+| P3-8 | server 发起的请求（`sampling/createMessage`/`roots/list`/elicitation）带 id 但与本端不同 → 永久跳过且从不回错误 | 规范允许不实现；建议回 `-32601`，属能力声明层面变更 |
+| 其它 | `readLimited` 按字节切 UTF-8（多字节字符尾部恒为 `U+FFFD`）；`recordError` 未过机密掩码（服务端 4xx 回显 `Authorization` 时会原样落终端） | 前者需先定字节→字符边界回退策略；后者建议与 `TruncateService` 合一个 `safeCut + maskSecrets` 组合入口（不逐处补） |
+
+### 4.6 改动与验证（R543）
+
+**代码**（11 个文件）：`ContentBlock`（Thinking+signature / 新增 Redacted）、`Session`（读写对称）、
+`AnthropicProvider`（signature_delta 累积 + start 帧 + redacted + 错误体 safeCut）、
+`OpenAICompatProvider`、`McpTool`（净化单一实现 + 128 上限 + 碰撞告警）、`McpClient`（rpcCall ×2 + safeCut）、
+`HttpTransport`（中断位/关流/抽助手/safeCut）、`ModelDiscovery`（IAE→IOException ×2 + safeCut）、
+`OAuthCallbackServer`（解码）、`OAuthFlow`（safeCut ×3）、`AgentLoop`（末次不空等）。
+
+**测试**（+7 用例，2492→2499）：`AnthropicThinkingSignatureTest`（新建 4 例：累积/回传带 signature/
+redacted 原样往返/无签名不写空串）、`McpToolRegistrationTest.registeredNameIsAlwaysValidAnthropicToolName`、
+`ModelDiscoveryTest.missingSchemeBaseIsReportedAsIOException`、`OAuthCallbackServerTest.percentEncodedParamIsDecodedOnceNotTwice`。
+
+**变异验证（3 处全红，证据存档）**：删 `signature_delta` 累积 → `expected: <SIGN-abc+=> but was: <null>` 与
+`回传给 Anthropic 的 thinking 块必须带 signature expected true but false`；toolName 退回原样拼接 →
+`注册名必须满足 [a-zA-Z0-9_-]{1,128}，实际: ______query.data: 全部`。恢复后 `mvnw test` **2499 全绿**（+JaCoCo 通过）。
+
+**与 A/B 批的交叉**：评审已确认本面**无** `%04d` 双表、无固定 `.tmp`、无裸 `cwd.resolve`（`sameOriginEndpoint`
+已带 scheme/host/port 三重校验）—— 即 A/B 批的三类收口在本面零命中；但 `safeCut`（P2-3）与
+“未检查异常不得炸穿”（P1-2）两处确有同族漏网，已在本批补齐。

@@ -51,6 +51,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 public sealed interface ContentBlock
         permits ContentBlock.Text,
                 ContentBlock.Thinking,
+                ContentBlock.Redacted,
                 ContentBlock.ToolUse,
                 ContentBlock.ToolResult,
                 ContentBlock.Image {
@@ -118,17 +119,48 @@ public sealed interface ContentBlock
     }
 
     /**
-     * 思考块(仅扩展思考场景,骨架期预留)。
+     * 思考块（扩展思考，notes/386）。
      *
-     * <p>当前上游 provider 不会产出该块;保留它是为了让落盘/回放路径提前具备能力,
-     * 将来开启扩展思考时不必改动 {@code Session} 的解析分支。
+     * <p>R543(P0-1)：**必须携带 `signature` 原样回传**。官方对扩展思考的硬契约是
+     * “signature 是加密后的完整推理，多轮与 tool-use 回传时必须原样带回”；丢了它，同会话
+     * 第二轮起 Anthropic 直接返回 {@code 400 invalid_request_error: Invalid signature in thinking
+     * block} —— 而 400 不可重试，等于会话内永久卡死（此前本仓全仓 `signature` 0 命中）。
      *
-     * @param thinking 模型的思考过程文本
+     * @param thinking  模型的思考过程文本
+     * @param signature 加密签名；缺失（旧会话存档/非 Anthropic 源）时为 null，回传时不写该字段
      */
-    record Thinking(String thinking) implements ContentBlock {
+    record Thinking(String thinking, String signature) implements ContentBlock {
+    
+        /** 兼容构造：无签名（仅用于展示/历史存档，不应出现在回传 Anthropic 的新请求里）。 */
+        public Thinking(String thinking) {
+            this(thinking, null);
+        }
+    
         @Override
         public JsonNode toJsonNode() {
-            return JsonNodeFactory.instance.objectNode().put("type", "thinking").put("thinking", thinking);
+            var node = JsonNodeFactory.instance.objectNode().put("type", "thinking")
+                    .put("thinking", thinking == null ? "" : thinking);
+            // 只在有签名时写：写空串会被服务端当成“篡改过的思考块”拒绝
+            if (signature != null && !signature.isEmpty()) {
+                node.put("signature", signature);
+            }
+            return node;
+        }
+    }
+    
+    /**
+     * 被安全策略略去的思考块（redacted_thinking）。
+     *
+     * <p>R543(P0-1 同契约)：官方要求与 thinking 一样**原样回传**（`data` 是不透明密文）。
+     * 旧实现里它落到 `default -> null` 被整块丢弃，回传时同样会触发 400。
+     *
+     * @param data 不透明密文（客户端不得尝试解析）
+     */
+    record Redacted(String data) implements ContentBlock {
+        @Override
+        public JsonNode toJsonNode() {
+            return JsonNodeFactory.instance.objectNode().put("type", "redacted_thinking")
+                    .put("data", data == null ? "" : data);
         }
     }
 

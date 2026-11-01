@@ -347,7 +347,7 @@ public final class McpClient implements AutoCloseable {
     /** R514:记录最近一次失败(截断 200 字符,面板展示用,不影响重试/裁决)。 */
     private void recordError(String message) {
         String msg = message == null ? "未知错误" : message;
-        lastError = msg.length() > 200 ? msg.substring(0, 200) + "…" : msg;
+        lastError = msg.length() > 200 ? dev.jclaudecode.tool.TruncateService.safeCut(msg, 200) + "…" : msg;
     }
 
     /**
@@ -454,7 +454,10 @@ public final class McpClient implements AutoCloseable {
         drainPush(); // round 41 / notes/42 D1
         ObjectNode params = JsonNodeFactory.instance.objectNode();
         params.put("uri", uri);
-        JsonNode result = rpc.call("resources/read", params);
+        // R543(P2-2)：改走带会话自愈 + 记账的 rpcCall。此前只有 tools/call、tools/list 封了
+        // SessionExpiredException 自愈（R508），resources/read 与 prompts/get 仍直调裸 RPC ——
+        // server 重启/会话 TTL 到期后这两个入口会永久失败，而面板还显示“正常”（lastError 未记）。
+        JsonNode result = rpcCall("resources/read", params);
         StringBuilder sb = new StringBuilder();
         int skipped = 0;
         for (JsonNode block : result.path("contents")) {
@@ -495,7 +498,8 @@ public final class McpClient implements AutoCloseable {
         if (arguments != null && arguments.isObject()) {
             params.set("arguments", arguments);
         }
-        JsonNode result = rpc.call("prompts/get", params);
+        // R543(P2-2)：同 readResource，走带自愈与记账的入口
+        JsonNode result = rpcCall("prompts/get", params);
         StringBuilder sb = new StringBuilder();
         int skipped = 0;
         for (JsonNode message : result.path("messages")) {

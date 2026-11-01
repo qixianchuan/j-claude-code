@@ -168,13 +168,13 @@ final class OAuthFlow {
             HttpResponse<String> resp = http.send(request, HttpResponse.BodyHandlers.ofString());
             if (resp.statusCode() != 200) {
                 throw new IOException("OAuth token exchange HTTP " + resp.statusCode() + ": "
-                        + resp.body().substring(0, Math.min(200, resp.body().length())));
+                        + dev.jclaudecode.tool.TruncateService.safeCut(resp.body(), 200));
             }
             var node = new com.fasterxml.jackson.databind.ObjectMapper().readTree(resp.body());
             String accessToken = node.path("access_token").asText(null);
             if (accessToken == null || accessToken.isBlank()) {
                 throw new IOException("OAuth token response missing access_token: "
-                        + resp.body().substring(0, Math.min(200, resp.body().length())));
+                        + dev.jclaudecode.tool.TruncateService.safeCut(resp.body(), 200));
             }
             String refreshToken = node.path("refresh_token").asText(null);
             // RFC 9700 §6.1.2(notes/188 F1):expires_in 缺省=无限期 → 哨兵 0,不再默认 3600
@@ -211,7 +211,7 @@ final class OAuthFlow {
             HttpResponse<String> resp = http.send(request, HttpResponse.BodyHandlers.ofString());
             if (resp.statusCode() != 200) {
                 throw new IOException("OAuth refresh HTTP " + resp.statusCode() + ": "
-                        + resp.body().substring(0, Math.min(200, resp.body().length())));
+                        + dev.jclaudecode.tool.TruncateService.safeCut(resp.body(), 200));
             }
             var node = new com.fasterxml.jackson.databind.ObjectMapper().readTree(resp.body());
             String accessToken = node.path("access_token").asText(null);

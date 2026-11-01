@@ -195,7 +195,7 @@ public final class OpenAICompatProvider implements ChatProvider {
             Map<String, String> hdrs = response.headers().map().entrySet().stream()
                     .collect(java.util.stream.Collectors.toMap(
                             Map.Entry::getKey, e -> String.join("; ", e.getValue()), (a, b) -> a));
-            String truncated = errorBody.length() > 500 ? errorBody.substring(0, 500) + "…" : errorBody;
+            String truncated = errorBody.length() > 500 ? dev.jclaudecode.tool.TruncateService.safeCut(errorBody, 500) + "…" : errorBody;
             throw new HttpStatusException(response.statusCode(), hdrs, truncated);
         }
         // R491(审查 §2.13):与 Anthropic 侧同口径的 SSE 形态校验

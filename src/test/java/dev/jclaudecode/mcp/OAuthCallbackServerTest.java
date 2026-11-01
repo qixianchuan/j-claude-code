@@ -100,4 +100,17 @@ class OAuthCallbackServerTest {
             callback.close();
         }
     }
+
+    @Test
+    void percentEncodedParamIsDecodedOnceNotTwice() {
+        // R543(P2-4)：取的是 rawQuery 却不解码，而 OAuthFlow 发往 token 端点时又 urlEncode 一次 ——
+        // code 里真实存在的 + / =（Microsoft/Google/企业 IdP 常见）被二次编码（abc%2Bdef → abc%252Bdef），
+        // 服务端解出的是错 code → 永远 invalid_grant，表现为"授权页成功、CLI 一直失败"。
+        assertEquals("abc+def", OAuthCallbackServer.extractState("code=x&state=abc%2Bdef"),
+                "rawQuery 必须按百分号解码一次");
+        assertEquals("a b", OAuthCallbackServer.extractState("state=a+b"),
+                "form 语义下 '+' 是空格（RFC 6749 回调按 x-www-form-urlencoded 解析）");
+        assertEquals("%zz", OAuthCallbackServer.extractState("state=%zz"),
+                "畸形百分号序列退回原串，不抛");
+    }
 }

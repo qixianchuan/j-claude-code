@@ -541,6 +541,14 @@ public final class AgentLoop {
                     if (delay < 0) {
                         throw e; // 不可重试,直接抛出
                     }
+                    // R543(P2-1)：末次 attempt 不能再为退避睡觉 —— WithRetry 的口径是
+                    // “attempt >= MAX_ATTEMPTS 才放弃”，而本循环上界正是 MAX_ATTEMPTS，于是
+                    // 最后一次失败（attempt=MAX_ATTEMPTS-1）仍会睡完才出循环：网关回
+                    // Retry-After: 30 时用户盯着“重试…”白等 30 秒，然后拿到本可立即给出的错误。
+                    if (attempt + 1 >= WithRetry.MAX_ATTEMPTS) {
+                        lastException = e;
+                        break; // 没有下一次请求了，不要为它睡觉
+                    }
                     lastException = e;
                     // 借用 ToolObserver 输出重试状态:input 构造假 ObjectNode 携带错误信息,
                     // 非真实工具调用,仅用于 UI 展示(区块模式工具行/TUI 工具面板)。

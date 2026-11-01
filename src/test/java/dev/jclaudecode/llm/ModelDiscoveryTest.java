@@ -93,4 +93,18 @@ class ModelDiscoveryTest {
 
     @TempDir
     java.nio.file.Path dir;
+
+    @Test
+    void missingSchemeBaseIsReportedAsIOException() {
+        // R543(P1-2)：URI.create / HttpRequest.newBuilder 抛的是未检查的 IllegalArgumentException，
+        // 而 /models 的调用方只 catch InterruptedException / IOException —— BASE_URL 写成
+        // `api.openai.com/v1`（缺 scheme）或含空格时，REPL 主循环无兜底，进程直接退出。
+        // 同一方法里 JSON 解析分支早已为同样问题把 ISE 转成 IOException，URL 分支是漏网的那一处。
+        org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException.class,
+                () -> ModelDiscovery.list("api.openai.com/v1", "k", false),
+                "缺 scheme 必须转 IOException（未检查异常会炸穿 REPL 主循环）");
+        org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException.class,
+                () -> ModelDiscovery.list("http://my proxy/v1", "k", false),
+                "含空格的 URL 同样要转 IOException");
+    }
 }

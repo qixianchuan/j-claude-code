@@ -379,23 +379,40 @@ public final class HttpTransport implements Transport {
             t.setDaemon(true); // 守护线程:不阻止 JVM 退出(notes/35 D6 线程纪律)
             getThread = t;
             t.start();
+        } catch (InterruptedException e) {
+            // R543(P3-2)：本 try 块里的 http.send 会抛 InterruptedException —— 旧写法由
+            // catch (Exception) 一并吞掉且不恢复中断位。同文件另三处（L547/L692/L781）都做对了，
+            // 这里是单点口径漂移：不恢复标志会让 /quit / 取消在这条路径上不再响应。
+            Thread.currentThread().interrupt();
+            getStreamUnavailable = true;
+            closeGetStreamQuietly();
         } catch (Exception e) {
             // 网络异常同样降级,不抛出(下行流是增强,不能破坏 POST 往返);同样记为终态。
             getStreamUnavailable = true;
-            // 若异常发生在流已建立之后(如起线程失败),补关底层流防泄漏
-            if (getRawIn != null) {
-                try {
-                    getRawIn.close();
-                } catch (IOException ignored) {
-                    // R498:刻意忽略。这里已经在"下行流不可用"的异常路径上,关流失败既无法补救
-                    // 也没有可执行的动作;把它记日志只会污染用户终端。判据:空 catch 必须能说出
-                    // "为什么忽略是安全的",而不是"懒得写"。
-                }
-                getRawIn = null;
+            // 降级两条路径（中断/异常）共用同一个关流出口，不再各自内联一份
+            closeGetStreamQuietly();
+        }
+    }
+
+    /**
+     * 静默关闭下行 GET 流的底层资源（幂等）。
+     *
+     * <p>R543(P3-2)：异常降级与中断两条出口都需要它。旧写法是在 catch (Exception) 里内联一份，
+     * 新增分支很容易忘了关 —— “同一个事实两张表”的另一种形态。
+     */
+    private void closeGetStreamQuietly() {
+        if (getRawIn != null) {
+            try {
+                getRawIn.close();
+            } catch (IOException ignored) {
+                // R498:刻意忽略。这里已经在"下行流不可用"的异常路径上,关流失败既无法补救
+                // 也没有可执行的动作;把它记日志只会污染用户终端。判据:空 catch 必须能说出
+                // "为什么忽略是安全的",而不是"懒得写"。
             }
-            if (getIn != null) {
-                getIn = null; // BufferedReader 由 drainGetStream 的 finally 关
-            }
+            getRawIn = null;
+        }
+        if (getIn != null) {
+            getIn = null; // BufferedReader 由 drainGetStream 的 finally 关
         }
     }
 
@@ -691,6 +708,9 @@ public final class HttpTransport implements Transport {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             future.cancel(true);
+            // R543(P3-3)：与超时分支（:689）同纪律——中断线程不足以唤醒阻塞在 socket 上的
+            // readLine，不关底层流就是连接泄漏（那条 InputStream + socket 永不释放）。
+            closeLegacyStream();
             throw new IOException("读取被中断", e);
         } catch (ExecutionException e) {
             throw new IOException("旧协议流读取失败", e.getCause());
@@ -955,7 +975,7 @@ public final class HttpTransport implements Transport {
 
     /** 截断响应体后再放进错误信息:把整个 HTML 错误页塞进异常消息只会淹没真正的原因。 */
     private static String truncate(String s) {
-        return s == null ? "" : (s.length() <= TRUNCATE_LIMIT ? s : s.substring(0, TRUNCATE_LIMIT) + "...");
+        return s == null ? "" : (s.length() <= TRUNCATE_LIMIT ? s : dev.jclaudecode.tool.TruncateService.safeCut(s, TRUNCATE_LIMIT) + "...");
     }
 
     /**

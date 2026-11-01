@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -87,5 +88,23 @@ class McpToolRegistrationTest {
                         + "(与注册名同源),否则 tools/list_changed 刷新会留下幽灵工具(R539)");
         assertTrue(src.contains("McpTool.unregister(tools, server.name(), t.name())"),
                 "TUI 的 list_changed 刷新应走 McpTool.unregister(与注册名同源)");
+    }
+
+    @Test
+    void registeredNameIsAlwaysValidAnthropicToolName() {
+        // R543(P1-1)：净化此前只做了一半 —— server 名净化截 40，toolName 却原样拼接且无总长
+        // 上限，而同文件注释自己写着"不净化会让每轮请求 400 且不可重试"。现实里 server 声明的
+        // 工具名常含 . / 空格 / 中文 / :（如 `GitHub: Create Issue`），一旦接入就是每轮 400；
+        // OpenAI 侧网关多宽容，于是表现为"同一个 server 在 OpenAI 能用、在 Claude 全线崩"。
+        String n = McpTool.registeredToolName("我的服务器", "query.data: 全部");
+        assertTrue(java.util.regex.Pattern.matches("[a-zA-Z0-9_-]{1,128}", n),
+                "注册名必须满足 Anthropic 的 [a-zA-Z0-9_-]{1,128}，实际: " + n);
+        assertTrue(McpTool.registeredToolName("s".repeat(40), "t".repeat(300)).length() <= 128,
+                "总长必须有上限 —— server 截 40 而 toolName 不截等于没设上限");
+        assertEquals("mcp_unnamed", McpTool.registeredToolName(null, null),
+                "两侧都缺失时也要得到合法且确定的名字（server 回退 mcp、tool 回退 unnamed）");
+        String allIllegal = McpTool.registeredToolName("***", "???");
+        assertTrue(java.util.regex.Pattern.matches("[a-zA-Z0-9_-]{1,128}", allIllegal),
+                "全非法字符也必须产出合法名（转 '_'、不产生空段）: " + allIllegal);
     }
 }
