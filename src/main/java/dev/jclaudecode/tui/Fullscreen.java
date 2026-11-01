@@ -146,6 +146,45 @@ public final class Fullscreen implements AutoCloseable {
     }
 
     /**
+     * 测试缝隙(P0-1 权限确认交互补测):原样返回 {@link #approver()} 的结果。
+     *
+     * <p>为什么需要:权限提示是全仓唯一"用户按一个键就决定是否放行命令"的入口,但它此前
+     * 只能经 {@link #loop()} 驱动,而 loop() 需要真实终端与真实 worker —— 于是
+     * {@code wait/notifyAll} 这段跨线程协商 0 覆盖。本方法只改可见性,<b>不改任何行为</b>:
+     * bypass 时同样返回 {@code alwaysAllow},否则返回同一个匿名协作式 approver。
+     *
+     * <p>生产代码不使用本方法(只经 {@code newLoop} 调 {@code approver()}),
+     * 与 {@link #stateForTest()} / {@link #runningForTest()} 同款测试缝隙。
+     *
+     * @return 与生产路径完全相同的权限确认器
+     */
+    Approver approverForTest() {
+        return approver();
+    }
+
+    /**
+     * 测试缝隙(P0-1):当前是否有挂起的权限请求。
+     *
+     * <p>测试要先确认 worker 已提交请求,再去应答 —— 否则键会落到
+     * {@link #resolvePermissionIfPending} 的"无挂起请求"分支而丢失,worker 将永久 {@code wait()}。
+     *
+     * @return true 表示 worker 已提交请求、尚待主线程应答
+     */
+    boolean hasPendingPermissionForTest() {
+        return permRequest != null;
+    }
+
+    /**
+     * 测试缝隙(P0-1):暴露主线程应答入口,与 {@link #loop()} 内调用的是同一个方法。
+     *
+     * @param key 本次读到的键(可为 null,语义同生产路径:非 CHAR/无法识别一律 DENY)
+     * @return 同 {@link #resolvePermissionIfPending}
+     */
+    boolean resolvePermissionIfPendingForTest(Keys.Key key) {
+        return resolvePermissionIfPending(key);
+    }
+
+    /**
      * 可注入构造器(notes/273,round 337):测试经 {@code terminal} 注入 jline dumb 终端
      * (非 system,不碰真实 tty)以驱动分支逻辑;生产路径传 {@code null},loop() 自行构建
      * 系统终端,行为与旧构造器完全一致。

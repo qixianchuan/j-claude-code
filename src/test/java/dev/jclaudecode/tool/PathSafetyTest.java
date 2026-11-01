@@ -114,6 +114,48 @@ class PathSafetyTest {
         }
     }
 
+    /**
+     * 反方向:cwd 内一个指向 cwd 外的目录链接,其内容必须判为越界(审查 P1-6)。
+     *
+     * <p><b>为什么要单独一条</b>:{@link #symlinkInsideCwdIsRejected} 才是"逃逸方向"的
+     * 标准用例,但它依赖 {@code Files.createSymbolicLink} —— 未开开发者模式的 Windows
+     * 上建出来是不可用的链接,该用例只能 abort。本用例改用 {@link #dirLinkTo}
+     * (Windows 走 {@code mklink /J} junction,免特权),于是"链接逃逸必须拒绝"这条
+     * 安全性质在 Windows 上也有真实覆盖,而不是只剩 {@link #realPathUnderLinkedCwdIsInside}
+     * 那个放行方向。
+     *
+     * <p>被测判定是 {@link PathSafety#isInside}:它只看<b>真实路径</b>,而 junction /
+     * symlink 在 {@code toRealPath} 下都会解开到区外目标 —— 所以这里钉住的是
+     * "链接形态不能成为越界通行证"。
+     *
+     * <p>链接创建失败 = 平台适配缺陷,<b>fail 而非 skip</b>(与同类用例一致:
+     * 静默跳过会让本回归在目标平台上直接消失)。
+     */
+    @Test
+    void dirLinkEscapeIsRejected() throws Exception {
+        Path cwd = Files.createDirectories(dir.resolve("esc-proj"));
+        Path outside = Files.createDirectories(dir.resolve("esc-outside"));
+        Files.writeString(outside.resolve("secret.txt"), "outside-only");
+        Path escape = dirLinkTo(cwd.resolve("escape"), outside);
+
+        try {
+            // 自检:链接必须真的能穿透到区外内容,否则后面的"拒绝"是空断言
+            assertTrue(Files.exists(escape.resolve("secret.txt")),
+                    "链接自检:应能经链接访问 cwd 外的目标内容");
+            assertFalse(PathSafety.isInside(cwd, escape),
+                    "cwd 内指向 cwd 外的目录链接不应视为 cwd 内");
+            assertFalse(PathSafety.isInside(cwd, escape.resolve("secret.txt")),
+                    "经越界链接访问到的文件同样不应视为 cwd 内");
+            assertThrows(ToolException.class, () -> PathSafety.resolveInside(cwd, "escape"),
+                    "严格策略必须拒绝越界链接本身");
+            // 指向区外不可写路径的新建文件同样要堵:父目录是越界链接
+            assertThrows(ToolException.class, () -> PathSafety.resolveInside(cwd, "escape/new.txt"),
+                    "经越界链接新建文件必须被拒绝,否则 Write 可在区外落盘");
+        } finally {
+            Files.deleteIfExists(escape);
+        }
+    }
+
     /** 建目录链接:Windows 走 junction(免特权),其它平台走符号链接;失败即 fail。 */
     private static Path dirLinkTo(Path link, Path target) throws Exception {
         boolean windows = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
