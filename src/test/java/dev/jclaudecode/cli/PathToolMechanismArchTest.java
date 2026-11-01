@@ -52,4 +52,25 @@ class PathToolMechanismArchTest {
         }
         return hasPath ? "path" : null;
     }
+
+    /**
+     * R541(P2-7)：机制其实由**两张表**拼成 —— {@code PATH_PARAM_FIELDS} 算 insideCwd，
+     * {@code primaryValue()} 取规则匹配用的主值。旧断言只钉了前者，于是 RepoMap 出现在
+     * PATH_PARAM_FIELDS 却不在 primaryValue 的 switch 里：目录级规则（{@code RepoMap(src)}）
+     * 永远不命中，只剩整工具粒度且无人报警。本用例把两张表钉成双向一致。
+     */
+    @Test
+    void primaryValueTableCoversEveryRegisteredPathTool() throws Exception {
+        java.lang.reflect.Method m = AgentLoop.class
+                .getDeclaredMethod("primaryValue", String.class, JsonNode.class);
+        m.setAccessible(true);
+        for (Map.Entry<String, String> e : AgentLoop.PATH_PARAM_FIELDS.entrySet()) {
+            JsonNode input = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance
+                    .objectNode().put(e.getValue(), "x/y");
+            Object got = m.invoke(null, e.getKey(), input);
+            assertEquals("x/y", got, "机制两张表不一致：" + e.getKey()
+                    + " 在 PATH_PARAM_FIELDS 里声明了 " + e.getValue()
+                    + "，但 primaryValue 取不到主值（取不到 = 带参规则永不命中）");
+        }
+    }
 }

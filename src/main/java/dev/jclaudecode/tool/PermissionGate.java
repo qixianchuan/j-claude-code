@@ -544,7 +544,9 @@ public final class PermissionGate {
 
     private Verdict checkInner(String toolName, String primaryValue, boolean toolReadOnly, boolean insideCwd,
                                Path cwd) {
-        if (matchesAny(denyRules, toolName, primaryValue)) {
+        // R541(P0-1)：路径类规则按"同一资源的多写法"匹配（deny/allow 两侧同口径）
+        List<String> ruleTargets = ruleTargets(toolName, primaryValue, cwd);
+        if (matchesAny(denyRules, toolName, ruleTargets)) {
             return Verdict.DENIED;
         }
         // round 340 补漏:deny 规则(前缀形态)只对整串命令匹配一次,复合命令中段的
@@ -604,7 +606,7 @@ public final class PermissionGate {
         }
         // ADR-003 round 28 补漏:allow 规则路径也要做复合命令防护,
         // 否则"链式命令免确认"的注入洞会从 allow 规则重新打开
-        if (isAllowedByAllowRules(toolName, primaryValue)) {
+        if (isAllowedByAllowRules(toolName, primaryValue, cwd)) {
             return Verdict.ALLOWED;
         }
         return Verdict.ASK;
@@ -630,11 +632,13 @@ public final class PermissionGate {
      * @param primaryValue 规则匹配用主值(Bash 命令串 / 文件路径),可为 null
      * @return true 表示 allow 规则允许放行;false 落到 ASK
      */
-    private boolean isAllowedByAllowRules(String toolName, String primaryValue) {
+    private boolean isAllowedByAllowRules(String toolName, String primaryValue, Path cwd) {
         // 非 Bash 工具的主值是文件路径("a;b/c.txt"是合法文件名),不做复合命令防护
         if (!"Bash".equals(toolName) || primaryValue == null) {
-            return matchesAny(allowRules, toolName, primaryValue)
-                    || matchesIn(sessionAllows, toolName, primaryValue);
+            // R541(P0-1)：路径规则同样按多写法匹配，与 deny 侧对称
+            List<String> targets = ruleTargets(toolName, primaryValue, cwd);
+            return matchesAny(allowRules, toolName, targets)
+                    || matchesIn(sessionAllows, toolName, targets);
         }
         // 命令替换:规则即使命中也放弃放行(宁可错问,不间接执行任意命令)
         if (containsAnyToken(primaryValue, COMMAND_SUBSTITUTION_TOKENS)) {
@@ -957,6 +961,76 @@ public final class PermissionGate {
         return false;
     }
 
+    /**
+     * R541(P0-1)：路径类工具的"同一资源的全部合法写法"。
+     *
+     * <p>为什么需要：规则匹配此前拿模型给的**字面量**直接比对，于是
+     * {@code deny: ["Read(./.env)"]} 只能命中 {@code ./.env} 一种写法 —— 而
+     * {@code .env} / {@code ././.env} / {@code \.env} / {@code sub/../.env} / 绝对路径
+     * 指的是**同一个文件**，官方文档示例（USAGE.md、srs.md、notes/13）的 deny
+     * 因此可被模型零确认绕过。deny 取严（多写法都算命中），allow 同样取严
+     * （授权 {@code Read(src/a.txt)} 也应覆盖 {@code ./src/a.txt}，两侧口径一致
+     * 才不会出现"能绕 deny 却不能走 allow"的不对称）。
+     *
+     * <p>Bash 主值是命令串不是路径，不参与写法扩展（复合命令另有拆段裁决）。
+     */
+    static final Set<String> PATH_RULE_TOOLS = Set.of("Read", "Write", "Edit", "Glob", "Grep", "RepoMap");
+
+    static List<String> ruleTargets(String toolName, String primaryValue, Path cwd) {
+        if (primaryValue == null) {
+            // 主值为 null 时仍要保留“一次匹配机会”，否则**裸工具规则**（allow=["Bash"] 这种
+            // 无括号形态，只看工具名）会因为 targets 为空而失效 —— PermissionGateSurvivorTest 抓到了这一点。
+            List<String> nullish = new ArrayList<>();
+            nullish.add(null);
+            return nullish;
+        }
+        if (cwd == null || !PATH_RULE_TOOLS.contains(toolName)) {
+            return List.of(primaryValue);
+        }
+        List<String> out = new ArrayList<>();
+        out.add(primaryValue);
+        try {
+            Path raw = Path.of(primaryValue);
+            Path abs = (raw.isAbsolute() ? raw : cwd.resolve(raw)).normalize();
+            if (!out.contains(abs.toString())) {
+                out.add(abs.toString());
+            }
+            Path base = cwd.toAbsolutePath().normalize();
+            if (abs.startsWith(base)) {
+                String rel = base.relativize(abs).toString();
+                if (!out.contains(rel)) {
+                    out.add(rel);
+                }
+                String dotSlash = "./" + rel.replace('\\', '/');
+                if (!out.contains(dotSlash)) {
+                    out.add(dotSlash);
+                }
+            }
+        } catch (IllegalArgumentException ignored) {
+            // 非法路径形态（InvalidPathException 是 IllegalArgumentException 的子类，如 Windows 非法字符）：
+            // 只按原字面处理，不崩
+        }
+        return List.copyOf(out);
+    }
+
+    private static boolean matchesAny(List<String> rules, String toolName, List<String> targets) {
+        for (String target : targets) {
+            if (matchesAny(rules, toolName, target)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean matchesIn(Set<String> rules, String toolName, List<String> targets) {
+        for (String target : targets) {
+            if (matchesIn(rules, toolName, target)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** 顺序敏感的列表扫描:规则按用户书写顺序生效,先命中的先决断(不做"最具体者优先"的隐式排序)。 */
     private static boolean matchesAny(List<String> rules, String toolName, String primaryValue) {
         for (String rule : rules) {
@@ -1020,6 +1094,10 @@ public final class PermissionGate {
         // `remove-item` 等于没有;非 Bash 工具(Read/Edit/...)的值是文件路径,
         // 在 Linux 上大小写有语义,误放开路径规则比让规则失效更危险 → 保持敏感。
         boolean bash = toolName.equalsIgnoreCase("Bash");
+        // R541(P1-6)：正则形态先让路（其中的 * 是正则量词，不是非法信号）
+        if (isMalformedWildcard(spec)) {
+            warnMalformedRule(rule);
+        }
         if (spec.startsWith("/") && spec.endsWith("/") && spec.length() > 2) {
             String regex = spec.substring(1, spec.length() - 1);
             try {
@@ -1040,5 +1118,29 @@ public final class PermissionGate {
                     : primaryValue.startsWith(prefix);
         }
         return bash ? primaryValue.equalsIgnoreCase(spec) : primaryValue.equals(spec);
+    }
+
+    /** 已告警过的非法规则（每条只提示一次，避免每次工具调用刷屏）。 */
+    private static final Set<String> WARNED_RULES = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
+     * R541(P1-6)：`*` 出现但不在结尾（且不是正则形态）——这类规则只会落到 equals 分支，
+     * 永远匹配不上。提为包内纯函数是为了把“什么算非法”钉在测试里（捕获 stderr 在
+     * 并行执行下会互相干扰，不适合做断言）。
+     */
+    static boolean isMalformedWildcard(String spec) {
+        return spec != null && spec.indexOf('*') >= 0 && !spec.endsWith("*") && !spec.startsWith("/");
+    }
+
+    /**
+     * R541(P1-6)：`*` 不在结尾的规则形态（如 {@code Read(*.env)}、{@code Bash(git * status)}）
+     * 只会落到最后的 equals 分支 —— 永不命中，deny 侧等于没写而用户毫无提示。
+     * 与 R451 口径一致：“规则悄悄不生效比报错更坑”，故打一行告警并给出可用写法。
+     */
+    private static void warnMalformedRule(String rule) {
+        if (WARNED_RULES.add(rule)) {
+            System.err.println("[警告] 权限规则的 * 不在结尾，该规则永不生效（deny 写了等于没写）: " + rule
+                    + " —— 前缀请写 Bash(git *)，中间通配请改正则形态 Bash(/git .* status/)");
+        }
     }
 }

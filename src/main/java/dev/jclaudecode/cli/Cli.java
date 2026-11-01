@@ -341,7 +341,7 @@ public final class Cli {
 
         ChatProvider provider;
         try {
-            provider = Providers.fromEnv(modelOverride);
+            provider = providerForRun(modelOverride);
         } catch (RuntimeException e) {
             System.err.println(e.getMessage());
             return 2;
@@ -427,6 +427,37 @@ public final class Cli {
         tools.register(new WebSearchTool());
         tools.register(new ToolSearchTool(tools)); // 检索全部注册工具(内置+MCP,FR-18/notes/30)
         return tools;
+    }
+
+    /**
+     * provider 工厂缝隙(R541,台账 P2-7)。
+     *
+     * <p><b>为什么需要</b>:{@link dev.jclaudecode.llm.Providers#fromEnv} 只读环境变量
+     * ({@code ANTHROPIC_API_KEY} 等),而测试进程内改不了环境变量 —— 于是 {@link #run} 里
+     * "provider 就绪之后"的整段非交互装配(建会话 → 写 meta → registerTaskTool →
+     * HeadlessOutput 组装 → 退出码映射)一格都驱动不到,台账因此记 {@code Cli.run()}
+     * 非交互分支只有 5% 覆盖。缝隙注入假 provider 后,跑的是**真实**的 {@code run()} 全流程。
+     *
+     * <p><b>不是产品配置项</b>:只能通过包内 {@link #providerFactoryForTest} 改,生产路径
+     * 恒为默认实现 {@code Providers::fromEnv};行为与加缝隙前逐字一致。
+     *
+     * <p><b>用毕必须复原</b>:本仓 surefire 刻意不开并行、共用一个 fork JVM,漏一份假
+     * provider 给后续用例会污染整个测试会话 —— 测试须在 {@code @AfterEach} 传 {@code null} 还原。
+     */
+    interface ProviderFactory {
+        ChatProvider create(String modelOverride);
+    }
+
+    private static ProviderFactory providerFactory = Providers::fromEnv;
+
+    /** 注入 provider 工厂;传 {@code null} 恢复生产实现(测试 {@code @AfterEach} 用)。 */
+    static void providerFactoryForTest(ProviderFactory factory) {
+        providerFactory = factory == null ? Providers::fromEnv : factory;
+    }
+
+    /** 按当前配置构建 provider(生产 = 环境变量;测试 = 注入的工厂)。 */
+    static ChatProvider providerForRun(String modelOverride) {
+        return providerFactory.create(modelOverride);
     }
 
     /** 统一构建 AgentLoop(初始与 /model 重建共用,notes/14 D2);systemPrompt 为分层组装结果。 */
@@ -1679,7 +1710,7 @@ public final class Cli {
                 model = fromMeta;
             }
         }
-        ChatProvider provider = Providers.fromEnv(model);
+        ChatProvider provider = providerForRun(model);
         System.err.println("对话模型: " + provider.info().displayName());
         return new ResumedSession(session, provider);
     }
@@ -2331,7 +2362,11 @@ public final class Cli {
                 Files.createDirectories(settingsFile.getParent());
             }
             root.put("theme", name);
-            mapper.writerWithDefaultPrettyPrinter().writeValue(settingsFile.toFile(), root);
+            // R541(P1-4)：这里写的正是安全设置文件（permissions/hooks 同一份）—— 必须走原子写。
+            // 旧的 writeValue(toFile) 直接截断，ENOSPC/断电/进程被杀会留下半截 JSON，
+            // 而那层的解析失败降级为"空层"（deny 一起消失，fail-open）。
+            dev.jclaudecode.tool.SettingsManager.writeAtomically(settingsFile,
+                    mapper.writerWithDefaultPrettyPrinter().writeValueAsString(root) + System.lineSeparator());
             return true;
         } catch (Exception e) {
             return false;

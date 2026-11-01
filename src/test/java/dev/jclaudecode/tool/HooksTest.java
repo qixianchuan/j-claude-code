@@ -209,4 +209,20 @@ class HooksTest {
         assertNull(verdict.extraContext());
         assertEquals(0, idle.calls.size(), "没配 hook 就不该起进程");
     }
+
+    @Test
+    void stopHookFiresEvenWhenMatcherIsNotEmpty() {
+        // R541(P2-11)：Stop 事件没有工具名可匹配，旧实现把 "" 传给 matcher，
+        // 而 matcher 是全串 Pattern.matches —— 任何非空 matcher 对 "" 恒 false，
+        // 于是带 matcher 的 Stop 钩子静默不执行（与紧邻注释“恒按全部处理”相反）。
+        ScriptedStarter starter = new ScriptedStarter(0, "");
+        Hooks hooks = new Hooks(new SettingsManager.HooksSettings(
+                new ArrayList<>(),
+                new ArrayList<>(List.of(rule("Edit", "notify"))),
+                new ArrayList<>(List.of(rule("Edit", "remind")))),
+                Path.of("cwd"), starter);
+        hooks.stop("budget_exceeded");
+        assertEquals(1, starter.calls.size(), "Stop 钩子不参与 matcher 匹配，写了就该跑");
+        assertTrue(starter.calls.get(0).stdinJson().contains("budget_exceeded"), "停因仍要透传");
+    }
 }

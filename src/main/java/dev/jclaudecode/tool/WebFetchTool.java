@@ -243,7 +243,9 @@ public final class WebFetchTool implements Tool {
         if (addr instanceof java.net.Inet6Address) {
             return b.length > 0 && (b[0] & 0xFE) == 0xFC; // fc00::/7 unique local
         }
-        return b.length > 1 && (b[0] & 0xFF) == 100 && (b[1] & 0xC0) == 128; // 100.64.0.0/10
+        // R541(P1-2)：100.64.0.0/10（CGNAT，Tailscale 默认池）的前缀位是 01 —— 掩码 0xC0 后应等于
+        // 0x40，旧写法 `== 128` 判的是 100.128–191（公网可路由段）：既没挡住 100.64/10，又误拦了公网。
+        return b.length > 1 && (b[0] & 0xFF) == 100 && (b[1] & 0xC0) == 0x40; // 100.64.0.0/10
     }
 
     /** 限量读流并转文本(超限部分丢弃——我们只承诺前 max 字节可用)。 */

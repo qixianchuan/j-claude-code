@@ -130,6 +130,54 @@ class PermissionGateTest {
     }
 
     @Test
+    void denyPathRuleMatchesEverySpellingOfSameFile() {
+        // R541(P0-1)：deny 此前按字面量匹配，官方示例 Read(./.env) 可被
+        // .env / ././.env / sub/../.env / 绝对路径这些"同一文件的其他写法"零确认绕过。
+        java.nio.file.Path cwd = java.nio.file.Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize();
+        PermissionGate gate = new PermissionGate(java.util.List.of(), java.util.List.of("Read(./.env)"));
+        for (String spelling : java.util.List.of(
+                "./.env", ".env", "././.env", "sub/../.env", cwd.resolve(".env").toString())) {
+            assertEquals(PermissionGate.Verdict.DENIED,
+                    gate.check("Read", spelling, true, true, cwd), "deny 应覆盖写法: " + spelling);
+        }
+    }
+
+    @Test
+    void denyAbsoluteRuleAlsoCoversRelativeSpelling() {
+        // 反向也要成立：写绝对形态的 deny 不能因为模型传相对路径而失效
+        java.nio.file.Path cwd = java.nio.file.Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize();
+        PermissionGate gate = new PermissionGate(java.util.List.of(),
+                java.util.List.of("Read(" + cwd.resolve(".env") + ")"));
+        assertEquals(PermissionGate.Verdict.DENIED,
+                gate.check("Read", "./.env", true, true, cwd), "绝对写法 deny 应覆盖相对写法");
+        assertEquals(PermissionGate.Verdict.DENIED,
+                gate.check("Read", ".env", true, true, cwd));
+    }
+
+    @Test
+    void wildcardNotAtEndIsFlaggedAndNeverMatches() {
+        // R541(P1-6)：`*` 不在结尾的形态（Read(*.env)）此前静默落到 equals 分支 ——
+        // 永不命中，deny 写了等于没写。现按 R451 口径告警，形态判定本身做纯函数钉住。
+        assertTrue(PermissionGate.isMalformedWildcard("*.env"), "前置通配属非法形态");
+        assertTrue(PermissionGate.isMalformedWildcard("git * status"));
+        assertFalse(PermissionGate.isMalformedWildcard("git *"), "结尾通配是合法前缀形态");
+        assertFalse(PermissionGate.isMalformedWildcard("/git .* status/"), "正则形态不在此列");
+        assertFalse(PermissionGate.matchRule("Read(*.env)", "Read", "a.env"),
+                "非法形态不匹配（同时会告警）");
+    }
+
+    @Test
+    void allowPathRuleIsSymmetricWithDeny() {
+        // allow 与 deny 同口径（多写法都算命中），否则出现"能绕 deny 却不能走 allow"的不对称
+        java.nio.file.Path cwd = java.nio.file.Path.of(System.getProperty("user.dir")).toAbsolutePath().normalize();
+        PermissionGate gate = new PermissionGate(java.util.List.of("Read(src/a.txt)"), java.util.List.of());
+        assertEquals(PermissionGate.Verdict.ALLOWED,
+                gate.check("Read", "./src/a.txt", true, true, cwd));
+        assertEquals(PermissionGate.Verdict.ALLOWED,
+                gate.check("Read", "src" + java.io.File.separator + "a.txt", true, true, cwd));
+    }
+
+    @Test
     void bashSpecsMatchCaseInsensitivelyOthersStaySensitive() {
         // R453(G80):deny 是压倒一切的安全底线,而 PowerShell 命令名不区分大小写——
         // `Bash(Remove-Item *)` 挡不住 `remove-item` 等于没有。Bash 的 spec 与工具名

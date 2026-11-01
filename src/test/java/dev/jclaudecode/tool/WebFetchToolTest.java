@@ -160,4 +160,22 @@ class WebFetchToolTest {
         assertTrue(result.content().contains("来源: " + base + "/plain"),
                 "来源应显示重定向后的最终地址: " + result.content());
     }
+
+    @Test
+    void restrictedAddressBoundariesAreExact() throws Exception {
+        // R541(P1-2)：CGNAT 100.64.0.0/10 的位判断写错（(b[1]&0xC0)==128 实际判的是
+        // 100.128–191）—— 既没挡住 Tailscale/运营商 NAT 默认池，又误拦了公网段。
+        // 旧测试只测了 169.254 与 allowPrivate，于是网段位错永远测不出 —— 本用例是
+        // 纯函数、零网络，能直接钉住每个边界。
+        assertTrue(WebFetchTool.isRestrictedAddress(java.net.InetAddress.getByName("100.64.1.2")), "CGNAT 起点");
+        assertTrue(WebFetchTool.isRestrictedAddress(java.net.InetAddress.getByName("100.127.255.255")), "CGNAT 终点");
+        assertFalse(WebFetchTool.isRestrictedAddress(java.net.InetAddress.getByName("100.128.1.1")), "公网段不得误拦");
+        assertFalse(WebFetchTool.isRestrictedAddress(java.net.InetAddress.getByName("100.63.1.1")), "前一段不得误拦");
+        assertFalse(WebFetchTool.isRestrictedAddress(java.net.InetAddress.getByName("8.8.8.8")));
+        assertTrue(WebFetchTool.isRestrictedAddress(java.net.InetAddress.getByName("127.0.0.1")));
+        assertTrue(WebFetchTool.isRestrictedAddress(java.net.InetAddress.getByName("169.254.1.1")));
+        assertTrue(WebFetchTool.isRestrictedAddress(java.net.InetAddress.getByName("10.0.0.1")));
+        assertTrue(WebFetchTool.isRestrictedAddress(java.net.InetAddress.getByName("::1")), "IPv6 环回");
+        assertTrue(WebFetchTool.isRestrictedAddress(java.net.InetAddress.getByName("fc00::1")), "IPv6 ULA");
+    }
 }

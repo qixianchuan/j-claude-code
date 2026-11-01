@@ -1525,7 +1525,9 @@ public final class AgentLoop {
         return switch (toolName) {
             case "Bash" -> input.path("command").asText(null);
             case "Read", "Write", "Edit" -> input.path("file_path").asText(null);
-            case "Glob", "Grep" -> input.path("path").asText(null);
+            // R541(P2-7)：RepoMap 在 PATH_PARAM_FIELDS（insideCwd 真值）里有，但本表缺失
+            // → 主值 null → 带参规则（RepoMap(src)）永远不命中，目录级 deny/allow 对该工具整体失效。
+            case "Glob", "Grep", "RepoMap" -> input.path("path").asText(null);
             default -> null;
         };
     }

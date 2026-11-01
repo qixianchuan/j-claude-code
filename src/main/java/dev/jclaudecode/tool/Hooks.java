@@ -192,9 +192,9 @@ public final class Hooks {
      */
     public void stop(String stopReason) {
         for (SettingsManager.HookRule rule : rules.stop()) {
-            if (!matches(rule, "")) {
-                continue;
-            }
+            // R541(P2-11)：Stop 事件没有工具名可匹配。旧实现传 "" 进 matches，而 matcher
+            // 是全串 Pattern.matches —— 任何非空 matcher 对 "" 恒 false，于是带 matcher 的
+            // Stop 钩子静默不执行（与本方法下方原注释“恒按全部处理”相反）。现不参与匹配。
             Result r = starter.start(rule.command(),
                     eventJson("Stop", "", MAPPER.createObjectNode().put("stopReason", stopReason)));
             if (r.exitCode() != 0) {
@@ -203,7 +203,6 @@ public final class Hooks {
         }
     }
 
-    /** matcher 空白 = 匹配全部;否则按正则全串匹配工具名(Stop 事件无工具名,恒按全部处理)。 */
     /** UserPromptSubmit 的裁决:拒绝本次输入 / 补充上下文 / 放行。 */
     public record PromptVerdict(String blockReason, String extraContext) {
 
@@ -254,6 +253,7 @@ public final class Hooks {
         return new PromptVerdict(null, extra.length() == 0 ? null : extra.toString());
     }
 
+    /** matcher 空白 = 匹配全部;否则按正则全串匹配工具名(Stop 事件不参与匹配,恒全部执行)。 */
     private boolean matches(SettingsManager.HookRule rule, String tool) {
         if (rule.matcher() == null || rule.matcher().isBlank()) {
             return true;

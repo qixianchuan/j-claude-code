@@ -333,4 +333,43 @@ class SettingsManagerTest {
                 dir.resolve("no-global.json"), file, ProjectTrust.trustFile(), false);
         assertTrue(merged.allow().contains("Bash(npm run build)"), "永久允许登记的 allow 应被信任门放行");
     }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    void concurrentSaveProjectAllowKeepsEveryRule() throws Exception {
+        // R541(P1-3)：读-改-写此前无锁 —— 评审探针实测 8 线程并发调 saveProjectAllow
+        // 后只剩 1 条（用户显式点的“永久允许”静默蒸发）；同时固定 <目标>.tmp 临时名
+        // 与 R523 在 WriteTool/EditTool 上修的同一个坑相悖（跨进程可把半截临时文件移成
+        // 正式文件 → 解析失败 → 该层含 deny 在内全部失效）。现锁内读-改-写 + 唯一临时名。
+        Path cwd = dir.resolve("repo");
+        Files.createDirectories(cwd);
+        int n = 8;
+        java.util.List<Thread> ts = new java.util.ArrayList<>();
+        java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicReference<Exception> failure = new java.util.concurrent.atomic.AtomicReference<>();
+        for (int i = 0; i < n; i++) {
+            String rule = "Bash(npm" + i + " *)";
+            Thread t = new Thread(() -> {
+                try {
+                    go.await();
+                    SettingsManager.saveProjectAllow(cwd, rule);
+                } catch (Exception e) {
+                    failure.compareAndSet(null, e);
+                }
+            });
+            ts.add(t);
+            t.start();
+        }
+        go.countDown();
+        for (Thread t : ts) {
+            t.join(30_000);
+        }
+        assertTrue(failure.get() == null, "并发写不得抛异常: " + failure.get());
+        SettingsManager.PermissionSettings merged = SettingsManager.load(
+                dir.resolve("no-global.json"), cwd.resolve(".jclaudecode").resolve("settings.json"));
+        assertEquals(n, merged.allow().size(), "并发写不得丢规则（实际只留下 " + merged.allow() + "）");
+        // 不得留下固定名的孤儿临时文件（唯一临时名失败时也会 finally 删掉）
+        assertFalse(Files.exists(cwd.resolve(".jclaudecode").resolve("settings.json.tmp")),
+                "不应再使用固定 .tmp 临时名");
+    }
 }

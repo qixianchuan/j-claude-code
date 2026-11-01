@@ -194,7 +194,10 @@ public final class ProjectTrust {
         if (parent != null) {
             Files.createDirectories(parent);
         }
-        MAPPER.writerWithDefaultPrettyPrinter().writeValue(trustFile.toFile(), ledger);
+        // R541(P1-4)：台账同样走原子写。信任台账损坏本身是 fail-closed（全部未授权），
+        // 但会把用户已有的授权一次抹掉；与 settings 同一口径，顺手复用 writeAtomically。
+        SettingsManager.writeAtomically(trustFile,
+                MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(ledger) + System.lineSeparator());
     }
 
     /**

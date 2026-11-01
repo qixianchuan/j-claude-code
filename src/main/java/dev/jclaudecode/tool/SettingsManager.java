@@ -455,6 +455,19 @@ public final class SettingsManager {
      * @throws IOException 创建目录或写文件失败
      */
     public static void saveProjectAllow(Path cwd, String rule) throws IOException {
+        // R541(P1-3)：读-改-写必须在锁内。此前 8 个线程并发调本方法只留 1 条（实测），
+        // 用户显式点的"永久允许"静默蒸发。丢更新方向虽保守（少 allow），仍属正确性缺陷。
+        // 跨进程（同项目开两个 jcc）的残余风险：唯一临时名 + ATOMIC_MOVE 已保证不会产生
+        // 半截文件（那会让整个 deny 层 fail-open），极端并发下仍可能少一条，下次确认即可补回。
+        synchronized (PROJECT_WRITE_LOCK) {
+            saveProjectAllowLocked(cwd, rule);
+        }
+    }
+
+    /** 信任台账文件锁对象（同进程内串行化项目 settings 读-改-写）。 */
+    private static final Object PROJECT_WRITE_LOCK = new Object();
+
+    private static void saveProjectAllowLocked(Path cwd, String rule) throws IOException {
         Path file = projectSettingsFile(cwd);
         ObjectNode root = projectSettingsForWrite(cwd);
         // R501 修复(R494-499 复盘):这里必须是"存在且类型对就用,否则**替换该段**"的
@@ -496,16 +509,24 @@ public final class SettingsManager {
      *
      * <p>临时文件与目标<b>同目录</b>,保证 {@code ATOMIC_MOVE} 不跨卷;个别文件系统不支持时
      * 退化为普通替换(仍比原地截断安全 —— 目标要么是旧内容、要么是新内容,不会是半截)。
+     *
+     * <p>R541(P1-3)：临时名改为 {@link PathSafety#uniqueTempSibling}（pid+nanoTime 唯一）。
+     * 固定 {@code <目标>.tmp} 是 R523 在 WriteTool/EditTool 上修过的同一个坑（见 WriteTool 注释）：
+     * 同项目跨进程（REPL + {@code jcc -p}）共用一个固定临时名时，A 的 ATOMIC_MOVE 可能把
+     * B 正在写的半截临时文件移成正式文件 → 解析失败 → 该层规则（含 deny）全部失效。
+     * 现提为 public 供 {@code Cli.persistTheme} 与 {@code ProjectTrust.trust} 复用（P1-4）。
      */
-    private static void writeAtomically(Path file, String content) throws IOException {
-        Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
+    public static void writeAtomically(Path file, String content) throws IOException {
+        Path tmp = PathSafety.uniqueTempSibling(file);
         Files.writeString(tmp, content, StandardCharsets.UTF_8,
-                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.TRUNCATE_EXISTING);
+                java.nio.file.StandardOpenOption.CREATE_NEW);
         try {
             Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
                     java.nio.file.StandardCopyOption.ATOMIC_MOVE);
         } catch (java.nio.file.AtomicMoveNotSupportedException e) {
             Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(tmp); // 失败路径不留孤儿临时文件
         }
     }
 

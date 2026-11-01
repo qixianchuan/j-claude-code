@@ -124,4 +124,18 @@ class JsonSchemaGuardTest {
         assertEquals("", JsonSchemaGuard.stripFence(null));
         assertEquals("```", JsonSchemaGuard.stripFence("```"), "只有围栏没内容时原样返回,不崩");
     }
+
+    @Test
+    void trailingContentAfterJsonIsRejected() {
+        // R541(P1-5)：MAPPER.readTree 只读**第一个** JSON 值并忽略其后一切 ——
+        // `{"a":1} 以上是结果` 曾被判为通过，而消费点随后把含尾随文字的原文交给
+        // 下游解析（退出码 0 但产物不可解析，比直接报错更难查）。
+        // 类注释自订“宁可漏报，不可虚报”，所以这属于违约。
+        assertNotNull(JsonSchemaGuard.validate("{\"files\":[],\"count\":1} 以上是结果", OBJ_SCHEMA),
+                "JSON 后的额外文字不得算通过");
+        assertNotNull(JsonSchemaGuard.validate("{\"files\":[],\"count\":1}{\"files\":[],\"count\":2}", OBJ_SCHEMA),
+                "多个 JSON 拼接不算一个合法输出");
+        assertNull(JsonSchemaGuard.validate("{\"files\":[],\"count\":1}", OBJ_SCHEMA), "干净输出仍应通过");
+        assertNotNull(JsonSchemaGuard.validate("{}{}", OBJ_SCHEMA), "空对象重复同样拦住");
+    }
 }

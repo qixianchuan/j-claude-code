@@ -1,0 +1,171 @@
+# 分期分批复审 · 2026-11-01（R541）
+
+> 独立第三方复审，**不采信作者自述结论**。基线 `3e9d458`（R540 收尾后，2460 测试全绿）。
+> 方法沿用 R533/R518 的规矩：每批先列**该批应该成立的不变量**，再逐个找反例；
+> 每条结论必须附 `文件:行` 或可复现实测，禁止凭印象。四批逐个交付，每批一次提交。
+
+---
+
+## 0. 四批划分与进度
+
+| 批 | 范围 | 结论 | 状态 |
+|---|---|---|---|
+| **A** | 安全与权限面：`PermissionGate` / `PathSafety` / `ProjectTrust` / `Hooks` / `SettingsManager` / `BashTool` / `ShellRunner` / `Goal*` / `Web*` / `SubAgents` / `JsonSchemaGuard` | **P0×1 + P1×5 + P2×5 + P3×3** | ✅ 本轮全修 P0/P1 + P2 两项，余下入挂账 |
+| **B** | 核心循环与工具执行面（`loop` + 工具执行/解析侧） | — | ⏳ 下一批 |
+| **C** | LLM 协议 / 网络 / MCP 面（`llm` / `net` / `mcp`） | — | ⏳ |
+| **D** | 交互层与会话状态面（`tui` / `cli` / `session` / `model`） | — | ⏳ |
+
+---
+
+## 1. 批次 A：安全与权限面
+
+### 1.1 核对的不变量与结果
+
+| # | 不变量 | 结果 | 依据 |
+|---|---|---|---|
+| I1 | deny 压倒一切（不受 allow/bypass/plan/sandbox/只读豁免影响） | ❌ 命中判定可绕 → **P0-1** | `PermissionGate:545-556` 顺序对，`matchRule` 字面匹配可绕 |
+| I2 | 同一实际资源必须得到同一裁决（先归一化再匹配） | ❌ 破 → **P0-1** | `PermissionGate:991-1043` + `AgentLoop:1524-1531` |
+| I3 | 只读免确认豁免不得把 cwd 外/敏感内容喂给模型 | ✅ | 词法 916-935 + 真实路径 + shell-opaque；单个 `&`（R533）、引号遮蔽（R534）、`$HOME`（R519）回归通过 |
+| I4 | 路径工具挂 PathSafety，insideCwd 取真实路径（含 symlink/junction） | ✅ | `AgentLoop:831-846`；junction 探针 `isInside=false`、`containedWalk` 未泄漏 |
+| I5 | readOnly 标记与实际副作用一致 | ✅（一处偏离但被上游拦住） | `GoalTool:47-55` 见 §1.7 取舍 |
+| I6 | 项目层未信任 ⇒ allow 忽略、deny 仍生效；hooks 未信任不执行 | ✅ | `SettingsManager:393-408`/`:204-220`，生产入口走真台账 |
+| I7 | 子代理只能拿只读工具且无读侧后门 | ✅ | `SubAgents:96-103`、`:131 alwaysDeny()`、`:176-189` 只能收窄 |
+| I8 | settings 写入必须原子且并发安全（损坏即 deny 层静默消失 = fail-open） | ❌ 破 → **P1-3 / P1-4** | `SettingsManager:500-510`、`Cli:2365` |
+| I9 | 外联不得触碰内网/元数据，各出口口径一致 | ❌ 部分破 → **P1-2**，P2-10 | `WebFetchTool:237-247` |
+| I10 | schema 校验"宁可漏报，不可虚报"（类注释自订） | ❌ 破 → **P1-5** | `JsonSchemaGuard:78` |
+| I11 | hooks 只能加限制不能放行；进程须超时与双流排空 | ✅（Stop 语义错 → P2-11） | `AgentLoop:944-953`、`Hooks:306-354` |
+| I12 | 规则形态非法必须可见（R451："规则悄悄不生效比报错更坑"） | ❌ 破 → **P1-6** | `PermissionGate:1014-1042` |
+
+### 1.2 P0-1：deny 路径规则不做归一化，官方文档示例即可被模型零确认绕过
+
+`matchRule` 对主值做字面 `equals/startsWith/matches`，而主值取模型原文（`AgentLoop:1524-1531`）。
+实测（评审探针，`PermissionGate` 公开 API 直调）：
+
+```
+deny = ["Read(./.env)"]      ← USAGE.md:197 / srs.md:230 / notes/13:40 三处官方示例逐字如此
+  ./.env        -> DENIED       唯一能命中的写法
+  .env          -> ALLOWED      免确认读到 .env
+  ././.env      -> ALLOWED
+  sub/../.env   -> ALLOWED      未归一化的 ..
+  <绝对路径>.env -> ALLOWED      模型最常用的写法
+反向同样破：deny=绝对路径 × 传相对写法 -> ALLOWED
+```
+
+`.env` 正是 `PermissionGate:157-160` 自列的敏感凭证文件，`ReadTool` 除 cwd 边界外无 `.env` 特判，
+**deny 是唯一防线**；`docs/代码审查报告-2026-09-13.md` §2.24 早已记录，`PermissionGateTest` 只测了
+字面相同的 `./.env` 所以 CI 一直绿。Glob/Grep/RepoMap/Edit 同构。
+
+**修复**：`PermissionGate.ruleTargets(tool, primary, cwd)` 为路径类工具（`PATH_RULE_TOOLS` =
+Read/Write/Edit/Glob/Grep/RepoMap）展开"同一资源的全部合法写法"（原字面 + 归一化绝对 +
+相对 cwd + `./` 前缀形态），**deny 与 allow 两侧对称应用**（避免"能绕 deny 却不能走 allow"）；
+Bash 主值是命令串不参与扩展（复合命令另有拆段裁决）。非法路径只按原字面处理，不抛。
+
+### 1.3 P1-2：CGNAT 判定位运算写反 —— 100.64/10 完全没挡，公网 100.128/191 被误拦
+
+`WebFetchTool:246` 的 `(b[1] & 0xC0) == 128` 判的是 100.**128–191**；`/10` 的前缀位是 `01`，应为 `0x40`。
+类注释 `:207-209` 明确承诺覆盖 CGNAT。100.64/10 是 Tailscale 默认地址池，开发机上直接指向同组内网服务。
+→ 改 `== 0x40`，并补**纯函数边界表**测试（旧测试只有 169.254 与 allowPrivate，位错永远测不出）。
+
+### 1.4 P1-3：`saveProjectAllow` 读-改-写无锁 + 固定 tmp 名
+
+实测同一项目 8 线程并发 `saveProjectAllow` ⇒ **allow 只剩 1 条**（用户显式点的"永久允许"静默蒸发）。
+固定 `<目标>.tmp` 更与本仓库自己的结论冲突：`WriteTool:86-88` 逐字写着 R523 教训"固定临时名会让并发
+编辑同一文件的两个进程互相覆盖/撞 NoSuchFile，见 `PathSafety.uniqueTempSibling`"，`EditTool:269` 已改，
+`SettingsManager` 漏改。跨进程（同项目开 REPL + `jcc -p`）时 A 的 `ATOMIC_MOVE` 可把 B 正在写的半截
+tmp 移成正式文件 → 解析失败 → **该层规则（含 deny）全部未生效**（R508 防的 fail-open 从写入侧重新打开）。
+
+**修复**：`writeAtomically` 改用 `PathSafety.uniqueTempSibling`（pid+nanoTime 唯一名）+ `CREATE_NEW`
++ `finally` 删孤儿；`saveProjectAllow` 的读-改-写整体进 `PROJECT_WRITE_LOCK`。
+跨进程极端并发下仍可能少一条（方向保守，下次确认即补回），但**不会再产生半截文件**。
+
+### 1.5 P1-4：`/theme` 落盘走非原子写，写的正是安全设置文件
+
+`Cli:2365` 用 `mapper.writeValue(settingsFile.toFile(), root)` 直接截断 `.jclaudecode/settings.json`
+（permissions/hooks 同一份文件），绕过了 R508 为该文件建立的 `SettingsManager.writeAtomically`。
+同型：`ProjectTrust:197`（台账，损坏是 fail-closed，仅授权丢失，低一档）。
+**修复**：`writeAtomically` 提为 public，两处复用。
+
+### 1.6 P1-5：JsonSchemaGuard 对"JSON 后带尾随内容"虚报通过
+
+`MAPPER.readTree(text)` 只读第一个值并忽略其后一切 ⇒ `{"a":1} 以上是结果` 判为通过，而消费点
+（`Cli:958-969`）把含尾随文字的原文交给下游 JSON 解析：退出码 0 但产物不可解析，比直接报错更难查。
+违反类注释自订的"宁可漏报，不可虚报"。**修复**：`createParser` 读树后断言 `nextToken() == null`。
+
+### 1.7 P1-6：`*` 不在结尾的规则形态静默永不命中
+
+`PermissionGate:1014-1042` 只有 `spec.endsWith("*")` 才走前缀语义，中间含 `*` 的 spec 落到 `equals`
+→ 永不匹配。`deny=["Read(*.env)"]` 写了等于没写，用户零提示。**修复**：新增包内纯函数
+`isMalformedWildcard(spec)` + 首次命中打一行 stderr 告警（含可用写法建议），与 R451 口径一致。
+
+### 1.8 P2 两项（本轮顺手修，均属"机制两张表各改各的"同类根因）
+
+- **P2-7** `AgentLoop.primaryValue` 的 switch 缺 `RepoMap`，而 `PATH_PARAM_FIELDS` 有它 ⇒
+  主值恒 null ⇒ `RepoMap(src)` 这类**目录级 deny/allow 整体失效**（实测只剩整工具粒度）。
+  补 case，并把该表纳入 `PathToolMechanismArchTest`（新增"两张表双向一致"用例，防复发）。
+- **P2-11** `Hooks.stop()` 传 `""` 进 `matches`，而 matcher 是全串 `Pattern.matches` ⇒
+  任何非空 matcher 对 `""` 恒 false ⇒ **带 matcher 的 Stop 钩子静默不执行**，与紧邻注释
+  "恒按全部处理"相反。改为 Stop 不参与匹配，并修正注释归属。
+
+### 1.9 历史坑回归（评审实测通过，作为修复基线）
+
+| 坑 | 结果 |
+|---|---|
+| R533/R539 单个 `&` 连接符 | `git status & rm -rf /`、`git status; rm -rf /` 在 `allow=Bash(git status*)` 下均 DENIED |
+| R534 引号遮蔽拆段 | 用例覆盖，`maskQuotedSegments` 不配对退回原文（fail-safe） |
+| R519 shell-opaque | `cat $HOME/x` → 不豁免；`cat ./local.txt` → 豁免 |
+| R538 plan 压过 bypass | plan 块在 `bypassAll` 之前 |
+| R521/R523 junction 与真实路径 | `isInside(cwd, junction)=false`；`containedWalk` 不泄漏、`rawWalk` 会泄漏（证明防护在起作用） |
+| P1-2 信任不对称 | 项目层 allow 被忽略而 deny 恒生效 |
+
+### 1.10 设计取舍（评审确认不构成缺陷，不改）
+
+1. **解释器 payload 穿透 deny**：`allow=Bash(bash *)` + `deny=Bash(rm *)` 时 `bash -c "rm -rf /"` 会放行
+   —— 已作为 **ADR-003 开放问题**记录（"wrapper 剥离暂不实现"）。评审给的最小收窄建议（首词是解释器且带
+   `-c/-e/-cmd` 时对内联体递归复查 deny）留待专门一轮，不在本批顺手改（会动到命令语义核心）。
+2. **`GoalTool readOnly=true` 却跑命令**：命令只来自 `JCC_GOAL_VALIDATE_CMD` 环境变量，`condition`
+   仅用于展示、`validate` 不读它；全仓 grep 确认**不存在 .env 自动加载** ⇒ "clone 一个仓库就让别人的
+   goal 命令变成 RCE" 的链条不成立。
+3. **`ACCEPT_EDITS` 分支不带 `&& insideCwd`**：正确 —— 区外写由 `PathSafety.resolveInside` 直接报错拦截，
+   加 `&& insideCwd` 反而制造"先问一次、批准后照样报错"的假询问（R523 挂账 1 已定）。
+4. **只读豁免对"不存在的名字"放过**：命令本身也读不出东西；真实存在的区外文件实测被拦（ASK）。
+
+### 1.11 未修，入挂账（B/C/D 批一并权衡）
+
+| 项 | 内容 | 为什么本轮不修 |
+|---|---|---|
+| **P2-8** | 每次 `new AgentLoop` 都 `Hooks.load + sessionStart` ⇒ 子代理每派发一次就重复跑 SessionStart 钩子（事件语义被稀释 + 进程放大） | 要把 `Hooks` 改为外层注入，动构造器与所有调用点（含测试），属接口面变更，单独一轮 |
+| **P2-9** | `TestsPassValidator` 与 BashTool 三处口径不一致：超时只杀直系进程（`cmd /c mvn test` 的孙进程继续写工作区）、用 `Charset.defaultCharset()`、用 `cmd /c` 而非 PowerShell | 复用 `ShellRunner.newProcess` + `ProcessTree.killTree` 是明确修法，但会改 goal 验证行为，需配真机验证 |
+| **P2-10** | `WebSearch` 缺 R502 那套逐跳 SSRF 复检（`followRedirects(NORMAL)` 且无 `assertPublicHost`） | 评审确认**不是模型可用的绕过**（主机来自环境变量、query 已 URL 编码）；建议与 WebFetch 共用 `SafeRedirects`，属重构 |
+| **P3×3** | `WebSearchTool` 实体解码 `default -> " "` 吞撇号；`JCC_TRUST_PROJECT_HOOKS=1` 同时放开项目层 allow 而名字只提 hooks；`ProjectTrust:145` 注释与调用方语义相反（实际"空指纹→放行"） | 低风险，文档/命名类；P3-2 建议改名或加提示 |
+
+---
+
+## 2. 本轮改动与验证
+
+**代码**（7 个主源文件）：`PermissionGate`（ruleTargets + 多写法匹配 + isMalformedWildcard + 告警）、
+`WebFetchTool`（CGNAT 位掩码）、`SettingsManager`（唯一临时名 + CREATE_NEW + finally + 写锁，
+`writeAtomically` 提 public）、`Cli.persistTheme` 与 `ProjectTrust.trust`（改走原子写）、
+`JsonSchemaGuard`（尾随内容拒绝）、`AgentLoop.primaryValue`（补 RepoMap）、`Hooks.stop`（不参与 matcher）。
+
+**测试**（**+9 用例**，逐条对应上面的缺陷）：
+- `PermissionGateTest`：多写法矩阵（deny 6 种写法）、绝对↔相对反向、allow 与 deny 对称、非法通配形态
+- `WebFetchToolTest`：`restrictedAddressBoundariesAreExact`（CGNAT 起止 + 公网段不误拦 + IPv6 环回/ULA）
+- `SettingsManagerTest`：`concurrentSaveProjectAllowKeepsEveryRule`（8 线程 8 条全在 + 无固定 `.tmp` 残留）
+- `JsonSchemaGuardTest`：`trailingContentAfterJsonIsRejected`（尾随文字 / 两 JSON 拼接 / 干净输出仍过）
+- `PathToolMechanismArchTest`：`primaryValueTableCoversEveryRegisteredPathTool`（两张表双向一致，反射直测 private）
+- `HooksTest`：`stopHookFiresEvenWhenMatcherIsNotEmpty`
+
+**先红后绿**：`ruleTargets` 临时置空后复跑，新增的 2 条 deny 写法用例立刻红
+（`deny 应覆盖写法: .env expected DENIED but was ALLOWED`），恢复后全绿 —— 证明用例真能抓到该缺陷。
+另：本批修复过程中 `PermissionGateSurvivorTest.bareToolRuleAllowsNullPrimary` **变过一次红**
+（裸工具规则 + null 主值因 targets 为空而失效），是 R482 既有不变量被我改坏，已修（null 主值保留一次匹配机会）。
+
+**门禁**：`mvnw clean test` **2485 用例全绿（2481 通过 / 4 跳过）**、JaCoCo `check` 通过（BUNDLE ≥75%）。
+
+**计数口径（实测拆解）**：HEAD `3e9d458` 口径 2460 → 工作区既有**未提交的在制品** +16
+（`CliNonInteractiveRunTest`，即上一轮台账遗留 P2-7 的收口：`Cli` 的 `ProviderFactory` 缝隙 + notes/448）
+→ 本批 A 批 +9 = **2485**。这 16 个用例不属于本轮产出，但**随本批一并提交收口**（否则 clone 后
+跑出的数字与 README/SRS 的状态行不一致）；缝隙只改可见性不改行为，生产路径恒为 `Providers::fromEnv`。
+
+**评审探针产物**：评审子在仓库外建的 `code\.review-probe\`（含一个指向 `outside\` 的 Windows junction）
+已按"先删链接、再删目录"清理，未触碰仓库工作树。

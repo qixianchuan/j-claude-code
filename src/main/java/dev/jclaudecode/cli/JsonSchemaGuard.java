@@ -74,8 +74,15 @@ public final class JsonSchemaGuard {
             return "模型未输出任何内容";
         }
         JsonNode actual;
-        try {
-            actual = MAPPER.readTree(text);
+        // R541(P1-5)：readTree 只读**第一个** JSON 值并忽略其后一切 ——
+        // `{"a":1} 好的，结果如上` 会被判为通过，而消费点把含尾随文字的原文交给
+        // 下游解析（退出码 0 但产物不可解析，比直接报错更难查）。
+        // 类注释自订“宁可漏报，不可虚报”，故用 parser 显式检查“JSON 之后是否还有内容”。
+        try (com.fasterxml.jackson.core.JsonParser p = MAPPER.createParser(text)) {
+            actual = p.readValueAsTree();
+            if (p.nextToken() != null) {
+                return "JSON 之后还有多余内容（模型输出了额外文字）";
+            }
         } catch (IOException e) {
             return "输出不是合法 JSON: " + e.getMessage();
         }
