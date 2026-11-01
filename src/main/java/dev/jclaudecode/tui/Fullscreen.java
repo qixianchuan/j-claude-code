@@ -275,20 +275,7 @@ public final class Fullscreen implements AutoCloseable {
         // 可注入缝隙(notes/273/274,round 337):测试注入的 terminal 非 null 时不 build,
         // 也不碰 raw mode/attributes(测试驱动路径不经真实终端属性)
         if (terminal == null) {
-            Terminal built = TerminalBuilder.builder().system(true).dumb(false).build();
-            this.terminal = built;
-            // JLine 的 Terminal 没有 leaveRawMode():close() 只关闭流,不还原属性。
-            // 不保存/还原会让用户退出后终端停在 raw 模式(不回显、Ctrl+C 失效),只能 reset。
-            this.savedAttributes = built.getAttributes();
-            built.enterRawMode();
-            built.puts(InfoCmp.Capability.enter_ca_mode);
-            built.puts(InfoCmp.Capability.cursor_invisible);
-            // R459:开启括号粘贴模式——支持的终端(Windows Terminal/iTerm2/kitty 等)
-            // 粘贴时以 ESC[200~...ESC[201~ 包裹,多行/emoji 一次进输入框不触发提交;
-            // 不支持的终端不发该序列,行为与从前完全一致(安全降级)
-            built.writer().print("\u001B[?2004h");
-            built.flush();
-            this.reader = built.reader();
+            enterTuiMode(TerminalBuilder.builder().system(true).dumb(false).build());
         }
         // header:模型/会话
         state.model = provider.info().model();
@@ -329,6 +316,62 @@ public final class Fullscreen implements AutoCloseable {
             }
         }
         return 0;
+    }
+
+    /**
+     * 进入 TUI 模式:保存终端属性 → 切 raw 模式 → 备用屏幕 → 隐藏光标 → 开启括号粘贴 → 取 reader。
+     *
+     * <p><b>为什么单独成方法</b>(P1-4):进入({@code enterTuiMode})与退出({@link #close()})
+     * 是一对**必须成对且顺序正确**的操作 —— 少还原一样,用户终端就停在异常状态。此前这段
+     * 内联在 {@code loop()} 的 {@code if (terminal == null)} 分支里,而注入终端的测试路径
+     * 刻意不进这个分支,于是"进入/退出是否配对"完全无法验证。抽出来之后生产路径与测试路径
+     * 走**同一份实现**,差别只在终端从哪来。
+     *
+     * <p>JLine 的 Terminal 没有 {@code leaveRawMode()}:{@code close()} 只关闭流、不还原属性。
+     * 必须先 {@link Terminal#getAttributes()} 存档,退出时再 {@code setAttributes} 还原 ——
+     * 否则终端停在 raw 模式(不回显、Ctrl+C 失效),用户只能 {@code reset}。
+     *
+     * @param term 要接管的终端(生产为系统终端,测试为注入的流式终端)
+     * @throws IOException 切换 raw 模式或取 reader 失败
+     */
+    private void enterTuiMode(Terminal term) throws IOException {
+        this.terminal = term;
+        this.savedAttributes = term.getAttributes();
+        term.enterRawMode();
+        term.puts(InfoCmp.Capability.enter_ca_mode);
+        term.puts(InfoCmp.Capability.cursor_invisible);
+        // R459:开启括号粘贴模式——支持的终端(Windows Terminal/iTerm2/kitty 等)
+        // 粘贴时以 ESC[200~...ESC[201~ 包裹,多行/emoji 一次进输入框不触发提交;
+        // 不支持的终端不发该序列,行为与从前完全一致(安全降级)
+        term.writer().print("\u001B[?2004h");
+        term.flush();
+        this.reader = term.reader();
+    }
+
+    /**
+     * 测试缝隙(P1-4/P1-5):让<b>注入的</b>终端走与生产完全相同的进入流程。
+     *
+     * <p>只改可见性 —— 内部调的就是 {@link #enterTuiMode} 这个生产方法,不是复制品。
+     * 注入终端的测试必须显式调用它,才能同时验证"进入序列"与 {@link #close()} 的还原序列
+     * 是否配对;不调用时行为与从前一致(不碰 raw mode / attributes)。
+     *
+     * @throws IOException 切换 raw 模式失败
+     */
+    void enterTuiModeForTest() throws IOException {
+        enterTuiMode(terminal);
+    }
+
+    /**
+     * 测试缝隙(P1-5):原样调用 {@link #loop()},供事件循环级测试驱动。
+     *
+     * <p>{@code loop()} 是私有方法且此前只有 {@code runAll} 一条调用链 —— 而 {@code runAll}
+     * 会自建系统终端,测试无法介入。本方法只改可见性,不改行为。
+     *
+     * @return 事件循环结束后的退出码(正常为 0)
+     * @throws IOException 终端读写失败
+     */
+    int loopForTest() throws IOException {
+        return loop();
     }
 
     /**
