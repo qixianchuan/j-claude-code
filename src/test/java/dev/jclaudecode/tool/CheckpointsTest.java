@@ -249,4 +249,42 @@ class CheckpointsTest {
         assertTrue(ex.getMessage().contains("不存在"));
         assertTrue(ex.getMessage().contains("/restore"), "错误信息要指向自查路径");
     }
+
+    @Test
+    void seqBeyondFourDigitsIsStillVisibleToNextSeqAndList() throws Exception {
+        // R542(P2-2)：“写入用 %04d、识别用 \\d{4}”是同一个事实的两张表。实测 9999 → "9999" 匹配，
+        // 10000 → "10000" 不匹配 → 5 位目录对 nextSeq/prune/list 全部不可见，于是之后每次 record
+        // 都算出同一个 seq 并写进**同一个**目录（manifest 与 blob 互相覆盖）且永不回收。
+        Path root = dir.resolve(".jclaudecode").resolve("checkpoints");
+        Files.createDirectories(root.resolve("9999"));
+        Files.createDirectories(root.resolve("10000"));   // 模拟已经长到 5 位的历史目录
+        Path file = dir.resolve("a.txt");
+        Files.writeString(file, "content", java.nio.charset.StandardCharsets.UTF_8);
+
+        Checkpoints cp = new Checkpoints(dir);
+        int seq = cp.record("Edit", List.of(file));
+        assertTrue(seq >= 10001, "5 位目录必须被 nextSeq 看到，实际 seq=" + seq);
+        try (var walk = Files.walk(root)) {
+            assertTrue(walk.anyMatch(p -> p.getFileName().toString().equals(Checkpoints.dirName(seq))),
+                    "新检查点目录名必须能被写入（dirName 与实际目录一致）");
+        }
+        assertTrue(cp.list().contains(Integer.toString(seq)), "新检查点必须出现在 list() 里");
+    }
+
+    @Test
+    void restoreLeavesNoOrphanTempFile() throws Exception {
+        // R542(P2-7)：/restore 旧实现是原地截断式 copy，与本仓给 Write/Edit 立的“不得留半截”纪律相悖；
+        // 现走原子替换，断言恢复后目标目录里没任何临时文件残留。
+        Path file = dir.resolve("b.txt");
+        Files.writeString(file, "v1", java.nio.charset.StandardCharsets.UTF_8);
+        Checkpoints cp = new Checkpoints(dir);
+        int seq = cp.record("Edit", List.of(file));
+        Files.writeString(file, "v2-tampered", java.nio.charset.StandardCharsets.UTF_8);
+        cp.restore(seq);
+        assertEquals("v1", Files.readString(file), "恢复应回到快照内容");
+        try (var walk = Files.walk(dir)) {
+            assertTrue(walk.noneMatch(p -> p.getFileName().toString().endsWith(".tmp")),
+                    "不得在用户项目目录留下孤儿临时文件");
+        }
+    }
 }

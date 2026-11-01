@@ -44,6 +44,19 @@ public final class FileStateCache {
     private final Map<Path, FileState> states = new ConcurrentHashMap<>();
 
     /**
+     * R542(P3-3)：条目上限。这是 R518 批次 2 就记进台账、但**代码一直未落地**的项
+     *（docs/工程记录-迭代过程.md 至今还把它列在 P2 挂账里）。
+     *
+     * <p>不封顶的后果：长会话/自动化跑批下每个编辑过的文件都占一条（含 64 位内容指纹串），
+     * 进程生命周期内单调增长。丢最旧条目不影响正确性 —— 缓存仅用于“是否被外部修改”判定，
+     * 丢了的文件下一次 Read/Edit 会重新登记（代价仅是一次判定变成“无基准”）。
+     */
+    static final int MAX_ENTRIES = 4000;
+
+    /** 插入/刷新顺序队列，仅用于超限丢弃（重复登记会多次入队，弹出时靠 remove 幂等去重）。 */
+    private final java.util.Deque<Path> insertionOrder = new java.util.concurrent.ConcurrentLinkedDeque<>();
+
+    /**
      * 记录(或刷新)一个文件的指纹。
      *
      * <p>调用方必须传<b>当下的真实</b> mtime:Read 传读时的、Write/Edit 传写后的。
@@ -66,7 +79,17 @@ public final class FileStateCache {
      * @param contentHash 内容指纹;{@code null} 表示本次未计算(调用方须退回 mtime+size 口径)
      */
     public void markRead(Path path, long mtimeMillis, long size, String contentHash) {
-        states.put(path.toAbsolutePath().normalize(), new FileState(mtimeMillis, size, contentHash));
+        Path key = path.toAbsolutePath().normalize();
+        states.put(key, new FileState(mtimeMillis, size, contentHash));
+        insertionOrder.addLast(key);
+        // 护栏：超限按最早插入丢弃；只在确实超限时才弹，正常情况下这一步零开销
+        while (states.size() > MAX_ENTRIES) {
+            Path oldest = insertionOrder.pollFirst();
+            if (oldest == null) {
+                break;
+            }
+            states.remove(oldest);
+        }
     }
 
     /**

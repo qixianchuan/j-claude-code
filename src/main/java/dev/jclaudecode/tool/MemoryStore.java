@@ -15,8 +15,14 @@ import java.nio.file.StandardOpenOption;
  */
 public final class MemoryStore {
 
-    /** 注入系统提示词的记忆内容上限(字节):防止记忆膨胀挤占上下文。 */
-    public static final int INJECT_MAX_BYTES = 2000;
+    /**
+     * 记忆注入上限的**字符**数（不是字节）。
+     *
+     * <p>R542(P3-2)：旧名 INJECT_MAX_BYTES 与实际口径不符（比的是 {@code content.length()}），
+     * 名字骗人比量小更坑：CJK 记忆按字节算只有名义值的 1/3，按字符算则接近 3 倍体量。
+     * 取“名字跟实现”这个方向改名，预算语义（2000 个字符）不变。
+     */
+    public static final int INJECT_MAX_CHARS = 2000;
 
     private MemoryStore() {
     }
@@ -77,10 +83,11 @@ public final class MemoryStore {
     }
 
     private static String truncate(String content) {
-        if (content.length() <= INJECT_MAX_BYTES) {
+        if (content.length() <= INJECT_MAX_CHARS) {
             return content.strip();
         }
-        return content.substring(0, INJECT_MAX_BYTES).strip()
+        // R542(P2-4/P3-2)：走安全截断，不拆代理对
+        return TruncateService.safeCut(content, INJECT_MAX_CHARS).strip()
                 + "\n(记忆过长已截断,全文可用 memory 工具读取)";
     }
 }

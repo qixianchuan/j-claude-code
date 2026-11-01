@@ -228,7 +228,9 @@ public final class BackgroundTasks {
         }
         try (var stream = Files.list(root)) {
             stream.filter(Files::isDirectory)
-                    .filter(d -> d.getFileName().toString().matches("\\d{4}"))
+                    // R542(P2-2 同形)：与 Checkpoints 一样的“写用 %04d、识别用 \\d{4}”两张表，
+                    // 达到 10000 个任务后新目录不可见（号会重复、旧任务不被列出）。放宽到 \\d{4,}。
+                    .filter(d -> d.getFileName().toString().matches("\\d{4,}"))
                     .sorted(Comparator.reverseOrder())
                     .forEach(dirs::add);
         } catch (IOException e) {

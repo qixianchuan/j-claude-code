@@ -129,7 +129,7 @@ public final class Checkpoints {
     private int writeCheckpoint(String tool, List<Path> files, byte[] providedContent) {
         try {
             int seq = nextSeq();
-            Path dir = root.resolve(String.format(Locale.ROOT, "%04d", seq));
+            Path dir = root.resolve(dirName(seq));
             Path blobs = dir.resolve("files");
             Files.createDirectories(blobs);
 
@@ -321,7 +321,10 @@ public final class Checkpoints {
                 continue;
             }
             Files.createDirectories(file.getParent());
-            Files.copy(blob, file, StandardCopyOption.REPLACE_EXISTING);
+            // R542(P2-7)：改走原子替换。旧实现是原地截断式 copy，与本仓 R518 给 Write/Edit
+            // 立论时写的“中途失败会留下半截文件”相悖；而 /restore 恰恰是用户“改坏了想退回”
+            // 时走的那条路，中途失败留下的半截比不恢复更糟。
+            PathSafety.atomicReplaceFrom(file, blob);
             restored++;
             sb.append("\n  已恢复 ").append(relPath);
         }
@@ -381,13 +384,22 @@ public final class Checkpoints {
         }
         try (var stream = Files.list(root)) {
             stream.filter(Files::isDirectory)
-                    .filter(d -> d.getFileName().toString().matches("\\d{4}"))
+                    // R542(P2-2)：“写入用 %04d、识别用 \\d{4}”是同一个事实的两张表：seq 到 10000
+                    // 时目录名变 5 位 → 对 nextSeq/prune/list 全部不可见 → 之后每次写都算出 seq=10000
+                    // 并写进**同一个** 10000/ 目录（manifest 与 blob 互相覆盖）且永不回收。
+                    // 枚举侧放宽为“至少 4 位数字”，与 %04d 的实际输出集取并集（兼容存量 4 位目录）。
+                    .filter(d -> d.getFileName().toString().matches("\\d{4,}"))
                     .sorted(java.util.Comparator.reverseOrder())
                     .forEach(dirs::add);
         } catch (IOException e) {
             // 列不出来按空处理
         }
         return dirs;
+    }
+
+    /** 序号→目录名的**唯一出式**（与 {@code \\d{4,}} 枚举口径配套，不得在其它处再拼一次 %04d）。 */
+    static String dirName(int seq) {
+        return String.format(Locale.ROOT, "%04d", seq);
     }
 
     /** 下一个可用序号 = 现有最大序号 + 1(目录被手工清过也不会撞号)。 */

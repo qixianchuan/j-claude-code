@@ -83,6 +83,32 @@ public final class TruncateService {
         if (content.length() <= limit) {
             return Result.ok(content);
         }
-        return Result.truncated(content.substring(0, (int) limit));
+        return Result.truncated(safeCut(content, (int) limit));
+    }
+
+    /**
+     * R542(P2-4)：按字符数截断时不把代理对劈开。
+     *
+     * <p>实测证据：截“10 个 x + 1 个 emoji + tail”到 limit=11 时，旧实现留下一个
+     * **孤立高位代理**，且 {@code String.canEncode}=false —— 这段文本会作为 tool_result 写进会话
+     * 并再次序列化发出，Jackson/BodyPublishers 以替换符兜掉，模型看到的是乱码，“截断处是
+     * 完整语义边界”的契约已破。仓库里还有多处同形 {@code substring}（steer 截断、Grep/RepoMap 预览
+     * 等），均改走本函数。
+     *
+     * @param s     原文（可为 null，按空串处理）
+     * @param limit 保留的最大字符数
+     * @return 不拆代理对的前缀
+     */
+    public static String safeCut(String s, int limit) {
+        if (s == null) {
+            return "";
+        }
+        int cut = Math.max(0, Math.min(limit, s.length()));
+        if (cut > 0 && cut < s.length()
+                && Character.isHighSurrogate(s.charAt(cut - 1))
+                && Character.isLowSurrogate(s.charAt(cut))) {
+            cut--; // 回退：整个代理对要么整体保留要么整体丢弃，不留半个
+        }
+        return s.substring(0, cut);
     }
 }

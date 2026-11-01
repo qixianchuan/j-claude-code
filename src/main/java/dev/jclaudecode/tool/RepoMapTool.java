@@ -61,6 +61,8 @@ public final class RepoMapTool implements Tool {
     private static final int MAX_SYMBOLS = 200;
     /** 单条签名超过这个字符数就截断 —— 超长泛型/参数列表会淹没其它信息。 */
     private static final int MAX_SIGNATURE_CHARS = 120;
+    /** R542(P2-9)：单文件解析上限，与 GrepTool 的 4MB 口径一致（超限跳文件而不是整读）。 */
+    private static final long MAX_PARSE_BYTES = 4L * 1024 * 1024;
 
     /**
      * {@code max_tokens} 的缺省预算(FR-15 的"token 预算"):与 schema 描述保持一致。
@@ -312,6 +314,15 @@ public final class RepoMapTool implements Tool {
      */
     private static List<String> extractSymbols(Path file) {
         try {
+            // R542(P2-9)：整读前先卡体积。台账里“RepoMapTool 整读大文件”挂账多轮未落地：
+            // 本方法对每个 .java 无条件 readString + split("\\n")，而下方的方法签名正则对
+            // “单行几十万字节的生成/混淆 Java 文件”是 O(L²) 回溯；抛 OutOfMemoryError 时
+            // AgentLoop.invokeTool 只接 Interrupted/ToolException/IOException/RuntimeException，
+            // **Error 会直接穿透**并炸掉整轮（留下孤儿 tool_use）—— 正是 notes/336 立起来的
+            // “会话不得因工具而永久卡死”防线被从下面绕过。口径与 GrepTool 一致（4MB）。
+            if (Files.size(file) > MAX_PARSE_BYTES) {
+                return List.of();
+            }
             String content = Files.readString(file, StandardCharsets.UTF_8);
             String[] lines = content.split("\\n");
             List<String> symbols = new ArrayList<>();
@@ -324,7 +335,9 @@ public final class RepoMapTool implements Tool {
                     String sig = line.replaceAll("^(public|private|protected|static|final|abstract|sealed|non-sealed|\\s)*", "").strip();
                     // 截断 extends/implements 后面的部分(如果有)
                     sig = sig.replaceAll("\\s+(extends|implements)\\s+.*", "").strip();
-                    if (sig.length() > MAX_SIGNATURE_CHARS) sig = sig.substring(0, MAX_SIGNATURE_CHARS) + "…";
+                    if (sig.length() > MAX_SIGNATURE_CHARS) {
+                        sig = TruncateService.safeCut(sig, MAX_SIGNATURE_CHARS) + "…";
+                    }
                     symbols.add("L" + (i + 1) + ": " + sig);
                 }
                 // 方法签名(简化:包含括号且不是空行)
@@ -332,7 +345,7 @@ public final class RepoMapTool implements Tool {
                     // 只取方法签名行(去掉方法体开头的 { )
                     if (line.contains("{") || (i + 1 < lines.length && lines[i + 1].strip().startsWith("{"))) {
                         String sig = line.replaceAll("\\{.*$", "").strip();
-                        if (sig.length() > MAX_SIGNATURE_CHARS) sig = sig.substring(0, MAX_SIGNATURE_CHARS) + "…";
+                        if (sig.length() > MAX_SIGNATURE_CHARS) sig = TruncateService.safeCut(sig, MAX_SIGNATURE_CHARS) + "…";
                         if (!sig.isEmpty() && !sig.startsWith("//") && !sig.startsWith("/*")) {
                             symbols.add("L" + (i + 1) + ": " + sig);
                         }

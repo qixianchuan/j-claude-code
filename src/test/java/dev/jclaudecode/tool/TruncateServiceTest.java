@@ -80,4 +80,21 @@ class TruncateServiceTest {
         assertTrue(cut.truncated(), "超 30k 默认上限应截断");
         assertTrue(cut.content().startsWith("y".repeat((int) TruncateService.DEFAULT_MAX_CHARS)));
     }
+
+    @Test
+    void truncationNeverSplitsSurrogatePair() {
+        // R542(P2-4)：旧实现按 char 下标 substring。实测“10 个 x + 1 个 emoji + tail”截到
+        // limit=11 会留下一个孤立高位代理，UTF-8 编码器明确拒绝该串 —— 而这段文本会作为
+        // tool_result 写进会话并再次序列化发出（乱码而非报错）。
+        String emoji = "\uD83D\uDE00";                        // 😀，占两个 char
+        String content = "xxxxxxxxxx" + emoji + "tail";
+        String cut = TruncateService.truncate(content, 11).content();
+        assertFalse(Character.isHighSurrogate(cut.charAt(cut.length() - 1)),
+                "截断结果不得以孤立高位代理结尾");
+        assertTrue(java.nio.charset.StandardCharsets.UTF_8.newEncoder().canEncode(cut),
+                "截断结果必须可被 UTF-8 编码（缺陷在则此断言必红）");
+        assertEquals("xxxxxxxxxx", TruncateService.safeCut(content, 11), "半个代理对要整体回退");
+        assertEquals("xxxxxxxxxx" + emoji, TruncateService.safeCut(content, 12), "整个代理对要么全左");
+        assertEquals("", TruncateService.safeCut(null, 5), "null 按空串处理不抛");
+    }
 }

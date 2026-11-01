@@ -11,7 +11,7 @@
 | 批 | 范围 | 结论 | 状态 |
 |---|---|---|---|
 | **A** | 安全与权限面：`PermissionGate` / `PathSafety` / `ProjectTrust` / `Hooks` / `SettingsManager` / `BashTool` / `ShellRunner` / `Goal*` / `Web*` / `SubAgents` / `JsonSchemaGuard` | **P0×1 + P1×5 + P2×5 + P3×3** | ✅ 本轮全修 P0/P1 + P2 两项，余下入挂账 |
-| **B** | 核心循环与工具执行面（`loop` + 工具执行/解析侧） | — | ⏳ 下一批 |
+| **B** | 核心循环与工具执行面（`loop` + 工具执行/状态侧） | **P1×1 + P2×9 + P3×4** | ✅ R542 已修（P1+P2 全修、P3 全修） |
 | **C** | LLM 协议 / 网络 / MCP 面（`llm` / `net` / `mcp`） | — | ⏳ |
 | **D** | 交互层与会话状态面（`tui` / `cli` / `session` / `model`） | — | ⏳ |
 
@@ -169,3 +169,80 @@ tmp 移成正式文件 → 解析失败 → **该层规则（含 deny）全部�
 
 **评审探针产物**：评审子在仓库外建的 `code\.review-probe\`（含一个指向 `outside\` 的 Windows junction）
 已按"先删链接、再删目录"清理，未触碰仓库工作树。
+
+---
+
+## 3. 批次 B：核心循环与工具执行面（R542，2026-11-01）
+
+范围：`loop/`（AgentLoop 全文 + 6 个协作者）+ `tool/` 的执行与状态侧（注册表/文件类/状态类共 23 个）。
+结论：**P0×0 / P1×1 / P2×9 / P3×4**，本轮全部修完（含四项 P3）。评审做了 4 项实测取证。
+
+### 3.1 会话协议面判定为干净（本批最重的风险面）
+
+配对/顺序/取消保结果/压缩边界/steer 注入位序五处逐一核对，且带反向断言：
+
+| 不变量 | 结果 | 证据 |
+|---|---|---|
+| tool_use↔tool_result 双向配对、结果紧邻调用、首条 user | ✅ | 写入点只有 `AgentLoop:538/586/616/619` + 回填 `:563`；出口 `backfillOrphanToolResults` 覆盖 budget/max_turns/中断 |
+| `normalizeMessages` 不稀释配对（R518-1） | ✅ | `:1468` 的 `!isToolResultUser(last)` 拦住唯一可达形态，有直接反向单测 |
+| 取消当前轮不丢已完成结果 / 并发批结果顺序=请求顺序 | ✅ | `:620-632` 先落盘再收口；`results[]`+`parallelIndex` 下标回填 |
+| token 估算按码点而非字节（CJK 夹断） | ✅ | `TokenEstimator:110-125` + `TokenEstimatorTest:84` 反向断言 |
+| Edit 的 read-before-write 与指纹口径 | ✅ | `EditTool:103-198` 锁内重读→指纹→替换→记录 |
+| 后台任务超时杀进程树（R452/R462） | ✅ | `BackgroundTasks:162` → `BashTool.killProcessTreeByPid` |
+| 子代理只能收窄（A 批 I7 复核） | ✅ | 无新增绕过 |
+
+### 3.2 P1-1：`/diff <含 Windows 非法字符的路径>` 直接崩掉整个 REPL 进程
+
+`ChangeDiff.normalize:178` 的 `Path.of(target.strip())` 落在 `try` **之外**，而 Windows 下
+`Path.of("a*b")` 抛未检查的 `InvalidPathException`；`/diff` 分支无 catch（对照同文件
+`/restore:1174-1179` 明确接了三类异常）、`runRepl` 只有 `finally`、`Main:48` 无兜底。
+实测：`a*b` / `a<b` / `a|b` 全部 `THROW InvalidPathException`。触发面：模型给的路径常带 `*`/glob 片段。
+→ **修复**：`Path.of` 挪进 try（catch `IllegalArgumentException` 已覆盖）+ `/diff` 补 catch 与 `/restore` 同口径。
+这是 A 批 I8（工具层不得让未检查 IO 异常炸回合）在 **CLI 命令层** 的同源漏网。
+
+### 3.3 P2 九项（全部已修）
+
+| 项 | 位置 | 缺陷 | 修法 |
+|---|---|---|---|
+| P2-2 | `Checkpoints:132/384`、`BackgroundTasks:69/231` | 写入用 `%04d`、识别用 `\d{4}` 两张表：seq≥10000 时目录名变 5 位 → 对 `nextSeq/prune/list` 全不可见 → 之后每次写都算出同一 seq 并写进**同一个**目录（manifest 与 blob 互相覆盖）且永不回收 | `dirName()` 唯一出口 + 枚举放宽 `\d{4,}`（兼容存量） |
+| P2-3 | `TodoStore:205` | 固定 `<目标>.tmp`（R523 同类漏网；`Cli:314` 与 `:1194` 各 new 一个 TodoStore，`synchronized` 只是实例级） | 改走 `PathSafety.atomicReplace` |
+| P2-4 | `TruncateService:86` 及 7 处同形 | 按 char 下标截断把代理对劈成半个（实测 `encoderCanEncode=false`），而这段文本会作为 tool_result 发出 | `safeCut()` 回退整对；steer/preview/Grep/RepoMap/Bash/Memory/Todo 均改走 |
+| P2-5 | `TodoStore:163-168` | R508 只管"解析失败"；`{}` 或条目 status 不识别时静默丢弃**不留副本**，下一次 writeAll 即抹掉用户清单 | 非数组根归入损坏；条目级丢弃则告警 + 留副本 |
+| P2-6 | `EditTool:268-287`、`WriteTool:88-95` | 只在 writeString 失败时删 tmp，`Files.move` 抛 AccessDenied（Windows 目标文件被占用是常态）不清理 → 孤儿临时文件落在用户项目里，被 Glob/Grep 扫出来喂模型、脏化 git status | 新增 `PathSafety.atomicReplace/atomicReplaceFrom`（唯一出口，finally 清理） |
+| P2-7 | `Checkpoints:323` | `/restore` 用原地截断式 copy，与本仓 R518 给 Write/Edit 立的纪律相悖；而它恰恰是"改坏了想退回"时走的路 | `atomicReplaceFrom`（先 copy 到唯一临时名再原子移动） |
+| P2-8 | `AgentLoop:489/499` | `cancelRequested = false` 在 `prepareRequestMessages()`（可能触发十几秒的摘要压缩）**之后**；期间用户按"停止"只置标记（provider 相位无法投递中断）→ 被这行直接抹掉，整轮照跑 | 清零提前 + 压缩后重新检查 `cancelRequested`，命中则按 cancelled 收口 |
+| P2-9 | `RepoMapTool:315` | 无条件 `readString` + `split`，方法签名正则对单行几十万字节的生成/混淆文件是 O(L²)；抛 `OutOfMemoryError` 时 `invokeTool` 只接四种类型 → **Error 穿透**、炸掉整轮并留孤儿 tool_use（绕过 notes/336 立的防线） | 整读前卡 4MB（与 GrepTool 口径一致） |
+| P2-10 | `ChangeDiff:124` | 快照侧已按"manifest 可被篡改"加固，`/diff` 读"当前文件"一侧却是裸 `cwd.resolve`（实测 `../../Windows/win.ini` 能跳出工作区） | 改 `PathSafety.resolveInside`，越界条目跳过并标注 |
+
+### 3.4 P3 四项（也已修）
+
+- `TokenEstimator.usageRatio` 注释仍写"已知缺陷：OVER_LIMIT 不可达"，与 round 32 的实现/`@return`/测试反向断言全相悖 → 删掉（留着只会让下一个人在不存在的缺陷上"再修一次"）。
+- `MemoryStore.INJECT_MAX_BYTES` 名字叫字节、实际比的是 `length()` → 改名 `INJECT_MAX_CHARS`（含测试同步）。
+- `FileStateCache` 无上限（**R518 批次 2 台账记了、代码未落地**）→ 加 `MAX_ENTRIES=4000` + 插入序队列丢弃最旧。
+- `lastToolDurationMs` 并发写会串号 → 注释固定住“展示层噪声，不影响结果/配对/裁决”的取舍。
+
+### 3.5 重要教训：“台账记了 ≠ 代码做了”
+
+P2-9（RepoMap 整读大文件）与 P3-3（FileStateCache 无上限）在 `docs/工程记录-迭代过程.md:921` 里记了
+十几轮，代码一行没动；本轮派单时连我自己也把后者当成"已修"写进了历史坑清单。评审以代码为准驳回了该表述。
+→ 往后的挂账项必须区分**已修**与**已记账**（已修 → 代码位置 + 用例；已记账 → 只写台账），否则后续批次会
+反复信任一个不存在的防线 —— 这是"覆盖率不等于验证"的另一种形态。
+
+### 3.6 改动与验证（R542）
+
+**代码**（14 个文件）：`PathSafety`（+`atomicReplace`/`atomicReplaceFrom`/`moveInto`）、`TruncateService`（+`safeCut`）、
+`ChangeDiff`、`Checkpoints`、`BackgroundTasks`、`TodoStore`、`MemoryStore`、`FileStateCache`、`RepoMapTool`、
+`GrepTool`、`BashTool`、`WriteTool`、`EditTool`、`AgentLoop`、`TokenEstimator`、`Cli`。
+
+**测试**（+7 用例，2485→2492）：`TruncateServiceTest.truncationNeverSplitsSurrogatePair`、
+`CheckpointsTest.seqBeyondFourDigitsIsStillVisibleToNextSeqAndList` 与 `restoreLeavesNoOrphanTempFile`、
+`TodoStoreCorruptTest` 两条异形用例、`ChangeDiffTest.normalizeNeverThrowsOnIllegalPathChars` 与
+`escapedBaselinePathIsSkippedInsteadOfDumped`。
+
+**变异验证（三处全红，证据存档）**：删 `safeCut` 回退 → `截断结果必须可被 UTF-8 编码 expected true but was false`；
+枚举退回 `\d{4}` → `5 位目录必须被 nextSeq 看到，实际 seq=10000`；`Path.of` 挪回 try 外 →
+`Unexpected exception thrown: InvalidPathException: Illegal char <*> at index 1: a*b`。恢复后 `mvnw test` **2492 全绿（4 skipped）+ BUILD SUCCESS**。
+
+**挂账（B 批未修，需接口面变更或真机验证）**：`normalizeMessages` 与压缩后序列的**端到端**`SessionSequenceAssert`
+用例（评审测试锚点 1/3，需构造必触发压缩的长会话）；ToolRegistry 重名覆盖维持现状（类注释已声明取舍，
+当前注册源不产生重名）；A 批遗留的 P2-8/P2-9/P2-10 仍在台账。

@@ -150,7 +150,7 @@ public final class TodoStore {
     private static String clip(String text) {
         String stripped = text == null ? "" : text.strip();
         return stripped.length() <= MAX_TEXT_CHARS ? stripped
-                : stripped.substring(0, MAX_TEXT_CHARS) + "…";
+                : TruncateService.safeCut(stripped, MAX_TEXT_CHARS) + "…";
     }
 
     private List<Todo> readAll() {
@@ -160,13 +160,27 @@ public final class TodoStore {
         try {
             JsonNode root = MAPPER.readTree(Files.readString(file, StandardCharsets.UTF_8));
             List<Todo> result = new ArrayList<>();
-            if (root.isArray()) {
-                for (JsonNode node : root) {
-                    Status status = Status.of(node.path("status").asText(""));
-                    if (status != null && node.path("text").isTextual()) {
-                        result.add(new Todo(node.path("id").asInt(), node.path("text").asText(), status));
-                    }
+            // R542(P2-5)：R508 只把“解析失败”归入损坏，但“合法而异形”同样不能静默丢弃：
+            // 空文件/被编辑器或 git checkout 写成对象时，旧实现直接返回空清单且**不留副本**，
+            // 而下一次写入就是 writeAll 覆盖全文件 —— 用户清单无声消失。
+            if (!root.isArray()) {
+                quarantineCorrupt(new IOException("清单不是数组（实际是 " + root.getNodeType() + "）"));
+                return new ArrayList<>();
+            }
+            int dropped = 0;
+            for (JsonNode node : root) {
+                Status status = Status.of(node.path("status").asText(""));
+                if (status != null && node.path("text").isTextual()) {
+                    result.add(new Todo(node.path("id").asInt(), node.path("text").asText(), status));
+                } else {
+                    dropped++;
                 }
+            }
+            if (dropped > 0) {
+                // 条目级异形：保留副本并告警（不静默抹掉）；仍返回可用部分
+                System.err.println("[警告] 任务清单有 " + dropped
+                        + " 条无法识别（status 不合法或 text 非文本），已跳过并保留副本以防误删");
+                quarantineCopy();
             }
             return result;
         } catch (IOException e) {
@@ -178,9 +192,23 @@ public final class TodoStore {
         }
     }
 
+    /** 异形但可解析的清单：复制一份为 {@code .corrupt} 保留原件（下一次 writeAll 会覆盖它）。 */
+    private void quarantineCopy() {
+        try {
+            Files.copy(file, corruptFile(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException ignored) {
+            // 副本存不下不阻断主流程（已告警）
+        }
+    }
+
+    /** 损坏副本路径：移动与复制共用一个出口，避免两处各拼一次后缀。 */
+    private Path corruptFile() {
+        return file.resolveSibling(file.getFileName() + ".corrupt");
+    }
+
     /** 见 {@link #readAll} 的说明:把无法解析的清单文件保留为 {@code .corrupt} 再重置。 */
     private void quarantineCorrupt(IOException cause) {
-        Path corrupt = file.resolveSibling(file.getFileName() + ".corrupt");
+        Path corrupt = corruptFile();
         try {
             Files.move(file, corrupt, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             System.err.println("[警告] 任务清单解析失败,已保留损坏副本并重置: " + file
@@ -202,14 +230,9 @@ public final class TodoStore {
         }
         // R508(审查 §3.4):原子写 —— 原地截断若中途失败会留下坏 JSON,而 readAll 会把坏文件
         // 当空清单,下一次写入即抹掉用户此前的全部条目。
-        Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
-        Files.writeString(tmp, MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(array),
-                StandardCharsets.UTF_8);
-        try {
-            Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
-        } catch (java.nio.file.AtomicMoveNotSupportedException e) {
-            Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        }
+        // R542(P2-3)：改走 PathSafety.atomicReplace —— 旧写法用固定 {@code <目标>.tmp}，而
+        // PathSafety.uniqueTempSibling 的 Javadoc 逐字写的就是这个坑；Cli 里 TodoTool 与 /todo
+        // 各自 new 了一个 TodoStore（synchronized 只是实例级），跨进程更常见。
+        PathSafety.atomicReplace(file, MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(array));
     }
 }

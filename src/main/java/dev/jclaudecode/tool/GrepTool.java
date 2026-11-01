@@ -186,6 +186,8 @@ public final class GrepTool implements Tool {
      * @return 不超过 {@link #MAX_LINE_CHARS} 个字符的行(截断时以 "…" 收尾)
      */
     private static String clip(String line) {
-        return line.length() <= MAX_LINE_CHARS ? line : line.substring(0, MAX_LINE_CHARS) + "…";
+        // R542(P2-4)：走安全截断，不把代理对劈成半个
+        return line.length() <= MAX_LINE_CHARS ? line
+                : TruncateService.safeCut(line, MAX_LINE_CHARS) + "…";
     }
 }

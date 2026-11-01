@@ -56,10 +56,10 @@ class MemoryStoreTest {
     void memorySectionTruncatesOversized() throws Exception {
         Path projectFile = dir.resolve(".jclaudecode").resolve("MEMORY.md");
         Files.createDirectories(projectFile.getParent());
-        Files.writeString(projectFile, "x".repeat(MemoryStore.INJECT_MAX_BYTES + 500));
+        Files.writeString(projectFile, "x".repeat(MemoryStore.INJECT_MAX_CHARS + 500));
         String section = MemoryStore.memorySection(dir);
         assertTrue(section.contains("已截断"), "超限注入必须提示截断");
-        assertTrue(section.length() < MemoryStore.INJECT_MAX_BYTES + 300);
+        assertTrue(section.length() < MemoryStore.INJECT_MAX_CHARS + 300);
     }
 
     // ---- MemoryTool 工具层 ----

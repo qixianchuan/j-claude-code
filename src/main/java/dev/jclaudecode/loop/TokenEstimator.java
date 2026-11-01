@@ -136,10 +136,9 @@ public final class TokenEstimator {
     /**
      * Token 使用占比。
      *
-     * <p><b>已知缺陷</b>:结果被 {@code Math.min(1.0, ...)} 夹在 1.0 以内,所以超限时也只会返回 1.0,
-     * 下游 {@link #status} 的 {@code ratio > 1.0} 分支永远不成立,即 {@link TokenStatus#OVER_LIMIT}
-     * <b>当前不可达</b>。夹取本意是让显示层的百分比不超过 100%,但副作用是丢掉了"已超限"这个信号;
-     * 若要真正区分超限,需要去掉夹取或改用未夹取的估算值判断,同时改 {@link #status} 的判定顺序。
+     * <p>R542(P3-1)：删去此处旧注释的“已知缺陷：结果被 Math.min(1.0,...) 夹住、OVER_LIMIT 不可达”
+     * 那段 —— 它与 round 32/notes/34 D2 的实现、下面的 {@code @return} 以及
+     * {@code TokenEstimatorTest} 的反向断言全部相悖，留着只会让下一个人在不存在的缺陷上“再修一次”。
      *
      * @param messages     待估算的消息列表
      * @param contextLimit 上下文窗口总容量;{@code <= 0} 时视为未知,返回 0

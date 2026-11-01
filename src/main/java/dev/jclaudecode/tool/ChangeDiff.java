@@ -121,7 +121,16 @@ public final class ChangeDiff {
         Map<String, Checkpoints.Baseline> baselines = checkpoints.sessionBaselines();
         List<FileChange> out = new ArrayList<>();
         for (Checkpoints.Baseline b : baselines.values()) {
-            Path current = cwd.resolve(b.relativePath());
+            // R542(P2-10)：基线侧与快照侧用同一口径。快照侧（Checkpoints.resolveBlob/restore）已按
+            // “manifest 可被篡改”的威胁模型加固，而这里用裸 cwd.resolve —— 实测
+            // cwd.resolve("../../Windows/win.ini") 会跳出工作区，/diff 会把区外文件内容逐行当“新内容”打印。
+            Path current;
+            try {
+                current = PathSafety.resolveInside(cwd, b.relativePath());
+            } catch (ToolException e) {
+                out.add(new FileChange(b.relativePath(), 0, 0, null, "(路径越界,已跳过)"));
+                continue;
+            }
             if (!b.snapshotAvailable()) {
                 out.add(new FileChange(b.relativePath(), 0, 0, null,
                         "(基线快照已过保留期,无法对照)"));
@@ -175,12 +184,17 @@ public final class ChangeDiff {
         if (target == null || target.isBlank()) {
             return "";
         }
-        Path p = Path.of(target.strip());
-        Path abs = p.isAbsolute() ? p : cwd.resolve(p);
         try {
+            // R541-B(P1-1)：Path.of 必须在 try 内。Windows 下 Path.of("a*b") 抛未检查的
+            // InvalidPathException（它是 IllegalArgumentException 子类），旧写法落在 try 外，
+            // 而 /diff 调用链全程无人接（runRepl 只有 finally），于是一条普通输入
+            // （模型给的路径常带 * / glob 片段 / |）就把 REPL 进程敲崩。
+            Path p = Path.of(target.strip());
+            Path abs = p.isAbsolute() ? p : cwd.resolve(p);
             return cwd.toAbsolutePath().normalize().relativize(abs.toAbsolutePath().normalize())
                     .toString();
         } catch (IllegalArgumentException e) {
+            // 非法路径形态或跨盘符无法 relativize：退回原样，不抛
             return target.strip();
         }
     }

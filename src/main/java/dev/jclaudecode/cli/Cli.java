@@ -1184,9 +1184,18 @@ public final class Cli {
                     // 与 git diff 的分工写在 ChangeDiff 类注释里(这里回答"这段会话改了什么")
                     String diffTarget = input.equals("/diff") ? ""
                             : input.substring("/diff ".length()).strip();
-                    out.println(diffTarget.isEmpty()
-                            ? dev.jclaudecode.tool.ChangeDiff.render(cwd, loop.checkpoints())
-                            : dev.jclaudecode.tool.ChangeDiff.renderFile(cwd, loop.checkpoints(), diffTarget));
+                    // R542(P1-1)：补 catch，与同文件 /restore(:1174-1179) 同口径。
+                    // 此前 /diff 的异常一路无人接（runRepl 只有 finally），一条普通输入
+                    // 就能把交互进程敲崩；ChangeDiff.normalize 现已不抛，这层是纵深防御。
+                    try {
+                        out.println(diffTarget.isEmpty()
+                                ? dev.jclaudecode.tool.ChangeDiff.render(cwd, loop.checkpoints())
+                                : dev.jclaudecode.tool.ChangeDiff.renderFile(cwd, loop.checkpoints(), diffTarget));
+                    } catch (RuntimeException e) {
+                        // ChangeDiff 不声明 IOException（内部已把 IO 失败降级成可读文本），
+                        // 这里只接未检查异常；与 /restore 的口径一致
+                        out.println("[diff 失败] " + e.getMessage());
+                    }
                     continue;
                 }
                 if (input.equals("/todo")) {

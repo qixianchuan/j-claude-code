@@ -336,7 +336,8 @@ public final class BashTool implements Tool {
             return block;
         }
         int keep = Math.max(0, cap - marker.length() - 1);
-        return block.substring(0, keep) + "\n" + marker;
+        // R542(P2-4)：安全截断，不把代理对劈开（命令输出常含 emoji/多语字节）
+        return TruncateService.safeCut(block, keep) + "\n" + marker;
     }
 
     /**

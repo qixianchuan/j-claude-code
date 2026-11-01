@@ -266,24 +266,10 @@ public final class EditTool implements Tool {
      * @throws IOException 写临时文件或移动失败
      */
     private static void atomicReplace(Path target, String text) throws IOException {
-        Path tmp = PathSafety.uniqueTempSibling(target);
-        try {
-            Files.writeString(tmp, text, StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            // 落盘失败别留孤儿 tmp(唯一名之后残留文件可追溯到具体哪一次调用)
-            try {
-                Files.deleteIfExists(tmp);
-            } catch (IOException ignored) {
-                // 清理失败不影响主异常的传播
-            }
-            throw e;
-        }
-        try {
-            Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
-        } catch (java.nio.file.AtomicMoveNotSupportedException e) {
-            Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        }
+        // R542(P2-6)：委托唯一出口。旧实现在这里只处理了 writeString 失败的清理，
+        // 而 Files.move 抛 AccessDenied/FileSystemException（Windows 上目标被另一进程占用是常态）
+        // 不会删 tmp —— 根子上同一个纪律被抄了四遍、每遍漏一个细节，现收口到 PathSafety。
+        PathSafety.atomicReplace(target, text);
     }
 
     /**

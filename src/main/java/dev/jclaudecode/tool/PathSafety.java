@@ -141,6 +141,76 @@ public final class PathSafety {
     }
 
     /**
+     * R542(P2-6)：文本文件原子替换写的**唯一出口**（Edit/Write/TodoStore/MemoryStore/SettingsManager 均走这里）。
+     *
+     * <p>为何要收口：同一个“唯一临时名 + ATOMIC_MOVE”的纪律在本仓被抄了四遍
+     *（WriteTool/EditTool/R523 一处、TodoStore 一处、MemoryStore 一处、SettingsManager R508 一处），
+     * 每抄一遍就漏一个细节：TodoStore 漏了“临时名要唯一”，EditTool 漏了“move 失败要清理”。
+     * 失败残留的 {@code <file>.<pid>-<nano>.tmp} 会落在**用户项目目录**里，被后续 Glob/Grep
+     * 当普通文件扫出来喂给模型，也让 {@code git status} 变脏。
+     *
+     * @param target  被替换的文件
+     * @param content 完整新内容（整串写，不分块）
+     */
+    public static void atomicReplace(Path target, CharSequence content) throws IOException {
+        Path tmp = uniqueTempSibling(target);
+        boolean moved = false;
+        try {
+            Files.writeString(tmp, content, java.nio.charset.StandardCharsets.UTF_8,
+                    java.nio.file.StandardOpenOption.CREATE_NEW);
+            moveInto(tmp, target);
+            moved = true;
+        } finally {
+            if (!moved) {
+                try {
+                    Files.deleteIfExists(tmp);
+                } catch (IOException ignored) {
+                    // 清理失败不再抛，不掩盖原始异常
+                }
+            }
+        }
+    }
+
+    /**
+     * R542(P2-7)：把**已存在的源文件**原子地覆盖到目标（/restore 用）。
+     *
+     * <p>旧实现是 {@code Files.copy(blob, file, REPLACE_EXISTING)} —— 原地截断式覆盖，与本仓
+     * R518 给 Write/Edit 立论时写的“中途失败会留下半截文件”相悖；而 /restore 恰恰是用户
+     * “改坏了想退回”时走的那条路，中途失败留下的半截比不恢复更糟（blob 已消耗在同一位置，
+     * 重试前无法判断当前是旧内容还是半截新内容）。现先 copy 到唯一临时名，再原子移动。
+     *
+     * @param target 被覆盖的目标
+     * @param source 内容源（保留不动）
+     */
+    public static void atomicReplaceFrom(Path target, Path source) throws IOException {
+        Path tmp = uniqueTempSibling(target);
+        boolean moved = false;
+        try {
+            Files.copy(source, tmp, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            moveInto(tmp, target);
+            moved = true;
+        } finally {
+            if (!moved) {
+                try {
+                    Files.deleteIfExists(tmp);
+                } catch (IOException ignored) {
+                    // 同上
+                }
+            }
+        }
+    }
+
+    /** ATOMIC_MOVE 优先，文件系统不支持时退化为普通替换（仍不会留半截）。 */
+    private static void moveInto(Path tmp, Path target) throws IOException {
+        try {
+            Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+            Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    /**
      * 目录树遍历的统一入口:从 {@code start} 向下 walk,并用 {@link #subtreeContainmentFilter}
      * 锚定到 {@code cwd} 的真实路径边界。
      *

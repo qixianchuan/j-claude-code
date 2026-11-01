@@ -517,17 +517,9 @@ public final class SettingsManager {
      * 现提为 public 供 {@code Cli.persistTheme} 与 {@code ProjectTrust.trust} 复用（P1-4）。
      */
     public static void writeAtomically(Path file, String content) throws IOException {
-        Path tmp = PathSafety.uniqueTempSibling(file);
-        Files.writeString(tmp, content, StandardCharsets.UTF_8,
-                java.nio.file.StandardOpenOption.CREATE_NEW);
-        try {
-            Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
-        } catch (java.nio.file.AtomicMoveNotSupportedException e) {
-            Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        } finally {
-            Files.deleteIfExists(tmp); // 失败路径不留孤儿临时文件
-        }
+        // R542(P2-6)：委托 PathSafety.atomicReplace（纪律唯一出口）。
+        // 本方法保留是为了已有调用点与测试不用改 import，行为逐字等价。
+        PathSafety.atomicReplace(file, content);
     }
 
     /** 把一层的规则累加到合并结果上;顺序敏感(先全局后项目,deny 优先在裁决侧实现)。 */

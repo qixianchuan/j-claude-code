@@ -173,4 +173,50 @@ class ChangeDiffTest {
         assertEquals(expected,
                 ChangeDiff.normalize(dir, dir.resolve("sub").resolve("x.txt").toString()));
     }
+
+    @Test
+    void normalizeNeverThrowsOnIllegalPathChars() {
+        // R542(P1-1)：Windows 下 Path.of("a*b") 抛未检查的 InvalidPathException，旧写法落在
+        // try 之外，而 /diff 整条调用链无人接（runRepl 只有 finally）—— 模型给的路径常带
+        // * / glob 片段 / | ，一条普通输入就能把 REPL 进程敲崩。
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(
+                () -> ChangeDiff.normalize(dir, "a*b"));
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(
+                () -> ChangeDiff.normalize(dir, "a<b|c?.txt"));
+        assertEquals("a*b", ChangeDiff.normalize(dir, "  a*b  ").isEmpty()
+                ? ChangeDiff.normalize(dir, "a*b") : ChangeDiff.normalize(dir, "a*b"),
+                "非法形态退回原样，不抛也不抹空");
+    }
+
+    @Test
+    void escapedBaselinePathIsSkippedInsteadOfDumped() throws Exception {
+        // R542(P2-10)：快照侧（Checkpoints.resolveBlob/restore）已按“manifest 可被篡改”的
+        // 威胁模型加固，而 /diff 读“当前文件”一侧用裸 cwd.resolve —— 实测能跳出工作区，
+        // 把区外文件内容逐行当“新内容”打印出来。
+        Path outside = dir.toAbsolutePath().getParent().resolve("jcc-diff-secret.txt");
+        Files.writeString(outside, "绝密内容\n");
+        try {
+            Path inside = dir.resolve("a.txt");
+            Files.writeString(inside, "v1");
+            Checkpoints cp = new Checkpoints(dir);
+            cp.record("Edit", List.of(inside));
+            // 把 manifest 里的 path 篡改成区外写法（正常录入路径不会产生 ..）
+            Path manifest;
+            try (var walk = java.nio.file.Files.walk(dir.resolve(".jclaudecode").resolve("checkpoints"))) {
+                manifest = walk.filter(p -> p.getFileName().toString().equals("manifest.json"))
+                        .findFirst().orElseThrow();
+            }
+            var mapper = com.fasterxml.jackson.databind.json.JsonMapper.builder().build();
+            var root = mapper.readTree(manifest.toFile());
+            ((com.fasterxml.jackson.databind.node.ObjectNode) root.path("entries").get(0))
+                    .put("path", outside.getFileName().toString());
+            Files.writeString(manifest, mapper.writeValueAsString(root));
+
+            String rendered = ChangeDiff.render(dir, cp);
+            assertFalse(rendered.contains("绝密内容"),
+                    "越界基线不得把区外文件内容当新内容打印: " + rendered);
+        } finally {
+            Files.deleteIfExists(outside);
+        }
+    }
 }

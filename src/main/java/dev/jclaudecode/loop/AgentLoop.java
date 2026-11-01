@@ -19,6 +19,7 @@ import dev.jclaudecode.tool.ToolSpec;
 import dev.jclaudecode.tool.ToolException;
 import dev.jclaudecode.tool.ToolRegistry;
 import dev.jclaudecode.tool.ToolResult;
+import dev.jclaudecode.tool.TruncateService;
 
 import java.io.IOException;
 import java.nio.file.InvalidPathException;
@@ -123,7 +124,13 @@ public final class AgentLoop {
 
     private final ChatProvider provider;
     private final ToolRegistry tools;
-    /** 最近工具耗时(notes/54):毫秒,供状态行读取 */
+    /**
+     * 最近工具耗时(notes/54):毫秒,供状态行读取。
+     *
+     * <p>R542(P3-4)：并发只读工具的 invokeTool 跑在虚拟线程上，多个写者会让显示值串号
+     *（volatile 保证可见性，不保证“哪个是最后一次的”）。这是**展示层噪声**，不影响结果、
+     * 配对或裁决，故不做 ThreadLocal 化；状态行读到的耗时可能属于另一个并发工具。
+     */
     volatile long lastToolDurationMs;
 
     /**
@@ -223,7 +230,9 @@ public final class AgentLoop {
         }
         String t = text.strip();
         if (t.length() > MAX_STEER_TEXT_LENGTH) {
-            t = t.substring(0, MAX_STEER_TEXT_LENGTH);
+            // R542(P2-4)：走安全截断 —— steer 文本是直接进会话发给模型的内容，
+            // 把代理对劈成半个会产生不可编码的孤立高位代理（乱码而非报错）。
+            t = TruncateService.safeCut(t, MAX_STEER_TEXT_LENGTH);
         }
         steerBox.add(t);
         return true;
@@ -486,7 +495,17 @@ public final class AgentLoop {
                 }
             }
             // 先准备请求消息(可能触发压缩、改写会话),再组装 system(摘要在压缩后已就绪)
+            // R542(P2-8)：清零必须提前到“可能触发压缩”之前，且压缩后要重新检查。
+            // 旧顺序把 cancelRequested = false 放在 prepareRequestMessages() 之后，而 auto 压缩
+            // 窗口下这一步会发一次完整的 LLM 摘要调用（可达十几秒）；期间用户按“停止”只能置标记
+            // （provider 相位 toolPhaseThread 为 null，中断投递不出去）—— 那一次取消就被这行直接
+            // 抹掉，本轮照常发出完整请求，用户要等整轮跑完才停得下来。
+            cancelRequested = false;
             List<Message> requestMessages = prepareRequestMessages();
+            if (cancelRequested) {
+                // 压缩期间新到达的取消不能被吞：本轮就此收口（停因仍记 cancelled）
+                return finishTurn(finishCancelledTurn(null, toolTurns));
+            }
             TurnRequest request = new TurnRequest(
                     resolveSystem(), requestMessages, resolveTools(), maxTokens);
             // 重试链(notes/32 D3):429/529/5xx/网络错误自动重试,指数退避+Retry-After;
@@ -496,7 +515,6 @@ public final class AgentLoop {
             // 流式增量跟踪(实测缺陷):provider.stream 失败重试会整体重发请求,
             // 若监听器已把前半段文本推给终端,重试后同段内容会再次流入,造成 UI 重复输出。
             // 因此包装一层计数装饰器,记录"是否已产出过非空增量"。
-            cancelRequested = false;
             DeltaTrackingListener trackedListener =
                     listener == null ? null : new DeltaTrackingListener(listener, () -> cancelRequested);
             AssistantTurn turn = null;
@@ -1443,7 +1461,8 @@ public final class AgentLoop {
             return "";
         }
         String flat = content.replace('\n', ' ').strip();
-        return flat.length() <= 80 ? flat : flat.substring(0, 80) + "…";
+        // R542(P2-4 同形)：预览截断也不拆代理对
+        return flat.length() <= 80 ? flat : TruncateService.safeCut(flat, 80) + "…";
     }
 
     /**
