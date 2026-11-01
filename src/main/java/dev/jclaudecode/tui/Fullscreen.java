@@ -1740,11 +1740,32 @@ public final class Fullscreen implements AutoCloseable {
                     Thread.currentThread().interrupt();
                     return Approver.PermissionChoice.DENY;
                 } finally {
-                    permRequest = null;
+                    // R540:只清**自己**那个请求。无条件清空会把下一个请求一并抹掉 ——
+                    // 本 worker 从被唤醒到 finally 之间,模型可能已经在下一个工具上
+                    // 提交了新请求(permRequest 已指向它),此时清空会让新 worker 永久 wait。
+                    if (permRequest == request) {
+                        permRequest = null;
+                    }
                 }
                 return request.result;
             }
         };
+    }
+
+    /**
+     * 测试缝隙(P0-1 闭环):把按键交给真实的 {@link #handle(Keys.Key)},与 {@code loop()} 内
+     * 调用的是同一个方法。
+     *
+     * <p>为什么需要:验证 R540 的 ESC/CTRL_C 修复时,"键被交回"只是前半程 —— 还得证明交回后
+     * 生产走的是 {@code busy == true} 的"取消当前轮"分支,而不是 {@code !busy} 的"退出应用"分支。
+     * 只读源码得出的结论没有断言背书,故开此缝隙。
+     *
+     * <p>与 {@link #stateForTest()} 同款:只改可见性,不改变任何行为。
+     *
+     * @param key 已解析的逻辑键(调用方保证非 null)
+     */
+    void handleForTest(Keys.Key key) {
+        handle(key);
     }
 
     /**
@@ -1753,14 +1774,35 @@ public final class Fullscreen implements AutoCloseable {
      * <p>非字符键也被视为一次应答:此时结果取默认的 {@code DENY}——
      * 宁可拒绝也不让 worker 卡死在 {@code wait()} 上。
      *
+     * <p><b>ESC / CTRL_C 是例外(R540)</b>:它们是文档化的"退出/取消"键
+     * ({@code handle()} 里 ESC=停本轮、CTRL_C=停程序),不能被权限提示吞掉 ——
+     * 否则用户想终止任务时按什么都没用,只能看着模型继续请求下一个工具
+     * ({@code resolvePermissionIfPending} 返回 true 会让 {@code handle(key)} 不执行)。
+     *
+     * <p>处置顺序很关键:<b>先按 DENY 应答把 worker 解开,再把键交回</b>
+     * (返回 false)。反过来(直接返回 false 不答)会让 worker 永久停在 {@code wait()} 上 ——
+     * 键去走普通分发,而这个请求永远不会有人应答。
+     *
+     * <p><b>只放行 ESC / CTRL_C,不要放宽到"所有非 CHAR 键"</b>:方向键 / TAB / PAGE_UP /
+     * PAGE_DOWN / HOME / END 若也交回 {@code handle()},提示挂起期间会滚动、翻页、折叠面板 ——
+     * 用户只是想回答"允不允许",却在界面上看到一堆无关动作。其余非 CHAR 键继续被消费并
+     * 按 DENY 处理(见 {@code FullscreenPermissionPromptTest} 的 keysThatMustDeny)。
+     *
+     * <p>生产路径下提示挂起时 {@code state.busy} 恒为 true(worker 在轮内调用本方法),
+     * 因此 ESC 交回后走的是 {@code handle()} 的"取消当前轮"分支,而不是退出应用。
+     *
      * @param key 本次读到的键
-     * @return {@code true} 表示当前有挂起的权限请求且已应答,该键不应再走普通按键分发
+     * @return {@code true} 表示当前有挂起的权限请求且已应答,该键不应再走普通按键分发;
+     *         ESC / CTRL_C 应答后返回 {@code false},让它们继续触发取消/退出
      */
     private boolean resolvePermissionIfPending(Keys.Key key) {
         PermRequest request = permRequest;
         if (request == null) {
             return false;
         }
+        // 取消键:应答 DENY 之后仍要把键交回 handle(),见方法注释的"处置顺序"
+        boolean cancelKey = key != null
+                && (key.type() == Keys.Type.ESC || key.type() == Keys.Type.CTRL_C);
         Approver.PermissionChoice choice = Approver.PermissionChoice.DENY;
         if (key != null && key.type() == Keys.Type.CHAR) {
             char answer = Character.toLowerCase((char) key.code());
@@ -1777,9 +1819,16 @@ public final class Fullscreen implements AutoCloseable {
             request.result = choice;
             request.answered = true;
             request.notifyAll();
+            // R540:**应答即结束 pending**,不等 worker 的 finally。否则"已答完、worker 尚未
+            // 回到 finally"这段窗口里再进来一个键,会命中同一个 request 并把 result 覆盖掉 ——
+            // 用户按了 y,工具却被拒(方向 fail-safe,但结果与用户意图相反)。
+            // 与 worker 的 finally 同款条件:只清自己那个,不误伤后续请求。
+            if (permRequest == request) {
+                permRequest = null;
+            }
         }
         dirty.set(true);
-        return true;
+        return !cancelKey;
     }
 
     /**

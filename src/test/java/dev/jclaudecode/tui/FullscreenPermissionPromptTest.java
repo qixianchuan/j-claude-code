@@ -131,21 +131,92 @@ class FullscreenPermissionPromptTest {
     }
 
     static Stream<Keys.Key> keysThatMustDeny() {
+        // 注意:ESC 与 CTRL_C **不在**此列 —— 它们是取消键,应答 DENY 之后还要把键交回
+        // handle()(见 escapeDuringPromptHandsKeyBack / ctrlCDuringPromptHandsKeyBack)。
         return Stream.of(
-                new Keys.Key(Keys.Type.ENTER, 0),
-                new Keys.Key(Keys.Type.ESC, 0),
                 new Keys.Key(Keys.Type.BACKSPACE, 0),
                 new Keys.Key(Keys.Type.DELETE, 0),
                 new Keys.Key(Keys.Type.TAB, 0),
                 new Keys.Key(Keys.Type.UP, 0),
                 new Keys.Key(Keys.Type.PAGE_DOWN, 0),
-                new Keys.Key(Keys.Type.CTRL_C, 0),
                 new Keys.Key(Keys.Type.CTRL_L, 0),
                 new Keys.Key(Keys.Type.PASTE, 0),
                 Keys.Key.charKey('x'),
                 Keys.Key.charKey('a'),
                 Keys.Key.charKey(' '),
                 Keys.Key.charKey('1'));
+    }
+
+    /**
+     * R540:ESC 在权限提示期必须仍是"取消整轮",而不是被降格成"拒绝这个工具"。
+     *
+     * <p><b>修之前的行为</b>:{@code resolvePermissionIfPending} 对任何键都返回 true →
+     * {@code loop()} 不调 {@code handle(key)} → ESC 的"取消本轮"分支根本走不到,用户想终止
+     * 任务时按 ESC 只会拒绝当前这一个工具,模型接着请求下一个,看起来像"按什么都没反应"。
+     *
+     * <p><b>修法顺序很关键</b>:先按 DENY 应答把 worker 解开,再返回 {@code false} 交回键。
+     * 若图省事直接返回 false 不答,worker 会永久停在 {@code wait()} 上(键去走普通分发,
+     * 这个请求永远没人应答)——下面的 join 断言正是防这个。
+     */
+    @Test
+    void escapeDuringPromptHandsKeyBack() throws Exception {
+        assertCancelKeyHandsBack(Keys.Type.ESC);
+    }
+
+    /** CTRL_C 同款:它是"停程序"键,同样不能被权限提示吞掉(R540)。 */
+    @Test
+    void ctrlCDuringPromptHandsKeyBack() throws Exception {
+        assertCancelKeyHandsBack(Keys.Type.CTRL_C);
+    }
+
+    /**
+     * 取消键的完整契约:键不被消费(交回 handle)、worker 仍被解开且得到 DENY、请求被清空。
+     *
+     * <p><b>只放行 ESC / CTRL_C,不要放宽到"所有非 CHAR 键"</b>:方向键 / TAB / PAGE_UP /
+     * PAGE_DOWN / HOME / END 若也交回 {@code handle()},提示挂起期间会滚动、翻页、折叠面板,
+     * 用户只想回答"允不允许"却看到一堆无关动作。{@code keysThatMustDeny} 里保留了
+     * BACKSPACE / DELETE / TAB / UP / PAGE_DOWN / CTRL_L / PASTE —— 它们就是这条边界的守卫:
+     * 若有人把特判放宽,那组断言会立刻红。
+     *
+     * <p>生产路径下提示挂起时 {@code state.busy} 恒为 true(worker 在轮内发起询问),
+     * 所以 ESC 交回后走的是 {@code handle()} 的 {@code cancelCurrentTurn()} 分支,
+     * CTRL_C 走的是"运行中,ESC 等待完成"提示 —— 两者都不会误退出应用。
+     *
+     * @param type 取消键类型(ESC / CTRL_C)
+     */
+    private void assertCancelKeyHandsBack(Keys.Type type) throws Exception {
+        Fullscreen app = app();
+        // 生产里提示挂起时 busy 恒为 true(worker 在轮内发起询问),先还原这个前提
+        app.stateForTest().busy = true;
+        Approver approver = app.approverForTest();
+        AtomicReference<Approver.PermissionChoice> decided = new AtomicReference<>();
+        Thread worker = new Thread(() -> decided.set(approver.choose(toolSpec("Bash"), emptyInput())),
+                "test-cancel-key-worker");
+        worker.setDaemon(true);
+        worker.start();
+        try {
+            assertTrue(awaitPending(app), "worker 应已提交挂起请求");
+            assertFalse(app.resolvePermissionIfPendingForTest(new Keys.Key(type, 0)),
+                    type + " 必须交回 handle():返回 true 会让取消/退出分支不执行");
+
+            // 闭环:真实 loop() 在 resolve 返回 false 的下一步就是 handle(key)。
+            // 这里必须证明它走的是 busy 分支(取消本轮),而不是 !busy 的"退出应用"。
+            app.handleForTest(new Keys.Key(type, 0));
+            assertTrue(app.runningForTest(),
+                    type + " 在 busy(权限提示挂起)时不得退出应用 —— 应只取消当前轮");
+            String expected = type == Keys.Type.ESC ? "已请求取消当前轮" : "运行中,ESC 等待完成";
+            assertTrue(app.stateForTest().notice.contains(expected),
+                    type + " 交回后应走 busy 分支并给出提示,实际 notice=" + app.stateForTest().notice);
+
+            worker.join(TIMEOUT_MS);
+            assertFalse(worker.isAlive(),
+                    type + " 也必须先应答 DENY 解开 worker,否则永久 wait");
+            assertEquals(Approver.PermissionChoice.DENY, decided.get(),
+                    "取消键对应的工具一律按拒绝处理,绝不能放行");
+            assertFalse(app.hasPendingPermissionForTest(), "应答后应清空挂起请求");
+        } finally {
+            unblock(app, worker);
+        }
     }
 
     /**
@@ -157,6 +228,40 @@ class FullscreenPermissionPromptTest {
         assertEquals(Approver.PermissionChoice.DENY,
                 answer(app(), "Bash", null),
                 "null 键必须按默认拒绝处理");
+    }
+
+    // 原 escapeAndCtrlCAreSwallowedWhilePromptIsPending(偏差记录)已被 R540 修复取代。
+    // 它断言"ESC/CTRL_C 在提示挂起期间被吞、running 仍为 true";修复后 resolve 对取消键
+    // 返回 false,该用例会在第一步就红。按它自己 javadoc 的嘱咐(不要只删断言),
+    // 改写为 escapeDuringPromptHandsKeyBack / ctrlCDuringPromptHandsKeyBack ——
+    // 更强:同时验证"键被交回、worker 被解开、工具被拒绝、请求被清空"。
+
+    /**
+     * R540:应答即清空 pending,<b>不等 worker 从 {@code wait()} 醒来的 finally</b>。
+     *
+     * <p>原实现只在 worker 的 {@code finally} 里清空,于是"主线程已写结果、worker 尚未回到
+     * finally"这段窗口里,pending 仍非 null —— 此时再进来一个键会命中同一个 request 并
+     * 覆盖 {@code result}:用户按了 y,工具却被拒(方向 fail-safe,但结果违背用户意图)。
+     *
+     * <p>本用例<b>不 join worker</b> 就断言 pending 已空 —— 这正是那个窗口。
+     */
+    @Test
+    void pendingIsClearedImmediatelyAfterAnswer() throws Exception {
+        Fullscreen app = app();
+        Approver approver = app.approverForTest();
+        Thread worker = new Thread(() -> approver.choose(toolSpec("Bash"), emptyInput()),
+                "test-clear-window-worker");
+        worker.setDaemon(true);
+        worker.start();
+        try {
+            assertTrue(awaitPending(app), "worker 应已提交挂起请求");
+            assertTrue(app.resolvePermissionIfPendingForTest(Keys.Key.charKey('y')),
+                    "有挂起请求时应答键必须被消费");
+            assertFalse(app.hasPendingPermissionForTest(),
+                    "应答即应清空 pending:否则窗口内的下一个键会覆盖已经决定的 y");
+        } finally {
+            unblock(app, worker);
+        }
     }
 
     // ===================== 大小写:Y / S / P / N 与消息键等价 =====================
