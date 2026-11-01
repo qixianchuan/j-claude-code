@@ -116,8 +116,22 @@ public final class PermissionGate {
      * bash/zsh 下它们会真正执行括号里的命令,而 {@code diff <(id)} 的首词 {@code diff}
      * 恰在只读白名单里 —— 只补 {@code <} 一处即可同时堵住这两条路径。
      */
-    private static final List<String> DANGEROUS_TOKENS =
-            List.of(">", "<", "|", "&", ";", "$(", "`", "\n", "\r", "-delete", "-exec", "-ok");
+    private static final List<String> DANGEROUS_TOKENS = buildDangerousTokens();
+
+    /**
+     * 组装"复合/改写意图"标记表:固定项 + {@link #CONNECTOR_CHARS} 派生项(R539)。
+     *
+     * <p>连接符部分必须从唯一真相源派生 —— 此前这里手抄了一份 {@code | & ; \n \r},
+     * 与正则那份各改各的。固定项是连接符以外的"改写意图"标记(重定向、命令替换、
+     * find 的删除/执行动作),它们不是连接符,不该进 {@link #CONNECTOR_CHARS}。
+     */
+    private static List<String> buildDangerousTokens() {
+        List<String> out = new ArrayList<>(List.of(">", "<", "$(", "`", "-delete", "-exec", "-ok"));
+        for (int i = 0; i < CONNECTOR_CHARS.length(); i++) {
+            out.add(String.valueOf(CONNECTOR_CHARS.charAt(i)));
+        }
+        return List.copyOf(out);
+    }
 
     /**
      * git 会写盘的参数(审查 round 488):{@code git diff --output=<file>} 自 git 2.39 起
@@ -184,23 +198,37 @@ public final class PermissionGate {
     private static final List<String> REDIRECT_TOKENS = List.of(">", "<");
 
     /**
-     * 复合命令连接符(&&、||、;、|、换行)的拆分正则。
+     * 复合命令连接符字符集 —— <b>唯一真相源</b>(R539 复审收口)。
      *
-     * <p>"是否复合命令"的探测({@code find})与"按段裁决"的拆分({@code split})
-     * 共用同一份定义,避免两处标记列表漂移。注意备选顺序:{@code ||} 必须排在
-     * {@code |} 之前,否则两个连接符会被拆成三段空段。
+     * <p>三个消费者必须同源,否则"什么是复合命令"会出现三份互相不一致的定义:
+     * <ol>
+     *   <li>{@link #COMMAND_CONNECTOR}:探测"是不是复合命令"(正则,从本串派生);</li>
+     *   <li>{@link #isConnectorChar}:按字符切段(从本串派生);</li>
+     *   <li>{@link #DANGEROUS_TOKENS}:只读豁免前的拦截清单(连接符部分从本串派生)。</li>
+     * </ol>
      *
-     * <p>{@code \r} 必须纳入(审查 round 340):Windows 下 PowerShell 词法把裸 CR
-     * 当语句分隔符,{@code ls\rrm -rf x} 若不算复合命令就会按首词 {@code ls}
-     * 免确认放行,实际执行两条语句。
+     * <p><b>为什么必须收成一个常量</b>:R533 只给正则补了单个 {@code &}(修
+     * "allow 规则被 {@code &} 放大成免确认执行任意命令"的 P1),另两处当时靠一句
+     * "一一对应"的注释维系 —— 注释不是机制。R539 复审复核时确认三份列表确实并存,
+     * 于是收敛到这里:改一处即三处生效,漏改在编译期就不可达。
      *
-     * <p><b>单个 {@code &} 必须纳入(R533 复审)</b>:POSIX 的后台/连接符与 Windows cmd 的
-     * 语句分隔符都是它,而此前只列了 {@code &&}。<b>实测后果</b>:
+     * <p>语义说明:{@code \r} 是 Windows/PowerShell 的语句分隔符,{@code \n} 是 POSIX 的,
+     * {@code ;} / {@code &}(含 {@code &&})/ {@code |}(含 {@code ||})双平台通用;
+     * 单个 {@code &} 既是 POSIX 的后台符也是 cmd 的连接符,必须与 {@code &&} 同等对待。
+     * 连续出现({@code &&}、{@code ||}、{@code & &})在切段时合并为一个切点,不制造空段。
+     */
+    private static final String CONNECTOR_CHARS = "&|;\n\r";
+
+    /**
+     * 复合命令连接符的探测正则,由 {@link #CONNECTOR_CHARS} 派生(字符类 + 连续合并)。
+     *
+     * <p>"是否复合命令"的探测({@code find})与"按段裁决"的拆分({@code commandSegments})
+     * 共用同一份字符集;{@code +} 让 {@code &&} / {@code ||} 这类两字符连接符只算一个切点。
+     *
+     * <p><b>单个 {@code &} 的来历(R533 复审)</b>:此前只列了 {@code &&},而
      * {@code git status & rm -rf build} 拆不开,整串被前缀规则 {@code Bash(git status*)}
-     * 命中后返回 ALLOWED —— allow 规则被放大成"任意命令免确认执行";deny 侧的尾段
-     * 探测同样漏判(尾段 {@code rm -rf} 命中 deny 却只落到 ASK)。
-     * 注意 {@code &&} 必须排在 {@code &} 之前:alternation 从左到右,先匹配两字符形态,
-     * 否则 {@code a && b} 会被拆成空段(空段一律判未命中,虽不误放行但会误伤合法命令)。
+     * 命中后返回 ALLOWED —— allow 规则被放大成"任意命令免确认执行";deny 侧尾段探测
+     * 同样漏判。
      *
      * <p><b>引号内的连接符是数据(R534 复审)</b>:{@code git commit -m "fix: a & b"} 里的
      * {@code &} 不会被 shell 当连接符。本正则不识别引号,故"是否复合"与"按段拆分"
@@ -209,7 +237,7 @@ public final class PermissionGate {
      * "什么是连接符"的唯一来源,引号处理不另立一份列表。
      */
     private static final java.util.regex.Pattern COMMAND_CONNECTOR =
-            java.util.regex.Pattern.compile("&&|\\|\\||;|\\||&|\n|\r");
+            java.util.regex.Pattern.compile("[" + CONNECTOR_CHARS + "]+");
 
     /** 裁决结果:放行 / 拒绝 / 需询问(三态而非布尔,便于交互层区分"不许做"与"要确认")。 */
     public enum Verdict {
@@ -725,9 +753,9 @@ public final class PermissionGate {
         return segments;
     }
 
-    /** 连接符单字符判定(与 {@link #COMMAND_CONNECTOR} 的字符集一一对应)。 */
+    /** 连接符单字符判定 —— 直接查 {@link #CONNECTOR_CHARS},不另维护一份字符列表(R539)。 */
     private static boolean isConnectorChar(char c) {
-        return c == '&' || c == '|' || c == ';' || c == '\n' || c == '\r';
+        return CONNECTOR_CHARS.indexOf(c) >= 0;
     }
 
     /**

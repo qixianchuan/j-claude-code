@@ -82,6 +82,79 @@ public final class McpTool implements Tool {
     }
 
     /**
+     * 注册一个 MCP 适配器工具,并在「注册名净化后与他人冲突」时告警。
+     *
+     * <p><b>为什么必须走这个入口</b>:MCP 工具的注册名 = 净化后的 server 名 + {@code "_"}
+     * + 工具名({@link #registeredToolName})。净化会把 {@code .}、空格、中文统一换成
+     * {@code '_'},于是 {@code a.b} 与 {@code a_b} 两个 server 必然撞名 —— 后注册的会
+     * <b>静默覆盖</b>先注册的,模型只看到一半工具,且没有任何提示。这里在注册前探测
+     * 归属 server 并告警。
+     *
+     * <p><b>为什么放在这个类而不是调用方</b>:R539 复审发现 TUI 侧绕过了这套规则 ——
+     * 注销时直接用 {@code server.name() + "_" + tool.name()}(未净化),而注册名是净化的,
+     * 两者不等 → {@code tools/list_changed} 刷新后旧工具残留、新工具再注册,工具表出现
+     * 重复条目。根因就是「注册/注销/告警」这套规则散在两处各写一遍。收敛到这里之后,
+     * 两侧(REPL 与 TUI)只调这一个方法,无法再各写一份。
+     *
+     * @param tools      目标注册表
+     * @param serverName 该工具所属 server 的<b>原始</b>名(未净化)
+     * @param tool       待注册的适配器({@link McpTool} / {@link McpResourceTool} / {@link McpPromptTool})
+     */
+    public static void registerWarnOnCollision(dev.jclaudecode.tool.ToolRegistry tools,
+                                               String serverName,
+                                               dev.jclaudecode.tool.Tool tool) {
+        String prevServer = serverNameOf(tools.get(tool.spec().name()));
+        if (prevServer != null && !prevServer.equals(serverName)) {
+            System.err.println("[警告] MCP 工具 " + tool.spec().name() + " 同时由 server \""
+                    + prevServer + "\" 与 \"" + serverName
+                    + "\" 提供(注册名前缀净化后冲突),后注册的覆盖先注册的;建议在 .mcp.json 改名区分");
+        }
+        tools.register(tool);
+    }
+
+    /**
+     * 注销某个 server 名下的一批工具(按<b>净化后</b>的注册名)。
+     *
+     * <p>与 {@link #registerWarnOnCollision} 配对:注销用的 Key 必须与注册名同源,
+     * 否则 {@code tools/list_changed} 刷新会留下幽灵工具。TUI 此前手拼原始名正是栽在这里。
+     *
+     * @param tools      目标注册表
+     * @param serverName 该工具所属 server 的原始名(内部会净化)
+     * @param toolName   MCP server 报出的工具名(不净化)
+     * @return true 表示确实移除了一个已注册工具
+     */
+    public static boolean unregister(dev.jclaudecode.tool.ToolRegistry tools,
+                                     String serverName, String toolName) {
+        return tools.unregister(registeredToolName(serverName, toolName));
+    }
+
+    /**
+     * 取工具的归属 server 名;非 MCP 适配器返回 null。
+     *
+     * <p><b>为什么是 public</b>:{@code Cli} 的 {@code /doctor} 与 {@code /mcp} 面板要按 server
+     * 归组,同样需要这个映射。R539 收敛时这里先是 private,导致 {@code Cli} 又抄了一份
+     * 逐字符相同的实现 —— 正是本次重构要消灭的重复。改为 public 后两侧共用。
+     *
+     * @param tool 任意工具
+     * @return 所属 MCP server 的原始名;非 MCP 适配器(含 null)返回 {@code null}
+     */
+    public static String serverNameOf(dev.jclaudecode.tool.Tool tool) {
+        if (tool == null) {
+            return null;
+        }
+        if (tool instanceof McpTool m) {
+            return m.mcpServerName();
+        }
+        if (tool instanceof McpResourceTool r) {
+            return r.mcpServerName();
+        }
+        if (tool instanceof McpPromptTool p) {
+            return p.mcpServerName();
+        }
+        return null;
+    }
+
+    /**
      * 工具规格:名称、描述、参数 schema 与权限标记,构造期固定。
      *
      * @return 本适配器的工具规格

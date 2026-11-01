@@ -1782,15 +1782,19 @@ public final class Fullscreen implements AutoCloseable {
             try {
                 McpClient client = McpClient.connect(Transports.forServer(server), server.name());
                 for (McpClient.ToolSpec tool : client.tools()) {
-                    tools.register(new McpTool(client, tool));
+                    McpTool.registerWarnOnCollision(tools, server.name(), new McpTool(client, tool));
                 }
                 // R469:server 推送 tools/list_changed → 重拉并替换本 server 的注册
+                // R539:注册名是**净化后**的 server 名(McpTool.registeredToolName 把 . / 空格 /
+                // 中文一律换成 _),此处此前手拼原始名 server.name() + "_" + t.name(),
+                // 两者在 server 名含特殊字符时不等 → 旧工具注销不掉、新工具再注册,工具表出现
+                // 重复条目(模型看到变胖且重复的 tools,还可能选错)。统一走 McpTool.unregister,
+                // 与注册名同源。
                 client.onToolsChanged(() -> {
                     try {
-                        client.tools().forEach(t ->
-                                tools.unregister(server.name() + "_" + t.name()));
+                        client.tools().forEach(t -> McpTool.unregister(tools, server.name(), t.name()));
                         for (McpClient.ToolSpec tool : client.refreshTools()) {
-                            tools.register(new McpTool(client, tool));
+                            McpTool.registerWarnOnCollision(tools, server.name(), new McpTool(client, tool));
                         }
                     } catch (Exception ignored) {
                         // 刷新失败保留旧注册(drainPush 已打日志)
@@ -1798,10 +1802,10 @@ public final class Fullscreen implements AutoCloseable {
                 });
                 // resources/prompts 包装工具(FR-54 / ADR-010):capability 声明才注册
                 if (client.hasResources()) {
-                    tools.register(new McpResourceTool(client));
+                    McpTool.registerWarnOnCollision(tools, server.name(), new McpResourceTool(client));
                 }
                 if (client.hasPrompts()) {
-                    tools.register(new McpPromptTool(client));
+                    McpTool.registerWarnOnCollision(tools, server.name(), new McpPromptTool(client));
                 }
                 mcpClients.add(client);
             } catch (Exception e) {

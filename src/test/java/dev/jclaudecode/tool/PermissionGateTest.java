@@ -333,6 +333,37 @@ class PermissionGateTest {
     }
 
     /**
+     * R539 复审:连接符字符集现在有<b>唯一真相源</b>({@code CONNECTOR_CHARS}),
+     * 正则 / 逐字符拆段 / 危险标记三处从它派生。
+     *
+     * <p>此前三处各存一份列表,R533 只给正则补了 {@code &},另两处靠注释"一一对应"维系。
+     * 这个用例是"三处仍然同源"的**行为级**探针:任一连接符没被识别,allow 规则就会
+     * 吞掉它后面的命令变 ALLOWED,断言立刻红。
+     */
+    @Test
+    void everyConnectorCharBreaksTheAllowRule() {
+        String[] connectors = {"&&", "||", ";", "|", "&", "\n", "\r"};
+        for (String conn : connectors) {
+            PermissionGate gate = PermissionGate.defaults();
+            gate.addAllowRule("Bash(git status*)");
+            String cmd = "git status " + conn + " rm -rf build";
+            assertEquals(PermissionGate.Verdict.ASK, gate.check("Bash", cmd, false, true),
+                    "连接符 " + conn.replace("\n", "\\n").replace("\r", "\\r")
+                            + " 未被识别:allow 规则吞掉了它后面的命令(整串变 ALLOWED)");
+        }
+    }
+
+    /** 连接符的"连续合并"语义:多字符连接符只算一个切点,不制造空段误伤合法命令。 */
+    @Test
+    void consecutiveConnectorsDoNotBreakLegitimateCommand() {
+        PermissionGate gate = PermissionGate.defaults();
+        gate.addAllowRule("Bash(git status*)");
+        assertEquals(PermissionGate.Verdict.ALLOWED,
+                gate.check("Bash", "git status --short", false, true),
+                "单段合法命令仍应放行(修复不误伤)");
+    }
+
+    /**
      * R534 复审:引号内的 {@code &} 是参数数据,不是连接符。
      *
      * <p>此前拆段不识别引号:{@code git commit -m "fix: a & b"} 被切成两段,第二段

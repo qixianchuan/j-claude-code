@@ -793,17 +793,39 @@ public final class Cli {
                         return Approver.PermissionChoice.DENY;
                     }
                     String answer = line.strip().toLowerCase(Locale.ROOT);
-                    // 永久允许仅 Bash 命令(文件修改只到会话,官方口径 notes/04 §1)
-                    return switch (answer) {
-                        case "s", "session" -> Approver.PermissionChoice.ALLOW_SESSION;
-                        case "p", "forever" -> bash ? Approver.PermissionChoice.ALLOW_FOREVER : Approver.PermissionChoice.DENY;
-                        case "y", "yes", "" -> Approver.PermissionChoice.ALLOW_ONE;
-                        default -> Approver.PermissionChoice.DENY;
-                    };
+                    return decodePermissionAnswer(answer, bash);
                 } catch (IOException e) {
                     return Approver.PermissionChoice.DENY;
                 }
             }
+        };
+    }
+
+    /**
+     * 权限提示的答案 → 处置(纯函数,REPL 专用;TUI 走单键分支,见
+     * {@code Fullscreen.resolvePermissionIfPending})。
+     *
+     * <p><b>为什么抽成纯函数</b>:这段映射原先内嵌在交互循环里,只能靠喂 reader 驱动整条
+     * 链路才能验 —— 实际上没有任何测试覆盖它(R539 复审实测:tui 与 cli 的权限提示都是
+     * 0 覆盖)。抽出来之后可以逐条锁定,包括"空行"这种最容易被忽略的分支。
+     *
+     * <p><b>空行为什么是拒绝</b>:R539 之前这里写作 {@code case "y","yes",""} —— 误按
+     * 回车会直接授权,而提示文案 {@code [y=允许一次 / s=本次会话 / p=永久 / n=拒绝]}
+     * 根本没提空行代表什么。这与 TUI 侧(无法识别的键一律 DENY)不一致,且违反
+     * "默认拒绝"。现统一为:只有明确表达的 y/yes 才算允许。
+     *
+     * <p>永久允许仅限 Bash(文件修改只到会话,notes/04 §1);对非 Bash 传 p 视为拒绝。
+     *
+     * @param answer 已 strip + 小写的用户输入(调用方负责归一化)
+     * @param bash   是否为 Bash 工具(决定 p/forever 是否有效)
+     * @return 处置;无法识别一律 {@link Approver.PermissionChoice#DENY}
+     */
+    static Approver.PermissionChoice decodePermissionAnswer(String answer, boolean bash) {
+        return switch (answer == null ? "" : answer) {
+            case "s", "session" -> Approver.PermissionChoice.ALLOW_SESSION;
+            case "p", "forever" -> bash ? Approver.PermissionChoice.ALLOW_FOREVER : Approver.PermissionChoice.DENY;
+            case "y", "yes" -> Approver.PermissionChoice.ALLOW_ONE;
+            default -> Approver.PermissionChoice.DENY;
         };
     }
 
@@ -855,17 +877,16 @@ public final class Cli {
             try {
                 McpClient client = McpClient.connect(Transports.forServer(server), server.name());
                 for (McpClient.ToolSpec tool : client.tools()) {
-                    registerMcpToolWarnOnCollision(tools, server.name(),
+                    McpTool.registerWarnOnCollision(tools, server.name(),
                             new McpTool(client, tool));
                 }
                 // R469:server 推送 tools/list_changed → 重拉并替换本 server 的注册
                 client.onToolsChanged(() -> {
                     try {
                         client.tools().forEach(t ->
-                                tools.unregister(dev.jclaudecode.mcp.McpTool.registeredToolName(
-                                        server.name(), t.name())));
+                                McpTool.unregister(tools, server.name(), t.name()));
                         for (McpClient.ToolSpec tool : client.refreshTools()) {
-                            registerMcpToolWarnOnCollision(tools, server.name(),
+                            McpTool.registerWarnOnCollision(tools, server.name(),
                                     new McpTool(client, tool));
                         }
                     } catch (Exception ignored) {
@@ -874,11 +895,11 @@ public final class Cli {
                 });
                 // resources/prompts 包装工具(FR-54 / ADR-010):capability 声明才注册
                 if (client.hasResources()) {
-                    registerMcpToolWarnOnCollision(tools, server.name(),
+                    McpTool.registerWarnOnCollision(tools, server.name(),
                             new McpResourceTool(client));
                 }
                 if (client.hasPrompts()) {
-                    registerMcpToolWarnOnCollision(tools, server.name(),
+                    McpTool.registerWarnOnCollision(tools, server.name(),
                             new McpPromptTool(client));
                 }
                 clients.add(client);
@@ -900,46 +921,6 @@ public final class Cli {
                 // 退出清理,失败忽略
             }
         }
-    }
-
-    /**
-     * R494:注册 MCP 工具;同名键已被<b>另一个</b> server 的工具占用时打警告。
-     *
-     * <p>背景:工具注册名 = 净化后的 server 名 + "_" + 工具名({@code McpTool.registeredToolName}),
-     * 不同原始名可能净化出同一前缀("a b" 与 "a.b" 都变 "a_"),后注册者会静默覆盖先注册者,
-     * 两个 server 的同名工具只剩一个可用。本仓有意允许"MCP 覆盖内置同名工具",那是单方面
-     * 增强配置;但 server 与 server 互相覆盖会让工具消失且无痕迹,应让用户在启动时看见。
-     *
-     * @param tools      注册表
-     * @param serverName 正在注册的 server 原始名
-     * @param tool       待注册的 MCP 适配器(McpTool / 资源 / 提示词包装)
-     */
-    private static void registerMcpToolWarnOnCollision(ToolRegistry tools, String serverName,
-            dev.jclaudecode.tool.Tool tool) {
-        String prevServer = mcpServerNameOf(tools.get(tool.spec().name()));
-        if (prevServer != null && !prevServer.equals(serverName)) {
-            System.err.println("[警告] MCP 工具 " + tool.spec().name() + " 同时由 server \""
-                    + prevServer + "\" 与 \"" + serverName
-                    + "\" 提供(注册名前缀净化后冲突),后注册的覆盖先注册的;建议在 .mcp.json 改名区分");
-        }
-        tools.register(tool);
-    }
-
-    /** 取工具的归属 server 名;非 MCP 适配器返回 null。 */
-    private static String mcpServerNameOf(dev.jclaudecode.tool.Tool tool) {
-        if (tool == null) {
-            return null;
-        }
-        if (tool instanceof dev.jclaudecode.mcp.McpTool m) {
-            return m.mcpServerName();
-        }
-        if (tool instanceof dev.jclaudecode.mcp.McpResourceTool r) {
-            return r.mcpServerName();
-        }
-        if (tool instanceof dev.jclaudecode.mcp.McpPromptTool p) {
-            return p.mcpServerName();
-        }
-        return null;
     }
 
     /**
@@ -1826,7 +1807,7 @@ public final class Cli {
     public static int connectedMcpServers(ToolRegistry tools) {
         java.util.Set<String> servers = new java.util.HashSet<>();
         for (dev.jclaudecode.tool.Tool tool : tools.all()) {
-            String server = mcpServerNameOf(tool);
+            String server = McpTool.serverNameOf(tool);
             if (server != null) {
                 servers.add(server);
             }
@@ -1883,7 +1864,7 @@ public final class Cli {
         // 按 server 归组注册表里的 MCP 工具(用适配器的归属字段,不做前缀字符串猜测)
         java.util.Map<String, List<String>> toolsByServer = new java.util.LinkedHashMap<>();
         for (dev.jclaudecode.tool.Tool tool : tools.all()) {
-            String server = mcpServerNameOf(tool);
+            String server = McpTool.serverNameOf(tool);
             if (server != null) {
                 toolsByServer.computeIfAbsent(server, k -> new ArrayList<>())
                         .add(tool.spec().name());
