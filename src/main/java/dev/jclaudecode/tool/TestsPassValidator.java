@@ -104,7 +104,9 @@ public final class TestsPassValidator implements GoalValidator {
         }
         String stripped = output.strip();
         return stripped.length() <= 500 ? stripped
-                : "…" + stripped.substring(stripped.length() - 500);
+                // R546：走 safeTail —— 旧的 substring(len-500) 会把代理对切在开头，
+                // 留下半个低位代理（与 B 批 safeCut 同一个病根、不同方向），被纪律扫描抓个现行。
+                : "…" + TruncateService.safeTail(stripped, 500);
     }
 
     @Override

@@ -97,4 +97,21 @@ class TruncateServiceTest {
         assertEquals("xxxxxxxxxx" + emoji, TruncateService.safeCut(content, 12), "整个代理对要么全左");
         assertEquals("", TruncateService.safeCut(null, 5), "null 按空串处理不抛");
     }
+
+    @Test
+    void tailKeepsSuffixWithoutSplittingSurrogatePair() {
+        // R546：safeTail 是 safeCut 的对偶 —— “只留末尾”同样会切在代理对中间，
+        // 留下半个**低位**代理（开头那个字符不可编码）。触发方：TestsPassValidator 的验证输出尾部。
+        String emoji = "\uD83D\uDE00";
+        String s = "head" + emoji + "tail";                      // len = 4 + 2 + 4 = 10
+        assertEquals("tail", TruncateService.safeTail(s, 4), "整好落在代理对之后，不涉切点对齐");
+        String tail4 = TruncateService.safeTail(s, 5);            // 从 index 5 起 —— 正落代理对中间
+        assertFalse(Character.isLowSurrogate(tail4.charAt(0)),
+                "后缀不得以孤立低位代理开头，实际: " + (int) tail4.charAt(0));
+        assertTrue(java.nio.charset.StandardCharsets.UTF_8.newEncoder().canEncode(tail4),
+                "尾部截断结果必须可被 UTF-8 编码");
+        assertEquals(s, TruncateService.safeTail(s, 99), "未超限原样返回");
+        assertEquals("", TruncateService.safeTail(null, 5), "null 按空串处理");
+        assertEquals("", TruncateService.safeTail(s, 0), "keep<=0 返回空串不抛");
+    }
 }

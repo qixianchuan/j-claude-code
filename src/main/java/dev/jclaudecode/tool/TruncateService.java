@@ -111,4 +111,31 @@ public final class TruncateService {
         }
         return s.substring(0, cut);
     }
+
+    /**
+     * 按字符数**保留尾部**时同样不拆代理对（与 {@link #safeCut} 对偶）。
+     *
+     * <p>“输出太长只留末尾”是另一个方向（验证日志、后台任务输出、工具结果尾部）：
+     * 若切点落在代理对中间，留下的开头会是半个**低位**代理，同样不可编码。
+     * R546 的纪律扫描抓到一处（{@code TestsPassValidator.tail}）—— 形式不同、病根同一个。
+     *
+     * @param s    原文（null 按空串处理）
+     * @param keep 保留的最大字符数
+     * @return 不拆代理对的后缀
+     */
+    public static String safeTail(String s, int keep) {
+        if (s == null || keep <= 0) {
+            return "";
+        }
+        if (s.length() <= keep) {
+            return s;
+        }
+        int from = s.length() - keep;
+        if (from > 0 && from < s.length()
+                && Character.isHighSurrogate(s.charAt(from - 1))
+                && Character.isLowSurrogate(s.charAt(from))) {
+            from++; // 向前多舍一个：不要把代理对的后半单独留在开头
+        }
+        return s.substring(from);
+    }
 }
