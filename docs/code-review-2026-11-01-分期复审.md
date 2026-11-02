@@ -456,15 +456,19 @@ Java 词法层会**连注释一起**展开 Unicode 转义，直接编译失败�
 
 **可宣告结束**：四个面（安全权限 / 循环与工具 / LLM·网络·MCP / 交互与会话）均已逐文件评审并各自提交，
 累计 **P0×2 + P1×10 + P2×22 + P3×23** 发现，本会话已修其中 P0 全部、P1 全部、P2/P3 按同族收口原则批量处理；
-测试 2460→2504（含 §5.7 的收口补丁），全部门禁绿。
+测试 2460→2512（含 §5.7 收口补丁与 §7 自查回修），全部门禁绿。
 
 **但评审提出一个结构性前提，已写进工程记录纪律**：四批的同族漏网（共 18 个点位）都指向同一件事 ——
 **纪律写在调用方 javadoc 里，却没有“全仓单一出口 + 反向断言”兜住**。因此后续必须把以下入口当作
 不可绕过的单一出口维护（新代码不得再写自己那份）：
-`PathSafety.atomicReplace`（原子写）、`TruncateService.safeCut`（截断）、`JsonEscape`/Jackson ObjectNode（JSON 转义，
-P1-1 后仍待统一 `Cli.escape/jsonString` 与 `HeadlessHttpServer.jsonString`）、`JccPaths.globalAssetDir`（全局根）、
-`Tui.stripAnsi`（内容入口净化）、`PathSafety.resolveInside`/`ruleTargets`（路径边界与写法归一化）；
-并考虑用 ArchUnit/源码扫描测试禁止裸用法（已记入挂账）。
+`PathSafety.atomicReplace`（原子写）、`TruncateService.safeCut`/`safeTail`（截断）、Jackson `ObjectNode`/
+`Cli.jsonEscape`（JSON 转义，R545 已收为单一实现）、`JccPaths.globalAssetDir`（全局根）、
+`Tui.stripAnsi`（内容入口净化）、`PathSafety.resolveInside`+`ruleTargets`（路径边界与写法归一化）。
+
+> **已落地（R546，不再是“考虑”）**：`SingleExitDisciplineTest` 按行扫描 `src/main` 源码，
+> 命中四条禁令中任一裸写法即 `mvn test` 失败（首跑扫出 5 处存量，二跑扫出 `TestsPassValidator.tail`
+> 的尾部截断）。**未进纪律的**：全局根不得自读 `JCC_HOME`、内容入口必须 `stripAnsi` ——
+> 这两条形态不具可判定性（需语义理解），仍靠评审与 §4.6 清单守。
 
 ---
 

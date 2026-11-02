@@ -9,7 +9,7 @@ it works inside your local repository and autonomously loops over
 "reason → call tools → observe results" to read code, make precise edits,
 and run commands/tests for you.
 
-> **Status**: v0.7 · 0.7.0 · 2512 tests (2508 passing / 4 skipped) · 427 study notes ·
+> **Status**: v0.7 · 0.7.0 · 2512 tests (2508 passing / 4 skipped) · 429 study notes ·
 > native exe 57.4MB (0.5.0 build, hot start 47-70ms)
 >
 > This is a **docs-first, learning-driven** project: requirements in the
@@ -28,7 +28,7 @@ and run commands/tests for you.
 | **Protocol & integration** | headless 3 formats (text/json/stream-json) + --continue + --json-schema · --serve HTTP SSE · MCP (stdio/HTTP) · OAuth (PKCE+state) · WebFetch · WebSearch · Bash background tasks |
 | **Safety & permissions** | permission modes (acceptEdits/sandbox) · Bash hardening · project-level hooks/MCP require two-step trust authorization (/trust-hooks /trust-mcp) + subprocess env sanitization — configs shipped with a repo are NOT executed by default |
 | **Robustness** | HTTP proxy · tiered timeouts + SSE idle watchdog + per-turn total-duration cap · usage/budget circuit breaker + prompt caching (JCC_PROMPT_CACHE) · file checkpoints /restore |
-| **Quality & evolution** | external review P0/P1 and all P3 leftovers closed, multiple re-review rounds (R493~R502, R517~R520) · **whole-project staged batch re-review closed out (four faces)** — R541~R544: security & permissions / loop & tools / LLM·network·MCP / interaction & session; P0×2 + P1×10 + P2×22 + P3×23 all fixed, every batch with mutation verification · phases 10-12 complete (notes/378~395) + candidate-pool promotion batch (notes/396; only PreToolUse rewrite and REPL history recall remain in pool) |
+| **Quality & evolution** | external review P0/P1 and all P3 leftovers closed, multiple re-review rounds (R493~R502, R517~R520) · **whole-project staged batch re-review closed out (four faces) plus two follow-up rounds** — R541~R544: security & permissions / loop & tools / LLM·network·MCP / interaction & session, P0×2 + P1×10 + P2×22 + P3×23 all fixed, every batch with mutation verification; R545~R546 collapsed four disciplines into single exits enforced by `SingleExitDisciplineTest` in CI · phases 10-12 complete (notes/378~395) + candidate-pool promotion batch (notes/396; only PreToolUse rewrite and REPL history recall remain in pool) |
 
 ---
 
@@ -462,6 +462,23 @@ exercised the **upstream** "parse into a ContentBlock" path.
 
 So do not judge a blind spot by a class's coverage percentage — check whether
 the **protocol literals at the assembly points** ever appear in tests.
+
+A sibling failure mode found while fixing one (R546): **a test that can never go red**.
+A test written for "a stream frame with a missing `index` must not be merged into
+block 0" stayed green no matter how the implementation was broken — Jackson's
+`readTree` takes the first JSON value and ignores trailing content, so the polluted
+and clean shapes were indistinguishable. The fix was to drop a level and assert the
+semantics of `requireIndex` directly (missing / non-numeric ⇒ -1), which then failed
+under mutation immediately. **Before trusting a new test, ask what would make it red.**
+
+Four such disciplines are now enforced by `SingleExitDisciplineTest`, which scans
+`src/main` line by line (comments excluded) and fails `mvn test` on raw forms:
+no `writeValue(...toFile())` and no fixed `.tmp` names (use `PathSafety`), no raw
+`substring` truncation for display/send text (use `TruncateService.safeCut`/`safeTail`),
+no `Charset.defaultCharset()` for child-process output (use `ShellRunner.outputCharset()`).
+It caught 5 pre-existing violations on its first run. Background and trade-offs:
+[notes/449](docs/notes/); the exit list lives in the contributor guide (§4.6).
+
 Conversely, "class name has 0 references" is not proof of a defect: distinguish
 direct calls from indirectly covered behaviour (`EventStreamGuard` and
 `Transports` both checked out fine). Method and results:

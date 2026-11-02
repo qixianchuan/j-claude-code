@@ -7,7 +7,7 @@
 用纯 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态**:v0.7 · 0.7.0 · 2512 个测试(2508 通过 / 4 跳过)· 427 份笔记 · 原生 exe 57.4MB(0.5.0 产物,热启 47-70ms)
+> **项目状态**:v0.7 · 0.7.0 · 2512 个测试(2508 通过 / 4 跳过)· 429 份笔记 · 原生 exe 57.4MB(0.5.0 产物,热启 47-70ms)
 > 这是一个**文档先行、学习驱动**的项目:需求见 [SRS](docs/srs.md),设计决策见 [ADR](docs/design/),
 > 输入来源见[学习笔记](docs/notes/),逐轮明细见[工程记录](docs/工程记录-迭代过程.md)。
 
@@ -22,7 +22,7 @@
 | **协议与集成** | 无头三格式(text/json/stream-json)+ --continue + --json-schema · --serve HTTP SSE · MCP(stdio/HTTP) · OAuth(PKCE+state) · WebFetch · WebSearch · Bash 后台任务 |
 | **安全与权限** | 权限模式(acceptEdits/sandbox) · Bash 安全加固 · 项目层 hooks/MCP 需两步信任授权(/trust-hooks /trust-mcp)+ 子进程环境变量净化——随仓库分发的配置不默认执行 |
 | **健壮性** | HTTP 代理 · 分层超时 + SSE 看门狗 + 单轮总时长熔断 · 用量/预算熔断 + 提示词缓存(JCC_PROMPT_CACHE) · 文件检查点 /restore |
-| **质量与演进** | 外部 review P0/P1 及 P3 遗留项全量核销、多轮复审闭环(R493~R502、R517~R520) · **全项目分期分批复审四面收官**(R541~R544:安全权限 / 循环与工具 / LLM·网络·MCP / 交互与会话;累计 P0×2+P1×10+P2×22+P3×23 全修，每批带变异验证) · 阶段十~十二收官(notes/378~395)+ 候选池转正批(notes/396;仅 PreToolUse 改写与 REPL 历史召回留池) |
+| **质量与演进** | 外部 review P0/P1 及 P3 遗留项全量核销、多轮复审闭环(R493~R502、R517~R520) · **全项目分期分批复审四面收官 + 两轮收口**(R541~R544:安全权限 / 循环与工具 / LLM·网络·MCP / 交互与会话,累计 P0×2+P1×10+P2×22+P3×23 全修，每批带变异验证;R545~R546 把四条纪律收口为单一出口并由 `SingleExitDisciplineTest` 在 CI 拦下) · 阶段十~十二收官(notes/378~395)+ 候选池转正批(notes/396;仅 PreToolUse 改写与 REPL 历史召回留池) |
 
 ---
 
@@ -350,6 +350,22 @@ java -jar target/jcc.jar --model gpt-4o-mini
 从没走过**上游**那条"解析成 ContentBlock"的装配路径。
 
 所以判断盲区不要看类的覆盖率百分比,要看**装配点的协议字面量在测试里是否出现过**。
+
+#### 同族的另一种:用例写了,但它不会红(R546)
+
+上面的缺陷靠夹具补上了。但夹具式断言本身也可能是安慰剂 —— R546 给“流帧缺 `index`
+不得归到 block 0”配了一条端到端用例,做变异验证时**它怎么破坏实现都不红**:
+因为 Jackson 会“取第一个 JSON 值 + 忽略尾随内容”,把被污染与未污染掩盖成同一形状。
+改法是下沉一层直接钉 `requireIndex` 的语义(缺/非数字 ⇒ -1),变异当场红。
+**新写用例时先问一句:它凭什么会红?** 答不上来就换成能区分对错的形状,或下沉到语义层。
+
+#### 现在由测试守住的四条纪律(R546)
+
+`SingleExitDisciplineTest` 按行扫描 `src/main`(注释行不计),命中即 `mvn test` 失败:
+禁止 `writeValue(...toFile())` 与固定 `.tmp`(走 `PathSafety`),禁止展示/发送用裸 `substring`
+截断(走 `TruncateService.safeCut`/`safeTail`),禁止 `Charset.defaultCharset()`(走 `ShellRunner.outputCharset()`)。
+它首跑就扫出 5 处存量漏网 —— 完整背景与取舍见 [notes/449](docs/notes/449-单一出口纪律与假保护用例.md),
+出口清单写在 [开发指南 §4.6](docs/开发指南.md)。
 反过来说:类名 0 引用不等于缺陷 —— 需区分直接调用与行为被间接覆盖
 (`EventStreamGuard`、`Transports` 经核查均无问题)。排查方法与结论见
 [docs/code-review-2026-09-30.md](docs/code-review-2026-09-30.md) 阶段 6。
