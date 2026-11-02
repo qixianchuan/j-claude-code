@@ -500,17 +500,26 @@ public final class AnthropicProvider implements ChatProvider {
                     }
                 }
                 case "content_block_start" -> {
-                    int index = data.path("index").asInt();
-                    JsonNode block = data.path("content_block");
-                    builders.put(index, new BlockBuilder(block.path("type").asText(), block));
+                    // R546(P3-1)：index 缺失不能当 0 用（见下方 delta 分支同一问题的详细说明）。
+                    int index = requireIndex(data);
+                    if (index >= 0) {
+                        JsonNode block = data.path("content_block");
+                        builders.put(index, new BlockBuilder(block.path("type").asText(), block));
+                    }
                 }
                 // 增量帧:文本/思考直接追加,工具入参的 partial_json 逐片累积,
                 // 都不在收到帧时解析(见 BlockBuilder.toBlock)。index 缺失的增量直接丢弃。
                 case "content_block_delta" -> {
-                    int index = data.path("index").asInt();
-                    BlockBuilder builder = builders.get(index);
-                    if (builder != null) {
-                        builder.applyDelta(data.path("delta"), listener);
+                    // R546(P3-1)：上面这行注释一直写着“直接丢弃”，但实现是 `asInt()` ——
+                    // 字段缺失时它返回 **0**，于是网关省略 index 的多块响应会把 block-1 的
+                    // `input_json_delta` 静默拼进 block-0 的 tool_use 入参：工具拿到别人的参数，
+                    // 而流解析层不报任何东西（比报错更难查）。现按注释的字面语义真正丢弃 + 告警。
+                    int index = requireIndex(data);
+                    if (index >= 0) {
+                        BlockBuilder builder = builders.get(index);
+                        if (builder != null) {
+                            builder.applyDelta(data.path("delta"), listener);
+                        }
                     }
                 }
                 case "content_block_stop" -> {
@@ -557,6 +566,32 @@ public final class AnthropicProvider implements ChatProvider {
             listener.onTurnFinished(turn);
         }
         return turn;
+    }
+
+    /** 已就“index 缺失”告警过（只提一次，避免逐帧刷屏）。 */
+    private static final java.util.concurrent.atomic.AtomicBoolean MISSING_INDEX_WARNED =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    /**
+     * 取流帧的块下标；缺失时返回 -1 并告警（R546 / P3-1）。
+     *
+     * <p>不能写 `path("index").asInt()`：字段缺失时它**静默返回 0**，会把不属于 block-0 的内容
+     * 归到第一个块上 —— 那是“工具拿到别人的入参”而不是一个错误，且不会有任何报错。
+     *
+     * <p>包内可见（不注 private）：便于用**纯函数**用例钉住“缺 index ⇒ 返回 -1”这条语义。
+     * SSE 夹具式用例对它没有证成力（本会话实测：即便把早退去掉，夹具拼出的入参仍能被
+     * Jackson “取首个值 + 忽略尾随”掩盖过去，用例假绿），故不拿端到端用例充数。
+     */
+    static int requireIndex(JsonNode data) {
+        JsonNode idx = data.get("index");
+        if (idx == null || !idx.isNumber()) {
+            if (MISSING_INDEX_WARNED.compareAndSet(false, true)) {
+                System.err.println("[警告] Anthropic 流帧缺少数字 index，该帧已丢弃"
+                        + "（不再归到 block 0，否则会把入参碎片静默拼到第一个工具调用上）");
+            }
+            return -1;
+        }
+        return idx.asInt();
     }
 
     /** 一个内容块的累积器:文本/思考直接拼字符串;tool_use 拼 input JSON 片段。 */

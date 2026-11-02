@@ -1,9 +1,7 @@
 package dev.jclaudecode.tool;
 
 import java.io.IOException;
-import java.nio.charset.Charset;
 import java.nio.file.Path;
-import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -44,8 +42,14 @@ public final class TestsPassValidator implements GoalValidator {
 
     static Runner defaultRunner() {
         return (cmd, dir) -> {
-            Process process = new ProcessBuilder(shellPrefix(cmd))
-                    .directory(dir.toFile())
+            // R546(P2-9)：三处口径全部对齐 BashTool/ShellRunner ——
+            // ① shell：旧写法用 `cmd /c`，而 Bash 工具走 PowerShell(-NoProfile -NonInteractive)：
+            //    用户按 PowerShell 语法写的验证命令在 goal 里会挂（同一个仓库两套 shell）；
+            // ② 字符集：旧写法用 Charset.defaultCharset()，中文 Windows 控制台实际按 OEM 代码页输出
+            //    → 验证输出尾部乱码（ShellRunner.outputCharset 就是为此而存在）；
+            // ③ 超时：旧写法只 destroyForcibly 直系，`cmd /c mvn test` 超时后 mvn/java 孙进程继续跑、
+            //    继续往工作区写文件（R452/R462 在 BashTool 上修过的同一个坑）。
+            Process process = ShellRunner.newProcess(cmd, dir)
                     .redirectErrorStream(true)
                     .start();
             // R508(审查 §3.6):必须关掉子进程 stdin。命令若读 stdin(如 `cat`、交互式 CLI)
@@ -65,7 +69,7 @@ public final class TestsPassValidator implements GoalValidator {
                     int n;
                     while ((n = in.read(buf)) >= 0) {
                         synchronized (output) {
-                            output.append(new String(buf, 0, n, Charset.defaultCharset()));
+                            output.append(new String(buf, 0, n, ShellRunner.outputCharset()));
                         }
                     }
                 } catch (IOException ignored) {
@@ -75,7 +79,8 @@ public final class TestsPassValidator implements GoalValidator {
             drain.setDaemon(true);
             drain.start();
             if (!process.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-                process.destroyForcibly();
+                // 超时：杀整棵树（含 mvn/java 孙进程），不能只杀直系 shell
+                dev.jclaudecode.ProcessTree.killTree(process);
                 drain.interrupt();
                 return new Runner.Result(-1, "验证命令超时(>" + TIMEOUT_SECONDS + "s)");
             }
@@ -91,16 +96,6 @@ public final class TestsPassValidator implements GoalValidator {
             }
             return new Runner.Result(process.exitValue(), tail(text));
         };
-    }
-
-    /** 平台 shell 前缀:Windows 用 cmd /c,其余用 sh -c。 */
-    private static String[] shellPrefix(String cmd) {
-        String os = System.getProperty("os.name", "");
-        // Locale.ROOT:与 BashTool(R509)/ShellRunner 同一条纪律 —— tr 区 "WINDOWS" 会转成
-        // "wındows"(无点 i)而误判非 Windows → Windows 上错走 sh -c,验证命令全挂。
-        return os.toLowerCase(Locale.ROOT).contains("win")
-                ? new String[]{"cmd", "/c", cmd}
-                : new String[]{"sh", "-c", cmd};
     }
 
     private static String tail(String output) {

@@ -218,7 +218,7 @@ public final class BackgroundTasks {
 
     private static String firstLine(String s) {
         String line = s.split("\n", 2)[0];
-        return line.length() > 120 ? line.substring(0, 120) + "…" : line;
+        return line.length() > 120 ? dev.jclaudecode.tool.TruncateService.safeCut(line, 120) + "…" : line;
     }
 
     private List<Path> taskDirs() {

@@ -138,7 +138,7 @@ public final class ToolSearchTool implements Tool {
             return "";
         }
         String first = text.strip().split("\n", 2)[0];
-        return first.length() > 80 ? first.substring(0, 80) + "…" : first;
+        return first.length() > 80 ? dev.jclaudecode.tool.TruncateService.safeCut(first, 80) + "…" : first;
     }
 
     /**

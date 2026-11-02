@@ -465,3 +465,56 @@ Java 词法层会**连注释一起**展开 Unicode 转义，直接编译失败�
 P1-1 后仍待统一 `Cli.escape/jsonString` 与 `HeadlessHttpServer.jsonString`）、`JccPaths.globalAssetDir`（全局根）、
 `Tui.stripAnsi`（内容入口净化）、`PathSafety.resolveInside`/`ruleTargets`（路径边界与写法归一化）；
 并考虑用 ArchUnit/源码扫描测试禁止裸用法（已记入挂账）。
+
+---
+
+## 7. 收尾轮（R546，2026-11-02）：清两项优先挂账 + 把纪律钉成机制
+
+### 7.1 两项挂账已修
+
+- **C 批 P3-1**：`AnthropicProvider` 读流帧下标用 `data.path("index").asInt()`，而注释写着
+  “index 缺失的增量直接丢弃” —— 字段缺失时 `asInt()` **静默返回 0**，于是网关省略 index 时
+  后一个块的入参碎片会被拼进第一个 `tool_use`：工具拿到别人的参数，且不报任何错。
+  → 新增包内 `requireIndex(data)`：非数字/缺失一律返回 -1（丢弃）+ 首次告警；两个分支均改走。
+- **A 批 P2-9**：`TestsPassValidator` 与 BashTool 三口径不一致 —— 自己拼 `cmd /c`（而 Bash 走
+  PowerShell）、用 `Charset.defaultCharset()`（中文 Windows 控制台实际按 OEM 代码页输出）、
+  超时只 `destroyForcibly` 直系（`cmd /c mvn test` 的 mvn/java 孙进程继续跑、继续往工作区写文件）。
+  → 全部改为复用 `ShellRunner.newProcess` / `ShellRunner.outputCharset` / `ProcessTree.killTree`，
+  并删掉因此失效的本地 `shellPrefix`（不留死代码）。
+
+### 7.2 纪律机制化：`SingleExitDisciplineTest`（本轮真正的产出）
+
+把 §6 那句“不得再写自己那份”变成能执行的断言：对 `src/main` 做源码扫描，四条规则（注释行不参与判定）：
+
+| 禁止的裸写法 | 应走的出口 |
+|---|---|
+| `writeValue(...toFile())` | `PathSafety.atomicReplace`（写字符串后原子移动） |
+| 拼接固定 `<目标>.tmp` | `PathSafety.uniqueTempSibling` |
+| 展示/发送用 `substring(0, N) + "…"` / `"[truncated]"` | `TruncateService.safeCut` |
+| `Charset.defaultCharset()` | `ShellRunner.outputCharset()` |
+
+**它首跑就抓出 5 处存量漏网**（不是我人工找到的）：`Session:823`、`BackgroundTasks:221`、`Hooks:296`、
+`PermissionGate:459`、`ToolSearchTool:141` —— 全是 B 批“截断收口”当时没盖到的展示文本；
+另发现 `Checkpoints` 的 **manifest 仍用 `writeValue(toFile)`**（B 批只改了 restore）→ 已改原子写。
+本轮结束后四条规则均为绿（= 全仓无存量裸写法）。
+
+规则刻意保持**可判定、低误报**：全仓有 50 处 `substring(0, `，但绝大多数是结构性切分
+（`substring(0, colon)` 这类），只抽“截断 + 省略号/截断标记”的展示语义切法。
+`/init` 那两处 `Files.writeString` 看过上下文后**刻意不改**（在 `!Files.exists` 分支里，只创建不覆盖），
+避免为改而改。
+
+### 7.3 过粗的自查：我自己写了一条“假保护”用例并被它自己的变异验证拒掉
+
+本轮先写的 P3-1 用例是 SSE 夹具式的：往 block-0 入参中间插一帧缺 index 的碎片，断言“入参里没这东西”。
+**先红后绿没做到** —— 施加变异（去掉早退、退回 `asInt()`）后用例仍是绿的，即使 `clean` 重编译也一样：
+Jackson “取第一个 JSON 值 + 忽略尾随内容”把差异掩盖成一份看起来正常的入参。
+这正是本批结论里点名、也写在 README 专章里的形态（用例名字像断言、实为跑通），只不过这次是**我自己写的**。
+→ 改为直接钉 `requireIndex` 的语义（包内可见 + 纯函数用例），变异验证立刻红：
+`缺 index 必须返回 -1 … expected: <-1> but was: <0>`；原因与教训写进了用例注释。
+
+### 7.4 验证与影响
+
+`mvnw clean test` **2509 全绿（2505 通过 / 4 跳过）+ JaCoCo check 通过**（+5 用例：纪律测试 4 条 + requireIndex 直测）。
+挂账状态：C 批 P3-1 与 A 批 P2-9 从台账挂账转已修；“JSON 转义待统一”已在 R545 闭环；
+A 批 P2-8（Hooks 改注入）/P2-10（WebSearch 逐跳复检）、B 批端到端 `SessionSequenceAssert`、
+D 批逐命令“不崩进程”矩阵（需先开 seam）等仍在台账。

@@ -2385,7 +2385,7 @@ public final class Cli {
     /** 单行化并截断(notice/单行通道用)。 */
     private static String clip(String text, int max) {
         String one = text.replace('\n', ' ').replace('\r', ' ').strip();
-        return one.length() <= max ? one : one.substring(0, max) + "…";
+        return one.length() <= max ? one : dev.jclaudecode.tool.TruncateService.safeCut(one, max) + "…";
     }
 
     /** /theme 参数校验:合法返回小写主题名,非法/空返回 null。 */
@@ -2506,7 +2506,7 @@ public final class Cli {
             return "";
         }
         String flat = input.toString();
-        return flat.length() <= 120 ? flat : flat.substring(0, 120) + "…";
+        return flat.length() <= 120 ? flat : dev.jclaudecode.tool.TruncateService.safeCut(flat, 120) + "…";
     }
 
     static void help(PrintStream out) {

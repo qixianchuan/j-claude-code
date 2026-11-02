@@ -248,6 +248,33 @@ case "split-string" -> body = toolUseStream("toolu_02", "Bash",
         assertNull(use.input().get("_parse_error"));
     }
 
+    /**
+     * 缺 index 的流帧必须判为“丢弃”，不能归到 block 0（R546 / P3-1）。
+     *
+     * <p>旧实现写的是 {@code data.path("index").asInt()}：字段缺失时它**静默返回 0**，于是
+     * 后一个块的入参碎片会被拼进第一个 tool_use —— 工具拿到别人的参数，且不报任何错。
+     *
+     * <p><b>为什么走纯函数而不搭 SSE 夹具</b>：本批一开先试过用夹具拼“多余碎片”做端到端验证，
+     * 结果无论怎么变异实现（甚至 clean 重编译）用例都是绿的 —— 因为 Jackson 会“取第一个 JSON 值
+     * + 忽略尾随内容”，把差异掩盖成一份看起来正常的入参。这正是仓内“用例看着对、其实测不到”的
+     * 现行样本，所以改钉语义本身，不拿端到端充数。
+     */
+    @Test
+    void requireIndexTreatsMissingIndexAsDropNotBlockZero() throws Exception {
+        var mapper = new com.fasterxml.jackson.databind.json.JsonMapper();
+
+        assertEquals(-1, AnthropicProvider.requireIndex(mapper.readTree(
+                        "{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"x\"}}")),
+                "缺 index 必须返回 -1（调用方据此丢弃），归到 0 就是把别人的碎片拼进第一个块");
+        assertEquals(-1, AnthropicProvider.requireIndex(mapper.readTree("{\"index\":null,\"delta\":{}}")),
+                "index 为 null 同样按丢弃处理");
+        assertEquals(-1, AnthropicProvider.requireIndex(mapper.readTree("{\"index\":\"2\",\"delta\":{}}")),
+                "非数字 index 不猜意图，同样丢弃");
+        assertEquals(3, AnthropicProvider.requireIndex(mapper.readTree(
+                        "{\"type\":\"content_block_delta\",\"index\":3,\"delta\":{}}")),
+                "带数字 index 时照常归位");
+    }
+
     /** thinking_delta 累积后定稿为 Thinking 块,且 stop_reason 为 end_turn。 */
     @Test
     void thinkingDeltaIsAccumulated() throws Exception {

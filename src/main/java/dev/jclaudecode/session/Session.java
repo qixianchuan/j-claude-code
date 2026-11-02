@@ -820,7 +820,7 @@ public final class Session {
             time = "--";
         }
         String shown = label == null || label.isBlank() ? "(无备注)" : label;
-        shown = shown.length() > 40 ? shown.substring(0, 40) + "…" : shown;
+        shown = shown.length() > 40 ? dev.jclaudecode.tool.TruncateService.safeCut(shown, 40) + "…" : shown;
         return id.substring(0, Math.min(8, id.length())) + "  " + time + "  " + shown;
     }
 

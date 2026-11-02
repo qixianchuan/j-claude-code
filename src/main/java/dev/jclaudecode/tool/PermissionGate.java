@@ -456,7 +456,7 @@ public final class PermissionGate {
                 rotateAuditIfNeeded(auditFile);
                 String target = primaryValue == null ? "" : primaryValue;
                 if (target.length() > 200) {
-                    target = target.substring(0, 200) + "…";
+                    target = dev.jclaudecode.tool.TruncateService.safeCut(target, 200) + "…";
                 }
                 com.fasterxml.jackson.databind.node.ObjectNode entry =
                         AUDIT_MAPPER.createObjectNode()

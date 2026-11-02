@@ -197,7 +197,10 @@ public final class AutoCompactor {
         if (value == null) {
             return "";
         }
-        return value.length() <= TOOL_OUTPUT_MAX_CHARS ? value : value.substring(0, TOOL_OUTPUT_MAX_CHARS) + "\n[truncated]";
+        // R546：走 safeCut —— 截断后的文本会作为摘要输入发给模型，勈开代理对会产出
+        // 不可编码的孤立高位代理（与 B 批 TruncateService 收口同口径）。
+        return value.length() <= TOOL_OUTPUT_MAX_CHARS ? value
+                : dev.jclaudecode.tool.TruncateService.safeCut(value, TOOL_OUTPUT_MAX_CHARS) + "\n[truncated]";
     }
 
     /**

@@ -171,8 +171,12 @@ public final class Checkpoints {
             if (skipped > 0) {
                 manifest.put("skippedOutsideCwd", skipped);
             }
-            MAPPER.writerWithDefaultPrettyPrinter()
-                    .writeValue(dir.resolve("manifest.json").toFile(), manifest);
+            // R546：manifest 也走原子写（B 批只把 restore 改成 atomicReplaceFrom，这里漏了）。
+            // writeValue(toFile) 是原地截断写：中途失败留下的半截 manifest 会被 readManifest
+            // 当“该检查点不存在”（→ 整个检查点静默不可恢复），而同一目录下的 blob 还在。
+            PathSafety.atomicReplace(dir.resolve("manifest.json"),
+                    MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(manifest)
+                            + System.lineSeparator());
             prune();
             return seq;
         } catch (Exception e) {

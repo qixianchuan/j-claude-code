@@ -293,7 +293,7 @@ public final class Hooks {
             return "(无输出)";
         }
         String line = text.strip().split("\n", 2)[0].strip();
-        return line.length() > 300 ? line.substring(0, 300) + "…" : line;
+        return line.length() > 300 ? dev.jclaudecode.tool.TruncateService.safeCut(line, 300) + "…" : line;
     }
 
     /**
