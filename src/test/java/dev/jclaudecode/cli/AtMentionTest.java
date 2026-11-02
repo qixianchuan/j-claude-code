@@ -168,4 +168,25 @@ class AtMentionTest {
         assertTrue(out.text().contains("AAA"), "文本引用照旧展开: " + out.text());
         assertTrue(out.text().contains("图片已附加"), out.text());
     }
+
+    @Test
+    void mentionPointingOutsideCwdIsNotExpanded() throws Exception {
+        // R544(P1-4)：resolveSafely 旧实现只做 normalize、不判包含，等于把 cwd 边界整个绕过。
+        // 放大路径真实存在：项目 .jclaudecode/commands/foo.md 里写 `@../../secrets.env`，
+        // 用户敲 /foo 就会在**无权限提示、无信任门（ProjectTrust 只管 hooks/MCP）、无告警**
+        // 的情况下把目录外文件灌进请求体（Skills 展开文本会二次进入 @ 解析）。
+        Path parent = dir.toAbsolutePath().getParent();
+        Path outside = parent.resolve("jcc-at-mention-secret.txt");
+        Files.writeString(outside, "TOP-SECRET-MARKER");
+        try {
+            Files.writeString(dir.resolve("a.txt"), "LOCAL-OK");
+            AtMention.Expanded out = AtMention.expandWithImages(dir,
+                    "@a.txt 与 @../" + outside.getFileName());
+            assertFalse(out.text().contains("TOP-SECRET-MARKER"),
+                    "越界引用不得展开: " + out.text());
+            assertTrue(out.text().contains("LOCAL-OK"), "区内引用仍要正常展开: " + out.text());
+        } finally {
+            Files.deleteIfExists(outside);
+        }
+    }
 }

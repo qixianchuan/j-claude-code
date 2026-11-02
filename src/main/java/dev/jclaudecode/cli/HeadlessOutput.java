@@ -222,10 +222,16 @@ public final class HeadlessOutput implements ToolObserver {
                 emit(ev);
                 return;
             }
-            // 默认 json:与 notes/333 之前完全一致的单行结构,保证既有 CI 消费方不破
-            out.println("{\"stopReason\":\"" + Cli.escape(stopReason)
-                    + "\",\"toolTurns\":" + toolTurns
-                    + ",\"text\":" + Cli.jsonString(body) + "}");
+            // 默认 json：与 notes/333 之前完全一致的单行结构,保证既有 CI 消费方不破。
+            // R544(P1-1)：改走 Jackson —— 上一行手写的 {@code Cli.escape} 只转义 `\n \r \t`,
+            // 而 JSON 要求**所有** U+0000–U+001F 都转义：工具输出带颜色（ESC）被模型复述后，
+            // 默认出口就产出非法 JSON（实测 Jackson 解析报 JsonParseException），而退出码仍是 0
+            // ——静默错误向下游传导。本类的 stream-json 路径早已用 ObjectNode，同一个类里两种口径。
+            ObjectNode json = MAPPER.createObjectNode();
+            json.put("stopReason", stopReason == null ? "" : stopReason);
+            json.put("toolTurns", toolTurns);
+            json.put("text", body == null ? "" : body);
+            out.println(json.toString());
         }
     }
 

@@ -649,7 +649,7 @@ public final class Cli {
     /** 导出用的单行摘要:换行折叠,超 200 字符截断。 */
     private static String previewForExport(String content) {
         String line = (content == null ? "" : content).replace("\r", "").replace("\n", " ").strip();
-        return line.length() > 200 ? line.substring(0, 200) + "…" : line;
+        return line.length() > 200 ? dev.jclaudecode.tool.TruncateService.safeCut(line, 200) + "…" : line;
     }
 
     /**
@@ -1290,6 +1290,11 @@ public final class Cli {
                             out.println("[拉取被中断] /model <名> 手工切换仍可用");
                         } catch (IOException e) {
                             out.println("[拉取失败] " + e.getMessage() + " — /model <名> 手工切换仍可用");
+                        } catch (RuntimeException e) {
+                            // R544(P1-2 同族)：TUI 侧 hModels 接的是 catch (Exception)
+                            // （Fullscreen:968），REPL 侧窄一档就是双端口径漂移；未检查异常不得出循环。
+                            out.println("[拉取出错] " + e.getClass().getSimpleName() + ": " + e.getMessage()
+                                    + " — /model <名> 手工切换仍可用");
                         }
                         continue;
                     }
@@ -1331,18 +1336,29 @@ public final class Cli {
                     // 自定义指示(notes/383,阶段十一 G71):/compact <要求> 让摘要侧重用户关心的事
                     String compactHint = input.equals("/compact") ? null
                             : input.substring("/compact ".length()).strip();
-                    var stats = loop.fullCompactNow(compactHint);
-                    if (stats == null) {
-                        out.println("[无需压缩或压缩失败,继续对话]");
-                    } else {
-                        out.println("[已压缩] " + stats.beforeTokens() + " → " + stats.afterTokens()
-                                + " token(省 " + stats.savedPct() + "%)");
-                        if (stats.beforeSummary() != null && !stats.beforeSummary().isBlank()) {
-                            out.println("  前: " + stats.beforeSummary());
+                    // R544(P1-2)：补 catch。同一个 fullCompactNow 调用，TUI 侧接两层
+                    // （InterruptedException + RuntimeException，Fullscreen:906/909），REPL 侧一个都没接；
+                    // 而 Main 明确不做顶层兜底、interactive() 只接 InterruptedException/IOException ——
+                    // 用户按一次 /compact 就可能丢掉整个交互会话（与同文件 /restore、/diff 同纪律）。
+                    try {
+                        var stats = loop.fullCompactNow(compactHint);
+                        if (stats == null) {
+                            out.println("[无需压缩或压缩失败,继续对话]");
+                        } else {
+                            out.println("[已压缩] " + stats.beforeTokens() + " → " + stats.afterTokens()
+                                    + " token(省 " + stats.savedPct() + "%)");
+                            if (stats.beforeSummary() != null && !stats.beforeSummary().isBlank()) {
+                                out.println("  前: " + stats.beforeSummary());
+                            }
+                            if (stats.summary() != null && !stats.summary().isBlank()) {
+                                out.println("  后: " + stats.summary());
+                            }
                         }
-                        if (stats.summary() != null && !stats.summary().isBlank()) {
-                            out.println("  后: " + stats.summary());
-                        }
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        out.println("[压缩已中断,继续对话]");
+                    } catch (RuntimeException e) {
+                        out.println("[压缩出错] " + e.getClass().getSimpleName() + ": " + e.getMessage());
                     }
                     continue;
                 }
@@ -1637,7 +1653,9 @@ public final class Cli {
             return runRepl(provider, tools, gate, approver, session, cwd, observer, systemPrompt,
                     reader, out, ansi, true);
         } catch (InterruptedException e) {
-            out.println("\n[已中断,回到输入态]");
+            // R544(P1-2 附带)：文案与行为对齐 —— 下面就是 return 0，并不会“回到输入态”。
+            // 真要循环内可恢复需把 catch 下推进 runRepl（需单独一轮），至少先把话说对。
+            out.println("\n[已中断，交互结束]");
         } catch (IOException e) {
             out.println("\n[出错] " + e.getMessage());
             return 1;
@@ -2302,7 +2320,11 @@ public final class Cli {
                         break;
                     }
                     try {
-                        if (Files.readString(p, StandardCharsets.UTF_8).contains(needle)) {
+                        // R544(P2-9)：不再整读 —— 一个长会话的 transcript 可到几十~几百 MB
+                        // （工具输出全量落盘），而这里是“对每个会话逐个 readString 再 contains”，
+                        // 循环里 OOM 会直接打死 REPL。改流式逐行 + 单文件行数上限
+                        // （跟 Session.firstUserSnippet 的“最多读前 60 行”同一范式）。
+                        if (transcriptContains(p, needle)) {
                             sb.append("\n  ").append(
                                     dev.jclaudecode.session.Session.summaryLine(p));
                             found++;
@@ -2320,6 +2342,30 @@ public final class Cli {
                 return "[/sessions] 未知子命令 \"" + parts[0] + "\"(可用: rename / rm / find,或无参列表)";
             }
         }
+    }
+
+    /** {@link #transcriptContains} 的单文件扫描上限（行）。 */
+    static final int SESSION_FIND_MAX_LINES = 20_000;
+
+    /**
+     * /sessions find 专用：流式扫转写文件找关键词，单文件最多扫 {@code SESSION_FIND_MAX_LINES} 行。
+     *
+     * <p>超限就停（当“未命中”）：漏一个超长会话的代价远小于把整个项目目录读进堆。
+     */
+    static boolean transcriptContains(Path transcript, String needle) throws java.io.IOException {
+        try (var reader = java.nio.file.Files.newBufferedReader(transcript, StandardCharsets.UTF_8)) {
+            String line;
+            int scanned = 0;
+            while ((line = reader.readLine()) != null) {
+                if (++scanned > SESSION_FIND_MAX_LINES) {
+                    return false;
+                }
+                if (line.contains(needle)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** /init 初始化脚手架(FR-09 / round 35 / notes/36): */

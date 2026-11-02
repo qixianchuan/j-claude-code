@@ -184,10 +184,22 @@ public final class AtMention {
         }
     }
 
-    /** 解析相对/绝对路径;解析失败按"不存在"处理(展开是尽力而为)。 */
+    /** 解析相对/绝对路径;解析失败或越界按"不存在"处理(展开是尽力而为)。 */
     private static Path resolveSafely(Path cwd, String raw) {
         try {
-            return cwd.toAbsolutePath().normalize().resolve(raw).normalize();
+            // R544(P1-4)：只 normalize 不判包含，等于把 cwd 边界整个绕过：
+            // 项目 .jclaudecode/commands/foo.md 里写 `@../../.ssh/id_rsa`，用户敲 /foo
+            // 就会在**无权限提示、无信任门（ProjectTrust 只管 hooks/MCP）、无告警**的情况下
+            // 把目录外文件灌进请求体（Skills 展开文本会二次进入 @ 解析，Cli:1439→1450）。
+            // A 批刚把“路径多写法归一化”当安全面处理，本行就是绕过那道门的旁路。
+            Path root = cwd.toAbsolutePath().normalize();
+            Path p = root.resolve(raw).normalize();
+            if (!p.startsWith(root)) {
+                System.err.println("[警告] @引用越出工作区，已按不存在处理: " + raw
+                        + "（引用只在项目目录内展开；确实需要外部文件请用 Read 工具，它会问你）");
+                return null;
+            }
+            return p;
         } catch (RuntimeException e) {
             return null;
         }
@@ -205,7 +217,7 @@ public final class AtMention {
         if (content.length() <= MAX_FILE_CHARS) {
             return head + content.stripTrailing() + "\n--- 引用结束 ---\n";
         }
-        return head + content.substring(0, MAX_FILE_CHARS).stripTrailing()
+        return head + dev.jclaudecode.tool.TruncateService.safeCut(content, MAX_FILE_CHARS).stripTrailing()
                 + "\n…(超长已截断,全文请用 Read 工具读取: " + mention + ")\n--- 引用结束 ---\n";
     }
 }

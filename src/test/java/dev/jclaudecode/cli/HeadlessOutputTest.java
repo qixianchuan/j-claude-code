@@ -217,4 +217,21 @@ class HeadlessOutputTest {
         assertEquals("第一行\n\t带制表\r第二行", node.get("text").asText(),
                 "转义后解析应还原出原文");
     }
+
+    @Test
+    void jsonEscapesEveryControlCharNotJustThree() throws Exception {
+        // R544(P1-1)：JSON 要求**所有** U+0000–U+001F 都转义，而手写的 Cli.escape 只处理 \n \r \t。
+        // 上面那条用例恰好只喂这三个已处理的字符 —— 缺陷存在时它照样绿（本仓“覆盖率不等于验证”的典型）。
+        // 触发面真实存在：工具输出带颜色（ESC）被模型复述 → 默认 json 出口产出非法 JSON，而退出码仍是 0。
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        HeadlessOutput out = new HeadlessOutput(Cli.FORMAT_JSON, stream(bos), "s1", "m1", List.of());
+        String nasty = "a\u001B[31mB\u0007C\u000BD\u000CE\u0000F";
+        out.result(nasty, "end_turn", 1);
+        String line = text(bos).strip();
+        assertFalse(line.contains("\u001B"), "json 行不得出现裸 ESC: " + line);
+        assertFalse(line.contains("\u0007") || line.contains("\u000C") || line.contains("\u0000"),
+                "BEL/FF/NUL 同样不得裸奔: " + line);
+        JsonNode node = MAPPER.readTree(line);           // 旧实现在这一行就抛 JsonParseException
+        assertEquals(nasty, node.get("text").asText(), "全部 C0 控制符必须可逆转义");
+    }
 }

@@ -9,19 +9,22 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
  * 消息内容块:对应 Anthropic Messages API 中 {@code content} 数组的成员,
  * 是 agent loop 里最小的语义单元。
  *
- * <p><b>形态:sealed 接口 + 四个 record 实现</b>。本类型是 {@code sealed interface},
- * 只允许 {@link Text}、{@link Thinking}、{@link ToolUse}、{@link ToolResult} 四个实现
- * (见 {@code permits} 子句,均在同一个源文件中定义)。选 sealed 而非普通接口+实现类,
- * 是为了让"内容块有哪些种类"在编译期封闭:{@code switch} 可以穷尽匹配而不必写兜底分支,
- * 将来新增一种块类型时所有匹配点会同时报编译错误,不会出现"静默漏处理"。
- * 四个实现用 record 而非普通类,是因为它们都是不可变的值对象——
+ * <p><b>形态：sealed 接口 + 六个 record 实现</b>。本类型是 {@code sealed interface}，
+ * 只允许 {@link Text}、{@link Thinking}、{@link Redacted}、{@link Image}、{@link ToolUse}、
+ * {@link ToolResult} 六个实现（见 {@code permits} 子句，均在同一个源文件中定义）。
+ * 选 sealed 而非普通接口+实现类，是为了让“内容块有哪些种类”在编译期封闭：{@code switch}
+ * 可以穷尽匹配而不必写兜底分支，将来新增一种块类型时所有匹配点会同时报编译错误，
+ * 不会出现“静默漏处理”。（旧注释写“四个 record”，与 permits 已不一致达两轮）
+ * 六个实现用 record 而非普通类，是因为它们都是不可变的值对象——
  * 消息会在 worker 线程产生、主线程渲染、并序列化落盘,不可变能免除整条链路的同步与防御性拷贝。
  *
  * <p><b>各子类型的语义</b>:
  * <ul>
  *   <li>{@link Text} —— 纯文本。assistant 的自然语言回复、user 的自然语言提问都是它。</li>
  *   <li>{@link Thinking} —— 扩展思考(extended thinking)的思考过程文本。
- *       目前是骨架期预留:模型未开启思考时不会产生该块,落盘与回放路径已支持但上游暂不写入。</li>
+ *       Anthropic 开启 {@code /effort} 后会产出该块，且必带 {@code signature}（加密推理）；
+ *       多轮与 tool-use 回传时两者都要原样带回，否则 400（见 {@link Thinking} 注释与 R543）。</li>
+ *   <li>{@link Redacted} —— 被安全策略略去的思考块，{@code data} 不透明密文，同样需原样回传。</li>
  *   <li>{@link ToolUse} —— assistant 侧发出的工具调用请求。携带 {@code id},{@code name}
  *       与结构化入参 {@code input},模型据此"请求执行某个工具"。</li>
  *   <li>{@link ToolResult} —— user 侧喂回的工具执行结果。必须回填对应 {@link ToolUse} 的
@@ -187,7 +190,12 @@ public sealed interface ContentBlock
          * @return 入参保证为 JSON 对象(非 null)的 {@link ToolUse}
          */
         public static ToolUse withInput(String id, String name, JsonNode input) {
-            JsonNode effective = input == null || input.isNull()
+            // R544(P2-6)：还得排除 MissingNode。`block.path("input")` 在**字段缺失**时返回的不是
+            // null 而是 MissingNode（既不 null 也不 isNull），旧守卫漏它 → 原样存进 record，
+            // 回写时 node.set("input", missing) 产出 `"input":null` —— 正是本方法 javadoc
+            // 声明要防的形态（“部分模型/网关会拒绝非对象的 input”）。实测：--resume 一条
+            // 缺 input 的老会话 → 回写 {"input":null} → 严格网关 400（不重试）→ 会话不可用。
+            JsonNode effective = (input == null || input.isNull() || input.isMissingNode())
                     ? JsonNodeFactory.instance.objectNode()
                     : input;
             return new ToolUse(id, name, effective);

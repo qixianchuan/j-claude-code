@@ -13,7 +13,7 @@
 | **A** | 安全与权限面：`PermissionGate` / `PathSafety` / `ProjectTrust` / `Hooks` / `SettingsManager` / `BashTool` / `ShellRunner` / `Goal*` / `Web*` / `SubAgents` / `JsonSchemaGuard` | **P0×1 + P1×5 + P2×5 + P3×3** | ✅ 本轮全修 P0/P1 + P2 两项，余下入挂账 |
 | **B** | 核心循环与工具执行面（`loop` + 工具执行/状态侧） | **P1×1 + P2×9 + P3×4** | ✅ R542 已修（P1+P2 全修、P3 全修） |
 | **C** | LLM 协议 / 网络 / MCP 面（`llm` / `net` / `mcp`） | **P0×1 + P1×2 + P2×4 + P3×11** | ✅ R543 已修（P0/P1/P2 全修 + P3 中 4 项），余下入挂账 |
-| **D** | 交互层与会话状态面（`tui` / `cli` / `session` / `model`） | — | ⏳ |
+| **D** | 交互层与会话状态面（`tui` / `cli` / `session` / `model`） | **P1×4 + P2×5 + P3×9** | ✅ R544 已修（P1/P2 全修 + P3 中 5 项），四批复审已收尾 |
 
 ---
 
@@ -341,3 +341,112 @@ redacted 原样往返/无签名不写空串）、`McpToolRegistrationTest.regist
 **与 A/B 批的交叉**：评审已确认本面**无** `%04d` 双表、无固定 `.tmp`、无裸 `cwd.resolve`（`sameOriginEndpoint`
 已带 scheme/host/port 三重校验）—— 即 A/B 批的三类收口在本面零命中；但 `safeCut`（P2-3）与
 “未检查异常不得炸穿”（P1-2）两处确有同族漏网，已在本批补齐。
+
+---
+
+## 5. 批次 D：交互层与会话状态面（R544，2026-11-02）—— 末批
+
+范围：`tui/` 7 个（含 `Fullscreen` 1691 行）、`cli/` 13 个（含 `Cli` 2300 行）、`session/`、`model/`。
+结论：**P0×0 / P1×4 / P2×5 / P3×9**；本轮修完 P1+P2 全部与 P3 中 5 项。
+
+### 5.1 不变量核对结果（本面重点）
+
+| 不变量 | 结果 | 说明 |
+|---|---|---|
+| 进 alt-screen/raw mode 后**任何出口**都还原终端 | ✅ | `enterTuiMode` 与 `close()` 逐项配对，`close()` 在 try-with-resources 里必被调；审批协商两处（worker finally / 应答侧）已双向对齐 |
+| 双前端命令面一致 | ❌ | `/compact`、`/models` 的 **catch 口径**两端不一致（P1-2）—— 现有 `CommandParityTest` 只拉平了 theme/historyNotice/usageNotice 四条，不含异常边界 |
+| 一条输入不得崩进程 | ❌ | `/compact` 零 catch（P1-2） |
+| 会话落盘原子性与不交错 | ❌ | 全量重写用固定 `.tmp` 且**不在 R517 的 sidecar 锁内**（P2-5） |
+| 模型层读写对称 | 类型级 6/6 ✅，字段级 ❌ | `input` 缺失与 `content` 字符串形态两类不对称（P2-6/P2-7） |
+| headless 输出转义完整 | ❌ | 默认 json 出口只转义三个控制符（P1-1） |
+| 不读 cwd 外文件 | ❌ | `@` 展开无包含判定（P1-4） |
+| TUI 内容不得把转义序列直写终端 | ❌ | 正文入口未净化（P1-3） |
+| 信任门不可绕过 | ✅ | hooks/MCP 两步制成立；但 `commands/*.md` 无信任门且能触发 P1-4（已堵住入口） |
+
+### 5.2 P1 四项
+
+- **P1-1 默认 `--output-format json` 产出非法 JSON 且退出码为 0**：`Cli.escape` 只转义 `\\ " \n \r \t`，
+  而 JSON 要求**所有** `U+0000–U+001F` 转义；工具输出带颜色（ESC）被模型复述后，CI 侧 `jq` 解析就炸。
+  同仓 `HeadlessHttpServer.jsonString` 早已是完整实现（`c < 0x20 → \\u%04x`），本类 stream 路径也用 ObjectNode
+  ——**同一个类里两种口径**。→ 默认出口改走 Jackson `ObjectNode`（消灭手写转义）。
+  测试面铁证：原用例名字叫 `jsonEscapesControlChars…` 却只喂 `\n \t \r`（恰好是已处理的三个），
+  **缺陷存在时全绿**。
+- **P1-2 REPL `/compact` 零 catch**：同一个 `loop.fullCompactNow()`，TUI 侧接两层（`InterruptedException`
+  + `RuntimeException`），REPL 侧一个都没接；而 `Main` 明确不做顶层兜底 → 用户按一次 `/compact`
+  就丢掉整个交互会话。附带两个同族点：`/models` REPL 侧比 TUI 窄一档；`interactive()` 文案写
+  “回到输入态”而行为是 `return 0`（至少先把话说对）。
+- **P1-3 TUI 正文不净化 ESC → 终端注入**：`Layout.truncate` 对除 `\t` 外的 C0 一律丢弃，却把 ESC 当
+  “已有转义序列”整段保留；REPL 侧每个出口都过 `Tui.stripAnsi`，TUI 侧只有工具结果行过了，
+  流式正文/goal 行都没过。可行原语：`ESC[2J`（整屏被清而差分基准还在）、`ESC]0;`（改窗口标题）、
+  **`ESC]52;`（写用户剪贴板）**。→ 修在内容入口（`appendAssistant`/`appendGoalLine`），不能改 `truncate`
+  （它会连自家 SGR 配色一起废掉）。
+- **P1-4 `@` 展开不判 cwd 包含**：`resolveSafely` 只 normalize，`@../../.ssh/id_rsa` 直接生效；
+  放大链是项目 `.jclaudecode/commands/foo.md` 里写越界引用 → 用户敲 `/foo` 就在**无权限提示、
+  无信任门（ProjectTrust 只管 hooks/MCP）、无告警**下把目录外文件灌进请求体（Skills 展开文本会
+  二次进入 `@` 解析）。→ 归一化后判 `startsWith(root)`，越界按不存在处理并告警（与 A 批归一化口径对齐）。
+
+### 5.3 P2 五项（均与 A/B/C 批同族）
+
+- **P2-5 `Session.flushTranscript` 固定 `.tmp` + 全量重写不在锁内**（B 批 `PathSafety.atomicReplace` 收口的
+  **最后一处漏网**）：跳进程两个 `--resume` 同会话会写同一个可预测临时名，各自 ATOMIC_MOVE → 交错发布；
+  更早一步是 `cleanupStaleTmpFiles` 会删掉对侧**正在写**的 tmp → `NoSuchFileException` → `add()` 失败。
+  R517 注释承诺的“拿不到锁即退化全量重写（宁慢不交错）”恰恰把落点交给唯一**没上锁**的路径。
+  → 唯一临时名 + 两条路径共用 sidecar 锁（拿不到也照写，不阻塞对话）；命名仍含 `.tmp` 后缀，
+  所以 `cleanupStaleTmpFiles`/`SessionJanitor` 判据无需改。**过程中踩到两条既有不变量**：
+  行分隔符必须用系统值（“两条路径逐字节一致”）、空行列表必须产出 0 字节（否则 reset 后多一个空行），
+  两条都被现有 `SessionResetTest` 抓红。
+- **P2-6 `tool_use` 缺 `input` 字段 → 回写 `"input":null`**：`path()` 缺失时返回 MissingNode（既不 null
+  也不 isNull），旧守卫漏它 → 正好写出 `withInput` javadoc 声明要防的形态；`--resume` 老会话后 400 不可重试。
+- **P2-7 `content` 为字符串形态的历史行读成 0 块**：被 `normalizeMessages` 整条丢弃（静默丢历史且无告警），
+  而同文件 `firstUserSnippet` 明确声称兼容该形态 —— 同一个类两个函数口径自相矛盾；顺带给未知块类型
+  补告警（与坏 JSON 行同口径）。
+- **P2-8 `Skills.homeDir()` 是“全局根只留一套”的最后一处漏网**（notes/379 已列为待收口症状）：只读 env
+  不读 `-Djcc.home` → **用临时目录隔离的测试仍会读到开发机真实 `~/.jclaudecode`**，真实用户内容被注入
+  被测会话的系统提示词；用户改 `jcc.home` 也是“搬家只搬一半”→ 改走 `JccPaths.globalAssetDir()`。
+- **P2-9 “只为拿长度/contains 就无界整读”**（B 批体积阈值同族）：`/doctor` 读整个 settings.json 只为
+  `.length()` → 改 `Files.size`；`/sessions find` 对每个会话 `readString` 后 `contains`（长会话 transcript
+  可到百 MB，循环里 OOM 打死 REPL）→ 改流式逐行 + 20000 行上限。
+
+### 5.4 P3 本轮修的 5 项
+
+`HttpTransport` 中断位与关流（随 B 批同族）、`Layout.compose` 对 `tokenStatus` 两种判空口径（null 即 NPE 打碎渲染）、
+`AgentRoles.parse` 的 `indexOf('\n')== -1` 会把 frontmatter 泄进 body 当指令注入、`ContentBlock` 类注释“四个 record”
+与 permits 已不一致两轮（改为六个含 Redacted/Image 并补 Thinking/Redacted 语义）、本面 4 处裸 `substring` 改走 `safeCut`。
+
+### 5.5 未修（入挂账）
+
+逐命令“不崩进程”矩阵测试（需先给 `runRepl` 开一个可注入 seam）、`UiState.appendBlock` 锁约定入 javadoc、
+`permRequest`/`busy` 非 volatile（已被 dirty+state 锁拦住，属口径不一致而非缺陷）、`Session.summaryLine`
+走列表时带删除副作用且整读、`InputHistory` 无上限、`Keys` CSI 注释与实现不符（实测未触发）、
+`Doctor:215` 直读 `System.getenv` 破坏可测口径、`SlashCommandParityTest` 里一条“源码 grep 伪断言”。
+
+### 5.6 改动与验证（R544）
+
+**代码**（12 个文件）：`HeadlessOutput`（Jackson 出口）、`Cli`（/compact /models catch、/sessions find 流式、
+previewForExport、interactive 文案）、`AtMention`（cwd 包含 + safeCut）、`Fullscreen`（两处入口 stripAnsi +
+shortText）、`Session`（rewriteTranscript + thinking/textual/未知块）、`ContentBlock`（MissingNode + 类注释）、
+`Skills`（全局根单一出口）、`Doctor`（Files.size）、`AgentRoles`（frontmatter 边界）、`Layout`（tokenStatus）、
+`ProjectContext`（safeCut）。
+
+**测试**（+4 用例，2499→2503）：`HeadlessOutputTest.jsonEscapesEveryControlCharNotJustThree`、
+`AtMentionTest.mentionPointingOutsideCwdIsNotExpanded`、新建 `SessionFieldSymmetryTest`（input 缺失/字符串 content）。
+
+**变异验证 4 处全红**：退回手写拼接 → `json 行不得出现裸 ESC: {…"text":"aBCDEF"}`；去掉 `startsWith` → 越界展开；
+去掉 `isMissingNode` → `缺失 input 必须规约成空对象`；去掉 textual 分支 → `字符串 content 必须读回…expected 1 but was 0`。
+恢复后 `mvnw test` **2503 全绿（4 skipped）+ 覆盖率门禁通过**。
+
+---
+
+## 6. 四批复审收尾结论
+
+**可宣告结束**：四个面（安全权限 / 循环与工具 / LLM·网络·MCP / 交互与会话）均已逐文件评审并各自提交，
+累计 **P0×2 + P1×10 + P2×22 + P3×23** 发现，本会话已修其中 P0 全部、P1 全部、P2/P3 按同族收口原则批量处理；
+测试 2460→2503，全部门禁绿。
+
+**但评审提出一个结构性前提，已写进工程记录纪律**：四批的同族漏网（共 18 个点位）都指向同一件事 ——
+**纪律写在调用方 javadoc 里，却没有“全仓单一出口 + 反向断言”兜住**。因此后续必须把以下入口当作
+不可绕过的单一出口维护（新代码不得再写自己那份）：
+`PathSafety.atomicReplace`（原子写）、`TruncateService.safeCut`（截断）、`JsonEscape`/Jackson ObjectNode（JSON 转义，
+P1-1 后仍待统一 `Cli.escape/jsonString` 与 `HeadlessHttpServer.jsonString`）、`JccPaths.globalAssetDir`（全局根）、
+`Tui.stripAnsi`（内容入口净化）、`PathSafety.resolveInside`/`ruleTargets`（路径边界与写法归一化）；
+并考虑用 ArchUnit/源码扫描测试禁止裸用法（已记入挂账）。

@@ -186,8 +186,10 @@ public final class Doctor {
                 continue;
             }
             try {
-                int len = Files.readString(file).length();
-                sb.append("(存在, ").append(len).append(" 字符)");
+                // R544(P2-9)：只为拿长度不要整读 —— 该文件可被 symlink/写成大文件，
+                // 而 /doctor 是用户随手跑的诊断命令（与 B 批 RepoMapTool 体积阈值同族）。
+                long bytes = Files.size(file);
+                sb.append("(存在, ").append(bytes).append(" 字节)");
             } catch (Exception e) {
                 status = Status.WARN;
                 sb.append("(读取失败: ").append(e.getMessage()).append(")");

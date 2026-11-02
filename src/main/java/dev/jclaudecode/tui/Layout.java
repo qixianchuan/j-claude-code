@@ -174,7 +174,11 @@ public final class Layout {
         // 状态栏(首行)
         // goal 进度常驻段(notes/351,轮26):目标模式进行中时首行显示 第N/M 轮,空=不占位
         String goalSeg = state.goalStatus == null || state.goalStatus.isBlank() ? "" : " | [" + state.goalStatus + "]";
-        String header = "jcc | " + model(state.model) + (state.tokenStatus.isBlank() ? "" : " | " + state.tokenStatus)
+        // R544(P3-4)：L241 已先判 null，本行旧写法直接 .isBlank() —— 同一字段两种口径，
+        // 置 null 就是 NPE 直接打碎渲染（而 render 在事件循环里）。
+        String header = "jcc | " + model(state.model)
+                + (state.tokenStatus == null || state.tokenStatus.isBlank()
+                        ? "" : " | " + state.tokenStatus)
                 + " | " + state.session + (state.busy ? " | ⏳ 运行中" : "") + goalSeg;
         rows.add(truncate(emit(ansi, palette.dim(), header), width));
 

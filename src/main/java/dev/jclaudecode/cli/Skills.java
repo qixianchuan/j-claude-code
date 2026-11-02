@@ -34,18 +34,24 @@ public final class Skills {
     private Skills() {
     }
 
-    /** 全局配置根:~/.jclaudecode(可用 JCC_HOME 覆盖,测试注入临时目录)。 */
+    /**
+     * 全局配置根：统一的 `~/.jclaudecode`（优先级 `-Djcc.home` &gt; `JCC_HOME` &gt; `user.home`）。
+     *
+     * <p>R544(P2-8)：旧实现只读 env、不做 normalize，而 {@code JccPaths.home()} 三级优先 ——
+     * {@code JccPaths} 类注释把这条列为待收口症状原文（“JCC_HOME 只在 Skills.homeDir() 生效…
+     * 用户搬家只搬了一半”）。两个后果：❢ 用 `-Djcc.home=@TempDir` 隔离的测试里，会话/设置/历史
+     * 落在临时目录，但**技能/命令/角色仍读开发机真实 `~/.jclaudecode`** —— 真实用户内容被注入
+     * 被测会话的系统提示词；② 真实用户改 `jcc.home` 后只搬一半。
+     */
     public static Path homeDir() {
-        String home = System.getenv("JCC_HOME");
-        return Path.of(home != null && !home.isBlank() ? home : System.getProperty("user.home"))
-                .resolve(".jclaudecode");
+        return dev.jclaudecode.JccPaths.globalAssetDir();
     }
 
     /** 测试接缝:显式注入全局根目录(生产路径 homeDir() 读 ~/.jclaudecode)。 */
     static List<Definition> loadSkillsWithHome(Path cwd, Path globalHome) {
         Map<String, Definition> merged = new LinkedHashMap<>();
         mergeSkills(merged, loadDir(globalHome.resolve("skills")));
-        mergeSkills(merged, loadDir(cwd.resolve(".jclaudecode").resolve("skills")));
+        mergeSkills(merged, loadDir(dev.jclaudecode.JccPaths.projectAssetDir(cwd).resolve("skills")));
         List<Definition> list = new ArrayList<>(merged.values());
         list.sort(Comparator.comparing(Definition::name));
         return list;

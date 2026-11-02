@@ -7,7 +7,7 @@
 用纯 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态**:v0.7 · 0.7.0 · 2499 个测试(2495 通过 / 4 跳过)· 427 份笔记 · 原生 exe 57.4MB(0.5.0 产物,热启 47-70ms)
+> **项目状态**:v0.7 · 0.7.0 · 2503 个测试(2499 通过 / 4 跳过)· 427 份笔记 · 原生 exe 57.4MB(0.5.0 产物,热启 47-70ms)
 > 这是一个**文档先行、学习驱动**的项目:需求见 [SRS](docs/srs.md),设计决策见 [ADR](docs/design/),
 > 输入来源见[学习笔记](docs/notes/),逐轮明细见[工程记录](docs/工程记录-迭代过程.md)。
 
@@ -22,7 +22,7 @@
 | **协议与集成** | 无头三格式(text/json/stream-json)+ --continue + --json-schema · --serve HTTP SSE · MCP(stdio/HTTP) · OAuth(PKCE+state) · WebFetch · WebSearch · Bash 后台任务 |
 | **安全与权限** | 权限模式(acceptEdits/sandbox) · Bash 安全加固 · 项目层 hooks/MCP 需两步信任授权(/trust-hooks /trust-mcp)+ 子进程环境变量净化——随仓库分发的配置不默认执行 |
 | **健壮性** | HTTP 代理 · 分层超时 + SSE 看门狗 + 单轮总时长熔断 · 用量/预算熔断 + 提示词缓存(JCC_PROMPT_CACHE) · 文件检查点 /restore |
-| **质量与演进** | 外部 review P0/P1 及 P3 遗留项全量核销、多轮复审闭环(R493~R502、R517~R520) · 阶段十~十二收官(notes/378~395)+ 候选池转正批(notes/396;仅 PreToolUse 改写与 REPL 历史召回留池) |
+| **质量与演进** | 外部 review P0/P1 及 P3 遗留项全量核销、多轮复审闭环(R493~R502、R517~R520) · **全项目分期分批复审四面收官**(R541~R544:安全权限 / 循环与工具 / LLM·网络·MCP / 交互与会话;累计 P0×2+P1×10+P2×22+P3×23 全修，每批带变异验证) · 阶段十~十二收官(notes/378~395)+ 候选池转正批(notes/396;仅 PreToolUse 改写与 REPL 历史召回留池) |
 
 ---
 
@@ -138,7 +138,7 @@ cd j-claude-code
 # 构建 JAR(约 5.30MB,实测 5,296,585 B)
 ./mvnw -q -DskipTests package
 
-# 运行测试(当前 2499 用例:2495 通过 / 4 跳过;含覆盖率门禁)
+# 运行测试(当前 2503 用例:2499 通过 / 4 跳过;含覆盖率门禁)
 ./mvnw test
 ```
 
@@ -338,7 +338,7 @@ java -jar target/jcc.jar --model gpt-4o-mini
 
 ### 覆盖率不等于验证
 
-本仓 2499 个测试全绿、JaCoCo 门禁 BUNDLE ≥75% 强制生效,但在 2026-10-01 那轮审查中
+本仓 2503 个测试全绿、JaCoCo 门禁 BUNDLE ≥75% 强制生效,但在 2026-10-01 那轮审查中
 仍发现一个让**所有** Anthropic 流式工具调用拿不到参数的缺陷(`e305787`):
 
 `AnthropicProvider` 把 `content_block_start` 里的 `input:{}`(官方文档明示是**占位符**)

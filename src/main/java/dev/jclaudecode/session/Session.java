@@ -193,7 +193,8 @@ public final class Session {
                     // 坏行跳过+警告(notes/52):不中断恢复,打印行号与原因便于排查。
                     // lineIndex 已在循环开头自增,此处直接用它即可(审查 §2.31 修正 off-by-one)
                     System.err.println("[警告] 会话文件第 " + lineIndex + " 行解析失败,已跳过: "
-                            + e.getMessage() + " 内容: " + (trimmed.length() > 80 ? trimmed.substring(0, 80) + "…" : trimmed));
+                            + e.getMessage() + " 内容: " + (trimmed.length() > 80
+                            ? dev.jclaudecode.tool.TruncateService.safeCut(trimmed, 80) + "…" : trimmed));
                 }
             }
         }
@@ -310,8 +311,21 @@ public final class Session {
                             block.hasNonNull("signature") ? block.path("signature").asText("") : null));
                     case "redacted_thinking" -> blocks.add(new ContentBlock.Redacted(
                             block.path("data").asText("")));
+                    default -> {
+                        // R544(P2-7 同口径)：未知块类型旧实现按 javadoc 声明静默丢弃，而同文件对
+                        // 坏 JSON 行是 stderr 告警 —— 同为“读不回来的东西”，不该一个提示一个默默消失。
+                        if (!type.isEmpty()) {
+                            System.err.println("[警告] 会话里含未知内容块类型，已丢弃: " + type);
+                        }
+                    }
                 }
             }
+        } else if (content.isTextual()) {
+            // R544(P2-7)：`{"role":"user","content":"纯文本"}` 是 Anthropic 合法形态（也是别的工具链
+            // 产出的常见形态）。旧实现只处理 isArray → 这种行读成 0 块，再由
+            // AgentLoop.normalizeMessages 整条丢弃（用户“恢复的会话少了几轮”且无告警）；
+            // 而同文件 firstUserSnippet 明确声称兼容该形态 —— 同一个类里两个函数口径自相矛盾。
+            blocks.add(new ContentBlock.Text(content.asText("")));
         }
         Role r = "user".equals(role) ? Role.USER : Role.ASSISTANT;
         return new Message(r, blocks);
@@ -593,13 +607,47 @@ public final class Session {
             lines.add(meta);
         }
         lines.addAll(transcript);
-        Path tmp = transcriptFile.resolveSibling(transcriptFile.getFileName() + ".tmp");
-        Files.write(tmp, lines, StandardCharsets.UTF_8,
-                StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
-        Files.move(tmp, transcriptFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        rewriteTranscript(lines);
         flushedTranscriptLines = transcript.size();
         flushedMeta = meta;
         flushedFileExists = true;
+    }
+
+    /**
+     * 全量重写转写文件（唯一临时名 + ATOMIC_MOVE + 尽力取 sidecar 锁）。
+     *
+     * <p>R544(P2-5)：这是 B 批把原子写收口到 {@code PathSafety.atomicReplace} 后的**最后一处漏网**：
+     * <ul>
+     *   <li>旧写法用固定 {@code <name>.tmp}，那是**跳进程可预测的同一名字** —— 两个 {@code --resume}
+     *       同会话的进程会写同一个临时文件，随后各自 ATOMIC_MOVE → 发布交错内容；</li>
+     *   <li>更早一步：构造期的 {@code cleanupStaleTmpFiles} 会删掉另一进程**正在写**的 tmp，
+     *       对侧 {@code Files.move} 就抛 NoSuchFileException（IOException）→ {@code add()} 失败；</li>
+     *   <li>R517 的 sidecar 锁只覆盖 append 快路径；注释承诺的“拿不到锁即退化全量重写（宁慢不交错）”
+     *       恰恰把落点交给了唯一**没上锁**的那条路径。</li>
+     * </ul>
+     * 现两条路径共用一把锁 + 唯一临时名；锁拿不到仍照写（不阻塞对话），因为唯一名已保证不互撞、
+     * 不产坏文件。命名仍是 {@code <name>...tmp}，所以 {@code cleanupStaleTmpFiles} 与
+     * {@code SessionJanitor} 的“同前缀 + .tmp 后缀”判据无需同步修改。
+     */
+    private void rewriteTranscript(List<String> lines) throws IOException {
+        Path lockFile = transcriptFile.resolveSibling(transcriptFile.getFileName() + ".lock");
+        try (var ch = java.nio.channels.FileChannel.open(lockFile,
+                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.WRITE)) {
+            try {
+                ch.tryLock(); // 失败/被占不阻塞:关闭 ch 即释放锁
+            } catch (java.nio.channels.OverlappingFileLockException
+                    | java.nio.channels.NonWritableChannelException
+                    | IOException ignored) {
+                // 尽力而为的锁；拿不到也不能丢用户数据
+            }
+            // 行分隔符必须用系统值：旧写法 Files.write(List) 就是按 lineSeparator 写的，
+            // 而本仓约定“两条路径产出的文件内容逐字节一致”（SessionResetTest 钉着这一点）。
+            // 空列表必须产出 **0 字节**（Files.write(空) 就 是空的）；无脑 join+sep 会多写一个换行，
+            // reset 后的空 flush 就会留下一个空行，下一次 add 变成两行 —— 实测踩到。
+            String sep = System.lineSeparator();
+            String body = lines.isEmpty() ? "" : String.join(sep, lines) + sep;
+            dev.jclaudecode.tool.PathSafety.atomicReplace(transcriptFile, body);
+        }
     }
 
     /**

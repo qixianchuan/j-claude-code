@@ -1441,7 +1441,7 @@ public final class Fullscreen implements AutoCloseable {
 
     private static String shortText(String text) {
         String line = text.replace("\n", " ").strip();
-        return line.length() > 40 ? line.substring(0, 40) + "…" : line;
+        return line.length() > 40 ? dev.jclaudecode.tool.TruncateService.safeCut(line, 40) + "…" : line;
     }
 
     /** 惰性创建的 GoalRunner(notes/348,轮23):/goal 接线;REPL 与 TUI 同一实现。 */
@@ -1482,7 +1482,8 @@ public final class Fullscreen implements AutoCloseable {
      */
     private void appendGoalLine(String text) {
         synchronized (state) {
-            state.appendBlock(UiState.Block.of("goal", Tui.GREEN, text));
+            // R544(P1-3 同口径)：goal 输出不经过 appendAssistant，入口同样得净化
+            state.appendBlock(UiState.Block.of("goal", Tui.GREEN, Tui.stripAnsi(text)));
             state.goalStatus = goalRunner == null ? "" : goalRunner.progressTag();
         }
         dirty.set(true);
@@ -1719,7 +1720,12 @@ public final class Fullscreen implements AutoCloseable {
             return;
         }
         synchronized (state) {
-            block.append(text);
+            // R544(P1-3)：入口统一去 ANSI —— REPL 侧每个模型/工具文本出口都过 Tui.stripAnsi
+            // （Cli:1472/1621/1632/1743…），而 TUI 侧只有工具结果行过了，正文/压缩摘要直接落屏。
+            // Layout.truncate 对除 \t 外的 C0 一律丢弃、却把 ESC 当“已有转义序列”整段保留，
+            // 于是仓库内容/MCP 返回被模型复述后，`ESC[2J`（整屏被清而差分基准还在）、
+            // `ESC]0;`（改窗口标题）、`ESC]52;`（**写用户剪贴板**）会真正发到终端。
+            block.append(Tui.stripAnsi(text));
         }
         dirty.set(true);
     }

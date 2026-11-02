@@ -149,7 +149,7 @@ public final class ProjectContext {
         if (content.length() <= MAX_FILE_CHARS) {
             return content.strip();
         }
-        return content.substring(0, MAX_FILE_CHARS).strip()
+        return dev.jclaudecode.tool.TruncateService.safeCut(content, MAX_FILE_CHARS).strip()
                 + "\n…(约定过长已截断,全文请用 Read 工具按需读取: " + file + ")";
     }
 }

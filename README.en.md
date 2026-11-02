@@ -9,7 +9,7 @@ it works inside your local repository and autonomously loops over
 "reason → call tools → observe results" to read code, make precise edits,
 and run commands/tests for you.
 
-> **Status**: v0.7 · 0.7.0 · 2499 tests (2495 passing / 4 skipped) · 427 study notes ·
+> **Status**: v0.7 · 0.7.0 · 2503 tests (2499 passing / 4 skipped) · 427 study notes ·
 > native exe 57.4MB (0.5.0 build, hot start 47-70ms)
 >
 > This is a **docs-first, learning-driven** project: requirements in the
@@ -28,7 +28,7 @@ and run commands/tests for you.
 | **Protocol & integration** | headless 3 formats (text/json/stream-json) + --continue + --json-schema · --serve HTTP SSE · MCP (stdio/HTTP) · OAuth (PKCE+state) · WebFetch · WebSearch · Bash background tasks |
 | **Safety & permissions** | permission modes (acceptEdits/sandbox) · Bash hardening · project-level hooks/MCP require two-step trust authorization (/trust-hooks /trust-mcp) + subprocess env sanitization — configs shipped with a repo are NOT executed by default |
 | **Robustness** | HTTP proxy · tiered timeouts + SSE idle watchdog + per-turn total-duration cap · usage/budget circuit breaker + prompt caching (JCC_PROMPT_CACHE) · file checkpoints /restore |
-| **Quality & evolution** | external review P0/P1 and all P3 leftovers closed, multiple re-review rounds (R493~R502, R517~R520) · phases 10-12 complete (notes/378~395) + candidate-pool promotion batch (notes/396; only PreToolUse rewrite and REPL history recall remain in pool) |
+| **Quality & evolution** | external review P0/P1 and all P3 leftovers closed, multiple re-review rounds (R493~R502, R517~R520) · **whole-project staged batch re-review closed out (four faces)** — R541~R544: security & permissions / loop & tools / LLM·network·MCP / interaction & session; P0×2 + P1×10 + P2×22 + P3×23 all fixed, every batch with mutation verification · phases 10-12 complete (notes/378~395) + candidate-pool promotion batch (notes/396; only PreToolUse rewrite and REPL history recall remain in pool) |
 
 ---
 
@@ -141,7 +141,7 @@ cd j-claude-code
 # Build the JAR (shaded, ~5.30MB; measured 5,296,585 B)
 ./mvnw -q -DskipTests package
 
-# Run tests (2499 cases, 4 skipped)
+# Run tests (2503 cases, 4 skipped)
 ./mvnw test
 ```
 
@@ -445,7 +445,7 @@ Default on real tty:
 
 ### Coverage is not verification
 
-All 2499 tests pass and the JaCoCo gate enforces BUNDLE ≥75%, yet the
+All 2503 tests pass and the JaCoCo gate enforces BUNDLE ≥75%, yet the
 2026-10-01 review still found a defect that left **every** Anthropic streaming
 tool call without its arguments (`e305787`).
 

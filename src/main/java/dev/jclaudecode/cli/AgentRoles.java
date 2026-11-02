@@ -157,7 +157,10 @@ public final class AgentRoles {
             int end = content.indexOf("\n---", 3);
             if (end > 0) {
                 String fm = content.substring(3, end).strip();
-                body = content.substring(content.indexOf('\n', end + 1) + 1);
+                // R544(P3-6)：frontmatter 收尾后没任何换行时 indexOf 返回 -1，
+                // 旧写法 substring(0) 会把 frontmatter 自己从全量泄进 body → 被当指令注入系统提示词。
+                int bodyStart = content.indexOf('\n', end + 1);
+                body = bodyStart < 0 ? "" : content.substring(bodyStart + 1);
                 for (String line : fm.split("\n")) {
                     int colon = line.indexOf(':');
                     if (colon <= 0) {
