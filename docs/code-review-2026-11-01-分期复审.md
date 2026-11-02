@@ -435,13 +435,28 @@ shortText）、`Session`（rewriteTranscript + thinking/textual/未知块）、`
 去掉 `isMissingNode` → `缺失 input 必须规约成空对象`；去掉 textual 分支 → `字符串 content 必须读回…expected 1 but was 0`。
 恢复后 `mvnw test` **2503 全绿（4 skipped）+ 覆盖率门禁通过**。
 
+### 5.7 收尾补丁（R545）：本批留下的一个死尾巴
+
+D 批把默认 json 出口改成 Jackson 后，复查发现一个真实遗留：**`Cli.escape`/`jsonString` 在 `src/main` 已零调用，
+但仍留着“只转义 `\n \r \t` 三个控制符”的不完备实现，而且 `CliHelpersTest` 有 4 条用例给它背书**
+（那 4 条恰好只测这三个字符）——下一个调用者会不知不觉踩回 P1-1；而 `HeadlessHttpServer.jsonString`
+是第三份口径（实现倒是完备的）。这正是本批结论里点名的同类问题：**收口只做了调用点，没拆掉旧口径**。
+
+→ 新增 `Cli.jsonEscape` 作为全仓唯一实现（完整 `U+0000–U+001F` 转义），`escape`/`jsonString`/
+`HeadlessHttpServer.jsonString` 全部委托（后者保留自己 `null → 不带引号的 null` 语义）；
+测试补 `jsonEscapeCoversEveryControlChar`（2503→2504），因此 **§6 挂账中的“JSON 转义待统一”一项已闭环**。
+
+**本补丁过程中我自己引入并被门禁抓到的两个错**（如实记）：① 在 javadoc 里写 `\uXXXX` 样例 ——
+Java 词法层会**连注释一起**展开 Unicode 转义，直接编译失败（已改为不含转义引导符的描述式写法）；
+② 新测试方法缺 `throws Exception`。两者都是先跑门禁才发现，不是先想清楚再写。
+
 ---
 
 ## 6. 四批复审收尾结论
 
 **可宣告结束**：四个面（安全权限 / 循环与工具 / LLM·网络·MCP / 交互与会话）均已逐文件评审并各自提交，
 累计 **P0×2 + P1×10 + P2×22 + P3×23** 发现，本会话已修其中 P0 全部、P1 全部、P2/P3 按同族收口原则批量处理；
-测试 2460→2503，全部门禁绿。
+测试 2460→2504（含 §5.7 的收口补丁），全部门禁绿。
 
 **但评审提出一个结构性前提，已写进工程记录纪律**：四批的同族漏网（共 18 个点位）都指向同一件事 ——
 **纪律写在调用方 javadoc 里，却没有“全仓单一出口 + 反向断言”兜住**。因此后续必须把以下入口当作

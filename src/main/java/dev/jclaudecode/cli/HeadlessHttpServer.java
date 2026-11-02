@@ -9,7 +9,6 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -219,30 +218,17 @@ public final class HeadlessHttpServer {
         }
     }
 
-    /** 极简 JSON 字符串转义(与 Cli.jsonString 同口径;此处独立避免 CLI 依赖扩散)。 */
+    /**
+     * 包内包装：null 要输出**不带引号的** JSON {@code null}（与 {@code Cli.jsonString} 把 null 变 `""` 不同）。
+     *
+     * <p>R544 收尾：转义本体已收到 {@code Cli.jsonEscape} 单一出口 —— 这里是全仓第三份口径的消灭点，
+     * 不是新实现。
+     */
     static String jsonString(String value) {
         if (value == null) {
             return "null";
         }
-        StringBuilder sb = new StringBuilder("\"");
-        for (int i = 0; i < value.length(); i++) {
-            char c = value.charAt(i);
-            switch (c) {
-                case '"' -> sb.append("\\\"");
-                case '\\' -> sb.append("\\\\");
-                case '\n' -> sb.append("\\n");
-                case '\r' -> sb.append("\\r");
-                case '\t' -> sb.append("\\t");
-                default -> {
-                    if (c < 0x20) {
-                        sb.append(String.format(Locale.ROOT, "\\u%04x", (int) c));
-                    } else {
-                        sb.append(c);
-                    }
-                }
-            }
-        }
-        return sb.append('"').toString();
+        return "\"" + Cli.jsonEscape(value) + "\"";
     }
 
     private static String rootMessage(Throwable e) {

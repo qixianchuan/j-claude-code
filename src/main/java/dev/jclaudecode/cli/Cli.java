@@ -2615,17 +2615,49 @@ public final class Cli {
         out.println("  能力:工具调用 + resources 资源读取 + prompts 提示词消费(自动发现)");
     }
 
+    /**
+     * JSON 字符串转义的**唯一实现**（R544 收尾）：除 `\\ "` 与 `\n \r \t` 外，其余
+     * `U+0000–U+001F` 一律转成 Unicode 转义形式（两个字符的转义引导符 + uXXXX，如写 `u001b` 前加一个反斜杠）—— 即 JSON 规范要求的完整集合。
+     * （注：这里刻意不直接写「反斜杠 + u + 四位十六进制」的样例 —— Java 词法层会**连注释一起**展开 Unicode 转义，写错就编译失败。）
+     *
+     * <p><b>为何还要再收一次</b>：R544(P1-1) 把默认 headless json 出口改成 Jackson 后，
+     * 本类旧的 `escape` 停在“只转三个控制符”的不完备形态，而且**还有四条测试给它背书**；
+     * 下一个调用者会不知不觉踩回同一个洞。同时 `HeadlessHttpServer.jsonString` 是第三份口径。
+     * 现三份收成一份：本方法是唯一实现，`escape`/`jsonString`/`HeadlessHttpServer.jsonString` 均委托过去。
+     * 新代码请直接调用本方法（或干脆用 Jackson `ObjectNode`，见 HeadlessOutput）。
+     */
+    static String jsonEscape(String s) {
+        if (s == null || s.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(s.length() + 8);
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '"' -> sb.append("\\\"");
+                case '\\' -> sb.append("\\\\");
+                case '\n' -> sb.append("\\n");
+                case '\r' -> sb.append("\\r");
+                case '\t' -> sb.append("\\t");
+                default -> {
+                    if (c < 0x20) {
+                        sb.append(String.format(java.util.Locale.ROOT, "\\u%04x", (int) c));
+                    } else {
+                        sb.append(c);
+                    }
+                }
+            }
+        }
+        return sb.toString();
+    }
+
+    /** 历史名字，保留给既有调用与测试；行为已收口到 {@link #jsonEscape}（以前只转 `\n \r \t`，会产出非法 JSON）。 */
     static String escape(String s) {
-        // 只转义 \\ 与 \" 不够:助手终态文本几乎总含换行/制表,不处理会在单行 JSON 里
-        // 留下裸控制字符,使整行不可解析(默认 headless json 输出即炸,CI 消费方遭殃)。
-        // 对齐 HeadlessHttpServer.jsonString 补上 \\n \\r \\t;顺序维持"先 \\ 后 \"" 再控制符,
-        // 避免后做再转义把刚插入的反斜杠翻倍。
-        return s == null ? "" : s.replace("\\", "\\\\").replace("\"", "\\\"")
-                .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t");
+        return jsonEscape(s);
     }
 
     static String jsonString(String s) {
-        return "\"" + escape(s == null ? "" : s) + "\"";
+        return "\"" + jsonEscape(s) + "\"";
     }
 
     /**

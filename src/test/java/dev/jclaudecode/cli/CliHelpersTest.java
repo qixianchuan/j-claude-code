@@ -80,6 +80,21 @@ class CliHelpersTest {
     }
 
     @Test
+    void jsonEscapeCoversEveryControlChar() throws Exception {
+        // R544 收尾：上一组用例只盖到 `\n \r \t` 三个，而旧 `escape` 就停在那里 ——
+        // JSON 要求所有 U+0000–U+001F 都转义。本方法现在就是唯一实现，补上完整集，
+        // 否则“不完备实现 + 看起来有测试”会误导下一个调用者（正是 P1-1 的成因）。
+        String escaped = Cli.jsonEscape("a\u001B[31mB\u0007C\u0000D");
+        assertEquals("a\\u001b[31mB\\u0007C\\u0000D", escaped);
+        assertFalse(escaped.contains("\u001B"), "不得残留裸控制符");
+        // 三个特殊控制符仍用短转义（可读性与旧口径一致）
+        assertEquals("\\n\\r\\t", Cli.jsonEscape("\n\r\t"));
+        // 与出口对齐：拼出来必须能被 Jackson 解析回原文
+        assertEquals("a\u001Bb", com.fasterxml.jackson.databind.json.JsonMapper.builder().build()
+                .readTree(Cli.jsonString("a\u001Bb")).asText());
+    }
+
+    @Test
     void exportRejectsTraversalOutsideCwd() throws Exception {
         Path cwd = Files.createTempDirectory("jcc-export-guard");
         Session session = Session.create(cwd); // 最小 fixture:空会话即可导出文件头
