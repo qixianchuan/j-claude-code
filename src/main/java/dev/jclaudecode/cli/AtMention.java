@@ -192,9 +192,16 @@ public final class AtMention {
             // 就会在**无权限提示、无信任门（ProjectTrust 只管 hooks/MCP）、无告警**的情况下
             // 把目录外文件灌进请求体（Skills 展开文本会二次进入 @ 解析，Cli:1439→1450）。
             // A 批刚把“路径多写法归一化”当安全面处理，本行就是绕过那道门的旁路。
-            Path root = cwd.toAbsolutePath().normalize();
-            Path p = root.resolve(raw).normalize();
-            if (!p.startsWith(root)) {
+            //
+            // R547：改用 PathSafety.isInside。R544 那版用 `p.startsWith(root)` 判边界，
+            // 是**词法**比较 —— cwd 内一个 junction（`mklink /J`，不需要管理员）指向区外
+            // 时它返回 true，而 toRealPath 显示文件其实在区外：
+            //     raw=link/id_rsa -> startsWith(root)=true, toRealPath='<outside>\id_rsa'
+            // 后果与 R544 描述的完全一致（区外私钥无提示进请求体），只是绕的形态从 `../`
+            // 换成了链接。R521 已经踩过同一个坑（notes/430），当时只修了 walk 那一条路径，
+            // 没把 isInside 推广到所有边界判定点 —— 这里补上。
+            Path p = cwd.toAbsolutePath().normalize().resolve(raw).normalize();
+            if (!dev.jclaudecode.tool.PathSafety.isInside(cwd, p)) {
                 System.err.println("[警告] @引用越出工作区，已按不存在处理: " + raw
                         + "（引用只在项目目录内展开；确实需要外部文件请用 Read 工具，它会问你）");
                 return null;

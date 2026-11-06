@@ -371,7 +371,11 @@ public final class Checkpoints {
             throw new ToolException("检查点 blob 不能是绝对路径: " + blobName);
         }
         Path resolved = base.resolve(raw).normalize();
-        if (!resolved.startsWith(base)) {
+        // R547：改用 isInside 而不是词法 startsWith。manifest 里写 "link/x.bin"、而 cwd 内
+        // 存在指向区外的 junction 时，startsWith 返回 true 但真实路径在区外 —— 检查点 blob 是
+        // /restore 的数据来源，越界即把区外文件读成"历史版本"。同族问题见
+        // docs/code-review-2026-11-07-四批独立复核.md §3。
+        if (!PathSafety.isInside(base, resolved)) {
             throw new ToolException("检查点 blob 越出检查点目录: " + blobName);
         }
         if (!Files.isRegularFile(resolved)) {
