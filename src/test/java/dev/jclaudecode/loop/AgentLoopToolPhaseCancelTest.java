@@ -201,4 +201,107 @@ class AgentLoopToolPhaseCancelTest {
         dev.jclaudecode.session.SessionSequenceAssert.assertLegal(messages,
                 "ESC 打断阻塞中的串行工具后,会话序列必须完整合法");
     }
+
+    /**
+     * R548(P0):单批只有**一个不响应中断的串行写工具**时按 ESC —— 落盘必须依然成功,
+     * 且中断标志不得残留到下一轮。
+     *
+     * <p><b>守的是什么</b>:取消的消费点原先是"下一个工具开始前"与"本批结束后的取消收尾"。
+     * 一批只有一个串行工具时两者都执行不到,于是带着中断标志去 {@code session.add} ——
+     * 而 {@code Session} 的 append 快路径用 {@code FileChannel},中断标志置位时连
+     * {@code size()} 都抛 {@code ClosedByInterruptException}。后果不是"这一轮没停好",
+     * 而是三条一起:①磁盘留下孤儿 {@code tool_use}(内存已写、磁盘未写);
+     * ②中断标志残留,该线程此后每个 {@code runOnce} 都在入口抛"用户中断";
+     * ③会话文件被写坏,{@code --resume} 也不可恢复。
+     *
+     * <p><b>为什么不能照抄旁边那条用例</b>:上一条用 {@code Thread.sleep} 模拟长命令,
+     * 而 {@code sleep} 被中断时**自己会清除中断标志** —— 恰好只覆盖了"工具消费了标志"
+     * 这一种形态。生产里绝大多数工具({@code Files.writeString}、纯 CPU 计算、
+     * {@code Files.copy})既不响应中断也不消费标志,本条用忙等如实复现那一形态。
+     */
+    @Test
+    void escDuringUninterruptibleSerialToolStillPersistsAndDoesNotPoisonNextTurn(@TempDir Path dir)
+            throws Exception {
+        Session session = Session.open(dir.resolve("s3.jsonl"));
+        ToolRegistry registry = new ToolRegistry();
+        // 关键:忙等,不 sleep —— 既不响应中断,也不消费中断标志
+        registry.register(serialTool("StubbornWrite", () -> {
+            long end = System.currentTimeMillis() + 900;
+            long sink = 0;
+            while (System.currentTimeMillis() < end) {
+                sink += System.nanoTime() & 0xFF;
+            }
+            if (sink == Long.MIN_VALUE) {
+                throw new IllegalStateException("unreachable");
+            }
+        }));
+
+        ScriptedToolProvider provider = new ScriptedToolProvider();
+        provider.firstTurn.add(ContentBlock.ToolUse.withInput("t-1", "StubbornWrite",
+                com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode()));
+
+        AgentLoop loop = new AgentLoop(
+                provider, registry, PermissionGate.defaults(), Approver.alwaysAllow(),
+                session, dir, null,
+                AgentLoop.DEFAULT_MAX_TOKENS, AgentLoop.DEFAULT_MAX_TURNS, ToolObserver.noop(),
+                200_000, 20_000, 8_000, 4096);
+
+        // 模拟 TUI ESC:独立线程在工具执行期间投递取消
+        Thread esc = new Thread(() -> {
+            try {
+                Thread.sleep(250);
+            } catch (InterruptedException ignored) {
+                return;
+            }
+            loop.cancelCurrentTurn();
+        });
+        esc.start();
+
+        AgentLoop.TurnResult result = loop.runOnce("跑一个不可中断的写工具", delta -> {
+        });
+        esc.join(5_000);
+
+        assertEquals("cancelled", result.stopReason(),
+                "取消应正常收尾而不是抛异常: " + result.stopReason());
+
+        // ① 内存与磁盘必须一致(磁盘不能少一条 tool_result)
+        List<Message> messages = session.messages();
+        assertEquals(3, messages.size(), "内存应为 user + assistant + tool_result");
+        List<ContentBlock> resultBlocks = messages.get(2).content();
+        assertEquals(1, resultBlocks.size());
+        assertTrue(((ContentBlock.ToolResult) resultBlocks.get(0)).content().contains("ok-StubbornWrite"),
+                "已完成的工具结果应保留");
+
+        // ② 磁盘配对完整 —— 这条是原先被打坏的地方
+        List<String> lines = java.nio.file.Files.readAllLines(session.transcriptFile());
+        String disk = String.join("\n", lines);
+        long uses = countOccurrences(disk, "\"type\":\"tool_use\"");
+        long results = countOccurrences(disk, "\"type\":\"tool_result\"");
+        assertEquals(uses, results,
+                "磁盘上 tool_use 与 tool_result 必须一一配对(否则该会话永久 400)");
+        assertEquals(1, results, "本轮的 tool_result 必须真的落盘,而不是只留在内存里");
+
+        dev.jclaudecode.session.SessionSequenceAssert.assertLegal(messages,
+                "不可中断工具被 ESC 取消后,会话序列必须完整合法");
+
+        // ③ 中断标志不得残留 —— 残留会让下一个 runOnce 在入口直接抛"用户中断"
+        assertFalse(Thread.currentThread().isInterrupted(),
+                "取消路径必须消费中断标记,否则同一线程的下一轮会被误判成用户中断");
+
+        AgentLoop.TurnResult second = loop.runOnce("再问一句", delta -> {
+        });
+        assertEquals("end_turn", second.stopReason(),
+                "取消之后同一线程的下一轮必须能正常跑完,而不是立刻抛'用户中断'");
+    }
+
+    /** 不重叠计数(仅用于断言磁盘上的块出现次数)。 */
+    private static long countOccurrences(String haystack, String needle) {
+        long count = 0;
+        int idx = 0;
+        while ((idx = haystack.indexOf(needle, idx)) >= 0) {
+            count++;
+            idx += needle.length();
+        }
+        return count;
+    }
 }

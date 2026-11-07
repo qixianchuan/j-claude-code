@@ -127,10 +127,64 @@ class HooksTest {
         hooks.preToolUse("Read", input);
 
         ObjectNode json = (ObjectNode) new ObjectMapper().readTree(starter.calls.get(0).stdinJson());
-        assertEquals("PreToolUse", json.path("event").asText());
+        // R548:事件名统一在 hook_event_name(与 Claude Code 同字段名,便于现成脚本直接迁移)
+        assertEquals("PreToolUse", json.path("hook_event_name").asText());
+        assertFalse(json.has("event"),
+                "不应再写旧的 event 字段 —— 六个事件必须只有一套 schema");
         assertEquals("Read", json.path("tool").asText());
         assertEquals("a.txt", json.path("input").path("file_path").asText(), "工具入参原样注入");
         assertTrue(json.path("cwd").asText().contains("proj"));
+    }
+
+    /**
+     * R548(P1):六个事件的 stdin 载荷必须是<b>同一套 schema</b>。
+     *
+     * <p><b>守的是什么</b>:此前 {@code PreToolUse}/{@code PostToolUse}/{@code Stop}/
+     * {@code UserPromptSubmit} 用 {@code event} + 嵌套 {@code input},而
+     * {@code SessionStart}/{@code PreCompact} 用 {@code hook_event_name} + 顶层平铺 ——
+     * 同一条 hook 脚本因此必须兼容两种取法,而类注释一直写着"共用形态"。
+     * 这类缺陷没有任何一条现有用例能抓到(它们各钉一边),只有"六个一起断言"才抓得住。
+     *
+     * <p>断言方式刻意取"结构性条件"而不是逐个字段值:事件名键名唯一、
+     * 旧键名不出现、四个公共字段(hook_event_name/tool/input/cwd)齐备。
+     */
+    @Test
+    void allSixEventsShareOnePayloadSchema() throws Exception {
+        ScriptedStarter starter = new ScriptedStarter(0, "");
+        SettingsManager.HookRule always = rule("", "noop");
+        Hooks hooks = new Hooks(new SettingsManager.HooksSettings(
+                new ArrayList<>(List.of(always)), new ArrayList<>(List.of(always)),
+                new ArrayList<>(List.of(always)), new ArrayList<>(List.of(always)),
+                new ArrayList<>(List.of(always)), new ArrayList<>(List.of(always))),
+                Path.of("proj"), starter);
+
+        ObjectNode input = JsonNodeFactory.instance.objectNode().put("command", "ls");
+        hooks.preToolUse("Bash", input);
+        hooks.postToolUse("Bash", "t-1", true, "ok");
+        hooks.stop("end_turn");
+        hooks.onUserPromptSubmit("hi");
+        hooks.preCompact("manual");
+        hooks.sessionStart("repl");
+        // sessionStart 走异步线程:等它落进 starter
+        long deadline = System.currentTimeMillis() + 5_000;
+        while (starter.calls.size() < 6 && System.currentTimeMillis() < deadline) {
+            Thread.sleep(20);
+        }
+
+        assertEquals(6, starter.calls.size(), "六个事件都应触发一条 hook");
+        ObjectMapper mapper = new ObjectMapper();
+        for (Call call : starter.calls) {
+            ObjectNode json = (ObjectNode) mapper.readTree(call.stdinJson());
+            assertTrue(json.has("hook_event_name"),
+                    "每个事件都必须带 hook_event_name: " + call.stdinJson());
+            assertFalse(json.has("event"),
+                    "不得残留旧的 event 字段(否则就是两套 schema): " + call.stdinJson());
+            assertTrue(json.has("tool"), "tool 字段必须存在(无工具语义时为空串): " + call.stdinJson());
+            assertTrue(json.has("input"), "input 字段必须存在(可为 null): " + call.stdinJson());
+            assertTrue(json.has("cwd"), "cwd 字段必须存在: " + call.stdinJson());
+            assertFalse(json.path("hook_event_name").asText().isBlank(),
+                    "事件名不得为空: " + call.stdinJson());
+        }
     }
 
     @Test

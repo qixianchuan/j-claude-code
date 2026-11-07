@@ -133,18 +133,34 @@ public final class WebFetchTool implements Tool {
                         + "(代理/超时可用 JCC_HTTP(S)_PROXY 与 JCC_API_*_TIMEOUT_MS 调整)");
             }
             int status = response.statusCode();
-            if (status >= 300 && status < 400 && hop < MAX_REDIRECTS) {
-                String location = response.headers().firstValue("location").orElse(null);
-                try (InputStream discard = response.body()) {
-                    // 3xx 不读正文,排空关闭即可
+            if (status >= 300 && status < 400) {
+                // R548(P3)：末跳(hop == MAX_REDIRECTS)必须单独报错，而不是让它落到下方
+                // "HTTP 3xx: <body>" 的通用错误里。此前 `hop < MAX_REDIRECTS` 写进条件，
+                // 末次 3xx 直接 break 出去，用户看到的是"HTTP 302"这种毫无信息量的提示，
+                // 而类注释宣称的"每一跳都重新过 SSRF 校验"在末跳并未发生（没跟随、没校验）。
+                if (hop >= MAX_REDIRECTS) {
+                    closeQuietly(response.body());
+                    throw new ToolException("重定向次数超过上限(" + MAX_REDIRECTS
+                            + " 跳)，已停止跟随: " + current + " —— 可传更直接的最终地址");
                 }
+                String location = response.headers().firstValue("location").orElse(null);
+                // 3xx 不读正文，排空关闭即可
+                closeQuietly(response.body());
                 if (location == null || location.isBlank()) {
                     throw new ToolException("HTTP " + status + "(重定向缺少 Location 头): " + current);
                 }
                 URI next = current.resolve(location);
                 String nextScheme = next.getScheme() == null ? "" : next.getScheme().toLowerCase(Locale.ROOT);
-                if (!"http".equals(nextScheme) && !"https".equals(nextScheme)) {
+                if (!"https".equals(nextScheme) && !"http".equals(nextScheme)) {
                     throw new ToolException("重定向到不支持的协议(仅 http/https): " + next);
+                }
+                // R548：https → http 降级拒绝（与 MCP 的 sameOriginEndpoint 同口径）。
+                // 公网 https 站点被劫持/配置错误地跳到明文 http，会让正文在链路上可读可改，
+                // 而 WebFetch 抓的往往是要喂给模型的文档 —— 被改过的正文等于提示注入入口。
+                if ("https".equals(current.getScheme() == null ? "" : current.getScheme().toLowerCase(Locale.ROOT))
+                        && "http".equals(nextScheme)) {
+                    throw new ToolException("拒绝从 https 降级重定向到 http(明文传输可被篡改): "
+                            + current + " -> " + next);
                 }
                 current = next;
                 continue;
@@ -174,7 +190,9 @@ public final class WebFetchTool implements Tool {
                 + "来源: " + response.uri() + "\n\n";
         String output = head + text;
         if (output.length() > maxChars) {
-            output = output.substring(0, maxChars) + "\n…(超长已截断;"
+            // R548(P2)：走 safeCut —— 网页正文 emoji 密度高，按 char 下标切会劈开代理对，
+            // 而这段文本直接作为 tool_result 发给模型（半个高位代理不可编码）。
+            output = dev.jclaudecode.tool.TruncateService.safeCut(output, maxChars) + "\n…(超长已截断;"
                     + "可传更大的 maxChars,或用更具体的页面地址)";
         }
         return ToolResult.of(output);
@@ -182,6 +200,26 @@ public final class WebFetchTool implements Tool {
 
     private static boolean isHtml(String contentType) {
         return contentType.toLowerCase(Locale.ROOT).contains("html");
+    }
+
+    /**
+     * 静默关闭一条响应流（R548）。
+     *
+     * <p>用在"不读正文、但必须归还连接"的地方：3xx 重定向的正文、重定向上限的末跳正文。
+     * 与 {@code WebSearchTool.closeQuietly} 同口径 —— 这里已在不关心结果的分支上，
+     * 关流失败既无法补救也没有可执行动作，记日志只会污染终端。
+     *
+     * @param in 待关闭的流；为 {@code null} 时无操作
+     */
+    private static void closeQuietly(InputStream in) {
+        if (in == null) {
+            return;
+        }
+        try {
+            in.close();
+        } catch (IOException ignored) {
+            // 已在失败/降级路径上，关流失败无法补救
+        }
     }
 
     /** R502:重定向跟随上限(与 HttpClient NORMAL 的默认上限同级)。 */
@@ -315,8 +353,18 @@ public final class WebFetchTool implements Tool {
                 sb.append(c);
                 continue;
             }
-            int semi = text.indexOf(';', i);
-            if (semi < 0 || semi - i > 10) {
+            // R548(P3):扫描窗口必须先夹住 —— 实体名最长 10 字符,再远就不可能命中。
+            // 此前 indexOf(';', i) 一直搜到文本末尾:一段含大量 '&' 却几乎无 ';' 的文本
+            // (转义过的 HTML 很常见)会退化成 O(n²) —— 2MB 的响应体能把这行扫成几十秒。
+            int windowEnd = Math.min(text.length(), i + 11);
+            int semi = -1;
+            for (int k = i + 1; k < windowEnd; k++) {
+                if (text.charAt(k) == ';') {
+                    semi = k;
+                    break;
+                }
+            }
+            if (semi < 0) {
                 sb.append(c);
                 continue;
             }

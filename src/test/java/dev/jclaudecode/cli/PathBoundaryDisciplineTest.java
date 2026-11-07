@@ -41,26 +41,34 @@ class PathBoundaryDisciplineTest {
     /**
      * 允许保留词法判定的位置：<b>每一项都必须有"这里用词法无害"的论证</b>。
      *
-     * <p>把豁免写成"文件:行"而不是文件名，是为了让行号变动时重新审一次 ——
-     * 整个文件豁免会慢慢变成免检名单（{@code SingleExitDisciplineTest} 的 EXIT_FILES 也守这条）。
+     * <p><b>R548(P2)：豁免键从"文件:行"改成"文件 + 规范化代码片段"</b>。原先钉行号，
+     * 设计意图是"行号一动就要重审"，方向对，但**代价在别的文件头上**：本次在
+     * {@code PermissionGate} 里加了几十行，该文件的豁免项 {@code :999} 就漂到 {@code :1087}，
+     * 于是 {@code noUnguardedLexicalBoundaryCheck} 报"发现未豁免的词法边界判定" ——
+     * 错误信息指向"你新写了违规代码"，而真实原因是"豁免表的行号过期了"。
+     * 排查方向被带偏一次，就足以让下一个人把整条豁免删掉换个安静。
+     *
+     * <p>键改成"文件 + 该行规范化后的代码"仍然满足"实现变了要重审"：
+     * 只要那一行**代码本身**改动（不只是移位），键就失配、测试仍会红；
+     * 而纯粹的行号漂移不再产生假红。真正要守的性质（"这行不是 isInside"）不变。
      */
     private static final List<String> EXEMPT = List.of(
             // ── isInside 自己：它就是那条出口，这两行是它的实现（净判据仍是 toRealPath）
-            // :85 是"路径上不存在任何已存在祖先"的退化分支 —— 此时没有任何东西可 realpath。
-            "tool/PathSafety.java:85-startsWith",
-            // :88 是正常分支，比对的两个操作数**都已经过 toRealPath**，词法比较作用在真实路径上，
+            // 退化分支：路径上不存在任何已存在祖先 —— 此时没有任何东西可 realpath。
+            "tool/PathSafety.java|return normalized.startsWith(root);",
+            // 正常分支：比对的两个操作数**都已经过 toRealPath**，词法比较作用在真实路径上，
             // 正是本规则要求的做法（断言"真实路径 A 是真实路径 B 的前缀"）。
-            "tool/PathSafety.java:88-startsWith",
+            "tool/PathSafety.java|return anchor.toRealPath().startsWith(root.toRealPath());",
             // 只用于**扩展候选写法**（把绝对路径转成相对写法供规则匹配）；真正的越界裁决
             // 仍由工具内部的 isInside 做。放宽这里只是让更多写法能命中规则，不会放行越界。
-            "tool/PermissionGate.java:999-startsWith",
+            "tool/PermissionGate.java|if (abs.startsWith(base)) {",
             // 子目录约定注入口：越界的最坏后果是"少注入一段提示词"，不泄露内容（方向保守）。
             // 且它的下一步是沿 getParent() 上溯并以 equals(root) 收口，不依赖本判断的正确性。
-            "cli/ProjectContext.java:92-startsWith",
+            "cli/ProjectContext.java|if (!normalized.startsWith(root) || normalized.equals(root)) {",
             // /export：目标路径来自**用户输入**（不是模型），是显式发起的归档动作，威胁模型与
             // @ 展开不同。保留词法判定以维持"用户写的相对路径按字面理解"的直觉。
             // 若将来 /export 支持模型构造路径，必须改回 isInside —— 见 §6 待定项。
-            "cli/Cli.java:641-startsWith");
+            "cli/Cli.java|if (Path.of(name).isAbsolute() || !target.startsWith(cwdAbs)) {");
 
     private static List<Path> sources;
 
@@ -77,13 +85,18 @@ class PathBoundaryDisciplineTest {
                 "只扫到 " + sources.size() + " 个源文件，不像全仓 —— 扫描根可能错了");
     }
 
-    /** 逐行找"词法边界判定"形态并返回 {@code 相对路径:行号}。 */
+    /**
+     * 逐行找"词法边界判定"形态，返回 {@code 相对路径|规范化代码}（R548 起不再带行号）。
+     *
+     * <p>键里不含行号是刻意的：行号漂移会让无关改动触发假红（见 {@link #EXEMPT} 的类注释）。
+     * 代码片段用 {@code strip()} 规范化，保证缩进变化不影响命中。
+     */
     private static List<String> boundaryCandidates() throws IOException {
         List<String> out = new ArrayList<>();
         for (Path p : sources) {
             List<String> lines = Files.readAllLines(p, StandardCharsets.UTF_8);
             String rel = MAIN.relativize(p).toString().replace('\\', '/');
-            // 去掉 dev/jclaudecode/ 前缀，让登记的 key 与包名一致（形如 tool/PathSafety.java:85）
+            // 去掉 dev/jclaudecode/ 前缀，让登记的 key 与包名一致（形如 tool/PathSafety.java）
             int idx = rel.indexOf("dev/jclaudecode/");
             if (idx >= 0) {
                 rel = rel.substring(idx + "dev/jclaudecode/".length());
@@ -97,7 +110,7 @@ class PathBoundaryDisciplineTest {
                 if (code.contains(".startsWith(")
                         && (code.contains("root") || code.contains("cwd") || code.contains("base")
                             || code.contains("Base") || code.contains("Root") || code.contains("Cwd"))) {
-                    out.add(rel + ":" + (i + 1) + "-startsWith");
+                    out.add(rel + "|" + code);
                 }
             }
         }

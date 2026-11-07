@@ -27,7 +27,20 @@ interface Tool {
 ### 2. 权限门:确定性决策顺序(参考 notes/04 官方口径,简化到 v0.1 可验)
 1. 规则表(deny → ask → allow;v0.1 只实现 `allow`/`deny` 精确或前缀规则,如 `Bash(npm run *)`);
 2. **只读免问**:工具级只读(Read/Grep/Glob 且路径在 cwd 内)+ 命令级内置只读清单
-   (`ls cat echo pwd head tail grep find wc which diff stat du cd` 及只读 git,notes/04 §4-1);
+   (`ls cat pwd head tail grep wc which diff stat` 及只读 git 子命令,notes/04 §4-1);
+
+   > **R548 修订(实现为准)**:上面这份清单是 v0.1 的原始设计。审查 round 28 起已
+   > 移除 `echo`/`find`/`cd`/`du`(`echo x > f`、`find . -delete` 都是写操作),
+   > `git` 改为**子命令白名单**(`status|log|diff|show|ls-files|rev-parse|describe|blame`),
+   > 并新增两道判据:① 整串扫描危险标记(`>` `<` `|` `&` `;` `$(` 反引号 换行
+   > `-delete` `-exec` `-ok`);② 引号/变量展开/敏感路径段/真实路径越界(含 junction)
+   > 一律降级需确认。**唯一真相源见 `tool/PermissionGate.java` 的常量与类注释**,
+   > 本节仅保留设计意图 —— 具体条目以代码为准。
+   >
+   > R548 另修:只读豁免此前按空白切 token 后**整体跳过以 `-` 开头的 token**,
+   > 而大量只读命令把路径放在选项值里(`diff --from-file=<路径>`、`grep --file=<路径>`),
+   > 于是"词法黑名单 + 文件系统补集"两道防线同时失效 —— 已改为先剥 `=` 右侧与
+   > 短选项粘连值再判(见 `PermissionGate.pathCandidatesOf`)。
 3. **目录检查**:文件类工具路径默认须解析到 cwd 内;目录外一律拒绝(FR-22),报错提示;
 4. 解析不了 / 超长(>10k 字符)命令 → 直接询问(官方同款兜底);
 5. 询问 UI 选项:允许一次 / 允许本次会话 / 拒绝;**"命令永久允许"存项目级设置文件为 P2**(FR-23),

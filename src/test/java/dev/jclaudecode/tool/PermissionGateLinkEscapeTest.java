@@ -149,4 +149,71 @@ class PermissionGateLinkEscapeTest {
         assertEquals(PermissionGate.Verdict.DENIED, v,
                 "plan 模式下的链接越界只读命令应被拒绝");
     }
+
+    /**
+     * R548(P1):路径藏在<b>选项的值</b>里时不得免确认。
+     *
+     * <p><b>守的是什么</b>:两道防线的判据都是"按空白切出的 token",而
+     * {@code --from-file=<路径>} 这种写法里 token 以 {@code -} 开头 ——
+     * 词法检查({@link PermissionGate#referencesSensitivePath})看不到 {@code ../} 与 {@code /},
+     * 文件系统补集({@link PermissionGate#referencesPathOutsideCwd})更是直接
+     * {@code token.charAt(0) == '-' → continue} 整条跳过。于是两道防线<b>同时</b>失效,
+     * 模型可用 {@code grep --file=<区外文件> <cwd内文件>} 免确认把工作区外内容读进上下文,
+     * 绕过 {@code Read} 工具的 PathSafety 与越界询问。
+     *
+     * <p>实测(修复前)这四种形态全部被判只读:{@code diff --from-file=…}、
+     * {@code grep --file=…}、以及经 junction 的版本。修复后一律降级为需确认。
+     */
+    @Test
+    void pathEmbeddedInOptionValueIsNotExempt() throws Exception {
+        Path cwd = Files.createDirectories(base.resolve("proj"));
+        Path outsideDir = base.resolve("outside");
+        Files.createDirectories(outsideDir);
+        // 普通文件名(不触发敏感段黑名单)—— 只靠"越界"这一条判据来拦
+        Files.writeString(outsideDir.resolve("notes.txt"), "OUTSIDE", StandardCharsets.UTF_8);
+        Files.writeString(cwd.resolve("package.json"), "{}", StandardCharsets.UTF_8);
+        Path link = linkInside(cwd, outsideDir);
+
+        for (String cmd : List.of(
+                // 上跳,无敏感字面
+                "diff --from-file=../outside/notes.txt package.json",
+                // 绝对路径(非敏感名)
+                "diff --from-file=/etc/hosts package.json",
+                // grep 的 --file 接收"模式文件",同样能把内容读出来
+                "grep --file=../outside/notes.txt package.json",
+                // 长短选项的另一种写法
+                "diff --to-file=../outside/notes.txt package.json",
+                // 经 junction(junction 指向区外)
+                "diff --from-file=" + link.getFileName() + "/notes.txt package.json",
+                "grep --file=" + link.getFileName() + "/notes.txt package.json")) {
+            assertFalse(PermissionGate.isReadOnlyCommand(cmd, cwd),
+                    "选项内嵌的越界路径不得免确认放行: " + cmd);
+        }
+    }
+
+    /**
+     * R548 回归护栏:剥离选项值不能把正常只读命令误伤。
+     *
+     * <p>风险点是"短选项粘连值"的启发式 —— {@code -la}、{@code -n5} 这类合法开关
+     * 一旦被错当成路径就会让 {@code ls -la} 每次都要人确认,体验直接崩。这里把
+     * 全仓依赖的高频形态一次性钉住。
+     */
+    @Test
+    void optionValueSplittingDoesNotBreakLegitReadOnlyCommands() throws Exception {
+        Path cwd = Files.createDirectories(base.resolve("proj"));
+        Files.writeString(cwd.resolve("README.md"), "# hi", StandardCharsets.UTF_8);
+
+        for (String cmd : List.of(
+                "ls -la", "ls -al", "ls --all",
+                "head -n20 README.md", "head --lines=20 README.md",
+                "tail -n 5 README.md",
+                "wc -l README.md",
+                "grep -n TODO README.md",
+                "diff README.md README.md",
+                "cat README.md",
+                "git status", "git diff --stat")) {
+            assertTrue(PermissionGate.isReadOnlyCommand(cmd, cwd),
+                    "剥离选项值不得误伤合法只读命令: " + cmd);
+        }
+    }
 }

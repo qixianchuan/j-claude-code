@@ -100,7 +100,8 @@ public final class Hooks {
         if (hookRules.isEmpty()) {
             return;
         }
-        String payload = eventPayload("SessionStart", MAPPER.createObjectNode().put("source", source));
+        String payload = eventJson("SessionStart", "",
+                MAPPER.createObjectNode().put("source", source));
         Thread worker = new Thread(() -> hookRules.forEach(rule -> {
             Result r = starter.start(rule.command(), payload);
             if (r.exitCode() != 0) {
@@ -120,18 +121,39 @@ public final class Hooks {
     public void preCompact(String reason) {
         for (SettingsManager.HookRule rule : this.rules.preCompact()) {
             Result r = starter.start(rule.command(),
-                    eventPayload("PreCompact", MAPPER.createObjectNode().put("reason", reason)));
+                    eventJson("PreCompact", "", MAPPER.createObjectNode().put("reason", reason)));
             if (r.exitCode() != 0) {
                 warn(rule, r, "PreCompact 钩子非零退出(不阻断压缩)");
             }
         }
     }
 
-    /** 组事件 stdin JSON:共用形态 {"hook_event_name":..., "cwd":..., <extra>}。 */
-    private String eventPayload(String event, com.fasterxml.jackson.databind.node.ObjectNode extra) {
-        extra.put("hook_event_name", event);
-        extra.put("cwd", cwd.toString());
-        return extra.toString();
+    /**
+     * 组事件 stdin JSON —— <b>六个事件共用这一份形态</b>（R548/P1）。
+     *
+     * <p><b>此前是两套互不兼容的 schema</b>：{@code PreToolUse}/{@code PostToolUse}/
+     * {@code Stop}/{@code UserPromptSubmit} 走 {@code eventJson}（事件名在 {@code event}、
+     * 负载嵌在 {@code input} 里），而 {@code SessionStart}/{@code PreCompact} 走另一个
+     * 私有方法（事件名在 {@code hook_event_name}、字段平铺在顶层）。同一条 hook 脚本
+     * 因此必须同时兼容两种取法：{@code jq -r .event} 在前四个有效、后两个得到 null，
+     * 反之亦然。类注释一开始就写着"共用形态"，实现却分了两份 —— 注释不是机制。
+     *
+     * <p>现收敛为一套，并对齐 Claude Code 的字段名（{@code hook_event_name}），
+     * 让从 Claude Code 抄来的现成 hook 脚本能直接用。
+     *
+     * @param event   事件名（如 {@code PreToolUse}）
+     * @param tool    工具名；无工具语义的事件（Stop/UserPromptSubmit/PreCompact/SessionStart）传空串
+     * @param payload 事件负载；{@code null} 时写 JSON null
+     * @return 一行 JSON（不含换行）
+     */
+    private String eventJson(String event, String tool, JsonNode payload) {
+        ObjectNode node = MAPPER.createObjectNode();
+        node.put("hook_event_name", event);
+        node.put("tool", tool);
+        node.set("input", payload == null ? MAPPER.nullNode() : payload);
+        node.put("cwd", cwd == null ? "" : cwd.toString());
+        node.put("timestamp", Instant.now().toString());
+        return node.toString();
     }
 
     /**
@@ -253,29 +275,59 @@ public final class Hooks {
         return new PromptVerdict(null, extra.length() == 0 ? null : extra.toString());
     }
 
-    /** matcher 空白 = 匹配全部;否则按正则全串匹配工具名(Stop 事件不参与匹配,恒全部执行)。 */
+    /**
+     * matcher 空白 = 匹配全部;否则按正则全串匹配工具名(Stop 事件不参与匹配,恒全部执行)。
+     *
+     * <p><b>R548(P3)：编译结果要缓存，非法规则只告警一次</b>。此前每次匹配都
+     * {@code Pattern.compile} —— hook 是"每次工具调用 × 每条规则"的频次，而正则编译
+     * 并非零成本；更糟的是**非法正则每次调用都往 stderr 刷一遍**警告（{@code PermissionGate}
+     * 早就有 {@code WARNED_RULES} 去重，这里一直没有）。现在按 matcher 字符串缓存编译结果，
+     * 编译失败缓存 {@code null} 并只告警一次。
+     */
     private boolean matches(SettingsManager.HookRule rule, String tool) {
         if (rule.matcher() == null || rule.matcher().isBlank()) {
-            return true;
+            return true; // 空白 matcher = 匹配全部
         }
-        try {
-            return Pattern.compile(rule.matcher()).matcher(tool).matches();
-        } catch (RuntimeException e) {
-            System.err.println("[警告] hook matcher 不是合法正则,已按不匹配处理: "
-                    + rule.matcher() + " (" + e.getMessage() + ")");
-            return false;
+        Pattern compiled;
+        if (WARNED_MATCHERS.contains(rule.matcher())) {
+            return false; // 已知非法：负缓存，不再编译也不再刷屏
         }
+        compiled = MATCHER_CACHE.get(rule.matcher());
+        if (compiled == null) {
+            compiled = compileMatcher(rule.matcher());
+            if (compiled == null) {
+                WARNED_MATCHERS.add(rule.matcher());
+                return false;
+            }
+            MATCHER_CACHE.put(rule.matcher(), compiled);
+        }
+        return compiled.matcher(tool).matches();
     }
 
-    /** 事件 stdin 载荷(最小集:event/tool/input/cwd/timestamp)。 */
-    private String eventJson(String event, String tool, JsonNode payload) {
-        ObjectNode node = MAPPER.createObjectNode();
-        node.put("event", event);
-        node.put("tool", tool);
-        node.set("input", payload == null ? MAPPER.nullNode() : payload);
-        node.put("cwd", cwd == null ? "" : cwd.toString());
-        node.put("timestamp", Instant.now().toString());
-        return node.toString();
+    /** matcher 正则缓存：只存编译成功的 Pattern（失败走 {@link #WARNED_MATCHERS} 负缓存）。 */
+    private final java.util.Map<String, Pattern> MATCHER_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** 已告警/已确认非法的 matcher（每条只编译与提示一次，与 {@code PermissionGate.WARNED_RULES} 同口径）。 */
+    private final java.util.Set<String> WARNED_MATCHERS =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
+     * 编译 matcher；非法正则返回 {@code null} 并告警一次。
+     *
+     * <p>非法结果不进 {@link #MATCHER_CACHE}：{@code ConcurrentHashMap} 不接受 null 值，
+     * 且这里的负缓存本来就该与"已告警"是同一个集合 —— 两件事合成一个 {@link #WARNED_MATCHERS}。
+     *
+     * @param matcher 规则里的正则串
+     * @return 编译结果；非法时为 {@code null}
+     */
+    private Pattern compileMatcher(String matcher) {
+        try {
+            return Pattern.compile(matcher);
+        } catch (RuntimeException e) {
+            System.err.println("[警告] hook matcher 不是合法正则,已按不匹配处理: "
+                    + matcher + " (" + e.getMessage() + ")");
+            return null;
+        }
     }
 
     /** 非零退出的统一告警(阻断是正常语义,不打日志);短输出直接进日志便于排障。 */

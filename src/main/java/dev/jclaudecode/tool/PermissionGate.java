@@ -44,31 +44,111 @@ public final class PermissionGate {
      * <p>判定口径刻意保守:只对<b>确实存在于磁盘上</b>的参数做解析,不存在的名字直接放过。
      * 这样 {@code ls -la}({@code -la} 是选项)、{@code git status}({@code status} 不是路径)
      * 这类合法只读命令不会被误伤,同时 {@code cat link} 这种真实逃逸会被挡下。
+     *
+     * <p><b>R548(P1):选项内嵌路径必须一并检查</b>。此前 {@code token.charAt(0) == '-'}
+     * 把整个 token 跳过,而大量"只读"命令把路径<b>放在选项的值里</b> ——
+     * {@code diff --from-file=<路径>}、{@code grep --file=<路径>}、{@code diff -o<路径>}。
+     * 这类 token 以 {@code -} 开头,于是词法检查(看不到 {@code ../} 与 {@code /})
+     * 与文件系统补集(**同一处**跳过)两道防线<b>同时失效</b>。实测(真实 junction + 区外文件):
+     * <pre>
+     *   diff /etc/hosts pkg                 -> false (拦住了)
+     *   diff --from-file=/etc/hosts pkg     -> true  (免确认放行)
+     *   grep --file=../outside/notes.txt x  -> true  (免确认放行)
+     * </pre>
+     * 后果是模型可绕过 {@code Read} 工具的 {@link PathSafety} 与越界询问,
+     * 把工作区外内容免确认读进上下文 —— 正是本类注释声称要堵的"输出侧后门"。
+     *
+     * <p>处置:对以 {@code -} 开头的 token,剥出 {@code =} 右侧(或短选项粘连值)再判一次;
+     * 剥出来的部分仍以 {@code -} 开头(纯选项)才放过。
      */
     private static boolean referencesPathOutsideCwd(String command, Path cwd) {
         if (cwd == null) {
             return false;
         }
         for (String token : command.split("\\s+")) {
-            if (token.isEmpty() || token.charAt(0) == '-') {
+            if (token.isEmpty()) {
                 continue;
             }
-            Path candidate;
-            try {
-                Path raw = Path.of(token);
-                candidate = raw.isAbsolute() ? raw : cwd.resolve(raw);
-            } catch (InvalidPathException e) {
-                return true; // 非法路径名 → 交给调用方询问
-            }
-            // NOFOLLOW:悬空链接也要看 —— 它现在读不出东西,但不代表安全
-            if (!Files.exists(candidate, LinkOption.NOFOLLOW_LINKS)) {
-                continue;
-            }
-            if (!PathSafety.isInside(cwd, candidate)) {
-                return true;
+            for (String candidateText : pathCandidatesOf(token)) {
+                if (candidateText.isEmpty()) {
+                    continue;
+                }
+                Path candidate;
+                try {
+                    Path raw = Path.of(candidateText);
+                    candidate = raw.isAbsolute() ? raw : cwd.resolve(raw);
+                } catch (InvalidPathException e) {
+                    return true; // 非法路径名 → 交给调用方询问
+                }
+                // NOFOLLOW:悬空链接也要看 —— 它现在读不出东西,但不代表安全
+                if (!Files.exists(candidate, LinkOption.NOFOLLOW_LINKS)) {
+                    continue;
+                }
+                if (!PathSafety.isInside(cwd, candidate)) {
+                    return true;
+                }
             }
         }
         return false;
+    }
+
+    /**
+     * 从一个命令行 token 里剥出所有<b>可能是路径</b>的片段(R548)。
+     *
+     * <p>覆盖三种形态,与 {@link #referencesSensitivePath} 共用同一份剥离逻辑:
+     * <ol>
+     *   <li>普通 token({@code notes.txt}、{@code ../x}) → 自身;</li>
+     *   <li>长选项带值({@code --from-file=<值>}、{@code --file=<值>}) → {@code =} 右侧;</li>
+     *   <li>短选项粘连值({@code -o<值>}、{@code -f<值>}) → 短选项名之后的剩余部分。</li>
+     * </ol>
+     *
+     * <p><b>为什么短选项只认"粘连"形态</b>:{@code -la} 这类合法开关({@code ls -la})
+     * 与 {@code -f/etc/hosts}({@code grep -f/<路径>}) 在字面上无法区分,故只把
+     * "短选项后紧跟路径分隔符/盘符/家目录/上跳"的形态当作候选 —— 纯字母开关不受影响。
+     * 这一步只增加"多判一次",不会误伤合法只读命令:剥出来的片段若不存在于磁盘,
+     * 上层直接放过(与既有保守口径一致)。
+     *
+     * @param token 命令行按空白切分出的单个 token
+     * @return 可能是路径的片段(至少一个;纯选项返回空串元素,由调用方跳过)
+     */
+    private static List<String> pathCandidatesOf(String token) {
+        List<String> out = new ArrayList<>(2);
+        if (!token.startsWith("-")) {
+            out.add(token);
+            return out;
+        }
+        int eq = token.indexOf('=');
+        if (eq >= 0) {
+            // --name=value / -n=value:右侧是值
+            out.add(token.substring(eq + 1));
+            return out;
+        }
+        // 短选项粘连值:-o<path>、-f<path>。仅当选项名后紧跟"看起来像路径"的字符才认,
+        // 避免把 -la / -n5 这类合法开关当成路径。
+        int i = 1;
+        while (i < token.length() && token.charAt(i) == '-') {
+            i++; // 跳过 "--" 前缀
+        }
+        int nameStart = i;
+        while (i < token.length() && isShortOptionChar(token.charAt(i))) {
+            i++;
+        }
+        if (i > nameStart && i < token.length() && looksLikePathValue(token.charAt(i))) {
+            out.add(token.substring(i));
+            return out;
+        }
+        out.add(""); // 纯选项:无路径片段
+        return out;
+    }
+
+    /** 短选项名字符(单字母或常见缩写);遇到非字母即视为"粘连值"开始。 */
+    private static boolean isShortOptionChar(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    }
+
+    /** 粘连值首字符是否"看起来像路径"(路径分隔符/盘符/家目录/上跳/点)。 */
+    private static boolean looksLikePathValue(char c) {
+        return c == '/' || c == '\\' || c == '~' || c == '.' || c == ':';
     }
 
     /**
@@ -905,12 +985,20 @@ public final class PermissionGate {
      * Windows 盘符(如 {@code C:/foo})、家目录({@code ~})、父目录({@code ..})或敏感路径段
      * (.ssh/.env/.aws/凭证等)任一命中即视为"把工作区外的内容喂给模型" → 由调用方降级需确认。
      * 保守方向:宁可多问一次,不误放行(与 Read 工具的 PathSafety 对齐)。
+     *
+     * <p><b>R548(P1):与 {@link #referencesPathOutsideCwd} 共用同一份"剥离候选"逻辑</b>。
+     * 此前逐词只看 token 字面,而 {@code --from-file=/etc/hosts} 的词法前缀是 {@code -},
+     * 既不以 {@code /} 开头也不含 {@code ../} —— 于是"词法黑名单 + 文件系统补集"
+     * 两道防线同时失效(实测 {@code diff --from-file=../outside.txt x.txt} 被判只读)。
+     * 现在两处都走 {@link #pathCandidatesOf}:剥出 {@code =} 右侧与短选项粘连值再判。
      */
     private static boolean referencesSensitivePath(String command) {
         String trimmed = command.strip();
         for (String word : trimmed.split("\\s+")) {
-            if (isSensitivePathToken(word)) {
-                return true;
+            for (String candidate : pathCandidatesOf(word)) {
+                if (!candidate.isEmpty() && isSensitivePathToken(candidate)) {
+                    return true;
+                }
             }
         }
         return false;

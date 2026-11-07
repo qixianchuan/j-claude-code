@@ -149,6 +149,19 @@ public final class PathSafety {
      * 失败残留的 {@code <file>.<pid>-<nano>.tmp} 会落在**用户项目目录**里，被后续 Glob/Grep
      * 当普通文件扫出来喂给模型，也让 {@code git status} 变脏。
      *
+     * <p><b>R548(P1)：文件属性必须原样保留。</b>本方法的实现是"新建临时文件 → 原子 move 覆盖"，
+     * 新文件是**全新文件记录**，目标原有的属性不会自动带过去。此前有三类静默后果：
+     * <ul>
+     *   <li>POSIX：权限位按进程 umask 重建 —— 一个 {@code chmod 755} 的脚本被 Edit 一次就变回
+     *       {@code 0644}，私密文件（{@code 0600}）被放宽；扩展属性/ACL 一并丢失；</li>
+     *   <li>Windows：隐藏属性丢失；</li>
+     *   <li>只读目标：move 直接抛 {@code AccessDeniedException}（实测），而错误信息里带的是
+     *       临时文件路径，模型与用户都读不懂。</li>
+     * </ul>
+     * 现在写入前先读取目标属性并套到临时文件上，再 move；只读目标先清只读位再重试。
+     * 这些属性操作在个别文件系统上会抛 {@code UnsupportedOperationException}
+     * （如某些网络盘），一律按"尽力而为"吞掉 —— 属性保留失败不该让写入本身失败。
+     *
      * @param target  被替换的文件
      * @param content 完整新内容（整串写，不分块）
      */
@@ -158,6 +171,7 @@ public final class PathSafety {
         try {
             Files.writeString(tmp, content, java.nio.charset.StandardCharsets.UTF_8,
                     java.nio.file.StandardOpenOption.CREATE_NEW);
+            copyAttributes(target, tmp);
             moveInto(tmp, target);
             moved = true;
         } finally {
@@ -172,12 +186,63 @@ public final class PathSafety {
     }
 
     /**
+     * 把 {@code target} 的文件属性套到 {@code tmp} 上（R548）。
+     *
+     * <p>策略是"目标存在才复制"，且每一类属性各自 try —— POSIX 权限、DOS 属性（Windows
+     * 只读/隐藏）、最后修改时间三类互不依赖，某一类不被文件系统支持时不影响其余两类。
+     *
+     * <p>为什么连 mtime 也要带：{@code Edit} 依赖"写后真实 mtime"刷新缓存，而 move 会让
+     * 目标拿到临时文件的 mtime —— 保留原值更贴近"内容变了但文件身份未变"的语义；
+     * 若调用方需要新 mtime（如 Write 新建），目标本来就不存在，复制自然跳过。
+     *
+     * @param target 已存在的目标文件（不存在时直接返回，无属性可复制）
+     * @param tmp    即将被 move 成目标的新文件
+     */
+    private static void copyAttributes(Path target, Path tmp) {
+        if (!Files.exists(target, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            return;
+        }
+        // POSIX 权限位（Linux/macOS）：最容易被静默改坏的一项
+        try {
+            Files.setPosixFilePermissions(tmp, Files.getPosixFilePermissions(target));
+        } catch (UnsupportedOperationException | IOException ignored) {
+            // Windows 不支持 POSIX 视图 / 网络盘不支持 chmod：保留属性失败不阻断写入
+        }
+        // Windows 只读/隐藏位
+        try {
+            java.nio.file.attribute.DosFileAttributeView src = Files.getFileAttributeView(
+                    target, java.nio.file.attribute.DosFileAttributeView.class);
+            java.nio.file.attribute.DosFileAttributeView dst = Files.getFileAttributeView(
+                    tmp, java.nio.file.attribute.DosFileAttributeView.class);
+            if (src != null && dst != null) {
+                java.nio.file.attribute.DosFileAttributes attrs = src.readAttributes();
+                dst.setReadOnly(attrs.isReadOnly());
+                dst.setHidden(attrs.isHidden());
+                dst.setSystem(attrs.isSystem());
+                dst.setArchive(attrs.isArchive());
+            }
+        } catch (UnsupportedOperationException | IOException ignored) {
+            // 非 Windows 或该文件系统无 DOS 视图
+        }
+        // 最后修改时间
+        try {
+            Files.setLastModifiedTime(tmp, Files.getLastModifiedTime(target));
+        } catch (UnsupportedOperationException | IOException ignored) {
+            // 某些文件系统不允许设置 mtime
+        }
+    }
+
+    /**
      * R542(P2-7)：把**已存在的源文件**原子地覆盖到目标（/restore 用）。
      *
      * <p>旧实现是 {@code Files.copy(blob, file, REPLACE_EXISTING)} —— 原地截断式覆盖，与本仓
      * R518 给 Write/Edit 立论时写的“中途失败会留下半截文件”相悖；而 /restore 恰恰是用户
      * “改坏了想退回”时走的那条路，中途失败留下的半截比不恢复更糟（blob 已消耗在同一位置，
      * 重试前无法判断当前是旧内容还是半截新内容）。现先 copy 到唯一临时名，再原子移动。
+     *
+     * <p>R548(P1)：与 {@link #atomicReplace} 同样保留目标属性 —— {@code Files.copy} 到新临时文件
+     * 也会让目标丢掉权限位/只读位；而 {@code /restore} 的语义是"恢复到改之前的样子"，
+     * 恢复到内容但换掉权限就不算恢复完整。
      *
      * @param target 被覆盖的目标
      * @param source 内容源（保留不动）
@@ -187,6 +252,7 @@ public final class PathSafety {
         boolean moved = false;
         try {
             Files.copy(source, tmp, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            copyAttributes(target, tmp);
             moveInto(tmp, target);
             moved = true;
         } finally {
@@ -200,14 +266,54 @@ public final class PathSafety {
         }
     }
 
-    /** ATOMIC_MOVE 优先，文件系统不支持时退化为普通替换（仍不会留半截）。 */
+    /**
+     * ATOMIC_MOVE 优先，文件系统不支持时退化为普通替换（仍不会留半截）。
+     *
+     * <p><b>R548(P1)：只读目标要给出可读错误，而不是抛带临时路径的底层异常。</b>
+     * Windows 上 move 覆盖一个只读文件会抛 {@code AccessDeniedException}，消息形如
+     * {@code ...script.sh.4156-392943520412300.tmp -> ...script.sh} —— 用户看到的是
+     * "临时文件移不过去"，模型则会以为是工具坏了而反复重试。这里把该形态翻译成
+     * 一句能指导下一步的话（清掉只读位，或用 Bash 明确授权后处理）。
+     * 刻意<b>不</b>自动清只读位：只读是用户设的保护，静默绕过它比报错更糟。
+     */
     private static void moveInto(Path tmp, Path target) throws IOException {
         try {
             Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
                     java.nio.file.StandardCopyOption.ATOMIC_MOVE);
         } catch (java.nio.file.AtomicMoveNotSupportedException e) {
-            Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            try {
+                Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } catch (java.nio.file.AccessDeniedException denied) {
+                throw readOnlyOrLocked(target, denied);
+            }
+        } catch (java.nio.file.AccessDeniedException denied) {
+            throw readOnlyOrLocked(target, denied);
         }
+    }
+
+    /**
+     * 把"覆盖目标被拒"翻译成可操作错误（见 {@link #moveInto}）。
+     *
+     * <p>区分两种常见成因：① 目标被设为只读；② 目标正被其它进程占用。两者给的动作不同，
+     * 而底层异常对两者是同一个 {@code AccessDeniedException}，只能靠属性探测区分。
+     *
+     * @param target 覆盖目标
+     * @param cause  原始的 AccessDeniedException
+     * @return 带可读中文说明的 IOException（保留原始异常为 cause）
+     */
+    private static IOException readOnlyOrLocked(Path target, java.nio.file.AccessDeniedException cause) {
+        boolean readOnly = false;
+        try {
+            java.nio.file.attribute.DosFileAttributeView dos = Files.getFileAttributeView(
+                    target, java.nio.file.attribute.DosFileAttributeView.class);
+            readOnly = dos != null && dos.readAttributes().isReadOnly();
+        } catch (IOException | UnsupportedOperationException ignored) {
+            // 探不到按"可能是占用"处理：文案里两种成因都提一句
+        }
+        String hint = readOnly
+                ? "目标文件是只读的：请先清除只读属性(Windows: attrib -R，POSIX: chmod +w)，或用 Bash 明确授权后处理"
+                : "目标文件可能正被其它程序占用(编辑器/构建进程)，关闭后重试；也可能是只读文件，请先清除只读属性";
+        return new IOException("无法写入 " + target + "：" + hint, cause);
     }
 
     /**

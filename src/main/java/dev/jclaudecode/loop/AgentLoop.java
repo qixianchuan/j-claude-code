@@ -642,14 +642,27 @@ public final class AgentLoop {
                 session.add(new Message(Role.USER, toolResults));
                 throw e;
             }
+            // R548(P0)：**落盘前必须先消费中断标志**。
+            // cancelCurrentTurn() 对工具相位线程 interrupt();而中断标志的消费点原先只有
+            // "下一个工具开始前"(executeBatchInner 的边界检查)与"本批结束后的取消收尾"。
+            // 当一批里只有一个串行写工具时,两者都执行不到:边界检查没有下一次迭代,
+            // 取消收尾则排在本行之后 —— 于是带着中断标志去落盘。此前 Session 的 append
+            // 快路径用 FileChannel,中断标志置位时连 size() 都抛 ClosedByInterruptException,
+            // 结果是内存已 add、磁盘未写(assistant 的 tool_use 落盘、tool_result 没有),
+            // 且标志残留到下一轮,使该线程此后每个 runOnce 都在入口抛"用户中断"。
+            // Session 侧已改为不受中断标志影响(RandomAccessFile),这里再做一次消费:
+            // 两边都做不是重复,而是"标志不该跨越落盘边界"这条不变量需要两个方向都成立。
+            if (cancelRequested) {
+                Thread.interrupted();
+            }
             session.add(new Message(Role.USER, resultBlocks));
             if (cancelRequested) {
                 // R502:工具相位取消 —— 已产出的工具结果已保留落盘(配对完整),
                 // 本轮到此为止;停因记 "cancelled",与 provider 相位的 finishCancelledTurn
                 // 同口径(取消不是错误,不抛异常、不计失败)。下一轮 while 顶部的
                 // cancelRequested=false 不会先于本检查执行 —— 本检查在同一个循环体内。
-                // R505:消费为打断工具而设的中断标记 —— 保留它会让下一轮顶部的
-                // isInterrupted 检查把新消息误判成"用户中断"。
+                // R505/R548:上面落盘前已经消费过一次,这里再消费是幂等兜底 ——
+                // 并行批的收割分支(shutdownBounded 等)仍可能在落盘后补上一个标记。
                 Thread.interrupted();
                 return finishTurn(new TurnResult(
                         "已取消(工具执行阶段)。已完成的工具结果已保留。",

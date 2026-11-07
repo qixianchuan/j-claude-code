@@ -87,15 +87,73 @@ class SingleExitDisciplineTest {
     }
 
     /**
-     * “展示/发送语义的裸截断”规则谓词：必须 {@code substring(} 与截断标记同现。
+     * “展示/发送语义的裸截断”规则谓词：必须 {@code substring(} 与**截断标记**同现。
      *
-     * <p>单用 {@code ) + "…"} 会把**正确写法** {@code TruncateService.safeCut(line, 200) + "…"}
-     * 也判为违规（本规则第一版就错在这里：把自己的出口当违规报）。提成常量是为了能在下面
-     * 正反两向自测它，而不是只测“存量干净”。
+     * <p><b>R548(P2)：旧谓词只认恰好是省略号的字面量，覆盖范围远比它宣称的窄</b>。
+     * 它要求 {@code code.contains("\"…\"")} —— 即源码里必须出现 {@code "…"} 这个
+     * **完整字符串字面量**。而真实的截断标注几乎从不这么写：都是
+     * {@code "…(超长已截断)"}、{@code "…(文件过大,已截断)"} 这类长串。
+     * 实测（用旧谓词扫全仓 main）漏掉了三条：
+     * <pre>
+     *   BashTool.java      command.substring(0, 50) + "..."
+     *   BashTool.java      同上（取消分支）
+     *   WebFetchTool.java  output.substring(0, maxChars) + "\n…(超长已截断;..."
+     * </pre>
+     * 这些都是"直接进 {@code tool_result} 或终端"的展示截断，正是本规则声称要守的形态。
+     * 纪律测试只能抓一种写法，比没有测试更糟 —— 它让人以为纪律在被守着。
+     *
+     * <p>新谓词改按<b>截断语义</b>判定：{@code substring(} 与任一种"省略号/截断标记"同现。
+     * 宁可放宽（多处几处需人工判性质、登记豁免），也不要窄到漏掉整类违规 ——
+     * 与 {@code PathBoundaryDisciplineTest} 的取舍一致。
      */
-    private static final java.util.function.Predicate<String> DISPLAY_TRUNCATION = code ->
-            code.contains("substring(")
-                    && (code.contains("\"…\"") || code.contains("\"\\n[truncated]\""));
+    private static final java.util.function.Predicate<String> DISPLAY_TRUNCATION = code -> {
+        // R548(P2)：先剥行尾注释再判 —— "截断标记"必须是**代码里真的拼进了结果**，
+        // 而不是行尾注释里举例说明的文本。实例：ProxySettings 的
+        // `String rest = body.substring(at); // "@host:port..."(保守起见,原样返回)`
+        // 含 substring 也含 "..."，但它既没截断也没拼进返回值。
+        // 判据：注释起点(不在引号内的 //)之后的全部内容不参与匹配。
+        String effective = stripTrailingLineComment(code);
+        if (!effective.contains("substring(")) {
+            return false;
+        }
+        int sub = effective.indexOf("substring(");
+        String tail = effective.substring(sub);
+        return tail.contains("…")
+                || tail.contains("...")
+                || tail.contains("已截断")
+                || tail.contains("[truncated]")
+                || tail.contains("超长");
+    };
+
+    /**
+     * 剥掉行尾 {@code //} 注释（引号内的 {@code //} 不算，如 {@code "https://x"}）。
+     *
+     * <p>只处理"单引号/双引号成对出现"的常见形态；字符串里含未转义引号的行会保守地
+     * 少剥一点 —— 对本规则的用途（避免把注释文本当代码）足够，且方向是"多报"不会"漏报"。
+     *
+     * @param code 已 strip 的一行源码
+     * @return 去掉行尾注释后的代码部分
+     */
+    private static String stripTrailingLineComment(String code) {
+        char quote = 0;
+        for (int i = 0; i < code.length() - 1; i++) {
+            char c = code.charAt(i);
+            if (quote != 0) {
+                if (c == '\\') {
+                    i++; // 跳过转义字符
+                } else if (c == quote) {
+                    quote = 0;
+                }
+                continue;
+            }
+            if (c == '"' || c == '\'') {
+                quote = c;
+            } else if (c == '/' && code.charAt(i + 1) == '/') {
+                return code.substring(0, i);
+            }
+        }
+        return code;
+    }
 
     /**
      * 自检：证明“扫描在读东西、也认得出东西”。缺了这条，路径写错会让其余规则
@@ -121,6 +179,20 @@ class SingleExitDisciplineTest {
         assertTrue(DISPLAY_TRUNCATION.test(
                         "return value.substring(0, MAX) + \"\\n[truncated]\";"),
                 "规则过窄：带 [truncated] 标记的裸截断没被抓到");
+
+        // R548(P2)：旧谓词只认**恰好是 "…" 的字面量**，而真实标注都是长串 ——
+        // 下面两条是实测漏掉的存量形态，必须被新谓词抓住，否则规则等于没修。
+        assertTrue(DISPLAY_TRUNCATION.test(
+                        "String cmdDisplay = command.length() > 50 ? command.substring(0, 50) + \"...\" : command;"),
+                "规则过窄：ASCII 省略号的裸截断（BashTool 存量形态）没被抓到");
+        assertTrue(DISPLAY_TRUNCATION.test(
+                        "output = output.substring(0, maxChars) + \"\\n…(超长已截断;\" + hint;"),
+                "规则过窄：省略号带中文标注的裸截断（WebFetchTool 存量形态）没被抓到");
+
+        // 反向：行尾注释里的举例不算代码（ProxySettings 的误报形态）
+        assertFalse(DISPLAY_TRUNCATION.test(
+                        "String rest = body.substring(at); // \"@host:port...\"(保守起见,原样返回)"),
+                "规则过宽：把行尾注释里举例的文本判成了违规");
     }
 
     @Test

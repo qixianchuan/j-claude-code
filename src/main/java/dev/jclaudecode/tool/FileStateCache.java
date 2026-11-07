@@ -1,5 +1,7 @@
 package dev.jclaudecode.tool;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -91,6 +93,27 @@ public final class FileStateCache {
             states.remove(oldest);
         }
     }
+
+    /**
+     * <b>R548 复核结论：大小写不需要额外折叠，此处刻意不做。</b>
+     *
+     * <p>本轮审查曾怀疑"Windows 上 {@code readme.md} 与 {@code README.md} 会各查一条记录，
+     * 导致 {@code Read} 后 {@code Edit} 误报『请先 Read』"。实测推翻了该假设：
+     * <pre>
+     *   C:\...\README.md   与 C:\...\readme.md
+     *     toString 相等 = false      ← 字面确实不同
+     *     Path.equals  = true        ← 但 WindowsPath.equals 自己就折叠大小写
+     * </pre>
+     * JDK 的 {@code WindowsPath.equals} 逐段比较时调用 {@code String.equalsIgnoreCase}
+     * （{@code WindowsFileSystem} 按平台的 case-sensitive 标志决定），因此以
+     * {@code Path} 为键的 {@code ConcurrentHashMap} 本来就把两种写法视为同一个键。
+     * 同理 macOS 默认的 HFS+/APFS 走 {@code UnixPath} 且 {@code caseSensitive=false} 分支。
+     *
+     * <p><b>所以不要在这里加 {@code toLowerCase} 折叠</b>：那会把键换成一个小写路径，
+     * 与真实文件名脱节（后续任何用到键字面的地方都拿不到真实大小写），
+     * 而对区分大小写的文件系统（Linux ext4）还会把两个不同文件错误合并。
+     * 记录在此是为了让下一个人不要"再修一次"这个不存在的缺陷。
+     */
 
     /**
      * 取已记录的指纹。

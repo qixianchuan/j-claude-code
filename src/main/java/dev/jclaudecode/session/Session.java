@@ -631,23 +631,47 @@ public final class Session {
      */
     private void rewriteTranscript(List<String> lines) throws IOException {
         Path lockFile = transcriptFile.resolveSibling(transcriptFile.getFileName() + ".lock");
-        try (var ch = java.nio.channels.FileChannel.open(lockFile,
-                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.WRITE)) {
-            try {
-                ch.tryLock(); // 失败/被占不阻塞:关闭 ch 即释放锁
-            } catch (java.nio.channels.OverlappingFileLockException
-                    | java.nio.channels.NonWritableChannelException
-                    | IOException ignored) {
-                // 尽力而为的锁；拿不到也不能丢用户数据
+        // R548(P0):sidecar 锁的 FileChannel 同样可被中断标志打坏 —— 中断标志置位时
+        // open() 抛 ClosedByInterruptException,而这一步发生在**落盘之前**,一抛就是
+        // "内存已改、磁盘未写"。这把锁本就是"尽力而为"(下方注释自陈拿不到也不丢数据),
+        // 故把整个取锁段降级为 best-effort:拿不到锁照写(唯一临时名已保证不互撞)。
+        try {
+            try (var ch = java.nio.channels.FileChannel.open(lockFile,
+                    java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.WRITE)) {
+                try {
+                    ch.tryLock(); // 失败/被占不阻塞:关闭 ch 即释放锁
+                } catch (java.nio.channels.OverlappingFileLockException
+                        | java.nio.channels.NonWritableChannelException
+                        | IOException ignored) {
+                    // 尽力而为的锁；拿不到也不能丢用户数据
+                }
+                writeTranscriptAtomically(lines);
             }
-            // 行分隔符必须用系统值：旧写法 Files.write(List) 就是按 lineSeparator 写的，
-            // 而本仓约定“两条路径产出的文件内容逐字节一致”（SessionResetTest 钉着这一点）。
-            // 空列表必须产出 **0 字节**（Files.write(空) 就 是空的）；无脑 join+sep 会多写一个换行，
-            // reset 后的空 flush 就会留下一个空行，下一次 add 变成两行 —— 实测踩到。
-            String sep = System.lineSeparator();
-            String body = lines.isEmpty() ? "" : String.join(sep, lines) + sep;
-            dev.jclaudecode.tool.PathSafety.atomicReplace(transcriptFile, body);
+        } catch (java.nio.channels.ClosedByInterruptException interrupted) {
+            // 线程带着中断标志进来(工具相位取消后的取消收尾路径):锁拿不到不是错误,
+            // **落盘仍必须成功**,否则磁盘留下孤儿 tool_use。不清中断标志 —— 它属于
+            // 调用方的取消语义,本方法只是不让它连带破坏持久化。
+            writeTranscriptAtomically(lines);
         }
+    }
+
+    /**
+     * 把转写行原子写入转写文件(不含取锁)。
+     *
+     * <p>抽成独立方法是为了让 {@link #rewriteTranscript} 的"取锁失败(含中断)"与
+     * "正常取到锁"两条路径共用同一份落盘实现 —— 两条路径产出的文件必须逐字节一致。
+     *
+     * @param lines 转写行(不含 meta 行)
+     * @throws IOException 写临时文件失败或原子移动失败
+     */
+    private void writeTranscriptAtomically(List<String> lines) throws IOException {
+        // 行分隔符必须用系统值：旧写法 Files.write(List) 就是按 lineSeparator 写的，
+        // 而本仓约定“两条路径产出的文件内容逐字节一致”（SessionResetTest 钉着这一点）。
+        // 空列表必须产出 **0 字节**（Files.write(空) 就 是空的）；无脑 join+sep 会多写一个换行，
+        // reset 后的空 flush 就会留下一个空行，下一次 add 变成两行 —— 实测踩到。
+        String sep = System.lineSeparator();
+        String body = lines.isEmpty() ? "" : String.join(sep, lines) + sep;
+        dev.jclaudecode.tool.PathSafety.atomicReplace(transcriptFile, body);
     }
 
     /**
@@ -691,15 +715,22 @@ public final class Session {
      * 末字节非换行(含空文件)时走全量重写,顺带清掉残片。
      */
     private static boolean endsWithLineSeparator(Path file) throws IOException {
-        try (var ch = java.nio.channels.FileChannel.open(file, java.nio.file.StandardOpenOption.READ)) {
-            long size = ch.size();
+        // R548(P0):刻意不用 FileChannel —— 它是**可中断 channel**,线程中断标志置位时
+        // 连 size() 都会抛 ClosedByInterruptException。而 agent loop 在工具相位取消时
+        // 正是用 interrupt() 通知执行线程(AgentLoop.cancelCurrentTurn),于是"取消一轮"
+        // 会把紧随其后的会话落盘打坏:内存已 add、磁盘未写,assistant(tool_use) 落盘而
+        // tool_result 没有 → 孤儿 tool_use + 中断标志残留 → 该线程后续每个 runOnce
+        // 都在入口抛"用户中断",会话永久不可用。
+        // RandomAccessFile 走 java.io(非 NIO channel),不受中断标志影响(实测)。
+        // 语义完全等价:读末字节判 '\n';空文件仍返回 false。
+        try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(file.toFile(), "r")) {
+            long size = raf.length();
             if (size == 0) {
                 return false;
             }
             // System.lineSeparator 在 Windows 是 "\r\n",末字节 '\n' 即完整终止符
-            var buf = java.nio.ByteBuffer.allocate(1);
-            ch.read(buf, size - 1);
-            return buf.get(0) == '\n';
+            raf.seek(size - 1);
+            return raf.read() == '\n';
         }
     }
 

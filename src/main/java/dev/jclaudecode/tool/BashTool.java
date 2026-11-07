@@ -235,7 +235,7 @@ public final class BashTool implements Tool {
             } catch (InterruptedException ignored) {
                 // 二次打断:进程树已终止,取消路径不再向外传播
             }
-            String cmdDisplay = command.length() > 50 ? command.substring(0, 50) + "..." : command;
+            String cmdDisplay = truncateCommandForDisplay(command);
             return ToolResult.of("$ " + cmdDisplay + "\n[已取消] 命令被用户中断(ESC),进程树已终止,"
                     + "未产生退出码。");
         }
@@ -259,7 +259,7 @@ public final class BashTool implements Tool {
         int exitCode = process.isAlive() ? -1 : process.exitValue();
         StringBuilder content = new StringBuilder();
         // 命令摘要(notes/72 D1 + notes/100):长命令截断到 50 字符,用 ASCII '...'
-        String cmdDisplay = command.length() > 50 ? command.substring(0, 50) + "..." : command;
+        String cmdDisplay = truncateCommandForDisplay(command);
         content.append("$ ").append(cmdDisplay).append('\n');
         // footer 先行装配(round 340):退出码/耗时/超时提示是模型判断成败的依据,
         // 输出超预算时被裁的只能是 stdout/stderr 块,footer 恒保留
@@ -318,6 +318,25 @@ public final class BashTool implements Tool {
         }
         content.append(outBlock).append(errBlock).append(footer);
         return ToolResult.of(TruncateService.truncate(content.toString(), 0).content());
+    }
+
+    /**
+     * 命令摘要的展示截断（R548/P2）：超 50 字符时保留头部并以 ASCII {@code ...} 收尾。
+     *
+     * <p><b>为什么不用裸 {@code substring(0, 50)}</b>：命令串可以含 emoji（用户或模型写的
+     * 路径/分支名/提交信息），按 char 下标切会把代理对劈成半个高位代理 —— 这段文本会作为
+     * {@code tool_result} 落盘并再次序列化发给模型，届时被替换符兜掉，模型看到的是乱码。
+     * 与 {@code TruncateService.safeCut} 同口径，只是收尾用 ASCII 而非省略号
+     * （命令摘要进的是纯文本结果块，ASCII 更稳妥）。
+     *
+     * @param command 原始命令串
+     * @return 不超过 50 字符的展示用摘要
+     */
+    private static String truncateCommandForDisplay(String command) {
+        if (command.length() <= 50) {
+            return command;
+        }
+        return TruncateService.safeCut(command, 50) + "...";
     }
 
     /**

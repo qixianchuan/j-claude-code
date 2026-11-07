@@ -208,4 +208,96 @@ class PathSafetyTest {
         assertTrue(tmp.getFileName().toString().endsWith(".tmp"), "临时名应以 .tmp 结尾");
         assertFalse(Files.exists(tmp), "本方法只算路径,不应创建文件(写入由调用方负责)");
     }
+
+    /**
+     * R548(P1):原子替换必须保留目标文件属性。
+     *
+     * <p><b>守的是什么</b>:实现是"新建临时文件 → 原子 move 覆盖",新文件是全新文件记录,
+     * 属性不会自动带过去。此前 {@code Edit} 一次就会把 {@code chmod 755} 的脚本变回
+     * umask 默认值、把 {@code 0600} 的私密文件放宽、在 Windows 上丢掉隐藏属性 ——
+     * 全程静默(工具结果只报"已替换 N 处")。
+     *
+     * <p>Windows 上钉 hidden/readOnly(用 DOS 视图);POSIX 上钉权限位。当前平台不支持的
+     * 一项跳过 —— 这与本类既有 {@code symlinkInsideCwdIsRejected} 的平台门控同口径。
+     */
+    @Test
+    void atomicReplacePreservesFileAttributes() throws Exception {
+        Path target = dir.resolve("script.sh");
+        Files.writeString(target, "old");
+
+        boolean windows = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
+        if (windows) {
+            java.nio.file.attribute.DosFileAttributeView dos = Files.getFileAttributeView(
+                    target, java.nio.file.attribute.DosFileAttributeView.class);
+            Assumptions.assumeTrue(dos != null, "本环境无 DOS 属性视图,跳过");
+            dos.setHidden(true);
+            assertTrue(dos.readAttributes().isHidden(), "前置:隐藏属性应已设置");
+
+            PathSafety.atomicReplace(target, "new");
+
+            assertTrue(dos.readAttributes().isHidden(),
+                    "原子替换后隐藏属性必须保留(否则每次 Edit 都把用户设的属性抹掉)");
+            assertEquals("new", Files.readString(target), "内容仍须正确替换");
+        } else {
+            java.util.Set<java.nio.file.attribute.PosixFilePermission> perms =
+                    java.util.EnumSet.of(
+                            java.nio.file.attribute.PosixFilePermission.OWNER_READ,
+                            java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
+                            java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE,
+                            java.nio.file.attribute.PosixFilePermission.GROUP_READ,
+                            java.nio.file.attribute.PosixFilePermission.OTHERS_READ);
+            try {
+                Files.setPosixFilePermissions(target, perms);
+            } catch (UnsupportedOperationException e) {
+                Assumptions.abort("本环境无 POSIX 权限视图,跳过");
+            }
+            assertEquals(perms, Files.getPosixFilePermissions(target), "前置:权限位应已设置");
+
+            PathSafety.atomicReplace(target, "new");
+
+            assertEquals(perms, Files.getPosixFilePermissions(target),
+                    "原子替换后权限位必须保留(否则一次 Edit 就把 0755 变回 0644)");
+            assertEquals("new", Files.readString(target), "内容仍须正确替换");
+        }
+    }
+
+    /**
+     * R548(P1):覆盖只读目标时,错误信息必须可操作。
+     *
+     * <p>此前抛的是 {@code AccessDeniedException},消息形如
+     * {@code ...script.sh.4156-392943520412300.tmp -> ...script.sh} —— 用户看到"临时文件
+     * 移不过去",模型以为是工具坏了而反复重试。现在翻译成"目标文件是只读的,请先清除
+     * 只读属性"这类能指导下一步的话。
+     *
+     * <p>刻意<b>不</b>自动清只读位:只读是用户设的保护,静默绕过比报错更糟 —— 这一点
+     * 也一并钉住(断言文件内容未被改写)。
+     */
+    @Test
+    void atomicReplaceOnReadOnlyTargetGivesActionableError() throws Exception {
+        Path target = dir.resolve("ro.txt");
+        Files.writeString(target, "original");
+
+        java.nio.file.attribute.DosFileAttributeView dos = Files.getFileAttributeView(
+                target, java.nio.file.attribute.DosFileAttributeView.class);
+        Assumptions.assumeTrue(dos != null, "本环境无 DOS 属性视图(非 Windows),跳过");
+        dos.setReadOnly(true);
+
+        java.io.IOException e = assertThrows(java.io.IOException.class,
+                () -> PathSafety.atomicReplace(target, "should-not-happen"),
+                "只读目标应给出可读错误,而不是静默成功");
+
+        String msg = e.getMessage() == null ? "" : e.getMessage();
+        assertTrue(msg.contains("只读") || msg.contains("占用"),
+                "错误信息应点明成因(只读/占用),实际: " + msg);
+        assertTrue(msg.contains("只读") || msg.contains("清除"),
+                "错误信息应给出可操作的下一步,实际: " + msg);
+        assertFalse(msg.contains(".tmp"),
+                "错误信息不应把内部临时文件名暴露给用户,实际: " + msg);
+
+        // 只读保护不得被绕过:内容必须还是原样
+        assertEquals("original", Files.readString(target),
+                "只读目标未被授权修改,内容不得变化");
+
+        dos.setReadOnly(false);
+    }
 }
