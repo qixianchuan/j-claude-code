@@ -14,6 +14,11 @@
 1. **resources 与 prompts 一律"工具化暴露"**,不预加载、不做斜杠命令:
    - 新工具 `mcp_<server>_read_resource`(参数 `uri`;description 附可用资源列表与模板提示)
    - 新工具 `mcp_<server>_get_prompt`(参数 `name` + 可选 `arguments`)
+
+> **命名校正(2026-11-14,第 4 批文档轮)**:上面两条工具名**多了 `mcp_` 前缀**,与实现不符。
+> 实际注册名是 `<server>_read_resource` / `<server>_get_prompt`(与 `ADR-006` §"`<server>_<tool>`"
+> 一致),见 `McpResourceTool.java` / `McpPromptTool.java`。**写 `deny`/`allow` 规则时必须用真实名**,
+> 按本 ADR 原文写 `mcp_x_read_resource` 不会命中。
    - 理由:与现有 McpTool 消费模式一致,模型自主按需调用;预加载不可控(可能超大),
      斜杠命令把交互负担推给用户(notes/21 §1.4/§2.3)。
 2. **capability 门**:握手后读 `capabilities.resources` / `capabilities.prompts`;

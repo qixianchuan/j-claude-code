@@ -1,0 +1,127 @@
+# OPEN-ITEMS —— 当前挂账单一来源
+
+> **同步于**：`9c2be44`（2026-11-14 第 4 批校准）
+> **权威口径**：本文件是**当前还有哪些没解决**的唯一来源。各审查报告正文的「未修 / 待定 / 挂账」是**当时快照**，一律不作当前态使用；报告只引用本文件，不重述状态。
+> **维护纪律**：每批修完，只改本文件 + 在对应报告头部留一行校准说明；**旧报告正文原样保留不删**。
+> **为什么需要它**：前 3 批反复踩同一个坑 —— 报告标"未修"的项后来修好了（批次 1 一次性抓到 4 项），照旧报告去"修"轻则白干、重则改坏正确实现（见 `代码审查报告-2026-11-07.md` §6.2 记录的失败模式）。
+
+---
+
+## 0. 当前基线（可核对）
+
+| 指标 | 值 |
+|---|---|
+| 版本 | 0.7.0 |
+| 轮次 | R548 + 分期分批 Code Review 第 1~4 批 |
+| 测试 | **2560 全绿**（2556 通过 / 4 skipped）· JaCoCo 门禁通过 |
+| 笔记 | 430 篇（编号 00~450） |
+| 主源码 | 108 文件 / 约 28k 行 |
+| 工具链 | JDK `D:/software/jdk-21.0.2` · Maven `C:/tools/apache-maven-3.9.9`（旧 `F:/environment/*` 已失效） |
+
+---
+
+## 1. P0 / P1 根治专项（**单独立项，别塞进文档轮**）
+
+### 1.1 【P0】8.4 根治：`ProcessTree.killTree` 对 reparent 孤儿孙进程无效
+
+- **现象**：父进程先死后 `taskkill /T /F` exit=128「没有找到进程」，孤儿孙仍持 stdout 管道写端 → Windows `CloseHandle` 等阻塞中的 `ReadFile` → `StdioTransport.close()` 挂死（实测 4508ms）。
+- **唯一内核级根治**：Windows **Job Object**（`TerminateJobObject` / `KILL_ON_JOB_CLOSE`）。批次 3A 已实测：**机制确实有效**（父死、孙 reparent 后 `gcInJob=true`，Terminate 后孙 0ms 死），且绑定只靠 `OpenProcess`+`AssignProcessToJobObject`、**管道捕获方式不用改**。
+- **三样前置条件未齐，故挂账**：
+  1. `jna` 是 `runtime` scope —— 实测 `import com.sun.jna.Library` 进 `src/main` 直接 compile BUILD FAILURE。需**扩权 `pom.xml`**（改 compile 或引 `jna-platform`）+ 补 native profile 的 JNA 反射配置。
+  2. **Job 句柄生命周期归属**：`ProcessTree` 现在是无状态静态工具、被 4 处调用；收进去要改 API（新增 `bindJob`/`disposeJob`），或只在 `StdioTransport` 内嵌（会形成平行实现，需书面豁免）。还要定**绑定失败时的降级口径**。
+  3. **生产形态只有 9/10 捕获**（批次 3A X-4，1 轮孙逃逸）。要 100% 需 `CREATE_SUSPENDED` + `CreateProcessW` 自建管道（`ProcessBuilder` 不支持，且要重新验证 ADR-006 stderr 继承、`McpProcessEnv` 环境净化、`native.encoding` 三条语义）；或**书面接受 90% 并加 close 有界超时兜底**。
+- **测试纪律（必须写进立项书）**：**不得**用信号文件/marker 把"孙在 Assign 之后创建"做成人工理想时序——那测的是 X-2 而非生产形态 X-4，绿得漂亮却覆盖不到 1/10 逃逸。测试要能在父已死、孙 reparent 后确定性地观测"close 有界返回 + 孙进程归零"。
+- **证据**：`docs/code-review-2026-11-14-批次3-协议数据面与根治可行性.md` §1（含 X/Y/Z 三方案全部实测数据）。
+
+### 1.2 【P1】provider 相位 ESC 取消盲区
+
+- **现象**：`http.send()` 等响应头（默认 10 分钟）、帧间 `readLine()` 阻塞（2 分钟）期间按 ESC 完全无效（实测 ESC 后 2701~2749ms；健康对照 66ms）。
+- **批次 2 已修掉放大器**：`AgentLoop` 的 `catch(IOException)` / 成功路径补 `cancelRequested` 判定、`runOnce(listener=null)` 断链。**剩的是"阻塞等待期间的空窗"**。
+- **三方案全部挂账**（批次 3B 实测）：
+  - `sendAsync` + `cf.cancel`：CF 在**响应头到达即 complete**，而真实 SSE 一定先发响应头再逐帧写 → (b) 首字节未到 **2540ms 无效**、(c) 帧间空隙 **2514ms 无效**；只修了 (a) 等响应头（322ms 有效）。**部分修复把"已修"假象钉死比不修更糟**。
+  - `interrupt` provider 相位：实测**直接回归 R548 P0**（`ClosedByInterruptException`），且等响应头阶段抛的 `InterruptedException` 在 `AgentLoop` 里无人接。
+  - 全面响应式消费：远超"≤2 文件、不动契约"约束，还要动 `net/IdleGuard`、打破 `same-thread=true` 假设。
+- **有效线索**：批次 3B E6「从外部 `close(response.body())`」307ms、中断标志干净 —— 正是 `IdleGuard` 的现成机制。下一批可评估把"超时关流"扩展成"取消时关流"，但需先**放开 `net/` 文件所有权**，并处理 (a)(b)(c) **两套机制叠加**的生命周期。
+- **测试纪律**：必须补 (b)(c) 两类真实 `HttpServer` + 真实 `HttpClient` 的零帧/帧间用例，**不能用立即检查 `isCancelled()` 的假 provider**（那恰好只覆盖"有帧"路径）。全程保持"取消不依赖中断标志"。
+- **证据**：批次 3 报告 §2。
+
+---
+
+## 2. 待修项（技术，按优先级）
+
+| # | 项 | 状态 | 前置/阻塞 | 出处 |
+|---|---|---|---|---|
+| 2.1 | `HttpTransport.rawPost` 用 `BodyHandlers.ofString` 全量入堆 + `split` 二次复制 | 未修 | **JDK 21.0.2 根本没有 `BodyHandlers.limiting`**（`javap` 核实）。换 `ofInputStream` 要改 `probeAndSend`/`handleResponse`/`doLegacyPost` **三个契约**；自定义限流 BodyHandler 又会与项目 4 处 `private static` 有界读取形成平行实现 → **应作独立专项：先统一可复用抽象，再一次性收编** | 批次 1 §2.1 / 批次 3 §3.1 |
+| 2.2 | `Timeouts` idle/stdio 超大值（`Long.MAX_VALUE`）无上限 → 看门狗永不触发 | 未修(P3) | 加合理上限或让 `Guarded` 在 EOF 自行置 `closed`；后者需连 `wasIdleClosed()` 语义一起回归 | 批次 2 §1.3 F3 |
+| 2.3 | `AgentLoop:503` 无条件 `cancelRequested=false` 吞掉 turn 边界到达的取消 | 未修(P3) | 窗口极窄、仅同形模式验证；改为"消费"语义或 generation 计数 | 批次 2 发现 6 |
+| 2.4 | 并行批 `Future.get()` 无独立超时、`shutdownBounded` 在 `finally` 保护不到 `.get()` 挂住 | 未修(P3) | **主要属已声明取舍**（挂死工具靠自身超时），R492 有界关闭本身有效；不宜为它推翻设计 | 批次 2 发现 7 |
+| 2.5 | `SseFrameParser` 不剥离行尾 `\r` | 未修(低) | **生产两条喂行路径都先吃掉 `\r`，当前不可达**；补齐后需同步更新 `SseFrameParserTest` 的现状断言 | 批次 2 §4 取舍 #8 |
+| 2.6 | `OAuthFlow` / `ProxySettings` 的系统属性组合、`pollPush` 阻塞等待 | 未修(P3) | 前者见 §3.2 决策；后者是 notes/42 D1 明写的开放项 | 批次 1 §2.1 |
+| 2.7 | `Hooks` 改外层注入（A 批 P2-8） | 未修 | `AgentLoop:412` 仍 `Hooks.load(this.cwd)`，子代理每派发一次重复跑 SessionStart；改构造器会动所有调用点，作者已说明"单独一轮" | 四批独立复核 §6 |
+| 2.8 | 输出槽抽象 / 命令分派单一来源 | 未修(结构性) | `变更集复审 §5.3 第 3 步`；REPL `PrintStream` vs TUI `state.notice`，`Cli.runRepl`/命令表合并 | 四批独立复核 / 4A §二 |
+| 2.9 | `docs/notes/41-env清单.md` 自称"完整清单"但只有 12 个变量（现 40+） | 未修(P2) | 更新为与源码同步的权威清单，或撤下"完整"字样改为历史快照；让 `README`/`USAGE`/`.env.example` 统一指向它 | 4A D3-4 |
+| 2.10 | README/USAGE 环境变量表缺 `JCC_HTTP_TOKEN` 等 13 个已读变量 | 未修(P2) | 与 2.9 一并做（单一来源）；`EnvVarDocDisciplineTest` 可根治反复过期 | 4A D3-2 |
+| 2.11 | `Main.java` 退出码 Javadoc 漏 4 / 5 | 未修(P3) | 补 `4`=预算超限、`5`=`--json-schema` 不合规 | 4A D4-4 |
+| 2.12 | `/goal resume` 口径、`Goal`→`goal` 命名（USAGE）、USAGE 重复 `ANTHROPIC_MODEL` 行 | 未修(P3) | README 侧已在第 4 批修正；USAGE 待同步 | 4A D1-5 / D2-1 / D3-3 |
+
+---
+
+## 3. 待拍板决策（**需齐工定，不是技术缺陷**）
+
+| # | 决策点 | 选项 | 影响 |
+|---|---|---|---|
+| **3.1** | **`rawPost` 超限语义**（§2.1 立项时一并定） | ① 截断并给模型可读提示 ② 报错终止 ③ 落盘给路径 | 决定限流 BodyHandler 的接口形态 |
+| **3.2** | **JCC_* 代理变量是"完全接管"还是"只覆盖显式配置的 scheme"** | ① 现状：任一 JCC 变量非空即返回自定义 `Selector`，系统属性全失效 ② 未配置的 scheme 沿用 JVM 默认 | `ProxySettingsTest.unconfiguredSchemeFallsBackToDirect` 编码的是①。**直接改成②会让该断言"假绿"**（测试环境无系统属性代理），必须先改断言语义前提。另需定 NO_PROXY-only 场景是否单独分支、以及"叠加顺序：NO_PROXY 命中仍须直连"不得回退 |
+| **3.3** | **8.4 根治接受 90% 捕获率吗**（§1.1 立项时定） | ① 批准 `CREATE_SUSPENDED` 启动改造换 100% ② 书面接受 90% + close 有界超时兜底 | 决定要不要动 stdout/stderr 管道与 ADR-006 语义 |
+| **3.4** | **`/export` 是否收口 `isInside`** | ① 现状：目标来自**用户输入**非模型，`PathBoundaryDisciplineTest` 已豁免并写明"若将来支持模型构造路径必须改回 isInside" ② 现在就收口 | 批次 1 §4 已判定为**有意识取舍、不动**；仅在威胁模型变化时重开 |
+| **3.5** | **权限规则大小写是否按平台分化** | ① 现状：按字面大小写匹配，README 已知限制表已告知 Windows/macOS 上 `.env` vs `.ENV` 的坑 ② 仅当 `os.name` 表明不敏感时 `equalsIgnoreCase` | 作者已选"文档告知"；改机制会在 Linux case-sensitive 卷上误伤 `Config.java` vs `config.java`、扩大 deny 面 |
+| **3.6** | **WebSearch SSRF 是否收口** | ① 现状 `followRedirects(NORMAL)`，主机来自环境变量、query 已 URL 编码 ② 与 WebFetch 共用 SafeRedirects 逐跳复检 | 四批独立复核 §6 已复核论证"不是模型可用绕过"，定性不修；工程记录 R546 段曾把它列成待办，口径以本文件为准 |
+| **3.7** | **LICENSE / 0.7 发布物 / CI** | 仍缺：`LICENSE` 无、`dist/` 止 0.6.0 且未入库、CI 保留待引擎验证 | 团队评审 R539 已记为仍缺；属发布治理 |
+
+---
+
+## 4. 已收口（**别再重复查**）
+
+| 项 | 收口于 | 说明 |
+|---|---|---|
+| 批次 1 的 `6.1 / 6.7 / 7.3 / 7.6` 四项"标未修实际已修" | R548 之前 | 批次 1 核实后判定已修，未动代码 |
+| `FileStateCache` 大小写"缺陷" | R548 | **审查结论本身有误**，`WindowsPath.equals` 本来折叠大小写；`FileStateCacheTest` 已用源码扫描守住"不得加 toLowerCase" |
+| 8.4「只关底层流」修法 | 批次 1 §2.3 | 对照实验（原版 4002ms / 修复版 4004ms 都挂）**实测无效并撤回**，改动与纪律测试一并删除 |
+| `Cli.java:641 /export` | 批次 1 §4 | 判定为有意识取舍，代码未改，豁免理由已写进纪律测试 |
+| ADR-003 只读清单漂移（§7.7） | R548 | ADR-003:30 已校正、:32-43 补注齐全 |
+| pre-push 门禁未入库（09-15 报告） | 后续轮 | `.githooks/pre-push`、`scripts/pre-push-check.sh` 均已入库，README:154 已补启用步骤 |
+| 复合命令常量未收敛（10-23 报告） | R539 | `CONNECTOR_CHARS` 唯一真相源，`PermissionGate:289-308` |
+| `TestsPassValidator` 三口径 / `AnthropicProvider` index / JSON 转义单一出口（11-01 分期复审 §1.11/§4.5/§6） | R545/R546 | 该报告 §7 已补注"转已修" |
+| `JCC_TRUST_PROJECT_PERMISSIONS` 文档声明但源码不读 | **第 4 批** | README:382 已改为真实口径（`p` 永久允许登记台账 / `JCC_TRUST_PROJECT_HOOKS=1`）；源码无需改 |
+| Goal 工具行参数/描述全错 | **第 4 批** | README 工具表已改为 `goal` + `action(get/complete/blocked)` |
+| ADR-011「不做缓存」/ ADR-008「取消走 InterruptedException」/ ADR-010 工具名前缀 | **第 4 批** | 三份 ADR 均加"演进说明"补注，**原文保留不删** |
+| 三处状态行 + 工程记录当前位置 | **第 4 批** | 统一到 R548 / 2560(4 skipped) / 430 篇(至 450) / 0.7.0；工程记录采用覆盖制，旧段标为历史快照 |
+| 分期分批 Code Review 第 1~4 批 | `299f580` / `f7d6f5e` / `9c2be44` / 本批 | 四批进度表在各报告的"待启动"字样已是历史值 |
+
+---
+
+## 5. 确认健康（第 5 批不必重复查）
+
+以下机制经回归测试 + 探针实测验证，**不是缺陷**（详见批次 2 报告 §4、批次 3 报告各 §"确认健康"）：
+
+- 取消不依赖中断标志；R548 中断毒化修复仍有效；R492 有界关闭有效
+- `DeltaTrackingListener` 实测 `same-thread=true`，无需同步；"已产出 delta 不重试"是产品取舍
+- `Fullscreen` worker 单例、`busy` 复位覆盖所有出口
+- `IdleGuard` 看门狗无竞态、5 个 wrap 调用点全部 close
+- `SseFrameParser.flush()` 幂等、三条 SSE 路径无跨流复用（批次 3 C4 已改为每流局部）
+- `UsageTracker` 64 线程 128000 次零丢失；`ToolRegistry`/`TodoStore`/`Session`/`HeadlessOutput` 均在锁内且有不可变快照
+- **`HeadlessHttpServer` 没有广播队列/订阅者集合**（每个 `/run` 是一次性 SSE），别按"订阅者泄漏"假设复核
+- 命令名集合 28 主名 + `/quit`，两端由 `SlashCommandParityTest` 钉住；6 个纯函数两端由 `CommandParityTest` 钉住
+- 退出码 0/1/2/4/5/130 实现与文档一致
+
+---
+
+## 6. 建议做成纪律测试（治理项，未实现）
+
+沿用 `SingleExitDisciplineTest` / `PathBoundaryDisciplineTest` / `SlashCommandParityTest` 的源码扫描模式：
+
+1. **`EnvVarDocDisciplineTest`（最推荐）**：从 `src/main` 抽 `getenv`/`readEnv`/`envLong` 的键集合，与单一环境变量清单双向比对，多/少都红 → 根治 §2.9/§2.10 的反复过期。需白名单（无参 `getenv()`、shell 脚本变量、仅注释出现的名字）。
+2. **`HelpParityDisciplineTest`**：断言 `Cli.help(out)` 文本包含 `SlashCommands.names()` 全部命令名（现有 `HelpTextTest` 只守 TUI）。只钉**名字覆盖**，不钉逐字文案相同。
+3. **`ToolDocDisciplineTest`**：README/USAGE 工具表首列与 `Cli.defaultTools()` + 条件注册做**大小写敏感**比对（`Goal` vs `goal` 当场红）。
+4. **明确不建议**：把"两端 help 文本逐字一致"或"命令分派单一来源"钉成测试 —— 那是 §2.8 挂账的结构性重构，逐字断言等于把未做的重构钉成"已修"。
+5. **状态行数字不做硬编码断言**：测试数随每批增长，写死会假红。用本文件的"同步于 `<commit>`"口径即可。

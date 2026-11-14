@@ -22,6 +22,13 @@ alt-screen 独占终端、消息列表可滚动、底部工具面板、实时状
    - 现有 `ChatProvider.Listener.onTextDelta` / `ToolObserver` / `Session.add`
      就是现成的"事件出口"——TUI 把它们接到线程安全的状态队列,内核零改动(notes/18 §2)。
    - Ctrl+C:进 AgentLoop 的既有 InterruptedException 路径。
+
+> **演进说明(2026-11-14,第 4 批文档轮)**:上面这条**已失效,照它写会回归 R548 P0**。
+> 取消语义现由 `AgentLoop.cancelRequested`(volatile)承载,**不依赖线程中断标志**;
+> R548 修过「中断标志残留导致 `FileChannel` 抛 `ClosedByInterruptException`、会话线程永久毒化」,
+> 批次 2 报告 §4 / §3.2 又把「取消不依赖中断标志」列为确认健康的架构结论。
+> 当前链路:ESC → `cancelCurrentTurn()` 置标志 → 三个相位各自检查 → 统一 `finishCancelledTurn`。
+> **不要再按 `InterruptedException` 设计取消逻辑**。
 4. **布局(SP2a)**:状态栏(模型/会话/token) + 消息列表(区块滚动) + 输入行;
    **SP2b**:底部工具面板(可折叠) + 完整键绑定(↑↓ 滚动 / PgUp PgDn / Ctrl+C / 输入行编辑);
    **SP2c**:斜杠命令提示、主题、与区块 CLI 等价。

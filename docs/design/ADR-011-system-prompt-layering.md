@@ -22,6 +22,13 @@ SystemPrompts 现为单块 DEFAULT 文本。官方(参照 opencode)用优先级�
 4. **不做**:cache_control 分块标记(P2,Anthropic 专属;OpenAI 兼容不可用,记开放项);
    override/coordinator/agent 定义层(单 agent,无对应概念)。
 
+> **演进说明(2026-11-14,第 4 批文档轮)**:上面第 4 条"不做 cache_control"**已被后续轮次推翻**。
+> `JCC_PROMPT_CACHE=1` 现已实现 Anthropic 三断点缓存(system / tools / 对话末块),
+> 见 `AnthropicProvider.java` 的 `cache_control` 注入、`README.md` 环境变量表、`docs/srs.md` 头部能力面,
+> 设计依据 `notes/364`。**只认本补注与源码,不要按上面的「不做」去配或判断开关无效**。
+> 另:第 3 条的 `build(..., date)` 5 参签名现为 4 参(`SystemPrompts.build(override, append, cwd, platform)`,
+> date 改由内部 `LocalDate.now()`),纯函数性质不变。
+
 ## 备选与理由
 - 分块 + cache_control(TTFT 优化,notes/05 §2.9):Provider 需支持系统消息块级标记,
   OpenAI 兼容端点不认该字段 → 本轮不做,记 P2。

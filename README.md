@@ -7,7 +7,7 @@
 用纯 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态**:v0.7 · 0.7.0 · 2514 个测试(2511 通过 / 3 跳过)· 430 份笔记 · 原生 exe 57.4MB(0.5.0 产物,热启 47-70ms)
+> **项目状态**:v0.7 · 0.7.0 · 2560 个测试(2556 通过 / 4 跳过)· 430 份笔记 · 原生 exe 57.4MB(0.5.0 产物,热启 47-70ms)
 > 这是一个**文档先行、学习驱动**的项目:需求见 [SRS](docs/srs.md),设计决策见 [ADR](docs/design/),
 > 输入来源见[学习笔记](docs/notes/),逐轮明细见[工程记录](docs/工程记录-迭代过程.md)。
 
@@ -138,7 +138,7 @@ cd j-claude-code
 # 构建 JAR(约 5.30MB,实测 5,296,585 B)
 ./mvnw -q -DskipTests package
 
-# 运行测试(当前 2514 用例:2511 通过 / 3 跳过;含覆盖率门禁)
+# 运行测试(当前 2560 用例:2556 通过 / 4 跳过;含覆盖率门禁)
 ./mvnw test
 ```
 
@@ -258,7 +258,9 @@ java -jar target/jcc.jar -p "任务描述" --model gpt-4o-mini
 | `/history` | `/history` | 最近输入历史(持久化 `<JCC_HOME\|家目录>/.jcc/history`) |
 | `/doctor` | `/doctor` / `/doctor net` | 环境自检:模型来源、密钥(**只显前 4 位+长度**)、配置根与旧布局、设置与 hooks 各层、扩展清单、MCP、会话、代理;`net` 追加端点连通性(默认不出网) |
 | `/diff` | `/diff` / `/diff <路径>` | 本会话改了哪些文件/改成什么样(基线=该文件最早的检查点快照;只读;与 `/restore` 同一数据源、方向相反) |
-| `/help` | `/help` | 命令索引(两端均给全文;TUI 以消息区块展示,由 `SlashCommands.ALL` 生成) |
+| `/help` | `/help` | 两端命令名集合一致;REPL 给完整使用帮助(用法/退出码/环境变量/示例),TUI 给多行消息区块命令索引(**仅 TUI 由 `SlashCommands.ALL` 生成**) |
+| `/trust-hooks` | `/trust-hooks` / `/trust-hooks confirm` | 授权项目层 hooks(两步制;confirm 目前仅 REPL) |
+| `/trust-mcp` | `/trust-mcp` / `/trust-mcp confirm` | 授权项目层 MCP 配置(两步制;confirm 目前仅 REPL) |
 | `ToolSearch` | `ToolSearch <关键词>` | 搜索工具能力(按名称/描述匹配) |
 | `ToolSearch` | `ToolSearch search` | 示例:搜索含 "search" 的工具 |
 
@@ -339,7 +341,7 @@ java -jar target/jcc.jar --model gpt-4o-mini
 
 ### 覆盖率不等于验证
 
-本仓 2514 个测试全绿、JaCoCo 门禁 BUNDLE ≥75% 强制生效,但在 2026-10-01 那轮审查中
+本仓 2560 个测试全绿、JaCoCo 门禁 BUNDLE ≥75% 强制生效,但在 2026-10-01 那轮审查中
 仍发现一个让**所有** Anthropic 流式工具调用拿不到参数的缺陷(`e305787`):
 
 `AnthropicProvider` 把 `content_block_start` 里的 `input:{}`(官方文档明示是**占位符**)
@@ -379,7 +381,7 @@ java -jar target/jcc.jar --model gpt-4o-mini
 |---|---|---|
 | **可执行** | `settings.json` 的 `hooks` | ✅ `/trust-hooks` |
 | **可执行** | `.mcp.json` 的 `mcpServers` | ✅ `/trust-mcp` |
-| **可执行** | `settings.json` 的 `permissions.allow` | ✅ `JCC_TRUST_PROJECT_PERMISSIONS` |
+| **可执行** | `settings.json` 的 `permissions.allow` | ✅ 交互选 `p` 永久允许时自动登记台账放行;headless 可用 `JCC_TRUST_PROJECT_HOOKS=1`(`SettingsManager`) |
 | **提示词** | `.jclaudecode/skills/*/SKILL.md` 的**名称与描述** | ❌ 直接进系统提示 |
 | **提示词** | `.jclaudecode/commands/*.md` 的**正文** | ❌ 输入 `/命令` 时整段内联进你的消息 |
 | **提示词** | 项目根 `JCC.md` | ❌ 直接进系统提示 |
@@ -416,7 +418,7 @@ java -jar target/jcc.jar --model gpt-4o-mini
 | `WebFetch` | 抓取网页转纯文本(剥脚本/样式/标签;出网默认需确认;环回/内网/元数据端点默认拒绝,重定向逐跳复检) | `url`(必需), `maxChars`(默认 20000,上限 100000) |
 | `WebSearch` | 网页搜索(免 key 默认 DuckDuckGo;`JCC_WEBSEARCH_BASE_URL` 可换自建端点;出网默认需确认) | `query`(必需) |
 | `task` | 派发只读子代理子任务 | `prompt`(必需), `subagent`(角色名,默认 `explore`) |
-| `Goal` | /goal 持续执行的检查工具(注册于 goal 模式激活时,每轮核对退出条件) | `status`(必需: status/pause/resume/stop) |
+| `goal` | /goal 持续执行的模型侧检查工具(注册于 goal 模式激活时、终态移除);模型用于查询状态、声明达成(触发客观校验)或声明阻塞 | `action`(必需: get/complete/blocked) |
 | `ToolSearch` | 搜索工具能力 | `query`(必需) |
 
 `memory` 与 `ToolSearch` 由内置注册表提供;`task` 在 provider 就绪后、`Todo` 在 registry 建好后按需注册。
@@ -698,7 +700,7 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 │  ChatProvider ← Anthropic / OpenAI Adapter   │
 │  (LLM 接口抽象 + WithRetry 重试)              │
 ├─────────────────────────────────────────────┤
-│  10 Tools: Bash/Read/Edit/Write/Glob/Grep/   │
+│  14 Tools: Bash/Read/Edit/Write/Glob/Grep/    │
 │  RepoMap/memory/task/ToolSearch + MCP 包装    │
 ├─────────────────────────────────────────────┤
 │  MCP: McpClient + Transport(stdio/HTTP/SSE) │
@@ -721,9 +723,13 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 架构总览:分层、数据流、并发模型、不变量 |
 | [docs/srs.md](docs/srs.md) | SRS 需求规格说明书(功能需求 + 非功能需求) |
 | [docs/开发指南.md](docs/开发指南.md) | 开发者手册:构建/测试/扩展教程 |
-| [docs/design/](docs/design/) | ADR 设计决策记录(001-012) |
-| [docs/notes/](docs/notes/) | 学习笔记(01-424,每轮迭代一份) |
+| [docs/design/](docs/design/) | ADR 设计决策记录(001~013,共 12 篇,缺 005) |
+| [docs/notes/](docs/notes/) | 学习笔记(00~450,共 430 篇) |
 | [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md) | 迭代过程完整记录 |
+| [docs/code-review-2026-11-14-批次1-挂账核实与修复.md](docs/code-review-2026-11-14-批次1-挂账核实与修复.md) | 分期分批审查 · 批次1:挂账核实与修复 |
+| [docs/code-review-2026-11-14-批次2-并发与生命周期.md](docs/code-review-2026-11-14-批次2-并发与生命周期.md) | 分期分批审查 · 批次2:并发与生命周期 |
+| [docs/code-review-2026-11-14-批次3-协议数据面与根治可行性.md](docs/code-review-2026-11-14-批次3-协议数据面与根治可行性.md) | 分期分批审查 · 批次3:协议数据面与 P0/P1 根治可行性 |
+| [docs/OPEN-ITEMS.md](docs/OPEN-ITEMS.md) | **当前挂账单一来源**(待修项 / 待拍板决策 / 已收口) |
 
 ---
 

@@ -2558,7 +2558,7 @@ public final class Cli {
         out.println("  /plan 进入/退出 plan 模式(只读探索,不修改文件)");
         out.println("  /theme [plain|default] 查看/设置 TUI 主题并持久化到项目 settings.json(REPL 设置,TUI 即时生效)");
         out.println("  /init 创建项目 .jclaudecode/ 骨架(settings.json + skills/ commands/ agents/)+ .mcp.json");
-        out.println("  /help 本帮助(与 --help 同源;TUI 内 /help 给单行命令索引)");
+        out.println("  /help 本帮助(与 --help 同源;TUI 内 /help 给多行消息区块命令索引)");
         out.println("  ToolSearch <关键词> 搜索已注册工具(按名称或描述子串匹配,大小写不敏感)");
         out.println("    示例: ToolSearch search  →  匹配名称或描述含 \"search\" 的工具");
         out.println();

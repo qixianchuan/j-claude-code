@@ -1,5 +1,11 @@
 # j-claude-code 代码审查报告(2026-09-15)
 
+>
+> **【挂账状态校准 · 2026-11-14 第 4 批】** 本报告正文的「未修 / 待定 / 挂账」是**当时快照**;当前状态一律以 [OPEN-ITEMS.md](OPEN-ITEMS.md) 为准。已核实的状态变化:
+> - §4.1 / §7「pre-push 门禁两文件 untracked、README 未提启用步骤」→ **已修**(两文件均已入库,README:154 已补 `git config core.hooksPath .githooks`)
+>
+> 旧正文原样保留,不作当前态使用。
+
 > 审查对象:`C:\Users\ASUS\Desktop\code\j-claude-code`
 > 基线提交:`c5f8d7e`(docs: sync stale README.en/USAGE status lines + fix misplaced javadoc in McpClient)
 > 审查方式:git 状态核对 → 高危模式全量扫描(命令执行 / 进程 / 线程 / 网络 / 鉴权 / Locale)→ 关键文件精读 → 全量测试验证
