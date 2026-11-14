@@ -57,13 +57,21 @@ public final class SseFrameParser {
      * 本方法不抛受检异常:非法输入都被当作"可忽略的行",因为 SSE 是宽容格式,
      * 单行异常不应让整条流解析失败。
      *
-     * @param line 一行原始 SSE 文本,不含 {@code \r}/{@code \n};为 {@code null} 时按空行之前的
-     *             状态处理并返回 {@code null}
+     * @param line 一行原始 SSE 文本,行尾允许带 {@code \r}(CRLF 场景,自动剥除单个);
+     *             内容中间的 {@code \r} 原样保留;为 {@code null} 时按空行之前的状态处理并返回 {@code null}
      * @return 本行收尾的那一帧;帧未结束、或空行但无 data 时返回 {@code null}
      */
     public SseEvent feedLine(String line) {
         if (line == null) {
             return null;
+        }
+        // 只剥行尾单个 \r(CRLF 行尾),不动内容中间的 \r:生产两条喂行路径
+        // (BufferedReader.readLine 的 CRLF、split("\\r\\n|\\r|\\n",-1))通常已在更上游
+        // 吃掉 \r,这里补的是"解析器自身也容错"这一层,避免行尾 \r 混进 data 破坏 JSON。
+        // 用 endsWith + 一次 substring 而非 replaceAll,因为 \r 也可能是 data 内容,
+        // 全局删除会篡改负载;同理只剥一个,内容中间及多余的 \r 都保留。
+        if (line.endsWith("\r")) {
+            line = line.substring(0, line.length() - 1);
         }
         if (line.isEmpty()) {
             // 空行 = 帧结束;无 data 的帧丢弃(否则会向上层吐出空消息)

@@ -2530,7 +2530,7 @@ public final class Cli {
         out.println("  jcc --system-prompt <file>  用文件内容覆盖内置默认系统提示词");
         out.println();
         out.println("交互内斜杠命令:");
-        out.println("  /exit 退出    /model [模型名] 查看/切换模型");
+        out.println("  /exit 退出(别名 /quit)    /model [模型名] 查看/切换模型");
         out.println("  /compact 手动压缩上下文(摘要+token统计,防溢出上下文窗口)");
         out.println("  /clear   清空会话上下文并重置转写文件(不可逆,压缩点丢弃)");
         out.println("  /rewind [N] 回退最近 N 轮用户输入及其全部产物(默认 1,不可逆)");

@@ -1,6 +1,6 @@
 # OPEN-ITEMS —— 当前挂账单一来源
 
-> **同步于**：`9c2be44`（2026-11-14 第 4 批校准）
+> **同步于**：第 5 批（2026-11-15 校准，提交见 `git log -1`）· 上一版 `4520a90`
 > **权威口径**：本文件是**当前还有哪些没解决**的唯一来源。各审查报告正文的「未修 / 待定 / 挂账」是**当时快照**，一律不作当前态使用；报告只引用本文件，不重述状态。
 > **维护纪律**：每批修完，只改本文件 + 在对应报告头部留一行校准说明；**旧报告正文原样保留不删**。
 > **为什么需要它**：前 3 批反复踩同一个坑 —— 报告标"未修"的项后来修好了（批次 1 一次性抓到 4 项），照旧报告去"修"轻则白干、重则改坏正确实现（见 `代码审查报告-2026-11-07.md` §6.2 记录的失败模式）。
@@ -49,20 +49,24 @@
 
 ## 2. 待修项（技术，按优先级）
 
+> **第 5 批收口**：`2.2 / 2.5 / 2.9 / 2.10 / 2.11 / 2.12` 已修（见
+> [批次 5 报告](code-review-2026-11-15-批次5-挂账清零与纪律固化.md)），状态列已标 ✅；
+> 其中 `2.9/2.10` 的根治靠新增的 `EnvVarDocDisciplineTest`，`2.12` 靠 `ToolDocDisciplineTest`。
+
 | # | 项 | 状态 | 前置/阻塞 | 出处 |
 |---|---|---|---|---|
 | 2.1 | `HttpTransport.rawPost` 用 `BodyHandlers.ofString` 全量入堆 + `split` 二次复制 | 未修 | **JDK 21.0.2 根本没有 `BodyHandlers.limiting`**（`javap` 核实）。换 `ofInputStream` 要改 `probeAndSend`/`handleResponse`/`doLegacyPost` **三个契约**；自定义限流 BodyHandler 又会与项目 4 处 `private static` 有界读取形成平行实现 → **应作独立专项：先统一可复用抽象，再一次性收编** | 批次 1 §2.1 / 批次 3 §3.1 |
-| 2.2 | `Timeouts` idle/stdio 超大值（`Long.MAX_VALUE`）无上限 → 看门狗永不触发 | 未修(P3) | 加合理上限或让 `Guarded` 在 EOF 自行置 `closed`；后者需连 `wasIdleClosed()` 语义一起回归 | 批次 2 §1.3 F3 |
+| 2.2 | `Timeouts` idle/stdio 超大值（`Long.MAX_VALUE`）无上限 → 看门狗永不触发 | ✅ 已修(第5批) | 加合理上限或让 `Guarded` 在 EOF 自行置 `closed`；后者需连 `wasIdleClosed()` 语义一起回归 | 批次 2 §1.3 F3 |
 | 2.3 | `AgentLoop:503` 无条件 `cancelRequested=false` 吞掉 turn 边界到达的取消 | 未修(P3) | 窗口极窄、仅同形模式验证；改为"消费"语义或 generation 计数 | 批次 2 发现 6 |
 | 2.4 | 并行批 `Future.get()` 无独立超时、`shutdownBounded` 在 `finally` 保护不到 `.get()` 挂住 | 未修(P3) | **主要属已声明取舍**（挂死工具靠自身超时），R492 有界关闭本身有效；不宜为它推翻设计 | 批次 2 发现 7 |
-| 2.5 | `SseFrameParser` 不剥离行尾 `\r` | 未修(低) | **生产两条喂行路径都先吃掉 `\r`，当前不可达**；补齐后需同步更新 `SseFrameParserTest` 的现状断言 | 批次 2 §4 取舍 #8 |
+| 2.5 | `SseFrameParser` 不剥离行尾 `\r` | ✅ 已修(第5批) | **生产两条喂行路径都先吃掉 `\r`，当前不可达**；补齐后需同步更新 `SseFrameParserTest` 的现状断言 | 批次 2 §4 取舍 #8 |
 | 2.6 | `OAuthFlow` / `ProxySettings` 的系统属性组合、`pollPush` 阻塞等待 | 未修(P3) | 前者见 §3.2 决策；后者是 notes/42 D1 明写的开放项 | 批次 1 §2.1 |
 | 2.7 | `Hooks` 改外层注入（A 批 P2-8） | 未修 | `AgentLoop:412` 仍 `Hooks.load(this.cwd)`，子代理每派发一次重复跑 SessionStart；改构造器会动所有调用点，作者已说明"单独一轮" | 四批独立复核 §6 |
 | 2.8 | 输出槽抽象 / 命令分派单一来源 | 未修(结构性) | `变更集复审 §5.3 第 3 步`；REPL `PrintStream` vs TUI `state.notice`，`Cli.runRepl`/命令表合并 | 四批独立复核 / 4A §二 |
-| 2.9 | `docs/notes/41-env清单.md` 自称"完整清单"但只有 12 个变量（现 40+） | 未修(P2) | 更新为与源码同步的权威清单，或撤下"完整"字样改为历史快照；让 `README`/`USAGE`/`.env.example` 统一指向它 | 4A D3-4 |
-| 2.10 | README/USAGE 环境变量表缺 `JCC_HTTP_TOKEN` 等 13 个已读变量 | 未修(P2) | 与 2.9 一并做（单一来源）；`EnvVarDocDisciplineTest` 可根治反复过期 | 4A D3-2 |
-| 2.11 | `Main.java` 退出码 Javadoc 漏 4 / 5 | 未修(P3) | 补 `4`=预算超限、`5`=`--json-schema` 不合规 | 4A D4-4 |
-| 2.12 | `/goal resume` 口径、`Goal`→`goal` 命名（USAGE）、USAGE 重复 `ANTHROPIC_MODEL` 行 | 未修(P3) | README 侧已在第 4 批修正；USAGE 待同步 | 4A D1-5 / D2-1 / D3-3 |
+| 2.9 | `docs/notes/41-env清单.md` 自称"完整清单"但只有 12 个变量（现 40+） | ✅ 已修(第5批) | 更新为与源码同步的权威清单，或撤下"完整"字样改为历史快照；让 `README`/`USAGE`/`.env.example` 统一指向它 | 4A D3-4 |
+| 2.10 | README/USAGE 环境变量表缺 `JCC_HTTP_TOKEN` 等 13 个已读变量 | ✅ 已修(第5批) | 与 2.9 一并做（单一来源）；`EnvVarDocDisciplineTest` 可根治反复过期 | 4A D3-2 |
+| 2.11 | `Main.java` 退出码 Javadoc 漏 4 / 5 | ✅ 已修(第5批) | 补 `4`=预算超限、`5`=`--json-schema` 不合规 | 4A D4-4 |
+| 2.12 | `/goal resume` 口径、`Goal`→`goal` 命名（USAGE）、USAGE 重复 `ANTHROPIC_MODEL` 行 | ✅ 已修(第5批) | README 侧已在第 4 批修正；USAGE 待同步 | 4A D1-5 / D2-1 / D3-3 |
 
 ---
 
@@ -116,12 +120,13 @@
 
 ---
 
-## 6. 建议做成纪律测试（治理项，未实现）
+## 6. 纪律测试（**第 5 批已落地 3 条**）
 
-沿用 `SingleExitDisciplineTest` / `PathBoundaryDisciplineTest` / `SlashCommandParityTest` 的源码扫描模式：
+沿用 `SingleExitDisciplineTest` / `PathBoundaryDisciplineTest` / `SlashCommandParityTest` 的源码扫描模式。
+**第 5 批已全部落地并全量验证通过**，且三条都做成**零豁免**严格断言：
 
-1. **`EnvVarDocDisciplineTest`（最推荐）**：从 `src/main` 抽 `getenv`/`readEnv`/`envLong` 的键集合，与单一环境变量清单双向比对，多/少都红 → 根治 §2.9/§2.10 的反复过期。需白名单（无参 `getenv()`、shell 脚本变量、仅注释出现的名字）。
-2. **`HelpParityDisciplineTest`**：断言 `Cli.help(out)` 文本包含 `SlashCommands.names()` 全部命令名（现有 `HelpTextTest` 只守 TUI）。只钉**名字覆盖**，不钉逐字文案相同。
-3. **`ToolDocDisciplineTest`**：README/USAGE 工具表首列与 `Cli.defaultTools()` + 条件注册做**大小写敏感**比对（`Goal` vs `goal` 当场红）。
-4. **明确不建议**：把"两端 help 文本逐字一致"或"命令分派单一来源"钉成测试 —— 那是 §2.8 挂账的结构性重构，逐字断言等于把未做的重构钉成"已修"。
+1. **`EnvVarDocDisciplineTest` ✅ 已落地（3 例）**：从 `src/main` 抽 `getenv`/`readEnv`/`envLong` 的键集合，与单一环境变量清单双向比对，多/少都红 → 根治 §2.9/§2.10 的反复过期。需白名单（无参 `getenv()`、shell 脚本变量、仅注释出现的名字）。
+2. **`HelpParityDisciplineTest` ✅ 已落地（1 例，零豁免）**：断言 `Cli.help(out)` 文本包含 `SlashCommands.names()` 全部命令名（现有 `HelpTextTest` 只守 TUI）。只钉**名字覆盖**，不钉逐字文案相同。
+3. **`ToolDocDisciplineTest` ✅ 已落地（1 例，零豁免）**：README/USAGE 工具表首列与 `Cli.defaultTools()` + 条件注册做**大小写敏感**比对（`Goal` vs `goal` 当场红）。
+4. **明确不建议（仍然有效）**：把"两端 help 文本逐字一致"或"命令分派单一来源"钉成测试 —— 那是 §2.8 挂账的结构性重构，逐字断言等于把未做的重构钉成"已修"。
 5. **状态行数字不做硬编码断言**：测试数随每批增长，写死会假红。用本文件的"同步于 `<commit>`"口径即可。

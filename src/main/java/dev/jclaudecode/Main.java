@@ -40,6 +40,9 @@ public final class Main {
      *   <li>{@code 1} —— 运行期错误(会话创建/落盘失败、provider 初始化之外的异常、恢复会话失败等);</li>
      *   <li>{@code 2} —— 命令行参数错误(未知参数、缺少选项值、模型/密钥缺失),
      *       以及 headless 模式命中 {@code max_turns} 上限;</li>
+     *   <li>{@code 4} —— headless 模式命中成本预算上限({@code budget_exceeded},
+     *       由 {@code Cli.headless} 按 {@code stopReason} 映射);</li>
+     *   <li>{@code 5} —— 结构化输出不符合 {@code --json-schema} 校验(由 {@code Cli.headless} 返回);</li>
      *   <li>{@code 130} —— 被 {@link InterruptedException} 中断(惯例的 128+SIGINT)。</li>
      * </ul>
      *

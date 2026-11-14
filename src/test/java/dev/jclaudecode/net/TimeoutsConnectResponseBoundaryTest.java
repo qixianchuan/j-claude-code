@@ -15,6 +15,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -40,6 +41,13 @@ class TimeoutsConnectResponseBoundaryTest {
 
     private static final String CONNECT_KEY = "JCC_API_CONNECT_TIMEOUT_MS";
     private static final String RESPONSE_KEY = "JCC_API_RESPONSE_TIMEOUT_MS";
+
+    /**
+     * 测试侧独立钉住的"合理上限"(10 分钟):刻意不引用生产侧的具名常量 ——
+     * 否则生产把上限调回 {@code Long.MAX_VALUE} 时,断言 {@code v <= 上限} 仍恒成立,
+     * 退化成"零命中式假绿"(与 {@code TimeoutsTest} 硬编码 120000 期望值同款取舍)。
+     */
+    private static final long SANE_UPPER_BOUND_MS = 600_000L;
 
     /**
      * 边界矩阵:connect/response 的 {@code 0} / 负数 / 非法字符串 / 空串一律回退本档默认值,
@@ -117,6 +125,82 @@ class TimeoutsConnectResponseBoundaryTest {
         } finally {
             restore("jcc.api.idle.timeout.ms", prevIdle);
             restore("jcc.mcp.stdio.timeout.ms", prevStdio);
+        }
+    }
+
+    /**
+     * 批次 5 B1(OPEN-ITEMS §2.2):idle/stdio 看门狗超时必须有<b>有限上限</b>。
+     *
+     * <p>缺陷:解析层把 {@code Long.parseLong} 的合法结果原样放行,{@code Long.MAX_VALUE}
+     * 会一路返回到 {@link IdleGuard#wrap(java.io.InputStream, long)} 的 {@code limitMillis},
+     * 于是看门狗判据 {@code idleMillis() >= limitMillis()} <b>永不成立</b>,空闲超时分支实质
+     * 失效(批次 2 C 路实测:30 条不 close 的流在 {@code idle=MAX} 时 30/30 永久滞留、
+     * 底层流 0 次关闭)。当前 5 个 wrap 调用点都有 close 收尾、无真实泄漏,但"唯一保险丝
+     * 可被配置成失效"是必须补的边界缺口。
+     *
+     * <p>本用例钉出口:无论配成 {@code 0 / -1 / 非法 / Long.MAX_VALUE / 超大值},两个出口
+     * 的返回值都必须落在 {@code [0, SANE_UPPER_BOUND_MS]},且能安全交给下游装配。
+     * 修复前 {@code Long.MAX_VALUE} 与超大值会精确变红(超范围,且连 {@link Duration} 都构造不出)。
+     */
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    void idleAndStdioWatchdogTimeoutIsClampedToFiniteUpperBound() {
+        String prevIdle = System.getProperty("jcc.api.idle.timeout.ms");
+        String prevStdio = System.getProperty("jcc.mcp.stdio.timeout.ms");
+        try {
+            for (String raw : new String[]{"0", "-1", "abc", "12x",
+                    Long.toString(Long.MAX_VALUE), "99999999999999"}) {
+                System.setProperty("jcc.api.idle.timeout.ms", raw);
+                System.setProperty("jcc.mcp.stdio.timeout.ms", raw);
+                long idle = Timeouts.idleMillis();
+                long stdio = Timeouts.stdioMillis();
+                assertAll("配置=" + raw,
+                        () -> assertTrue(idle >= 0 && idle <= SANE_UPPER_BOUND_MS,
+                                "idleMillis 必须落在 [0, 上限],实际 " + idle),
+                        () -> assertTrue(stdio >= 0 && stdio <= SANE_UPPER_BOUND_MS,
+                                "stdioMillis 必须落在 [0, 上限],实际 " + stdio),
+                        // 下游装配不能因超大值溢出/抛异常(修复前 MAX 连 Duration.ofMillis 都过不了)
+                        () -> assertDoesNotThrow(() -> Duration.ofMillis(idle),
+                                "钳制后的值必须能安全装配,不得溢出"),
+                        () -> assertDoesNotThrow(() -> Duration.ofMillis(stdio),
+                                "钳制后的值必须能安全装配,不得溢出"),
+                        // 上限保险丝不能把 0 的"禁用"语义改写掉(见既有 idleAndStdioZeroRemainDisableSwitch)
+                        () -> {
+                            if ("0".equals(raw)) {
+                                assertEquals(0L, idle, "idle 的 0 必须保持禁用语义");
+                                assertEquals(0L, stdio, "stdio 的 0 必须保持禁用语义");
+                            }
+                        });
+            }
+        } finally {
+            restore("jcc.api.idle.timeout.ms", prevIdle);
+            restore("jcc.mcp.stdio.timeout.ms", prevStdio);
+        }
+    }
+
+    /**
+     * 下游 {@code IdleGuard.wrap} 行为正常:被钳回的有限正值必须仍能<b>启用</b>看门狗
+     * (而不是被当成禁用而原样返回)。与既有"0 原样返回裸流"的用例互补,不重复。
+     * 包出的流立即 close,让看门狗线程随即退出,避免测试残留线程。
+     */
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    void clampedValueStillEnablesIdleGuard() throws java.io.IOException {
+        String prevIdle = System.getProperty("jcc.api.idle.timeout.ms");
+        try {
+            System.setProperty("jcc.api.idle.timeout.ms", Long.toString(Long.MAX_VALUE));
+            long idle = Timeouts.idleMillis();
+            assertTrue(idle > 0 && idle <= SANE_UPPER_BOUND_MS,
+                    "MAX 应被钳回有限正值,实际 " + idle);
+            InputStream raw = new ByteArrayInputStream(new byte[0]);
+            InputStream guarded = IdleGuard.wrap(raw, idle);
+            try {
+                assertNotSame(raw, guarded, "有限正值必须启用看门狗,不能被当成禁用");
+            } finally {
+                guarded.close();
+            }
+        } finally {
+            restore("jcc.api.idle.timeout.ms", prevIdle);
         }
     }
 

@@ -19,6 +19,12 @@ import java.util.Set;
  *   <li>{@code JCC_MCP_STDIO_TIMEOUT_MS} —— MCP stdio 读一行的最长等待,默认 120000;{@code <=0} 关闭</li>
  * </ul>
  *
+ * <p><b>上限保险丝(批次 5 B1)</b>:idle/stdio 两档的返回值恒被钳进
+ * {@code [0, MAX_WATCHDOG_MS]},超大值(含 {@code Long.MAX_VALUE})回退本档默认值 ——
+ * 保证"空闲超时"在任何配置下都能触发,不会因配了个天文数字而让看门狗永不触发。
+ * {@code 0} 仍是"禁用"开关,不受影响。钳制只发生在两个出口,不动 {@code IdleGuard}:
+ * "看门狗依赖调用方 close 才退出"是 {@code IdleGuard} 明写的有意识取舍。
+ *
  * <p><b>{@code 0} 的语义按档区分(批次 2 F2)</b>:idle/stdio 两档把 {@code 0} 当"禁用"开关
  * ({@code IdleGuard.wrap} 的 {@code <=0} 原样返回、{@code StdioTransport} 的
  * {@code timeout<=0} 走直读),解析层必须原样放行;connect/response 两档的下游是 JDK
@@ -36,6 +42,25 @@ public final class Timeouts {
     public static final long DEFAULT_IDLE_MS = 120_000L;
     /** MCP stdio 读行默认 2 分钟。 */
     public static final long DEFAULT_STDIO_MS = 120_000L;
+
+    /**
+     * idle/stdio 两档看门狗超时的上限(毫秒,10 分钟);{@link #idleMillis()} /
+     * {@link #stdioMillis()} 的返回值恒落在 {@code [0, MAX_WATCHDOG_MS]}。
+     *
+     * <p><b>为什么需要上限</b>:这两档的解析层把 {@code Long.parseLong} 的合法结果原样
+     * 放行,{@code Long.MAX_VALUE} 会一路返回到 {@code IdleGuard.wrap} 的 {@code limitMillis},
+     * 而看门狗判据是"已空闲毫秒 {@code >=} limitMillis" —— 一个几亿年才可能达到的阈值,
+     * 等于把"流卡死时唯一能救场的保险丝"配成永不触发(批次 2 C 路实测:30 条不 close 的流
+     * 在 {@code idle=MAX} 时 30/30 永久滞留、底层流 0 次关闭)。钳到有限值后,该判据在
+     * 有限时间内必然成立。
+     *
+     * <p><b>为什么取 10 分钟</b>:与 {@link #DEFAULT_RESPONSE_MS}(等响应头 10 分钟)同量级,
+     * 是项目已认可的最长等待口径;远大于两档默认的 2 分钟,正常及适度放大的配置零影响;
+     * 而超过 10 分钟无任何数据,在任何 HTTP/SSE/stdio 场景都已属连接异常,再大只是拉长
+     * 失效窗口、没有实际意义。两档语义对称(都是看门狗)、默认值相同,故共用一个上限,
+     * 由 {@link #clampWatchdog(long, long)} 一处收口,不各写一份。
+     */
+    public static final long MAX_WATCHDOG_MS = 600_000L;
 
     /**
      * 取值会被直接交给 JDK {@code Duration} 的两档配置键。
@@ -85,6 +110,34 @@ public final class Timeouts {
         return v <= 0 ? def : v;
     }
 
+    /**
+     * 看门狗超时出口的统一钳制:把解析结果收进 {@code [0, MAX_WATCHDOG_MS]}。
+     *
+     * <p>为什么放在两个出口共用一处:idle/stdio 各有"系统属性 + 环境变量"两条解析路径、
+     * 共四个返回点,各自判断上限极易漏改;收口成一个方法,四个返回点都过一遍。
+     *
+     * <p><b>0 必须原样放行</b>:它是"禁用"开关({@code IdleGuard.wrap} 的 {@code <=0} 原样
+     * 返回、{@code StdioTransport} 的 {@code timeout<=0} 走直读),上限保险丝不能把开关抹掉。
+     * 超大值(含 {@code Long.MAX_VALUE})一律<b>回退本档默认值</b>而非钳到上限:这是异常配置,
+     * 回到已知安全的默认值比停在一个仍很大的边界更符合"保险丝"语义,且默认值必在上限内。
+     */
+    private static long clampWatchdog(long v, long def) {
+        if (v == 0) {
+            return 0;
+        }
+        // 解析层已把负数/非法回退到默认;这里再兜一次,保证返回值恒落在 [0, 上限]。
+        if (v < 0 || v > MAX_WATCHDOG_MS) {
+            return def;
+        }
+        return v;
+    }
+
+    /**
+     * SSE 流内空闲超时(毫秒);系统属性 {@code jcc.api.idle.timeout.ms} 优先于环境变量。
+     *
+     * <p>返回值经 {@link #clampWatchdog(long, long)} 收进 {@code [0, MAX_WATCHDOG_MS]}:
+     * {@code 0} 为禁用开关,超大值回退 {@link #DEFAULT_IDLE_MS},保证看门狗在任何配置下都能触发。
+     */
     public static long idleMillis() {
         // 与 stdioMillis 同款接缝:系统属性优先。JVM 内改不了环境变量,而"服务端发完
         // 响应头再停住"这条路径必须能测 —— 没有接缝就只能真等 120 秒。
@@ -94,13 +147,13 @@ public final class Timeouts {
             try {
                 long v = Long.parseLong(prop.strip());
                 if (v >= 0) {
-                    return v;
+                    return clampWatchdog(v, DEFAULT_IDLE_MS);
                 }
             } catch (NumberFormatException ignored) {
                 // 拼错就回退环境变量/默认值,与既有 env 解析口径一致
             }
         }
-        return readEnv("JCC_API_IDLE_TIMEOUT_MS", DEFAULT_IDLE_MS);
+        return clampWatchdog(readEnv("JCC_API_IDLE_TIMEOUT_MS", DEFAULT_IDLE_MS), DEFAULT_IDLE_MS);
     }
 
     /**
@@ -110,7 +163,11 @@ public final class Timeouts {
      * {@code -Djcc.trust.file} 同款接缝):JVM 内无法改环境变量,而"读超时后通道失效"
      * 这条路径必须能测 —— 那正是审查 §2.9 修的缺陷,没有接缝就只能靠等 120 秒。
      *
-     * @return 超时毫秒数;{@code <= 0} 表示不设超时(阻塞到有输出为止)
+     * <p>与 {@link #idleMillis()} 同受 {@link #clampWatchdog(long, long)} 上限保险丝约束:
+     * 超大值回退 {@link #DEFAULT_STDIO_MS},保证读超时在任何配置下都能触发。
+     *
+     * @return 超时毫秒数;{@code 0} 表示不设超时(禁用,阻塞到有输出为止),
+     *         正数恒不超过 {@link #MAX_WATCHDOG_MS}
      */
     public static long stdioMillis() {
         String prop = System.getProperty("jcc.mcp.stdio.timeout.ms");
@@ -118,13 +175,13 @@ public final class Timeouts {
             try {
                 long v = Long.parseLong(prop.strip());
                 if (v >= 0) {
-                    return v;
+                    return clampWatchdog(v, DEFAULT_STDIO_MS);
                 }
             } catch (NumberFormatException ignored) {
                 // 拼错就回退环境变量/默认值,与既有 env 解析口径一致
             }
         }
-        return readEnv("JCC_MCP_STDIO_TIMEOUT_MS", DEFAULT_STDIO_MS);
+        return clampWatchdog(readEnv("JCC_MCP_STDIO_TIMEOUT_MS", DEFAULT_STDIO_MS), DEFAULT_STDIO_MS);
     }
 
     /** 测试接缝:注入环境变量表。 */

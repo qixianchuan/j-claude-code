@@ -96,13 +96,26 @@ class SseFrameParserTest {
 
     @Test
     void carriageReturnIsStrippedFromValues() {
-        // 已知缺口:当前实现只剥冒号后的一个前导空格,未剥离行尾 \r。
-        // CRLF 输入(HTTP/SSE 常见)会把 \r 带进 data,进而可能破坏 JSON 解析。
-        // 此处按当前行为断言(带 \r),待实现补齐后需同步更新本断言。
+        // CRLF(HTTP/SSE 常见)行尾的 \r 必须在 feedLine 剥掉,否则会混进 data 破坏
+        // JSON 解析。批次 2 核实生产两条喂行路径(BufferedReader.readLine(CRLF)、
+        // split("\\r\\n|\\r|\\n",-1))都先在更上游吃掉 \r,故线上暂不可达;
+        // 本用例改为钉"解析器自身也容错"这一层,断言正确期望值(不带 \r)。
+        // 这是对"按错误行为固化的断言"的修正,不是削弱测试:覆盖意图(CRLF 不污染
+        // data)不变,期望值从"现状"改成"正确行为"。
         SseFrameParser parser = new SseFrameParser();
         parser.feedLine("data: {\"jsonrpc\":\"2.0\"}\r");
         SseFrameParser.SseEvent ev = parser.feedLine("");
-        assertEquals("{\"jsonrpc\":\"2.0\"}\r", ev.data());
+        assertEquals("{\"jsonrpc\":\"2.0\"}", ev.data());
+    }
+
+    @Test
+    void carriageReturnInsideValueIsNotStripped() {
+        // 只剥行尾单个 \r:内容中间的 \r 是负载的一部分,不得被全局删除(replaceAll)
+        // 或误当成行尾符处理,否则会篡改 data。防止"剥离"做过头。
+        SseFrameParser parser = new SseFrameParser();
+        parser.feedLine("data: a\rb");
+        SseFrameParser.SseEvent ev = parser.feedLine("");
+        assertEquals("a\rb", ev.data());
     }
 
     @Test

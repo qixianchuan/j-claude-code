@@ -117,10 +117,10 @@ java -jar target/jcc.jar --dangerously-skip-permissions
 | **WebFetch** | 抓网页转纯文本(环回/内网默认拒绝) | 确认(出网) |
 | **WebSearch** | 网页搜索(默认 DuckDuckGo) | 确认(出网) |
 | **task** | 派发只读子代理(独立上下文) | 自动(子代理静态只读) |
-| **Goal** | goal 模式每轮核对退出条件 | 自动(仅状态查询/迁移) |
+| **goal** | goal 模式每轮核对退出条件 | 自动(仅状态查询/迁移) |
 | **ToolSearch** | 按名称/描述检索工具 | 自动 |
 
-`task` 在 provider 就绪后、`Todo` 在 registry 建好后、`Goal` 在 goal 模式激活时按需注册;
+`task` 在 provider 就绪后、`Todo` 在 registry 建好后、`goal` 在 goal 模式激活时按需注册;
 `memory` / `ToolSearch` 由内置注册表直接提供。
 
 ## 全屏 TUI(默认)
@@ -206,19 +206,59 @@ java -jar target/jcc.jar --dangerously-skip-permissions
 
 ## 环境变量
 
+> **完整权威清单见 [`docs/notes/41-env清单.md`](docs/notes/41-env清单.md) 的「当前权威清单」**
+> (含全部变量的读取位置 file:line 与默认值,由 `EnvVarDocDisciplineTest` 与源码双向校验);
+> 本表只列常用项速查,**不再自称完整**,如有出入以权威清单为准。
+
 | 变量 | 默认值 | 说明 |
 |---|---|---|
-| `JCC_PROVIDER` | `anthropic` | Provider 选择:anthropic / openai |
 | `ANTHROPIC_API_KEY` | (必填) | Anthropic API Key |
-| `ANTHROPIC_MODEL` | `claude-sonnet-4-6` | Anthropic 模型名 |
-| `OPENAI_API_KEY` | (必填) | OpenAI 兼容端点 Key |
+| `OPENAI_API_KEY` | (必填, provider=openai 时) | OpenAI 兼容端点 Key |
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | 端点地址 |
-| `OPENAI_MODEL` | `gpt-4o-mini` | 模型名(`--model` 旗标可覆盖) |
+| `ANTHROPIC_BASE_URL` | 官方 `https://api.anthropic.com/v1/messages` | Anthropic 自定义端点(中转/代理网关) |
+| `OPENAI_MODEL` | `gpt-4o-mini` | OpenAI 模型名(`--model` 旗标可覆盖) |
 | `ANTHROPIC_MODEL` | `claude-sonnet-4-6` | Anthropic 模型名(`--model` 旗标可覆盖) |
+| `JCC_PROVIDER` | `anthropic` | 供应商选择:anthropic / openai |
+| `JCC_MODEL` | (各家内置默认) | 中立默认模型名(优先于各家 `*_MODEL`) |
+| `JCC_HOME` | `user.home` | 配置与数据根 |
 | `JCC_CONTEXT_LIMIT` | `200000` | 上下文上限 token(压缩触发阈值的基础) |
 | `JCC_AUTO_COMPACT_BUFFER` | `20000` | 压缩安全垫 token(触发 = 估算 > 上限 - 安全垫) |
 | `JCC_COMPACT_KEEP_TOKENS` | `8000` | 压缩保留尾段预算 token |
 | `JCC_COMPACT_SUMMARY_TOKENS` | `4096` | LLM 总结输出上限 token |
+| `JCC_BASH_DEFAULT_TIMEOUT_MS` | `120000` | Bash 默认超时 |
+| `JCC_BASH_MAX_TIMEOUT_MS` | `600000` | Bash 超时上限 |
+| `JCC_HTTP_PROXY` / `JCC_HTTPS_PROXY` | 未设置 | 出网代理(兼容 http_proxy / https_proxy / HTTP_PROXY / HTTPS_PROXY) |
+| `JCC_NO_PROXY` | 未设置 | 代理白名单(兼容 no_proxy / NO_PROXY) |
+| `JCC_API_CONNECT_TIMEOUT_MS` | `30000` | LLM 建连超时 |
+| `JCC_API_RESPONSE_TIMEOUT_MS` | `600000` | LLM 等响应头超时 |
+| `JCC_API_IDLE_TIMEOUT_MS` | `120000` | SSE 流内最长无数据时间(0=关看门狗) |
+| `JCC_MCP_STDIO_TIMEOUT_MS` | `120000` | MCP stdio 读一行超时(0=不限) |
+| `JCC_PRICE_INPUT_PER_MTOK` / `JCC_PRICE_OUTPUT_PER_MTOK` | 未设置 | 单价(美元/百万 token),用于 `/usage` 与预算 |
+| `JCC_PROMPT_CACHE` | 关 | Anthropic 提示词缓存断点(1=开) |
+| `JCC_HOOK_TIMEOUT_MS` | `10000` | 单条生命周期 hook 超时 |
+| `JCC_MAX_BUDGET_USD` | 未设置 | 本会话成本上限(超限退出码 4) |
+| `JCC_REASONING_EFFORT` | 未设置 | 推理强度 minimal / low / medium / high |
+| `JCC_ANTHROPIC_THINKING` | 未设置 | 强制开/关 Anthropic 扩展思考 |
+| `JCC_OPENAI_TOKEN_FIELD` | 按模型自动判定 | 强制输出上限字段名(方言逃生口) |
+| `JCC_OPENAI_INCLUDE_USAGE` | 仅官方端点 | 流式 usage 上报(自建网关设 1) |
+| `JCC_MAX_DIRECT_TOOLS` | `50` | 工具直发上限(超出用 ToolSearch) |
+| `JCC_TUI` | `1` | TUI 模式:1=全屏 / 0=区块 |
+| `JCC_ANSI` | `1` | ANSI 颜色:1=启用 / 0=禁用 |
+| `JCC_THEME` | `default` | TUI 主题:plain / default |
+| `NO_COLOR` | 未设置 | 标准无色变量(跨工具约定) |
+| `JCC_SESSION_OLD_DAYS` | `30` | 旧会话天数阈值 |
+| `JCC_SESSION_MAX_LINES` | `500` | 会话记录数阈值(触发压缩提示) |
+| `JCC_MCP_GET_STREAM` | `1` | MCP GET 下行流:1=开 / 0=关 |
+| `JCC_MCP_PASS_ENV` | 未设置 | MCP 子进程显式放行的机密变量名(逗号分隔) |
+| `JCC_AUDIT` | 开 | 权限审计日志开关:0=关 |
+| `JCC_AUDIT_GZIP` | 关 | 审计日志轮转 gzip:1=开 |
+| `JCC_CHECKPOINT_KEEP` | `20` | 检查点留存数 |
+| `JCC_HTTP_TOKEN` | 未设置 | Headless HTTP 服务鉴权 token |
+| `JCC_TRUST_PROJECT_HOOKS` | 未设置 | 非交互信任项目 hooks:1=信任 |
+| `JCC_TRUST_PROJECT_MCP` | 未设置 | 非交互信任项目 MCP:1=信任 |
+| `JCC_WEBFETCH_ALLOW_PRIVATE` | 关 | 允许 WebFetch 抓环回/私网:1=允许 |
+| `JCC_WEBSEARCH_BASE_URL` | DuckDuckGo | WebSearch 自建端点 |
+| `JCC_GOAL_VALIDATE_CMD` | 未设置 | goal 模式客观验证命令 |
 
 ## 会话存储
 

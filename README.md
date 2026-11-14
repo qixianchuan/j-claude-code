@@ -606,6 +606,10 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 
 ### 环境变量
 
+> **完整权威清单见 [`docs/notes/41-env清单.md`](docs/notes/41-env清单.md) 的「当前权威清单」**
+> (含全部变量的读取位置 file:line 与默认值,由 `EnvVarDocDisciplineTest` 与源码双向校验);
+> 本表只列常用项速查,**不再自称完整**,如有出入以权威清单为准。
+
 | 变量 | 说明 | 默认值 |
 |---|---|---|
 | `ANTHROPIC_API_KEY` | Anthropic API Key | (必填) |
@@ -640,6 +644,21 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 | `JCC_SESSION_OLD_DAYS` | 旧会话天数阈值 | 30 |
 | `JCC_SESSION_MAX_LINES` | 会话记录数阈值(触发压缩提示) | 500 |
 | `JCC_MCP_GET_STREAM` | MCP GET 下行流: 1=开 / 0=关 | 1 |
+| `ANTHROPIC_MODEL` | Anthropic 模型名(`--model` 可覆盖) | `claude-sonnet-4-6` |
+| `JCC_COMPACT_KEEP_TOKENS` | 压缩保留尾段预算 token | 8000 |
+| `JCC_COMPACT_SUMMARY_TOKENS` | LLM 总结输出上限 token | 4096 |
+| `JCC_AUDIT` | 权限审计日志开关: 0=关 | 开(默认记录) |
+| `JCC_AUDIT_GZIP` | 审计日志轮转 gzip: 1=开 | 关 |
+| `JCC_CHECKPOINT_KEEP` | 检查点留存数 | 20 |
+| `JCC_HTTP_TOKEN` | Headless HTTP 服务鉴权 token | 未设置(不鉴权) |
+| `JCC_MCP_PASS_ENV` | MCP 子进程显式放行的机密变量名(逗号分隔) | 未设置(全部剥除) |
+| `JCC_THEME` | TUI 主题: plain / default | default |
+| `JCC_TRUST_PROJECT_HOOKS` | 非交互信任项目 hooks: 1=信任 | 未设置(不信任) |
+| `JCC_TRUST_PROJECT_MCP` | 非交互信任项目 MCP: 1=信任 | 未设置(不信任) |
+| `JCC_WEBFETCH_ALLOW_PRIVATE` | 允许 WebFetch 抓环回/私网: 1=允许 | 关(拒绝) |
+| `JCC_WEBSEARCH_BASE_URL` | WebSearch 自建端点 | DuckDuckGo |
+| `JCC_GOAL_VALIDATE_CMD` | goal 模式客观验证命令 | 未设置(noop) |
+| `NO_COLOR` | 标准无色变量(跨工具约定) | 未设置(有色) |
 
 完整模板见 [`.env.example`](.env.example)。
 
