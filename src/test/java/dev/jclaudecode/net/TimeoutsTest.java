@@ -38,7 +38,12 @@ class TimeoutsTest {
 
     @Test
     void zeroIsAcceptedAsDisableSwitch() {
+        // "0 = 禁用"只对 idleMillis()/stdioMillis() 成立:它们的下游把 0 当"不设超时"
+        // (IdleGuard.wrap 的 <=0 原样返回裸流、StdioTransport 的 timeout<=0 走直读)。
+        // 绝不能把这语义外推到 connectMillis()/responseMillis():那两档的 0 会成为
+        // Duration.ZERO 交给 JDK 的 connectTimeout()/timeout(),在构造期直接抛
+        // IllegalArgumentException(见 TimeoutsConnectResponseBoundaryTest)。通用解析按档区分。
         assertEquals(0L, Timeouts.readEnvFrom(Map.of("K", "0"), "K", 30_000L),
-                "0 用于显式关闭空闲看门狗/stdio 超时,不能被当成非法值");
+                "0 = 禁用 仅适用于 idle/stdio 这类键;非 connect/response 键须原样放行");
     }
 }

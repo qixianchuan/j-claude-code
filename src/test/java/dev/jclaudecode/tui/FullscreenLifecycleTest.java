@@ -1,6 +1,8 @@
 package dev.jclaudecode.tui;
 
 import dev.jclaudecode.TestProvider;
+import dev.jclaudecode.loop.AgentLoop;
+import dev.jclaudecode.loop.Approver;
 import dev.jclaudecode.session.Session;
 import dev.jclaudecode.tool.PermissionGate;
 import dev.jclaudecode.tool.ToolRegistry;
@@ -14,6 +16,9 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -156,5 +161,75 @@ class FullscreenLifecycleTest {
     /** 把 ESC 显式化成 {@code <ESC>},失败信息里才看得见序列。 */
     private static String escape(String s) {
         return s.replace("\u001B", "<ESC>");
+    }
+
+    /**
+     * B4(P2):close() 必须中断仍在运行的 goal 驱动线程并补一次取消。
+     *
+     * <p>修复前 close() 只 interrupt/join worker,不处理 goalDriver(jcc-tui-goal 守护线程):
+     * MCP/终端已关闭还原,驱动线程可能仍在发网络请求 / 写 session 转写。而 /goal stop
+     * 快路径特意补了 loop.cancelCurrentTurn(),退出路径却漏了。
+     *
+     * <p>用反射注入 goalDriver 与 loop(不在生产代码里加平行接缝),驱动线程卡在可中断闩上,
+     * 断言 close() 后收到中断、按有界 join 收口,且 loop.cancelCurrentTurn() 已置位。
+     */
+    @Test
+    void closeInterruptsGoalDriverAndCancelsCurrentTurn(@TempDir Path dir) throws Exception {
+        enterTuiMode();
+
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicBoolean interrupted = new AtomicBoolean(false);
+        Thread driver = new Thread(() -> {
+            entered.countDown();
+            try {
+                release.await(); // 可中断点:close() 的 interrupt() 应把它唤醒
+            } catch (InterruptedException e) {
+                interrupted.set(true);
+            }
+        }, "jcc-tui-goal");
+        driver.setDaemon(true);
+
+        // 反射注入(先红阶段不改生产代码):goalDriver 字段 + loop 字段
+        setPrivateField(app, "goalDriver", driver);
+        AgentLoop loop = new AgentLoop(new TestProvider(false), new ToolRegistry(),
+                PermissionGate.defaults(), Approver.alwaysAllow(),
+                Session.create(dir.resolve("b4.jsonl")), dir, null,
+                AgentLoop.DEFAULT_MAX_TOKENS, AgentLoop.DEFAULT_MAX_TURNS);
+        setPrivateField(app, "loop", loop);
+
+        driver.start();
+        assertTrue(entered.await(5, TimeUnit.SECONDS), "驱动线程应已进入等待");
+
+        app.close();
+        // 采样放在兜底清理之前:修复前未被中断的 driver 仍是 alive,断言才不会假绿
+        boolean wasInterrupted = interrupted.get();
+        boolean stillAlive = driver.isAlive();
+        boolean cancelled = cancelRequestedOf(loop);
+
+        // 兜底:修复前 driver 未被中断,放它退出,别把 daemon 线程带到下一个用例
+        release.countDown();
+        driver.join(2_000);
+
+        assertTrue(wasInterrupted,
+                "close() 必须 interrupt() 仍在运行的 goalDriver(B4 修复前收不到中断)");
+        assertFalse(stillAlive,
+                "close() 应对 goalDriver 做有界 join,与 worker 同口径,别把退出拖住");
+        assertTrue(cancelled,
+                "close() 应补一次 loop.cancelCurrentTurn(),让当前轮按取消收口");
+    }
+
+    /** 反射注入 private 字段(测试缝隙,不在生产代码里加平行实现)。 */
+    private static void setPrivateField(Object target, String name, Object value) throws Exception {
+        java.lang.reflect.Field f = target.getClass().getDeclaredField(name);
+        f.setAccessible(true);
+        f.set(target, value);
+    }
+
+    /** 反射读取 AgentLoop 的取消标志(cancelRequested 为包私有字段,跨包不可直接读)。 */
+    private static boolean cancelRequestedOf(AgentLoop loop) throws Exception {
+        java.lang.reflect.Field f = AgentLoop.class.getDeclaredField("cancelRequested");
+        f.setAccessible(true);
+        return f.getBoolean(loop);
     }
 }

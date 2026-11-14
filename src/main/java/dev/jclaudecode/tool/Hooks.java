@@ -354,10 +354,26 @@ public final class Hooks {
      * <p>stdout/stderr 必须并发排空再 waitFor:缓冲区写满会卡死子进程,
      * 这是 ProcessBuilder 的经典死锁(与 BashTool 的双流排空同一坑)。
      * 用虚拟线程排空——廉价且随主线程生命周期。
+     *
+     * <p><b>取消与超时共用一条清理路径</b>(审查第 2 批 C 路):{@code waitFor}/
+     * {@code join} 抛 {@link InterruptedException} 时,进程、三条虚拟线程、管道都还活着。
+     * 旧 {@code catch (InterruptedException)} 只 {@code interrupt()}+返回,实测残留
+     * 子进程与 3 条虚拟线程;现在两条失败出口都委托 {@link #abortAndCleanup},
+     * 不再有"同一个事实两张表,只改了一张"的窗口(批次 1 §8.2 的教训)。
      */
     private static Result runShell(String command, String stdinJson, Path cwd, long timeoutMs) {
+        // 取消路径(catch)也要访问这些资源做清理,故声明提到 try 之外、允许为 null
+        // (start() 失败时)。proc 是 final 局部量:虚拟线程 lambda 只能捕获
+        // effectively-final 变量,而 p 还要被 catch 复用,故分两个名字。
+        Process p = null;
+        Thread stdinWriter = null;
+        Thread outDrain = null;
+        Thread errDrain = null;
+        StringBuffer out = new StringBuffer();
+        StringBuffer err = new StringBuffer();
         try {
-            Process p = ShellRunner.newProcess(command, cwd).start();
+            final Process proc = ShellRunner.newProcess(command, cwd).start();
+            p = proc;
             // R517(整体审查):stdin 写入挪到虚拟线程。主线程直接 write 时,若 stdinJson
             // 大于管道缓冲(~4-64KB)且钩子脚本不消费 stdin(如 `echo ok`),write() 永久
             // 阻塞 —— waitFor(JCC_HOOK_TIMEOUT_MS) 根本执行不到,超时形同虚设,
@@ -371,49 +387,106 @@ public final class Hooks {
             //      钩子密集时可能饿死调度器;
             //   ② 提前返回会让线程在方法外继续触碰已退出的进程对象。
             // 有界 join 而非无限 join:脚本不读 stdin 时 write 可能一直阻塞,不能让它
-            // 拖住主流程 —— 超时路径主线程会显式 close 写端把它唤醒(见下方挂账 6.5)。
-            Thread stdinWriter = Thread.ofVirtual().start(() -> {
-                try (var sink = p.getOutputStream()) {
+            // 拖住主流程 —— 失败出口由 abortAndCleanup 显式 close 写端把它唤醒。
+            stdinWriter = Thread.ofVirtual().start(() -> {
+                try (var sink = proc.getOutputStream()) {
                     sink.write(stdinJson.getBytes(StandardCharsets.UTF_8));
                 } catch (IOException ignored) {
                     // 写失败(管道已断/进程已退):钩子拿不到 stdin,超时与退出码仍可判定
                 }
             });
             // R512(审查 §4.4):虚拟线程写、主线程有界 join 后读 → 必须线程安全容器
-            StringBuffer out = new StringBuffer();
-            StringBuffer err = new StringBuffer();
-            Thread outDrain = Thread.ofVirtual().start(() -> drain(p.getInputStream(), out));
-            Thread errDrain = Thread.ofVirtual().start(() -> drain(p.getErrorStream(), err));
-            boolean finished = p.waitFor(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+            outDrain = Thread.ofVirtual().start(() -> drain(proc.getInputStream(), out));
+            errDrain = Thread.ofVirtual().start(() -> drain(proc.getErrorStream(), err));
+            boolean finished = proc.waitFor(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS);
             if (!finished) {
-                p.destroyForcibly();
-                // 挂账 6.5:主线程也必须显式关闭 stdin 写端。destroyForcibly() 只保证直接
-                // 子进程被杀,若 hook 把 stdin 复制到别的 fd 并派生出仍存活的孙进程
-                // (sh -c 'exec 3<&0; sleep 100'),管道读端仍被持有 —— stdinWriter 会一直
-                // 卡在 write 上,join(1000) 超时后方法返回,虚拟线程泄漏且仍持有已销毁的
-                // Process。writer 自己的 try-with-resources 只有在它退出时才 close,
-                // 这里由主线程先强制断开,让卡住的 write 立刻抛 IOException 而收尾。
-                try {
-                    p.getOutputStream().close();
-                } catch (IOException ignored) {
-                    // 与 writer 线程 try-with-resources 的关闭可能并发,重复关闭无害
-                }
-                outDrain.join(1000);
-                errDrain.join(1000);
-                stdinWriter.join(1000);
-                return new Result(-1, out.toString(), "hook 超时(" + timeoutMs
-                        + "ms,可用 JCC_HOOK_TIMEOUT_MS 调整),已强杀");
+                // 超时:与取消共用同一清理出口,不在这里各写一份
+                return abortAndCleanup(p, stdinWriter, outDrain, errDrain,
+                        out, timeoutMs, false);
             }
             outDrain.join(1000);
             errDrain.join(1000);
             stdinWriter.join(1000);
-            return new Result(p.exitValue(), out.toString(), err.toString());
+            return new Result(proc.exitValue(), out.toString(), err.toString());
         } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return new Result(-1, "", "hook 等待被中断");
+            // 取消:进程/三条虚拟线程/管道都还活着,与超时分支共用 abortAndCleanup(...)。
+            // 不再只 interrupt()+返回 —— 那是本轮实测到的零清理缺陷(原 :411-413)。
+            return abortAndCleanup(p, stdinWriter, outDrain, errDrain,
+                    out, timeoutMs, true);
         } catch (IOException e) {
-            return new Result(-1, "", "hook 启动失败: " + e.getMessage());
+            return startupFailed(e);
         }
+    }
+
+    /**
+     * 取消 / 超时两条失败出口的<b>唯一</b>清理路径:杀进程树、断 stdin 写端、有界
+     * join 收口三条虚拟线程、恢复中断标记,并按 {@code cancelled} 返回对应 Result。
+     *
+     * <p><b>为什么只能有一个方法</b>:批次 1 §8.2 修 {@code StdioTransport} 时,
+     * 超时分支补了 {@code markBrokenAndClose()}、中断分支没补 —— 同一个事实两张表,
+     * 只改了一张。这里取消/超时都委托本方法,以后要加清理项只改一处。
+     *
+     * <p><b>中断语义</b>(参考 {@code StdioTransport.markBrokenAndClose()}):取消由
+     * {@code waitFor} 抛 {@link InterruptedException} 进入,JDK 此时已清中断标志;
+     * 若进方法就置位,下面的 {@code join(1000)} 会立刻抛 {@code InterruptedException},
+     * 三条虚拟线程来不及收口、树杀也可能不完整。故先 {@link Thread#interrupted()}
+     * 临时消费中断位,让清理完整跑完,{@code finally} 里按"是否取消 / 清理期间是否
+     * 被再次中断"原样恢复 —— 上层仍需感知这次取消。
+     *
+     * <p><b>复用批次 1 挂账 6.5 已落地的手法</b>:{@code destroyForcibly()} 只保证
+     * 直接子进程被杀;若 hook 派生出仍存活的孙进程,管道读端仍被持有,
+     * {@code stdinWriter} 会一直卡在 {@code write} 上、有界 join 超时后泄漏并持有
+     * 已销毁的 Process。显式 {@code getOutputStream().close()} 断开写端,让卡住的
+     * {@code write} 立刻抛 {@code IOException} 而收尾(不新增平行实现)。
+     * 先 {@code descendants()} 快照收掉孙进程、再 {@code destroyForcibly()} 收直接
+     * 子进程;进程读端随之关闭,主线程随后的 close 才不会被阻塞中的写端拖住。
+     *
+     * @param p           本次 hook 的进程,启动失败时为 {@code null}
+     * @param stdinWriter stdin 写入虚拟线程,可能为 {@code null}
+     * @param outDrain    stdout 排空虚拟线程,可能为 {@code null}
+     * @param errDrain    stderr 排空虚拟线程,可能为 {@code null}
+     * @param out         已排空的 stdout(超时文案原样带回)
+     * @param timeoutMs   超时阈值(超时文案原样带回)
+     * @param cancelled   true = 取消(被中断),false = 超时
+     * @return exitCode -1 的 Result,stderr 区分取消与超时
+     */
+    private static Result abortAndCleanup(Process p, Thread stdinWriter, Thread outDrain,
+                                         Thread errDrain, StringBuffer out,
+                                         long timeoutMs, boolean cancelled) {
+        boolean interrupted = Thread.interrupted();
+        try {
+            if (p != null) {
+                p.descendants().forEach(ProcessHandle::destroyForcibly);
+                p.destroyForcibly();
+                try {
+                    p.getOutputStream().close();
+                } catch (IOException ignored) {
+                    // 与 stdinWriter 的 try-with-resources 关闭可能并发,重复关闭无害
+                }
+            }
+            if (outDrain != null) outDrain.join(1000);
+            if (errDrain != null) errDrain.join(1000);
+            if (stdinWriter != null) stdinWriter.join(1000);
+        } catch (InterruptedException e) {
+            interrupted = true;   // 清理期间被再次中断:标记带回,交给 finally 恢复
+        } finally {
+            if (cancelled || interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        if (cancelled) {
+            return new Result(-1, "", "hook 等待被中断");
+        }
+        return new Result(-1, out.toString(), "hook 超时(" + timeoutMs
+                + "ms,可用 JCC_HOOK_TIMEOUT_MS 调整),已强杀");
+    }
+
+    /**
+     * 启动失败与"进程已起来、需要收口"是两类失败,不经过 {@link #abortAndCleanup}
+     * (此时没有进程、也没有虚拟线程要收),单独返回启动失败文案。
+     */
+    private static Result startupFailed(IOException e) {
+        return new Result(-1, "", "hook 启动失败: " + e.getMessage());
     }
 
     /**

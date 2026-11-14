@@ -452,7 +452,8 @@ public final class AgentLoop {
      *
      * @param userText 本轮用户输入文本;会立即写入会话
      * @param listener 流式文本增量回调,用于 TUI 实时显示;可为 null(例如压缩时的总结调用)
-     * @return 本轮出口信息:最终答复文本、执行的工具轮数、停因与上下文占用状态
+     * @return 本轮出口信息:最终答复文本、执行的工具轮数、停因与上下文占用状态;
+     *         用户在流期间取消时停因记 {@code cancelled},只保留已产出文本(见成功路径取消检查点)
      * @throws IOException          模型请求失败、网络/协议错误,或会话消息落盘失败
      * @throws InterruptedException 用户中断(Ctrl+C,FR-02);线程中断标记会被保留
      */
@@ -515,8 +516,13 @@ public final class AgentLoop {
             // 流式增量跟踪(实测缺陷):provider.stream 失败重试会整体重发请求,
             // 若监听器已把前半段文本推给终端,重试后同段内容会再次流入,造成 UI 重复输出。
             // 因此包装一层计数装饰器,记录"是否已产出过非空增量"。
-            DeltaTrackingListener trackedListener =
-                    listener == null ? null : new DeltaTrackingListener(listener, () -> cancelRequested);
+            // B2(P2):取消轮询 listener 与 UI 增量 listener 解耦 —— 无论外部是否传 listener,
+            // 都构造内部 DeltaTrackingListener,让 provider 相位始终有 isCancelled() 的消费者;
+            // listener==null 时 delegate 用 noop(只影响增量回调不推给用户),不影响取消链路。
+            // 修复前 listener==null → trackedListener==null → provider 的
+            // "if (listener != null && listener.isCancelled())" 短路,ESC 在 provider 相位 100% 失效。
+            DeltaTrackingListener trackedListener = new DeltaTrackingListener(
+                    listener == null ? (text -> { }) : listener, () -> cancelRequested);
             AssistantTurn turn = null;
             IOException lastException = null;
             // 单轮总时长守卫起点(外部 review P1):记在重试循环外,按"整个 turn 的所有 attempt 累计"
@@ -532,7 +538,14 @@ public final class AgentLoop {
                     // 停因记 "cancelled";不重试、不视为错误
                     return finishTurn(finishCancelledTurn(trackedListener, toolTurns));
                 } catch (IOException e) {
-                    if (trackedListener != null && trackedListener.streamedAnyDelta) {
+                    // B1(P1):取消优先于重试。ESC 已置位时,哪怕遇到可重试的 429/网络错误,
+                    // 也不得再发第二次请求、更不得为它睡退避 —— 统一按 cancelled 收口
+                    // (与 CancellationException 分支同口径)。修复前这里只判 streamedAnyDelta
+                    // 与 WithRetry.shouldRetry,全程不读 cancelRequested。
+                    if (cancelRequested) {
+                        return finishTurn(finishCancelledTurn(trackedListener, toolTurns));
+                    }
+                    if (trackedListener.streamedAnyDelta) {
                         // 已向终端输出过增量:重试必然导致同段内容重复输出,放弃重试直接抛原异常。
                         // session 不受影响 —— assistant 消息只在成功后才落盘。
                         throw e;
@@ -558,6 +571,19 @@ public final class AgentLoop {
             }
             if (turn == null) {
                 throw lastException != null ? lastException : new IOException("重试耗尽,无有效响应");
+            }
+
+            // B1(P1):成功路径的取消检查点。provider 可能没走协作式取消读循环(直接返回
+            // end_turn、或取消发生在最后一帧之后),但 ESC 已在流期间置位 —— 修复前本段
+            // 没有任何检查,ESC 彻底无效,完整答复照常返回,残留标志还被下一轮开头清零吞掉。
+            //
+            // 产品语义:流期间用户按了 ESC,取消意图即成立。即使这一轮 turn 已完整产出,
+            // 也不把 end_turn 当作正常结果呈现,而是按"部分输出保留"口径收口 ——
+            // finishCancelledTurn 把已产出的增量文本作为 assistant 消息落盘(下一轮请求
+            // 合法携带),停因记 cancelled,不返回完整答复、不继续后续工具轮;取消不是
+            // 错误,不抛异常、不计失败,与 provider 相位/工具相位的取消口径一致。
+            if (cancelRequested) {
+                return finishTurn(finishCancelledTurn(trackedListener, toolTurns));
             }
 
             Message assistantMessage = Message.assistant(turn.blocks());
@@ -1305,6 +1331,9 @@ public final class AgentLoop {
      * Listener 装饰器:记录是否已产出过非空文本增量(实测缺陷修复)。
      * AgentLoop 的重试判定用它区分"请求还没吐字就失败"(可安全重试)与
      * "流中途断开、终端已有前半段输出"(重试会重复输出,必须放弃)。
+     *
+     * <p>B2:无论外部 listener 是否为 null 都构造本装饰器 —— delegate 可为 noop,
+     * 但 {@link #isCancelled()} 的轮询链路始终存在,取消不再依赖 UI 增量回调。
      */
     /**
      * R456(G84):取消请求标志。由 TUI 的取消键(ESC)在 worker 线程运行中置位,

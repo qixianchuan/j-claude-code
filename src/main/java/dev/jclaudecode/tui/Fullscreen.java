@@ -1963,7 +1963,7 @@ public final class Fullscreen implements AutoCloseable {
     }
 
     /**
-     * 退出清理:停循环 → 中断并等待 worker → 关闭 MCP → 还原终端。
+     * 退出清理:停循环 → 中断并等待 worker / goal 驱动线程 → 关闭 MCP → 还原终端。
      *
      * <p>顺序有讲究:必须先退出事件循环再动终端,否则主线程还在往已关闭的终端写;
      * 且终端属性还原放在 {@code finally} 里——即使 {@code exit_ca_mode} 抛出
@@ -1978,6 +1978,24 @@ public final class Fullscreen implements AutoCloseable {
             worker.interrupt();
             try {
                 worker.join(2000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        // B4(P2):goal 驱动线程(jcc-tui-goal,见字段 goalDriver)同样要在退出时被收口。
+        // 修复前 close() 只中断 worker:终端已还原、MCP 已关闭,而驱动线程可能仍在
+        // 发网络请求 / 写 session 转写。/goal stop 快路径(见 hSlashGoal)特意补了
+        // loop.cancelCurrentTurn(),退出路径却漏了 —— 这里与 worker 同口径:
+        // 先 cancelCurrentTurn() 让当前轮按 cancelled 收口(协作式取消),再 interrupt()
+        // 打断网络/闩等阻塞点,最后有界 join,不把退出拖住。
+        Thread driver = goalDriver;
+        if (driver != null && driver.isAlive()) {
+            if (loop != null) {
+                loop.cancelCurrentTurn();
+            }
+            driver.interrupt();
+            try {
+                driver.join(2000);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }

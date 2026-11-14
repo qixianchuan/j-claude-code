@@ -8,6 +8,7 @@ import dev.jclaudecode.loop.AgentLoop;
 import dev.jclaudecode.loop.Approver;
 import dev.jclaudecode.model.ContentBlock;
 import dev.jclaudecode.session.Session;
+import dev.jclaudecode.tool.GoalState;
 import dev.jclaudecode.tool.GoalValidator;
 import dev.jclaudecode.tool.PermissionGate;
 import dev.jclaudecode.tool.ToolRegistry;
@@ -19,6 +20,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -109,5 +111,79 @@ class GoalRunnerStopRaceTest {
         assertTrue(out.stream().anyMatch(s -> s.contains("目标已停止")), "stop 应给出用户提示");
         assertTrue(out.stream().noneMatch(s -> s.contains("[goal 终态]")), "stop 不是终态,不得打印终态文案");
         assertTrue(out.stream().noneMatch(s -> s.contains("异常中断")), "runOnce 正常返回,不应误报中断");
+    }
+
+    /**
+     * B3(P2):while 条件与循环后收尾的单读快照回归(R537 残留窗口)。
+     *
+     * <p>修复前 {@code while (goal != null && goal.status() == PURSUING)} 与循环后的
+     * {@code if (goal != null && goal.status().isTerminal())} 都是两次独立 volatile 读:
+     * 第一次读到非 null 后,若 /goal stop 在两次读之间把 goal 置 null,第二次
+     * {@code goal.status()} 即 NPE,驱动线程裸死。R537 只修了循环体,这两处被明确留作
+     * "继续读原字段"(notes/445:39)。
+     *
+     * <p>本用例用反射高频翻转 goal 字段(模拟 stop 与推进线程并发),驱动线程反复求值
+     * while 条件与收尾;用一个恒为 PAUSED 的状态让循环体不执行(无 runOnce/落盘开销),
+     * 于是几十万次里双读窗口被反复命中。裸线程异常 JUnit 不会失败,故自行接住
+     * (沿用 {@link #stopDuringRunningTurnDoesNotKillDriverThread} 的手法)。
+     * 修复后两处都用入口快照 g,只解引用一次,任何翻转都不 NPE。
+     */
+    @Test
+    void whileConditionAndTailAreNpeFreeUnderConcurrentGoalFlip(@TempDir Path dir) throws Exception {
+        ToolRegistry tools = new ToolRegistry();
+        TestProvider provider = new TestProvider(false);
+        AgentLoop loop = new AgentLoop(provider, tools, PermissionGate.defaults(),
+                Approver.alwaysAllow(), Session.open(dir.resolve("s.jsonl")), dir, null,
+                AgentLoop.DEFAULT_MAX_TOKENS, AgentLoop.DEFAULT_MAX_TURNS);
+        // out 用 noop:收尾打印在高频压测下会膨胀列表,且本用例只关心"不抛异常"
+        GoalRunner runner = new GoalRunner(loop, tools, PASS, s -> { }, 1_000_000);
+
+        java.lang.reflect.Field goalField = GoalRunner.class.getDeclaredField("goal");
+        goalField.setAccessible(true);
+        java.lang.reflect.Method runLoop = GoalRunner.class.getDeclaredMethod("runLoop");
+        runLoop.setAccessible(true);
+
+        // 恒为 PAUSED:while 条件第一次读非 null、第二次读 status!=PURSUING → 循环体不执行,
+        // 但 while 条件与收尾的双读仍各求值一次,可高频压测
+        GoalState paused = new GoalState("高频翻转", 1_000_000);
+        paused.pause();
+
+        final int rounds = 200_000;
+        final Throwable[] failure = new Throwable[1];
+        final AtomicBoolean flipping = new AtomicBoolean(true);
+
+        Thread flipper = new Thread(() -> {
+            while (flipping.get()) {
+                // 模拟 /goal stop(置 null)与推进线程并发;两次 Field.set 不留停顿,
+                // 把"第一次读到非 null、第二次读变 null"的窗口拉到最高频
+                try {
+                    goalField.set(runner, null);
+                    goalField.set(runner, paused);
+                } catch (IllegalAccessException e) {
+                    throw new RuntimeException(e);
+                }
+            }
+        }, "goal-flipper");
+        flipper.setDaemon(true);
+        flipper.start();
+
+        Thread driver = new Thread(() -> {
+            try {
+                for (int i = 0; i < rounds; i++) {
+                    runLoop.invoke(runner); // 生产同一个 runLoop,每次求值 while 条件 + 收尾
+                }
+            } catch (Throwable t) {
+                failure[0] = t; // 裸线程异常 JUnit 不失败,必须自己接住
+            }
+        }, "jcc-tui-goal");
+        driver.setDaemon(true);
+        driver.start();
+
+        driver.join(30_000);
+        flipping.set(false);
+        flipper.join(5_000);
+
+        assertNull(failure[0],
+                "while 条件/收尾修复前会在并发置 null 窗口内 NPE 裸死;单读快照后应归零");
     }
 }

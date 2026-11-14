@@ -439,7 +439,8 @@ public final class HttpTransport implements Transport {
      * {@code close()} 置 {@code closed} 并中断本线程:阻塞在 {@code put} 上的中断会以
      * {@link InterruptedException} 退出,阻塞在 {@code readLine} 上的则由关闭底层流放出。
      * 空闲超时(审查 §8.3)由 {@code net/IdleGuard} 从外部关流,同样以 IOException 走到
-     * 下面的 finally —— 这条 finally 是"下行流已死"唯一可靠的终态出口,不能省。
+     * 下面的 finally —— 这条 finally 是"下行流已死"唯一可靠的终态出口,也是唯一能覆盖
+     * 全部收尾出口的冲刷点(F1),不能省。
      */
     private void drainGetStream(BufferedReader in) {
         try {
@@ -450,16 +451,19 @@ public final class HttpTransport implements Transport {
                     pushQueue.put(ev.data()); // 有界队列,满则阻塞等待消费
                 }
             }
-            // R491:同样冲刷流尾残帧 —— 否则 server 最后一条推送(未补空行)静默丢失
-            SseFrameParser.SseEvent tail = getParser.flush();
-            if (tail != null && tail.data() != null && !tail.data().isBlank()) {
-                pushQueue.put(tail.data());
-            }
         } catch (IOException ignored) {
             // 流被 close() 关闭或网络中断:退出线程(notes/35 D6,不重试)
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt(); // close() 中断:恢复中断位并退出
         } finally {
+            // F1(批次2)/R491:冲刷流尾残帧必须覆盖<b>全部</b>收尾出口 —— 正常 EOF、
+            // readLine 抛 IOException(空闲超时 / close() 关流 / 网络中断)、put 被中断、
+            // 以及 closed 置位提前退出。此前它只写在 try 内 while 之后,异常出口经
+            // catch→finally 会把冲刷整段跳过,最后一条不带空行的推送(如
+            // notifications/tools/list_changed)永久滞留在解析器里,pollPush() 收不到。
+            // finally 是"下行流已死"唯一可靠的统一出口;flush() 幂等(无残帧返回 null),
+            // 这里只调一次,不会重复产出。
+            flushGetStreamTail();
             // R512(审查 §4.6):流断开(网络中断 / LB 空闲断流 / server 关闭)后必须置终态。
             // 此前 finally 只 close(in) 而不动标志:getIn 仍非 null、getStreamUnavailable 仍为
             // false,上层看起来"下行流还活着",而守护线程其实已经退出 —— server 主动推送
@@ -474,6 +478,33 @@ public final class HttpTransport implements Transport {
             try {
                 in.close();
             } catch (IOException ignored) {
+            }
+        }
+    }
+
+    /**
+     * 冲刷 GET 下行流的流尾半帧并入推送队列(只在 {@code drainGetStream} 的 finally 调一次)。
+     *
+     * <p>为什么单独处理中断位:{@code close()} 在关掉底层流之后还会 {@code interrupt()} 本守护
+     * 线程;若中断位在 {@link java.util.concurrent.ArrayBlockingQueue#put} 之前被置,{@code put}
+     * 的 {@code lockInterruptibly} 会立即抛 {@link InterruptedException},刚冲刷出的半帧又丢掉
+     * —— 异常出口补了 {@code flush()} 却仍收不到,正是这种隐蔽竞态。故临时消费中断位、冲刷完
+     * 在 finally 原样恢复(与 {@code StdioTransport#markBrokenAndClose} 的 8.2 纪律同款):
+     * 既保住帧,也不吞掉"曾被中断"这个事实。
+     */
+    private void flushGetStreamTail() {
+        SseFrameParser.SseEvent tail = getParser.flush();
+        if (tail == null || tail.data() == null || tail.data().isBlank()) {
+            return;
+        }
+        boolean interrupted = Thread.interrupted();
+        try {
+            pushQueue.put(tail.data());
+        } catch (InterruptedException e) {
+            interrupted = true;
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
             }
         }
     }

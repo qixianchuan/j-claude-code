@@ -1,6 +1,7 @@
 package dev.jclaudecode.net;
 
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 网络超时统一配置(notes/335,学自 soloncode-ref 的 {@code GeneralGroupDo.*Retries} 与
@@ -17,6 +18,13 @@ import java.util.Map;
  *   <li>{@code JCC_API_IDLE_TIMEOUT_MS} —— 流内最长无数据时间(SSE 与网页抓取共用),默认 120000;{@code <=0} 关闭</li>
  *   <li>{@code JCC_MCP_STDIO_TIMEOUT_MS} —— MCP stdio 读一行的最长等待,默认 120000;{@code <=0} 关闭</li>
  * </ul>
+ *
+ * <p><b>{@code 0} 的语义按档区分(批次 2 F2)</b>:idle/stdio 两档把 {@code 0} 当"禁用"开关
+ * ({@code IdleGuard.wrap} 的 {@code <=0} 原样返回、{@code StdioTransport} 的
+ * {@code timeout<=0} 走直读),解析层必须原样放行;connect/response 两档的下游是 JDK
+ * {@code Duration},{@code Duration.ZERO} 会被 {@code HttpClient.Builder.connectTimeout} /
+ * {@code HttpRequest.Builder.timeout} 拒收并在构造期抛 {@code IllegalArgumentException},
+ * 故这两档的 {@code 0} 一律回退本档默认值 —— 这正是"非法值回退默认并告警,不因配错而崩"。
  */
 public final class Timeouts {
 
@@ -29,15 +37,52 @@ public final class Timeouts {
     /** MCP stdio 读行默认 2 分钟。 */
     public static final long DEFAULT_STDIO_MS = 120_000L;
 
+    /**
+     * 取值会被直接交给 JDK {@code Duration} 的两档配置键。
+     *
+     * <p>为什么按键区分:四档共用 {@link #readEnvFrom(Map, String, long)} 解析,而 {@code 0}
+     * 对 idle/stdio 是合法的"禁用"、对这两档是致命值,解析层必须分辨,不能一刀切。
+     */
+    private static final Set<String> DURATION_KEYS = Set.of(
+            "JCC_API_CONNECT_TIMEOUT_MS", "JCC_API_RESPONSE_TIMEOUT_MS");
+
     private Timeouts() {
     }
 
+    /**
+     * 建连超时(毫秒);返回值恒 {@code > 0},{@code 0}/负数/非法值一律回退
+     * {@link #DEFAULT_CONNECT_MS}。
+     *
+     * <p>为什么出口显式兜一次:8 个调用点一律写 {@code Duration.ofMillis(connectMillis())}
+     * 再交给 {@code HttpClient.Builder.connectTimeout},{@code Duration.ZERO} 会在构造期抛
+     * {@link IllegalArgumentException}。归一规则集中在 {@link #positiveOrDef(long, long)},
+     * 解析层与出口共用一份判断,不放"同一个事实两张表"。
+     */
     public static long connectMillis() {
-        return readEnv("JCC_API_CONNECT_TIMEOUT_MS", DEFAULT_CONNECT_MS);
+        return positiveOrDef(readEnv("JCC_API_CONNECT_TIMEOUT_MS", DEFAULT_CONNECT_MS),
+                DEFAULT_CONNECT_MS);
     }
 
+    /**
+     * 等响应头超时(毫秒);返回值恒 {@code > 0},同 {@link #connectMillis()} 的归一语义
+     * (下游是 {@code HttpRequest.Builder.timeout},同样拒收 {@code Duration.ZERO})。
+     */
     public static long responseMillis() {
-        return readEnv("JCC_API_RESPONSE_TIMEOUT_MS", DEFAULT_RESPONSE_MS);
+        return positiveOrDef(readEnv("JCC_API_RESPONSE_TIMEOUT_MS", DEFAULT_RESPONSE_MS),
+                DEFAULT_RESPONSE_MS);
+    }
+
+    /**
+     * 交给 JDK {@code Duration} 的毫秒值必须 {@code > 0}:{@code <=0} 回退本档默认值。
+     *
+     * <p>为什么:{@code HttpClient.Builder.connectTimeout(Duration.ZERO)} 与
+     * {@code HttpRequest.Builder.timeout(Duration.ZERO)} 都抛
+     * {@code IllegalArgumentException: Invalid duration: PT0S}。类注释承诺"非法值回退默认
+     * 并告警,不因配错而崩",而 {@code 0} 在 {@code Duration} 语境正是非法值。
+     * 解析层({@link #readEnvFrom})与两个出口共用这一份规则,避免两处各写一份而漏改。
+     */
+    private static long positiveOrDef(long v, long def) {
+        return v <= 0 ? def : v;
     }
 
     public static long idleMillis() {
@@ -92,6 +137,12 @@ public final class Timeouts {
             long v = Long.parseLong(raw.strip());
             if (v < 0) {
                 return def;
+            }
+            // 为什么按键分:0 对 idle/stdio 是"禁用"开关,必须原样放行;对 connect/response
+            // 是把 Duration.ZERO 交给 JDK 的致命值,归一回默认。在这里统一拦,8+4 个调用点
+            // 不必各自判断(逐个改易漏),"注入环境变量表"的测试接缝也覆盖得到这条契约。
+            if (DURATION_KEYS.contains(key)) {
+                return positiveOrDef(v, def);
             }
             return v;
         } catch (NumberFormatException e) {

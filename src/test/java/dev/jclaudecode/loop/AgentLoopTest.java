@@ -21,8 +21,11 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -445,5 +448,127 @@ class AgentLoopTest {
         // 无增量产出时重试行为不变:含首次共 MAX_ATTEMPTS 次
         assertEquals(WithRetry.MAX_ATTEMPTS, provider.calls.get(),
                 "未产出增量时仍应按 MAX_ATTEMPTS 正常重试");
+    }
+
+    // ---- B 路(第 2 批)取消链路回归 ----
+
+    /**
+     * B1(P1):取消标志已置位时,重试链不得再发第二次请求。
+     *
+     * <p>修复前 {@code catch (IOException)} 全程不读 {@code cancelRequested}:ESC 已置位
+     * 仍会按 429 发满 MAX_ATTEMPTS 次请求、睡退避,最后抛 IOException(而非 cancelled)。
+     * 修复后在 catch 开头补一次取消判定,命中统一走 {@code finishCancelledTurn}。
+     */
+    @Test
+    void cancelDuringRetryableIOExceptionSendsNoSecondRequest(@TempDir Path dir) throws Exception {
+        Session session = Session.create(dir.resolve("s.jsonl"));
+        AtomicInteger calls = new AtomicInteger();
+        AtomicReference<AgentLoop> loopRef = new AtomicReference<>();
+        ChatProvider provider = new ChatProvider() {
+            @Override
+            public ProviderInfo info() {
+                return new ProviderInfo("test", "test", "test");
+            }
+
+            @Override
+            public AssistantTurn stream(TurnRequest r, ChatProvider.Listener l) throws IOException {
+                calls.incrementAndGet();
+                // 模拟 ESC 在 provider 相位把取消标志置位
+                loopRef.get().cancelCurrentTurn();
+                // 可重试 429,Retry-After: 0 免退避,便于断言"没有第二次请求"
+                throw new HttpStatusException(429, Map.of("retry-after", "0"), "rate limited");
+            }
+        };
+        AgentLoop loop = plainLoop(provider, session, dir);
+        loopRef.set(loop);
+
+        AgentLoop.TurnResult result = assertDoesNotThrow(() -> loop.runOnce("hi", null),
+                "取消后应以 cancelled 收口,不得重试耗尽后抛 IOException");
+
+        assertEquals("cancelled", result.stopReason(),
+                "取消 + 可重试 IOException 必须以 cancelled 收口");
+        assertEquals(1, calls.get(),
+                "取消 + 可重试 IOException 不得再发第二次请求");
+    }
+
+    /**
+     * B1(P1):provider 正常返回(未抛 CancellationException)但 ESC 已置位时,
+     * 成功路径也不得把 end_turn 的完整答复返回给用户。
+     *
+     * <p>产品语义(写进生产注释):流期间用户按了 ESC,取消意图就成立 —— 即使模型这一轮
+     * 已经把整段文本吐完,也按"部分输出保留"口径收口:保留已产出文本、停因 cancelled,
+     * 不返回完整答复、不继续后续工具轮。修复前成功路径没有任何取消检查点,ESC 彻底无效。
+     */
+    @Test
+    void cancelDuringSuccessfulStreamDoesNotReturnEndTurn(@TempDir Path dir) throws Exception {
+        Session session = Session.create(dir.resolve("s.jsonl"));
+        AtomicReference<AgentLoop> loopRef = new AtomicReference<>();
+        ChatProvider provider = new ChatProvider() {
+            @Override
+            public ProviderInfo info() {
+                return new ProviderInfo("test", "test", "test");
+            }
+
+            @Override
+            public AssistantTurn stream(TurnRequest r, ChatProvider.Listener l) {
+                // 流期间 ESC 置位;provider 仍"正常"返回 end_turn,不抛 CancellationException
+                loopRef.get().cancelCurrentTurn();
+                if (l != null) {
+                    l.onTextDelta("完整答复");
+                }
+                return new AssistantTurn(List.of(new ContentBlock.Text("完整答复")), "end_turn");
+            }
+        };
+        AgentLoop loop = plainLoop(provider, session, dir);
+        loopRef.set(loop);
+
+        AgentLoop.TurnResult result = loop.runOnce("hi", null);
+
+        assertEquals("cancelled", result.stopReason(),
+                "成功路径取消时不得以 end_turn 返回完整答复(ESC 必须有效)");
+        assertTrue(result.finalText().contains("完整答复"),
+                "成功路径取消应保留已产出文本,与部分输出保留一致");
+    }
+
+    /**
+     * B2(P2):{@code runOnce(userText, null)} 时取消轮询链路不得消失。
+     *
+     * <p>修复前 {@code trackedListener = listener == null ? null : ...},provider 里
+     * {@code if (listener != null && listener.isCancelled())} 因此没有消费者,ESC 100% 失效。
+     * 修复后始终构造内部 DeltaTrackingListener(delegate 可为 noop),使 listener==null
+     * 只影响增量回调、不影响取消链路。
+     */
+    @Test
+    void runOnceWithNullListenerStillHonoursCancel(@TempDir Path dir) throws Exception {
+        Session session = Session.create(dir.resolve("s.jsonl"));
+        AtomicBoolean sawCancelledPoll = new AtomicBoolean(false);
+        AtomicReference<AgentLoop> loopRef = new AtomicReference<>();
+        ChatProvider provider = new ChatProvider() {
+            @Override
+            public ProviderInfo info() {
+                return new ProviderInfo("test", "test", "test");
+            }
+
+            @Override
+            public AssistantTurn stream(TurnRequest r, ChatProvider.Listener l) {
+                loopRef.get().cancelCurrentTurn();
+                // 真实 provider 的协作式取消:轮询 listener.isCancelled(),命中抛 CancellationException
+                if (l != null && l.isCancelled()) {
+                    sawCancelledPoll.set(true);
+                    throw new java.util.concurrent.CancellationException("用户取消了本轮");
+                }
+                return new AssistantTurn(List.of(new ContentBlock.Text("正常答复")), "end_turn");
+            }
+        };
+        AgentLoop loop = plainLoop(provider, session, dir);
+        loopRef.set(loop);
+
+        // 关键:listener 传 null —— 修复前取消轮询 listener 整个消失
+        AgentLoop.TurnResult result = loop.runOnce("hi", null);
+
+        assertEquals("cancelled", result.stopReason(),
+                "listener=null 时 ESC 仍必须生效(取消轮询 listener 与 UI 增量 listener 解耦)");
+        assertTrue(sawCancelledPoll.get(),
+                "provider 应能经 listener.isCancelled() 轮询到取消,而不是只靠成功路径兜底");
     }
 }
