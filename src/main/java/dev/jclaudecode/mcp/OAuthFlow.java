@@ -152,9 +152,7 @@ final class OAuthFlow {
                                          String code, String verifier,
                                          String redirectUri) throws IOException {
         try {
-            // 代理(notes/334):OAuth 换 token 走出网,与 MCP 主链路同口径
-            HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofMillis(dev.jclaudecode.net.Timeouts.connectMillis()))
-                    .proxy(dev.jclaudecode.net.ProxySettings.fromEnv()).build();
+            // 复用共享 HttpClient(见 HttpHolder):别按刷新次数新建 selector 线程
             String body = "grant_type=authorization_code"
                     + "&code=" + urlEncode(code)
                     + "&client_id=" + urlEncode(clientId)
@@ -165,7 +163,7 @@ final class OAuthFlow {
                     .header("Content-Type", "application/x-www-form-urlencoded")
                     .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
                     .build();
-            HttpResponse<String> resp = http.send(request, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> resp = HttpHolder.CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
             if (resp.statusCode() != 200) {
                 throw new IOException("OAuth token exchange HTTP " + resp.statusCode() + ": "
                         + dev.jclaudecode.tool.TruncateService.safeCut(resp.body(), 200));
@@ -197,9 +195,7 @@ final class OAuthFlow {
     public static TokenPair refreshToken(String tokenEndpoint, String clientId,
                                           String refreshToken) throws IOException {
         try {
-            // 代理(notes/334):OAuth 换 token 走出网,与 MCP 主链路同口径
-            HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofMillis(dev.jclaudecode.net.Timeouts.connectMillis()))
-                    .proxy(dev.jclaudecode.net.ProxySettings.fromEnv()).build();
+            // 复用共享 HttpClient(见 HttpHolder):别按刷新次数新建 selector 线程
             String body = "grant_type=refresh_token"
                     + "&refresh_token=" + urlEncode(refreshToken)
                     + "&client_id=" + urlEncode(clientId);
@@ -208,7 +204,7 @@ final class OAuthFlow {
                     .header("Content-Type", "application/x-www-form-urlencoded")
                     .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
                     .build();
-            HttpResponse<String> resp = http.send(request, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> resp = HttpHolder.CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
             if (resp.statusCode() != 200) {
                 throw new IOException("OAuth refresh HTTP " + resp.statusCode() + ": "
                         + dev.jclaudecode.tool.TruncateService.safeCut(resp.body(), 200));
@@ -230,5 +226,26 @@ final class OAuthFlow {
         } catch (Exception e) {
             throw new IOException("OAuth refresh failed: " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * 共享 HttpClient(第 3 批 C 路 C2):token 交换/刷新复用同一实例,不再各自新建。
+     *
+     * <p>为什么必须共享:此前 {@code exchangeCode} / {@code refreshToken} 每次都在方法内
+     * {@code HttpClient.newBuilder()...build()} 且从不 close,JDK 每实例一个 selector 线程 +
+     * 连接池;小 {@code expires_in} 时按刷新次数<b>无界</b>累积。这与 {@link HttpTransport}
+     * 的已知取舍不同 —— 后者的实例数受 MCP 配置条目数限制(有界),这里是按刷新次数无界,
+     * 不能沿用"不 close"的取舍。
+     *
+     * <p>为什么用嵌套 Holder 延迟初始化:本类大量方法(parseChallenge/pkcePair/authorizeUrl/
+     * newState)是纯函数,类被它们加载时不应平白多起一个 selector 线程;只有真正走到 token
+     * 往返才初始化。代理配置在初始化时读一次 {@code ProxySettings.fromEnv()},与
+     * {@link HttpTransport} 构造时同口径(环境变量运行期不变)。
+     */
+    private static final class HttpHolder {
+        static final HttpClient CLIENT = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofMillis(dev.jclaudecode.net.Timeouts.connectMillis()))
+                .proxy(dev.jclaudecode.net.ProxySettings.fromEnv())
+                .build();
     }
 }

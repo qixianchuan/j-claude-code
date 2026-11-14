@@ -134,6 +134,11 @@ public final class HttpTransport implements Transport {
      * 只是因为 {@code java.net.http} 的实现细节才"侥幸"没出事。
      */
     private InputStream legacyRawIn = null;
+    /**
+     * LEGACY GET SSE 流的帧解析器:必须是实例字段 —— 旧协议一条流跨多次
+     * {@code receiveLine()} 读取,解析器状态必须跨调用保持(局部变量会随栈帧销毁)。
+     * 每条新流在 {@link #openLegacyStream()} 里重置为全新实例,因此同样不跨流复用。
+     */
     private SseFrameParser legacyParser = new SseFrameParser();
 
     // GET 下行流(round 34 / notes/35 D1~D6):NEW 模式握手后另开 GET SSE 流,
@@ -149,6 +154,13 @@ public final class HttpTransport implements Transport {
      * 关它会连带关掉底层响应流并让空闲看门狗退出,close() 的语义不变。
      */
     private InputStream getRawIn = null;
+    /**
+     * GET 下行流<b>当前</b>使用的帧解析器(C4):字段保留只是作为"当前流解析器"的观察窗,
+     * 供流尾半帧纪律测试反射读取;真正喂行/冲刷都在 {@code drainGetStream} 里用<b>每流局部
+     * 变量</b>完成。每条流开流时把字段指向该流的新实例,一个 {@link SseFrameParser} 有内部
+     * 累积状态、只服务一条流,绝不跨流复用 —— 因此"不串包"不再依赖
+     * {@code getStreamUnavailable} 终态永不重开这一隐含不变量。
+     */
     private SseFrameParser getParser = new SseFrameParser();
     /**
      * 推送队列:并发安全由 {@link java.util.concurrent.ArrayBlockingQueue} 这一个容器统一承担,
@@ -162,6 +174,10 @@ public final class HttpTransport implements Transport {
      * GET 下行流降级终态标志(server 明确不支持 GET 下行流,反复探测只是浪费连接)。
      * 405/非 200 或网络异常后置位,此后 {@code maybeOpenGetStream} 永不再发 GET——
      * 连接由 HttpClient 池管理,置位只是不再重试。
+     *
+     * <p>C4:全文件 4 处置 true、无处置回 false,这是"不发第二条 GET 流"的终态纪律;
+     * 但它<b>不再</b>是"帧不串包"的前提 —— 每条流都用全新 {@link SseFrameParser}
+     * (见 {@link #getParser}),即便将来允许重连也不会跨流复用解析器。
      */
     private volatile boolean getStreamUnavailable;
     /** 关闭标志:{@code close()} 置位,守护线程看到后退出循环(即使流尚未 EOF)。 */
@@ -389,8 +405,14 @@ public final class HttpTransport implements Transport {
             BufferedReader in = new BufferedReader(
                     new InputStreamReader(guarded, StandardCharsets.UTF_8));
             getRawIn = guarded;
+            // C4:每条 GET 下行流用一个全新的局部解析器,绝不跨流复用(串包根因)。
+            // getParser 字段保留为"当前流解析器"的观察窗(供纪律测试反射读),指向的就是
+            // 下面传给守护线程的同一个实例;必须在 t.start() 之前赋值,由 Thread.start 的
+            // happens-before 保证守护线程拿到确定实例。
+            SseFrameParser parser = new SseFrameParser();
+            getParser = parser;
             getIn = in; // 先赋值:守护线程与 close 可能并发,持锁读
-            Thread t = new Thread(() -> drainGetStream(in), "jcc-mcp-get-stream");
+            Thread t = new Thread(() -> drainGetStream(in, parser), "jcc-mcp-get-stream");
             t.setDaemon(true); // 守护线程:不阻止 JVM 退出(notes/35 D6 线程纪律)
             getThread = t;
             t.start();
@@ -442,11 +464,11 @@ public final class HttpTransport implements Transport {
      * 下面的 finally —— 这条 finally 是"下行流已死"唯一可靠的终态出口,也是唯一能覆盖
      * 全部收尾出口的冲刷点(F1),不能省。
      */
-    private void drainGetStream(BufferedReader in) {
+    private void drainGetStream(BufferedReader in, SseFrameParser parser) {
         try {
             String line;
             while (!closed && (line = in.readLine()) != null) {
-                SseFrameParser.SseEvent ev = getParser.feedLine(line);
+                SseFrameParser.SseEvent ev = parser.feedLine(line);
                 if (ev != null && ev.data() != null && !ev.data().isBlank()) {
                     pushQueue.put(ev.data()); // 有界队列,满则阻塞等待消费
                 }
@@ -463,7 +485,7 @@ public final class HttpTransport implements Transport {
             // notifications/tools/list_changed)永久滞留在解析器里,pollPush() 收不到。
             // finally 是"下行流已死"唯一可靠的统一出口;flush() 幂等(无残帧返回 null),
             // 这里只调一次,不会重复产出。
-            flushGetStreamTail();
+            flushGetStreamTail(parser);
             // R512(审查 §4.6):流断开(网络中断 / LB 空闲断流 / server 关闭)后必须置终态。
             // 此前 finally 只 close(in) 而不动标志:getIn 仍非 null、getStreamUnavailable 仍为
             // false,上层看起来"下行流还活着",而守护线程其实已经退出 —— server 主动推送
@@ -492,8 +514,8 @@ public final class HttpTransport implements Transport {
      * 在 finally 原样恢复(与 {@code StdioTransport#markBrokenAndClose} 的 8.2 纪律同款):
      * 既保住帧,也不吞掉"曾被中断"这个事实。
      */
-    private void flushGetStreamTail() {
-        SseFrameParser.SseEvent tail = getParser.flush();
+    private void flushGetStreamTail(SseFrameParser parser) {
+        SseFrameParser.SseEvent tail = parser.flush();
         if (tail == null || tail.data() == null || tail.data().isBlank()) {
             return;
         }
