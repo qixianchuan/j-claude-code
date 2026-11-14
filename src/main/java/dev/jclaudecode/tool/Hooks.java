@@ -56,6 +56,15 @@ public final class Hooks {
     private final SettingsManager.HooksSettings rules;
     private final Path cwd;
     private final ProcessStarter starter;
+    /**
+     * 观测接缝(批次 6 §2.7):{@link #sessionStart} 被<b>调用</b>的次数。
+     *
+     * <p><b>为什么数调用而不是数异步 starter</b>:真正的 hook 执行是 fire-and-forget
+     * 线程,去数它的命令就得赌时序;而"某个 AgentLoop 是否又触发了一次会话启动"
+     * 是构造期的同步事实,数入口调用即可确定性断言「一次会话恰好一次」。
+     */
+    private final java.util.concurrent.atomic.AtomicInteger sessionStartCalls =
+            new java.util.concurrent.atomic.AtomicInteger();
 
     /** 测试接缝:规则与进程启动可注入(超时属于生产实现细节,由 load 的 lambda 携带)。 */
     Hooks(SettingsManager.HooksSettings rules, Path cwd, ProcessStarter starter) {
@@ -65,11 +74,32 @@ public final class Hooks {
     }
 
     /**
+     * 测试接缝(批次 6 §2.7):可替换的 load 工厂,生产恒为 {@link #loadInternal}。
+     *
+     * <p><b>为什么需要</b>:{@link #load} 是静态入口,测试进程内无法拦截"子代理是否又
+     * 读了一遍两层 settings.json"。注入"始终返回同一个计数实例"的工厂后,就能用
+     * <b>同步计数</b>确定性地断言「派发 N 个子代理后 load 不再增加」,不必 sleep 赌时序。
+     *
+     * <p><b>纪律</b>:与 {@code Cli.providerFactoryForTest} 同款——surefire 共用一个
+     * fork JVM,漏一份假工厂会污染后续全部用例,故测试必须在 {@code @AfterEach} 传 null 复原。
+     */
+    private static volatile java.util.function.Function<Path, Hooks> loader = Hooks::loadInternal;
+
+    /** 注入 load 工厂;传 {@code null} 恢复生产实现(测试 {@code @AfterEach} 用)。 */
+    static void setLoaderForTest(java.util.function.Function<Path, Hooks> f) {
+        loader = f == null ? Hooks::loadInternal : f;
+    }
+
+    /**
      * 从 settings.json 加载(全局+项目两层),进程接缝取生产实现。
      *
      * @param cwd 项目工作目录(hook 的 cwd 与 stdin.cwd 都取它)
      */
     public static Hooks load(Path cwd) {
+        return loader.apply(cwd);
+    }
+
+    private static Hooks loadInternal(Path cwd) {
         long timeout = readTimeout(System.getenv());
         return new Hooks(SettingsManager.loadHooks(cwd), cwd,
                 (command, stdin) -> runShell(command, stdin, cwd, timeout));
@@ -96,6 +126,7 @@ public final class Hooks {
      * @param source 触发来源描述(如 "repl"/"tui"/"headless")
      */
     public void sessionStart(String source) {
+        sessionStartCalls.incrementAndGet();
         List<SettingsManager.HookRule> hookRules = this.rules.sessionStart();
         if (hookRules.isEmpty()) {
             return;
@@ -110,6 +141,11 @@ public final class Hooks {
         }), "sessionstart-hooks");
         worker.setDaemon(true);
         worker.start();
+    }
+
+    /** 包私有观测入口(批次 6 §2.7):供"子代理复用外层 Hooks"测试断言恰好一次。 */
+    int sessionStartCalls() {
+        return sessionStartCalls.get();
     }
 
     /**

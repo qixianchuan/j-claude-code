@@ -44,6 +44,11 @@ public final class SubAgents implements TaskTool.SubAgentRunner {
     private final Path subDir;
     /** R496:角色声明 model 时的 provider 工厂(默认走环境选型)。 */
     private final RoleProviderFactory roleProviderFactory;
+    /**
+     * 批次 6 §2.7:本会话共享的 Hooks 实例。构造时读一次两层 settings.json,
+     * 之后每个子 loop 都复用它 —— 子代理不再各自 load,也不再各自 fire SessionStart。
+     */
+    private final dev.jclaudecode.tool.Hooks hooks;
 
     /** 供应当前主 provider:兼容 /model 切换后子代理跟随新模型。 */
     public interface ChatProviderHolder {
@@ -81,6 +86,10 @@ public final class SubAgents implements TaskTool.SubAgentRunner {
         this.gate = gate;
         this.cwd = cwd;
         this.subDir = mainTranscriptDir.resolve("subagents");
+        // 批次 6 §2.7:配置只读一次(此前是每个子 loop 各读一遍);子 loop 全部复用这个实例。
+        // cwd 绝对化:与原子 loop 的 Hooks.load(this.cwd) 严格同口径,事件 JSON 的 cwd 与
+        // hook 进程工作目录都不因"外层提前加载"而变化
+        this.hooks = dev.jclaudecode.tool.Hooks.load(cwd.toAbsolutePath().normalize());
     }
 
     @Override
@@ -121,6 +130,8 @@ public final class SubAgents implements TaskTool.SubAgentRunner {
                 main.onCompaction(summaryPreview, preservedMessages);
             }
         };
+        // 批次 6 §2.7:复用外层已加载的 hooks —— 子代理不重读配置、不重复触发 SessionStart;
+        // 下方 approver/只读工具集/角色前缀等安全语义一律不变(R523 越界读修复不受影响)
         AgentLoop subLoop = new AgentLoop(subProvider, readOnly, gate,
                 // 审查 P1 修复:子循环的 approver 恒拒绝。静态只读四件套在 cwd 内由 gate 直接放行,
                 // 能走到 approver 的只剩路径工具的越界读取 —— R523(挂账 1)起 preflight 已传入
@@ -130,7 +141,7 @@ public final class SubAgents implements TaskTool.SubAgentRunner {
                 // 等于开了读侧后门)。拒绝后以可读错误回报,循环不炸。
                 Approver.alwaysDeny(),
                 sub, cwd, null,
-                AgentLoop.DEFAULT_MAX_TOKENS, SUB_MAX_TURNS, prefixed);
+                AgentLoop.DEFAULT_MAX_TOKENS, SUB_MAX_TURNS, prefixed, hooks);
         // 角色前缀拼在提示词头部:内置 explore 前缀为空串,行为与轮3/轮4 完全一致
         AgentLoop.TurnResult result = subLoop.runOnce(rolePrefix + prompt, null);
         return result.finalText();

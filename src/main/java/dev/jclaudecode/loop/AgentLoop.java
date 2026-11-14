@@ -401,6 +401,71 @@ public final class AgentLoop {
             int compactBuffer,
             int compactKeepTokens,
             int compactSummaryMaxTokens) {
+        // 现有 public 构造器的终点:自行加载配置、自行触发会话启动(对外行为保持不变)
+        this(provider, tools, gate, approver, session, cwd, systemPrompt, maxTokens, maxTurns, observer,
+                contextLimit, compactBuffer, compactKeepTokens, compactSummaryMaxTokens,
+                null, true);
+    }
+
+    /**
+     * 批次 6 §2.7 外层注入构造:复用调用方<b>已加载</b>的 {@code Hooks} 实例。
+     *
+     * <p><b>为什么需要</b>:子代理是同一用户会话里的子任务,不是新会话。此前每个子代理
+     * 都走上面的构造器,{@code new AgentLoop} 一次就重读一遍两层 settings.json 并再
+     * fire 一次 SessionStart —— 派发 N 个子代理就重复 N 次。本构造器复用外层实例,
+     * <b>不 load、不 fire SessionStart</b>,但 PreToolUse/PostToolUse/Stop/PreCompact
+     * 等其余事件全部照常(子代理仍受 hooks 约束)。
+     *
+     * <p><b>为什么 public 构造器一个都不改</b>:9/10 参数两个 public 构造器与依赖它们的
+     * 多个测试保持原签名;这里只新增重载,把"是否复用/是否 fire"收在下面的私有核心构造里,
+     * 不出现第二个平行的装配实现。前 10 个参数语义同 10 参数 public 构造器。
+     *
+     * @param sharedHooks 外层已加载的 Hooks 实例;由子代理运行时传入
+     */
+    public AgentLoop(
+            ChatProvider provider,
+            ToolRegistry tools,
+            PermissionGate gate,
+            Approver approver,
+            Session session,
+            Path cwd,
+            String systemPrompt,
+            int maxTokens,
+            int maxTurns,
+            ToolObserver observer,
+            dev.jclaudecode.tool.Hooks sharedHooks) {
+        this(provider, tools, gate, approver, session, cwd, systemPrompt, maxTokens, maxTurns, observer,
+                envInt("JCC_CONTEXT_LIMIT", 200_000),
+                envInt("JCC_AUTO_COMPACT_BUFFER", 20_000),
+                envInt("JCC_COMPACT_KEEP_TOKENS", 8_000),
+                envInt("JCC_COMPACT_SUMMARY_TOKENS", 4_096),
+                sharedHooks, false);
+    }
+
+    /**
+     * 私有核心构造:所有构造器的<b>唯一</b>装配出口。
+     *
+     * @param sharedHooks      非 null 时复用外层实例,不再读配置;null 时自行 {@code Hooks.load}
+     * @param fireSessionStart 是否触发 SessionStart。只有"外层主 loop"传 true;子代理
+     *                         (复用外层实例)传 false —— 会话启动事件一次会话恰好一次
+     */
+    private AgentLoop(
+            ChatProvider provider,
+            ToolRegistry tools,
+            PermissionGate gate,
+            Approver approver,
+            Session session,
+            Path cwd,
+            String systemPrompt,
+            int maxTokens,
+            int maxTurns,
+            ToolObserver observer,
+            int contextLimit,
+            int compactBuffer,
+            int compactKeepTokens,
+            int compactSummaryMaxTokens,
+            dev.jclaudecode.tool.Hooks sharedHooks,
+            boolean fireSessionStart) {
         this.provider = provider;
         this.tools = tools;
         this.gate = gate;
@@ -409,9 +474,12 @@ public final class AgentLoop {
         this.cwd = cwd.toAbsolutePath().normalize();
         this.systemPrompt = systemPrompt == null ? SystemPrompts.DEFAULT : systemPrompt;
         this.checkpoints = new dev.jclaudecode.tool.Checkpoints(this.cwd);
-        this.hooks = dev.jclaudecode.tool.Hooks.load(this.cwd);
+        this.hooks = sharedHooks != null ? sharedHooks : dev.jclaudecode.tool.Hooks.load(this.cwd);
         // R471:SessionStart 事件(异步 fire-and-forget,不阻塞启动;无配置时零开销)
-        this.hooks.sessionStart("agent-loop");
+        // 只在外层主 loop 触发;子代理复用同一实例、不重复触发(批次 6 §2.7)
+        if (fireSessionStart) {
+            this.hooks.sessionStart("agent-loop");
+        }
         this.maxTokens = maxTokens > 0 ? maxTokens : DEFAULT_MAX_TOKENS;
         this.maxTurns = maxTurns > 0 ? maxTurns : DEFAULT_MAX_TURNS;
         this.observer = observer == null ? ToolObserver.noop() : observer;
