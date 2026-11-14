@@ -22,6 +22,53 @@ public final class PathSafety {
     private PathSafety() {
     }
 
+    /** 挂账 6.3:同目录临时残留被认作"陈旧"的年龄阈值(与 SessionJanitor 新鲜度窗口同口径)。 */
+    private static final long STALE_TMP_AGE_MS = java.util.concurrent.TimeUnit.MINUTES.toMillis(10);
+
+    /** 挂账 6.3:本仓临时文件命名 {@code <名>.<pid>-<nanoTime>.tmp}(nanoTime 可为负)。 */
+    private static final java.util.regex.Pattern OWN_TMP_NAME =
+            java.util.regex.Pattern.compile("^.+\\.\\d+-(-?\\d+)\\.tmp$");
+
+    /**
+     * 挂账 6.3:清理目标同目录里"匹配本仓命名模式且已陈旧"的临时残留。
+     *
+     * <p><b>为什么需要</b>:{@link #uniqueTempSibling} 把临时文件放在目标同目录
+     * (ATOMIC_MOVE 不跨卷所必需),进程若在 write 与 move 之间被杀,残留就落在<b>用户项目目录</b>;
+     * 而 {@code Session.cleanupStaleTmpFiles} 只清会话目录、{@code SessionJanitor} 只清
+     * {@code projects/} —— 项目目录的 {@code .tmp} 无人清理,会被 Glob/Grep 当普通文件
+     * 扫出来喂给模型,也让 {@code git status} 变脏。一次成功的原子写顺手清掉它们。
+     *
+     * <p><b>只删自己的、且只删陈旧的</b>:① 文件名必须严格匹配
+     * {@code <名>.<数字>-<数字>.tmp},用户自己的 {@code important.tmp} / {@code data.tmp}
+     * 不会被碰;② 只删普通文件;③ 只删 mtime 早于 {@link #STALE_TMP_AGE_MS} 的 ——
+     * 新鲜的同模式文件可能正被<b>另一个并发进程</b>写入,删掉它会重演 R523 的并发破坏;
+     * ④ 删除失败静默(残留只是垃圾,不能反过来让本次写入失败)。
+     *
+     * @param target 本次原子替换的目标文件(只扫它所在的目录)
+     */
+    private static void cleanupStaleTempSiblings(Path target) {
+        Path dir = target.toAbsolutePath().getParent();
+        if (dir == null || !Files.isDirectory(dir)) {
+            return;
+        }
+        long staleBefore = System.currentTimeMillis() - STALE_TMP_AGE_MS;
+        try (Stream<Path> stream = Files.list(dir)) {
+            stream.filter(p -> OWN_TMP_NAME.matcher(p.getFileName().toString()).matches())
+                    .filter(Files::isRegularFile)
+                    .forEach(p -> {
+                        try {
+                            if (Files.getLastModifiedTime(p).toMillis() < staleBefore) {
+                                Files.deleteIfExists(p);
+                            }
+                        } catch (IOException ignored) {
+                            // 尽力而为:清不掉只是留点垃圾,不影响本次写入
+                        }
+                    });
+        } catch (IOException ignored) {
+            // 目录列不出来按"无可清理"处理
+        }
+    }
+
     /**
      * 纯解析:把用户给的路径归一化为 cwd 下的绝对路径,不校验越界(由调用方决定策略)。
      *
@@ -145,9 +192,10 @@ public final class PathSafety {
      *
      * <p>为何要收口：同一个“唯一临时名 + ATOMIC_MOVE”的纪律在本仓被抄了四遍
      *（WriteTool/EditTool/R523 一处、TodoStore 一处、MemoryStore 一处、SettingsManager R508 一处），
-     * 每抄一遍就漏一个细节：TodoStore 漏了“临时名要唯一”，EditTool 漏了“move 失败要清理”。
-     * 失败残留的 {@code <file>.<pid>-<nano>.tmp} 会落在**用户项目目录**里，被后续 Glob/Grep
-     * 当普通文件扫出来喂给模型，也让 {@code git status} 变脏。
+ * 每抄一遍就漏一个细节:TodoStore 漏了"临时名要唯一",EditTool 漏了"move 失败要清理"。
+ * 进程若在 write 与 move 之间被杀,{@code <file>.<pid>-<nano>.tmp} 会残留在**用户项目目录**,
+ * 被后续 Glob/Grep 当普通文件扫出来喂给模型、也让 {@code git status} 变脏 —— 现由
+ * {@link #cleanupStaleTempSiblings} 在下一次成功写入时按命名模式 + 新鲜度清理(挂账 6.3)。
      *
      * <p><b>R548(P1)：文件属性必须原样保留。</b>本方法的实现是"新建临时文件 → 原子 move 覆盖"，
      * 新文件是**全新文件记录**，目标原有的属性不会自动带过去。此前有三类静默后果：
@@ -174,6 +222,7 @@ public final class PathSafety {
             copyAttributes(target, tmp);
             moveInto(tmp, target);
             moved = true;
+            cleanupStaleTempSiblings(target);
         } finally {
             if (!moved) {
                 try {
@@ -255,6 +304,7 @@ public final class PathSafety {
             copyAttributes(target, tmp);
             moveInto(tmp, target);
             moved = true;
+            cleanupStaleTempSiblings(target);
         } finally {
             if (!moved) {
                 try {

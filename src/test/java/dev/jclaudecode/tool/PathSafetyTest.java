@@ -300,4 +300,55 @@ class PathSafetyTest {
 
         dos.setReadOnly(false);
     }
+
+    /**
+     * 挂账 6.3：用户项目目录里"匹配本仓命名模式"的陈旧 {@code .tmp} 崩溃残留必须被清掉。
+     *
+     * <p><b>要证明什么</b>：{@link PathSafety#uniqueTempSibling} 把临时文件放在目标同目录
+     * （ATOMIC_MOVE 不跨卷所必需），{@code Session.cleanupStaleTmpFiles} 只清会话目录、
+     * {@code SessionJanitor} 只清 {@code projects/} —— 项目目录里的残留无人清理，会被
+     * Glob/Grep 当普通文件扫出来喂给模型，也让 {@code git status} 变脏。这里模拟"上次进程
+     * 在 write 与 move 之间被杀"留下的残留，断言一次成功的原子写会顺手把它清掉。
+     *
+     * <p>同时钉住反方向：命名不匹配本仓模式的用户文件（含用户自己的 {@code .tmp}）绝不能被误删。
+     */
+    @Test
+    void atomicReplaceCleansUpStaleOwnPatternTmpButKeepsUserFiles() throws Exception {
+        Path target = dir.resolve("app.txt");
+        // 匹配 <name>.<pid>-<nanoTime>.tmp 的崩溃残留，压到新鲜度阈值之外
+        Path stale = dir.resolve("app.txt.12345-987654321.tmp");
+        Files.writeString(stale, "half-written-by-crashed-process");
+        Files.setLastModifiedTime(stale, java.nio.file.attribute.FileTime.fromMillis(
+                System.currentTimeMillis() - java.util.concurrent.TimeUnit.HOURS.toMillis(2)));
+        // 不匹配本仓命名模式的用户文件
+        Path userTmp = dir.resolve("important.tmp");
+        Files.writeString(userTmp, "do-not-delete");
+        Path keep = dir.resolve("notes.txt");
+        Files.writeString(keep, "do-not-delete-either");
+
+        PathSafety.atomicReplace(target, "new-content");
+
+        assertFalse(Files.exists(stale),
+                "匹配本仓命名模式的陈旧 .tmp 残留应被顺手清理(否则被 Glob/Grep 扫出、污染 git status)");
+        assertTrue(Files.exists(userTmp), "不匹配模式的用户 .tmp 绝不能被误删");
+        assertTrue(Files.exists(keep), "普通文件绝不能被误删");
+        assertEquals("new-content", Files.readString(target), "原子替换本身仍须正确写入目标");
+    }
+
+    /**
+     * 6.3 的反向守护：刚创建（新鲜）的同模式临时文件可能正被<b>另一个并发进程</b>写入，
+     * 清理逻辑不得把它删掉 —— 否则修 6.3 会引入"并发编辑互相破坏"的回归。
+     */
+    @Test
+    void atomicReplaceKeepsFreshConcurrentTmp() throws Exception {
+        Path target = dir.resolve("app.txt");
+        Path fresh = dir.resolve("app.txt.12345-987654321.tmp");
+        Files.writeString(fresh, "another-process-is-writing");
+
+        PathSafety.atomicReplace(target, "new-content");
+
+        assertTrue(Files.exists(fresh),
+                "新鲜的同模式 .tmp 可能属于正在写的并发进程,不得误删(新鲜度保护)");
+        assertEquals("new-content", Files.readString(target));
+    }
 }

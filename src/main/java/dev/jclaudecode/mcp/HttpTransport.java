@@ -144,6 +144,9 @@ public final class HttpTransport implements Transport {
      * {@code BufferedReader} 的 read 全程持有其内部锁,若守护线程正阻塞在 readLine 等数据,
      * 从别的线程调 {@code BufferedReader#close} 会永久等锁死锁;而关闭底层流会把 EOF
      * 注入 HttpClient 的响应队列,放行阻塞中的 read,再由守护线程自己的 finally 关 BufferedReader。
+     *
+     * <p>审查 §8.3:该字段现指向 {@code net/IdleGuard} 的包装流(而非裸响应流),
+     * 关它会连带关掉底层响应流并让空闲看门狗退出,close() 的语义不变。
      */
     private InputStream getRawIn = null;
     private SseFrameParser getParser = new SseFrameParser();
@@ -342,27 +345,34 @@ public final class HttpTransport implements Transport {
      * - GET 同 URL(Accept: text/event-stream)非 2xx(405/404 等)→ 静默降级,不开;
      * - 2xx → 存 BufferedReader,起守护线程读 SSE 帧入推送队列(线程随流关闭退出,不泄漏)。
      */
-    private void maybeOpenGetStream() throws IOException {
+    private void maybeOpenGetStream() {
         // getStreamUnavailable:降级是终态——server 已明确拒绝 GET 下行流(405/404/网络异常),
         // 每轮重试只会重复发 GET 并泄漏连接,故一旦置位永不再试。
         if (!getStreamEnabled || getStreamUnavailable || getIn != null || mode != Mode.NEW) {
             return;
         }
-        HttpRequest.Builder builder = HttpRequest.newBuilder(startUrl)
-                .timeout(Duration.ofSeconds(30))
-                .header("Accept", ACCEPT_SSE)
-                .GET();
-        if (sessionId != null) {
-            builder.header("Mcp-Session-Id", sessionId);
-        }
-        if (protocolVersion != null) {
-            builder.header("MCP-Protocol-Version", protocolVersion);
-        }
-        for (var e : headers.entrySet()) {
-            builder.header(e.getKey(), e.getValue());
-        }
-        injectAuth(builder); // notes/201 D3
+        // 审查 §8.1/§8.3:构建步骤(含 injectAuth)必须与 http.send 一起放在 try 内,
+        // 否则下面 catch (Exception) 的"静默降级"覆盖不到它们:
+        //  - builder.header 遇非法请求头抛 IllegalArgumentException(未检查),会穿透
+        //    receiveLine 只声明 IOException 的契约;
+        //  - injectAuth 的 IOException(令牌刷新失败)会让本次请求在 POST 之前被丢弃,
+        //    且终态不置位 → 每轮重复重试。下行流是增强,不该破坏 POST 往返。
+        long idle = dev.jclaudecode.net.Timeouts.idleMillis();
         try {
+            HttpRequest.Builder builder = HttpRequest.newBuilder(startUrl)
+                    .timeout(Duration.ofSeconds(30))
+                    .header("Accept", ACCEPT_SSE)
+                    .GET();
+            if (sessionId != null) {
+                builder.header("Mcp-Session-Id", sessionId);
+            }
+            if (protocolVersion != null) {
+                builder.header("MCP-Protocol-Version", protocolVersion);
+            }
+            for (var e : headers.entrySet()) {
+                builder.header(e.getKey(), e.getValue());
+            }
+            injectAuth(builder); // notes/201 D3
             HttpResponse<InputStream> resp = http.send(builder.build(),
                     HttpResponse.BodyHandlers.ofInputStream());
             if (resp.statusCode() != 200) {
@@ -371,9 +381,14 @@ public final class HttpTransport implements Transport {
                 resp.body().close(); // 非 200 的 body 也要关:此路径不走下方 close() 清理
                 return;
             }
+            // 审查 §8.3:JDK HttpRequest.timeout() 只保护到响应头,流开始后网关卡住不断流,
+            // drainGetStream 的 readLine 会永久阻塞 → finally 不执行、终态不置位、socket 长占。
+            // 复用 net/IdleGuard(与 AnthropicProvider / WebFetchTool 的 SSE 路径同款),
+            // 空闲超时由看门狗从外部关流唤醒阻塞中的 read;close() 只关这层包装流。
+            InputStream guarded = dev.jclaudecode.net.IdleGuard.wrap(resp.body(), idle);
             BufferedReader in = new BufferedReader(
-                    new InputStreamReader(resp.body(), StandardCharsets.UTF_8));
-            getRawIn = resp.body();
+                    new InputStreamReader(guarded, StandardCharsets.UTF_8));
+            getRawIn = guarded;
             getIn = in; // 先赋值:守护线程与 close 可能并发,持锁读
             Thread t = new Thread(() -> drainGetStream(in), "jcc-mcp-get-stream");
             t.setDaemon(true); // 守护线程:不阻止 JVM 退出(notes/35 D6 线程纪律)
@@ -423,6 +438,8 @@ public final class HttpTransport implements Transport {
      * 队列满时 {@code put} 阻塞,对 server 形成天然背压(读不到就不再读),不会无限积压。
      * {@code close()} 置 {@code closed} 并中断本线程:阻塞在 {@code put} 上的中断会以
      * {@link InterruptedException} 退出,阻塞在 {@code readLine} 上的则由关闭底层流放出。
+     * 空闲超时(审查 §8.3)由 {@code net/IdleGuard} 从外部关流,同样以 IOException 走到
+     * 下面的 finally —— 这条 finally 是"下行流已死"唯一可靠的终态出口,不能省。
      */
     private void drainGetStream(BufferedReader in) {
         try {
@@ -844,12 +861,12 @@ public final class HttpTransport implements Transport {
     /**
      * 从 SSE 响应体里取与当前请求(id)匹配的 response(notes/23 D4-①):
      * server 允许在 POST 的 SSE 流内先插发 notifications/requests 再发 response ——
-     * 因此读完整流,跳过通知/其它 id 的消息,返回 id 匹配的那条;找不到则报错
-     * (避免把首帧通知误当 response 交给上层导致死循环)。
+     * 因此读完整流,返回 id 匹配的那条;其余消息交 {@link #dispatchSseEvent} 在纯 POST 模式下
+     * 入推送队列,不误当 response 交给上层导致死循环;找不到则报错。
      *
-     * <p>切分用 {@code limit = -1} 是必需的:它会保留末尾的空串,从而把最后一帧
-     * "喂"给解析器(SSE 帧靠空行收尾,少了这个空行最后一帧会静默丢失,
-     * 详见 {@link SseFrameParser} 的"残留帧"约定)。
+     * <p>切分用 {@code limit = -1} 保留末尾空串,能把"末尾有换行"的最后一帧正常收尾;
+     * 但单帧直接 EOF(末尾既无空行也无换行)时仍压在解析器里,故循环后必须显式
+     * {@link SseFrameParser#flush()} 兜底(审查 §8.7)。
      *
      * @param sseBody 完整的 SSE 响应体
      * @return id 与 {@code pendingRequestId} 匹配的那条 JSON-RPC
@@ -858,17 +875,47 @@ public final class HttpTransport implements Transport {
     private String readSseForResponse(String sseBody) throws IOException {
         SseFrameParser parser = new SseFrameParser();
         for (String line : sseBody.split("\\r\\n|\\r|\\n", -1)) {
-            SseFrameParser.SseEvent ev = parser.feedLine(line);
-            if (ev != null && ev.data() != null && !ev.data().isBlank()) {
-                String data = ev.data();
-                String id = requestIdOf(data);
-                if (id != null && id.equals(pendingRequestId)) {
-                    return data; // 命中当前请求的 response
-                }
-                // 通知(无 id)或其它 id:跳过(记录日志级,不上抛)
+            String matched = dispatchSseEvent(parser.feedLine(line));
+            if (matched != null) {
+                return matched;
             }
         }
+        // 审查 §8.7:split(..., -1) 只在"末尾有换行"时多喂一个空串;单帧直接 EOF 时
+        // 最后一帧仍是半帧,必须冲刷出来,否则静默丢一个响应。
+        String matched = dispatchSseEvent(parser.flush());
+        if (matched != null) {
+            return matched;
+        }
         throw new IOException("MCP SSE 流中未找到 id=" + pendingRequestId + " 的 response");
+    }
+
+    /**
+     * 分派一帧 POST SSE 事件:命中当前请求 id 则返回该 response;其余消息按语义入推送队列。
+     *
+     * <p>审查 §8.6:此前非本 id 的消息(通知 / server→client 请求)被直接丢弃,
+     * 纯 POST 模式下 {@code tools/list_changed} 刷新永不触发。仅在<b>没有活跃 GET 下行流</b>
+     * 时入队:GET 流是 server 主动推送的主通道,两条路都入队会重复并打乱 {@code pollPush()}
+     * 的顺序契约(既有 getStreamReceivesServerPushIntoQueue 依赖它);纯 POST 模式下没有别的
+     * 通道,这些消息是唯一来源,不能丢。
+     *
+     * <p>用 {@code offer} 而非 {@code put}:本方法跑在 {@code receiveLine} 的调用线程上,
+     * 队列满时绝不能阻塞一次 POST 往返;容量 256,满则丢弃(与 GET 路径的阻塞背压不同)。
+     *
+     * @return 与 {@code pendingRequestId} 匹配的 response;否则 {@code null}
+     */
+    private String dispatchSseEvent(SseFrameParser.SseEvent ev) {
+        if (ev == null || ev.data() == null || ev.data().isBlank()) {
+            return null;
+        }
+        String data = ev.data();
+        String id = requestIdOf(data);
+        if (id != null && id.equals(pendingRequestId)) {
+            return data;
+        }
+        if (getIn == null) {
+            pushQueue.offer(data);
+        }
+        return null;
     }
 
     /**

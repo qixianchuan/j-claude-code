@@ -29,7 +29,9 @@ import java.util.Map;
  * <p><b>为什么是尽力而为</b>:快照失败(磁盘满、权限)只 {@code System.err} 警告并放行写入
  * ——检查点是安全网,不能反过来挡住正常工作;真要严格的原子性该上事务文件系统。</p>
  *
- * <p><b>留存上限</b>:只保留最近 {@link #MAX_KEEP} 个检查点,防止 .jclaudecode 无限膨胀。
+ * <p><b>留存上限</b>:只保留最近 {@link #MAX_KEEP} 个检查点,单文件超过
+ * {@link #MAX_BLOB_BYTES} 不进快照,且所有检查点总字节数超过 {@link #MAX_TOTAL_BYTES}
+ * 时按体积裁掉最旧的 —— 三条闸一起防 .jclaudecode 膨胀到 GB 级(挂账 6.8)。
  * 快照是逐字节拷贝({@code Files.copy}),非 UTF-8 文件也能正确还原。</p>
  *
  * <p><b>v1 边界(记录在案)</b>:只覆盖 Edit/Write 两个有显式路径的写工具;
@@ -39,6 +41,12 @@ public final class Checkpoints {
 
     /** 最多保留的检查点个数;超出时从最旧开始清理。 */
     public static final int MAX_KEEP = 20;
+
+    /** 单个 blob 上限(字节):超过的文件不进检查点(尽力而为,见类 Javadoc)。 */
+    public static final long MAX_BLOB_BYTES = 10L * 1024 * 1024;
+
+    /** 全部检查点的总体积上限(字节):按总字节裁剪最旧的,而非只按个数。 */
+    public static final long MAX_TOTAL_BYTES = 200L * 1024 * 1024;
 
     /** R475:生效留存数——{@code JCC_CHECKPOINT_KEEP} 可覆盖(非法/非正回退默认 20)。 */
     public static int effectiveKeep() {
@@ -65,13 +73,25 @@ public final class Checkpoints {
 
     private final Path root; // null = noop
     private final Path cwd;  // null = noop;恢复时做越界校验与相对路径解析
+    private final long maxBlobBytes;
+    private final long maxTotalBytes;
 
     /**
      * @param cwd 工作目录;传 null 得到空实现(不落盘、不恢复)
      */
     public Checkpoints(Path cwd) {
+        this(cwd, MAX_BLOB_BYTES, MAX_TOTAL_BYTES);
+    }
+
+    /**
+     * 包级测试接缝:注入体积上限,便于在 KB 级数据上验证裁剪逻辑,不必真写几百 MB。
+     * 生产始终走 {@link #Checkpoints(Path)} 的默认上限。
+     */
+    Checkpoints(Path cwd, long maxBlobBytes, long maxTotalBytes) {
         this.cwd = cwd == null ? null : cwd.toAbsolutePath().normalize();
         this.root = cwd == null ? null : dev.jclaudecode.JccPaths.projectAssetDir(cwd).resolve(DIR_NAME);
+        this.maxBlobBytes = maxBlobBytes;
+        this.maxTotalBytes = maxTotalBytes;
     }
 
     private boolean isNoop() {
@@ -150,6 +170,21 @@ public final class Checkpoints {
                     // ——此前这一个异常会被外层 catch (Exception) 吞成"检查点创建失败",
                     // 导致同批次的其它文件也静默失去 /restore 能力。
                     skipped++;
+                    continue;
+                }
+                // 挂账 6.8 ①:单 blob 上限。检查点是"尽力而为"的安全网,不能为一个
+                // 超大文件拖垮整个 .jclaudecode(50 文件 × 10MB × 20 个 = 10GB)。
+                // 在 addObject / copy 之前判断,既不留下空 entry,也不白拷一份大 blob。
+                long size;
+                try {
+                    size = providedContent != null ? providedContent.length : Files.size(file);
+                } catch (IOException e) {
+                    skipped++;
+                    continue;
+                }
+                if (size > maxBlobBytes) {
+                    System.err.println("[警告] 文件检查点跳过超大文件(>" + maxBlobBytes
+                            + " 字节): " + file + " —— 该文件本步无法 /restore");
                     continue;
                 }
                 ObjectNode entry = entries.addObject();
@@ -423,13 +458,45 @@ public final class Checkpoints {
         return max + 1;
     }
 
-    /** 清理超出留存上限(R475:JCC_CHECKPOINT_KEEP 可配)的最旧检查点。 */
+    /**
+     * 清理超出留存上限的检查点(R475:JCC_CHECKPOINT_KEEP 可配)。
+     *
+     * <p><b>挂账 6.8 ②:个数之外再加一道总体积闸</b>。只按 {@link #MAX_KEEP} 个裁剪时,
+     * 每个检查点可以是多文件快照,50 文件 × 10MB × 20 个就是 10GB 落在项目内的
+     * {@code .jclaudecode/checkpoints}(会被 IDE/git 扫描)。这里从最旧往新删,直到
+     * 所有保留检查点的总字节数不超过 {@link #MAX_TOTAL_BYTES};新→旧列表里最旧的在尾部。
+     * 至少保留最新的一个 —— 单个检查点就超限时也不能把安全网整个清空。
+     */
     private void prune() throws IOException {
         int keep = effectiveKeep();
         List<Path> dirs = listCheckpointDirs(); // 新→旧
         for (int i = keep; i < dirs.size(); i++) {
             // R529:删除与读路径同一锚定口径,防止目录内 junction 把清理带到区外
             PathSafety.deleteRecursively(root, dirs.get(i));
+        }
+        List<Path> retained = dirs.subList(0, Math.min(keep, dirs.size()));
+        long total = retained.stream().mapToLong(Checkpoints::dirSize).sum();
+        for (int i = retained.size() - 1; i >= 1 && total > maxTotalBytes; i--) {
+            Path oldest = retained.get(i);
+            long size = dirSize(oldest);
+            PathSafety.deleteRecursively(root, oldest);
+            total -= size;
+        }
+    }
+
+    /** 检查点目录内普通文件的总字节数(读不到按 0 计,不影响裁剪成败)。 */
+    private static long dirSize(Path dir) {
+        try (var stream = Files.walk(dir)) {
+            return stream.filter(Files::isRegularFile)
+                    .mapToLong(p -> {
+                        try {
+                            return Files.size(p);
+                        } catch (IOException ignored) {
+                            return 0L;
+                        }
+                    }).sum();
+        } catch (IOException e) {
+            return 0L;
         }
     }
 

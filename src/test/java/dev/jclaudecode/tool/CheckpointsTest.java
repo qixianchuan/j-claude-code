@@ -287,4 +287,48 @@ class CheckpointsTest {
                     "不得在用户项目目录留下孤儿临时文件");
         }
     }
+
+    /**
+     * 挂账 6.8 ①:单 blob 超限的文件不进检查点。
+     *
+     * <p>修复前 {@code record} 会把任意大小的文件逐字节 copy 进 blob,返回有效序号;
+     * 一个 50 文件 × 10MB 的批次 × 20 个检查点就是 10GB 落在项目内 .jclaudecode。
+     * 这里注入 64 字节的单 blob 上限,在 KB 级数据上验证"超限即跳过、不建检查点"。
+     */
+    @Test
+    void oversizedBlobIsNotSnapshotted() throws Exception {
+        Checkpoints cp = new Checkpoints(dir, 64, 1_000_000);
+        Path file = dir.resolve("big.txt");
+        Files.write(file, new byte[128]);
+
+        int seq = cp.record("Edit", List.of(file));
+
+        assertEquals(-1, seq,
+                "唯一可快照文件超过单 blob 上限 → 没有可回滚内容,不应建检查点(修复前会 copy 出大 blob)");
+    }
+
+    /**
+     * 挂账 6.8 ②:检查点总体积超限时,必须按字节裁掉最旧的,而不是只按个数。
+     *
+     * <p>修复前 {@code prune()} 只按 {@link Checkpoints#MAX_KEEP} 个数裁剪;这里注入
+     * 300 字节的总体积上限、连建 8 个小检查点(个数远未到 20),断言最旧的已被裁掉。
+     */
+    @Test
+    void pruneByTotalBytesRemovesOldestCheckpoints() throws Exception {
+        Checkpoints cp = new Checkpoints(dir, 1024, 300);
+        Path file = dir.resolve("f.txt");
+        Files.write(file, new byte[100]);
+
+        int first = -1;
+        for (int i = 1; i <= 8; i++) {
+            int seq = cp.record("Edit", List.of(file));
+            if (first < 0) {
+                first = seq;
+            }
+        }
+
+        final int oldest = first;
+        assertThrows(IllegalArgumentException.class, () -> cp.restore(oldest),
+                "总体积超过上限时最旧检查点应被按字节裁掉(修复前 8 < MAX_KEEP=20,一个都不会裁)");
+    }
 }

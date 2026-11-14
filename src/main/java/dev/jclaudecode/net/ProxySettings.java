@@ -230,8 +230,20 @@ public final class ProxySettings {
         return head + user + ":***" + rest;
     }
 
-    /** NO_PROXY 命中判定:精确主机名、{@code .后缀} 域后缀,{@code *} 表示全部直连。 */
-    static boolean bypasses(String host, String noProxy) {
+    /**
+     * NO_PROXY 命中判定(审查 §8.8 扩展规则形态)。支持:
+     * <ul>
+     *   <li>{@code *} —— 全部直连;</li>
+     *   <li>精确主机名、{@code .后缀}、{@code *.后缀} —— 域名后缀(后两者等价;
+     *       {@code *.} 前缀此前被当字面量,整条规则失效);</li>
+     *   <li>{@code host:port} —— 带端口规则,由 {@link Selector#select} 传入 URI 端口精确匹配;</li>
+     *   <li>{@code a.b.c.d/n} —— IPv4/IPv6 CIDR,只对 IP 字面量主机生效(绝不触发 DNS)。</li>
+     * </ul>
+     *
+     * @param port URI 显式端口;{@code < 0} 表示调用方无端口信息,
+     *             此时带端口规则按主机名宽松命中(宁可直连,也不把内网流量送进代理)
+     */
+    static boolean bypasses(String host, int port, String noProxy) {
         if (noProxy == null || noProxy.isBlank() || host == null || host.isBlank()) {
             return false;
         }
@@ -244,15 +256,123 @@ public final class ProxySettings {
             if (rule.equals("*")) {
                 return true;
             }
+            if (rule.startsWith("*.")) {
+                String base = rule.substring(2);
+                if (h.equals(base) || h.endsWith("." + base)) {
+                    return true;
+                }
+                continue;
+            }
+            int slash = rule.lastIndexOf('/');
+            if (slash > 0) {
+                if (cidrMatches(h, rule.substring(0, slash), rule.substring(slash + 1))) {
+                    return true;
+                }
+                continue;
+            }
             if (rule.startsWith(".")) {
                 if (h.endsWith(rule)) {
                     return true;
                 }
-            } else if (h.equals(rule) || h.endsWith("." + rule)) {
+                continue;
+            }
+            // host:port —— 只把单个 ':' 当端口分隔符(含多个 ':' 的是 IPv6 字面量,跳过)
+            int colon = rule.lastIndexOf(':');
+            if (colon > 0 && colon < rule.length() - 1 && rule.indexOf(':') == colon) {
+                String ruleHost = rule.substring(0, colon);
+                try {
+                    int rulePort = Integer.parseInt(rule.substring(colon + 1));
+                    if ((h.equals(ruleHost) || h.endsWith("." + ruleHost))
+                            && (port < 0 || port == rulePort)) {
+                        return true;
+                    }
+                } catch (NumberFormatException ignored) {
+                    // 非纯数字端口:按普通主机名规则继续走下面的精确/后缀判定
+                }
+                continue;
+            }
+            if (h.equals(rule) || h.endsWith("." + rule)) {
                 return true;
             }
         }
         return false;
+    }
+
+    /** 兼容既有两参调用(无端口信息):委托 {@link #bypasses(String, int, String)}。 */
+    static boolean bypasses(String host, String noProxy) {
+        return bypasses(host, -1, noProxy);
+    }
+
+    /**
+     * CIDR 匹配:仅当主机与网络地址都是 IP 字面量时才比较,避免为主机名触发 DNS 解析。
+     * 按前缀逐字节比较,IPv4(4 字节)与 IPv6(16 字节)共用同一段逻辑。
+     */
+    private static boolean cidrMatches(String host, String base, String bits) {
+        int prefix;
+        try {
+            prefix = Integer.parseInt(bits);
+        } catch (NumberFormatException e) {
+            return false;
+        }
+        if (!isIpLiteral(host) || !isIpLiteral(base)) {
+            return false;
+        }
+        try {
+            byte[] addr = java.net.InetAddress.getByName(stripIpv6Brackets(host)).getAddress();
+            byte[] net = java.net.InetAddress.getByName(stripIpv6Brackets(base)).getAddress();
+            if (addr.length != net.length || prefix < 0 || prefix > addr.length * 8) {
+                return false;
+            }
+            int fullBytes = prefix / 8;
+            for (int i = 0; i < fullBytes; i++) {
+                if (addr[i] != net[i]) {
+                    return false;
+                }
+            }
+            int rem = prefix % 8;
+            if (rem > 0) {
+                int mask = (0xFF << (8 - rem)) & 0xFF;
+                if (((addr[fullBytes] & 0xFF) & mask) != ((net[fullBytes] & 0xFF) & mask)) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (java.net.UnknownHostException e) {
+            return false;
+        }
+    }
+
+    /** IP 字面量粗判:IPv4 四段 0~255,或含 ':' 的 IPv6;主机名一律返回 false(不解析 DNS)。 */
+    private static boolean isIpLiteral(String s) {
+        String t = stripIpv6Brackets(s);
+        if (t.indexOf(':') >= 0) {
+            return true;
+        }
+        String[] parts = t.split("\\.", -1);
+        if (parts.length != 4) {
+            return false;
+        }
+        for (String p : parts) {
+            if (p.isEmpty() || p.length() > 3) {
+                return false;
+            }
+            int v = 0;
+            for (int i = 0; i < p.length(); i++) {
+                char c = p.charAt(i);
+                if (c < '0' || c > '9') {
+                    return false;
+                }
+                v = v * 10 + (c - '0');
+            }
+            if (v > 255) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static String stripIpv6Brackets(String s) {
+        return s.startsWith("[") && s.endsWith("]") ? s.substring(1, s.length() - 1) : s;
     }
 
     private static String firstNonBlank(Map<String, String> env, String... keys) {
@@ -300,7 +420,7 @@ public final class ProxySettings {
                 return List.of(Proxy.NO_PROXY);
             }
             String host = uri.getHost();
-            if (isLoopback(host) || bypasses(host, noProxy)) {
+            if (isLoopback(host) || bypasses(host, uri.getPort(), noProxy)) {
                 return List.of(Proxy.NO_PROXY);
             }
             InetSocketAddress addr = "https".equalsIgnoreCase(uri.getScheme())

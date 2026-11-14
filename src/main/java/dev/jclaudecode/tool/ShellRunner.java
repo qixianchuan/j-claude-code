@@ -69,6 +69,10 @@ public final class ShellRunner {
      * - {@code -NonInteractive}:禁止 PowerShell 在需要输入时弹出等待提示;
      * - {@code sh -lc}(而非 {@code -c}):login shell 才会加载 /etc/profile 与
      *   ~/.profile,让 {@code node} / {@code mvn} 等装在用户目录下的命令可解析。
+     *   <b>安全含义(挂账 7.2,记录在案)</b>:这等于让每条命令/hook 继承用户 profile 的
+     *   全部副作用(alias、函数覆盖、环境变量、乃至可执行代码),与 Windows 侧
+     *   {@code -NoProfile} 的口径正好相反;也是 7.1 里"白名单命令被别名改写"的放大器。
+     *   改成 {@code -c} 会让装在用户目录的命令解析不到,属产品取舍,本轮只写明前提。
      *
      * @param command 待执行的命令串
      * @return 进程命令行(argv 列表,不经过二次分词)

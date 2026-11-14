@@ -158,6 +158,14 @@ public final class PermissionGate {
      * / {@code cd} / {@code du} 已移除:{@code git push}、{@code git reset --hard}、
      * {@code echo x > f}、{@code find . -delete} 都是写操作,首词匹配会把它们误判为只读
      * (审查 round 28 修复)。
+     *
+     * <p><b>平台前提(挂账 7.1,记录在案、不改行为)</b>:这份清单按 <b>POSIX</b> 命令语义
+     * 收录,而 Windows 的默认 shell 是 PowerShell({@link ShellRunner#commandLine})——
+     * 那里 {@code cat} 是 {@code Get-Content} 别名、{@code grep}/{@code diff} 分别是
+     * {@code Select-String}/{@code Compare-Object} 别名,参数与输出语义都不同。
+     * 即"只读白名单"在 Windows 上校验的是 PowerShell 别名,而非注释引用的 POSIX 语义。
+     * 按平台分流白名单会改变既有裁决与测试口径,属产品决策;本轮只把前提写明,
+     * 不轻易动白名单本身。
      */
     private static final Set<String> READ_ONLY_COMMANDS =
             Set.of("ls", "cat", "pwd", "head", "tail", "grep", "wc",

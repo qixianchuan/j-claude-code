@@ -21,16 +21,15 @@ import java.util.List;
  * </ul>
  *
  * <p><b>流结束时的残留帧(最容易踩的坑):</b>帧只在遇到空行时才产出,所以如果流在半帧处
- * 结束(末尾没有空行),最后那部分 data 会永远留在内部缓冲里。本类<b>没有</b> {@code flush()}
- * 方法,残留内容也无法通过公开 API 取出,于是约定落在调用方一侧:
- * <ul>
- *   <li>要么确保服务端按 SSE 规范用空行收尾每一帧(正常情况下本应如此);</li>
- *   <li>要么在流结束时自己补喂一个空行来冲刷残留——可先用 {@link #hasPartialFrame()}
- *       判断是否确实卡在半帧;</li>
- *   <li>要么明确接受"末尾半帧被丢弃"这一后果。</li>
- * </ul>
- * {@code HttpTransport#readSseForResponse} 用的是第一种思路:它按行切分响应体时给
- * {@code split} 传了 {@code limit = -1},从而保留末尾的空串,把最后一帧"喂"出来。
+ * 结束(末尾没有空行),最后那部分 data 会永远留在内部缓冲里。为此本类提供 {@link #flush()}
+ * 把"判 + 冲"收成一个方法(审查 §1 #9,round 491):调用方在流结束时调一次即可,
+ * 漏写的成本从"静默丢数据"降为"没调这个方法"(可静态发现);{@link #hasPartialFrame()}
+ * 仍保留,供需要区分"确有半帧"的场景使用。
+ *
+ * <p>现有生产调用方都已接线:{@code HttpTransport#nextEvent} 在 EOF 处、
+ * {@code HttpTransport#drainGetStream} 在读循环结束后、{@code HttpTransport#readSseForResponse}
+ * 在 split 循环后各调一次。后者仍保留 {@code split(..., -1)},是因为它能把"末尾有换行"
+ * 的帧正常收尾,而 {@code flush()} 兜的是"末尾连换行都没有"的单帧 EOF 场景(审查 §8.7)。
  *
  * <p><b>注意本类是有状态的</b>(内部累积 data 行),一个实例只服务一条流、不可跨流复用,
  * 也不保证线程安全——不要像"纯函数"那样共享它。

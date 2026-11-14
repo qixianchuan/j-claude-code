@@ -371,7 +371,7 @@ public final class Hooks {
             //      钩子密集时可能饿死调度器;
             //   ② 提前返回会让线程在方法外继续触碰已退出的进程对象。
             // 有界 join 而非无限 join:脚本不读 stdin 时 write 可能一直阻塞,不能让它
-            // 拖住主流程 —— destroyForcibly() 断管后它会自行结束。
+            // 拖住主流程 —— 超时路径主线程会显式 close 写端把它唤醒(见下方挂账 6.5)。
             Thread stdinWriter = Thread.ofVirtual().start(() -> {
                 try (var sink = p.getOutputStream()) {
                     sink.write(stdinJson.getBytes(StandardCharsets.UTF_8));
@@ -387,6 +387,17 @@ public final class Hooks {
             boolean finished = p.waitFor(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS);
             if (!finished) {
                 p.destroyForcibly();
+                // 挂账 6.5:主线程也必须显式关闭 stdin 写端。destroyForcibly() 只保证直接
+                // 子进程被杀,若 hook 把 stdin 复制到别的 fd 并派生出仍存活的孙进程
+                // (sh -c 'exec 3<&0; sleep 100'),管道读端仍被持有 —— stdinWriter 会一直
+                // 卡在 write 上,join(1000) 超时后方法返回,虚拟线程泄漏且仍持有已销毁的
+                // Process。writer 自己的 try-with-resources 只有在它退出时才 close,
+                // 这里由主线程先强制断开,让卡住的 write 立刻抛 IOException 而收尾。
+                try {
+                    p.getOutputStream().close();
+                } catch (IOException ignored) {
+                    // 与 writer 线程 try-with-resources 的关闭可能并发,重复关闭无害
+                }
                 outDrain.join(1000);
                 errDrain.join(1000);
                 stdinWriter.join(1000);

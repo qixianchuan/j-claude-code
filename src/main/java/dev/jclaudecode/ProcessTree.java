@@ -32,8 +32,12 @@ public final class ProcessTree {
     /**
      * 终止进程及其全部后代(平台口径),并顺手 {@code destroy} 本进程。
      *
-     * <p>POSIX 上自底向上:{@code descendants()} 先杀子孙,再杀本人 —— 顺序反了会让
-     * 孙进程被 reparent 给 init 而逃掉。
+     * <p>POSIX 上尝试自底向上杀:{@code descendants()} 先杀子孙、再 {@code destroy} 本人。
+     * 但 <b>{@code ProcessHandle.descendants()} 的 JDK 文档不保证遍历顺序</b>(返回无序
+     * {@code Stream}),此前注释把"未保证的行为"当成"已保证自底向上"来论证并不成立。
+     * 真正的兜底是调用方紧随其后的 {@code waitFor} + {@code destroyForcibly}
+     * (以及 Windows 侧的 {@code taskkill /T /F} 内核级树杀),不依赖这里的顺序;
+     * 本轮未实测到孙进程逃逸,故只更正注释,不改实现。
      *
      * @param process 要终止的进程(可以是已退出的进程,{@code destroy} 无害)
      */

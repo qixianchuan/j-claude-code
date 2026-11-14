@@ -39,7 +39,7 @@ public final class StdioTransport implements Transport {
     private final BufferedWriter writer;
     private final BufferedReader reader;
     /**
-     * 通道是否已失效(审查 §2.9):读超时后置位,此后 {@link #receiveLine()} 直接报错。
+     * 通道是否已失效(审查 §2.9):读超时/被中断后置位,此后 {@link #receiveLine()} 直接报错。
      * 用 AtomicBoolean 是因为 {@link #close()} 可能在另一个线程被调用。
      */
     private final java.util.concurrent.atomic.AtomicBoolean broken =
@@ -115,12 +115,12 @@ public final class StdioTransport implements Transport {
      * <p>本实现不返回 {@code null}:stdout 关闭意味着进程已退出,这里直接抛
      * {@link IOException} 把这个终态报上去(契约允许两种表达,见 {@link Transport#receiveLine()})。
      *
-     * <p><b>读超时后本传输永久失效</b>(审查 §2.9,round 490):超时只意味着"调用方不等了",
-     * 那个读线程仍阻塞在 {@code readLine()} 上。若放任不管,下一次 {@code receiveLine}
-     * 会再起一个线程读<b>同一个</b> {@code BufferedReader} —— 两个线程并发读同一非线程安全
-     * 的 reader 会交错、丢行,下一条响应还可能被废弃线程吃掉,通道<b>永久性错乱</b>。
-     * 故超时即置失效位并关闭底层流(关流会让阻塞中的 readLine 抛异常,线程自然退出),
-     * 后续调用直接报错而不是继续污染通道。
+     * <p><b>读超时 / 被中断后本传输永久失效</b>(审查 §2.9,round 490;§8.2):两者都只意味着
+     * "调用方不等了",那个读线程仍阻塞在 {@code readLine()} 上。若放任不管,下一次
+     * {@code receiveLine} 会再起一个线程读<b>同一个</b> {@code BufferedReader} —— 两个线程
+     * 并发读同一非线程安全的 reader 会交错、丢行,下一条响应还可能被废弃线程吃掉,
+     * 通道<b>永久性错乱</b>。故两条出口共用 {@link #markBrokenAndClose()} 置失效位并关流
+     * (关流会让阻塞中的 readLine 抛异常,线程自然退出),后续调用直接报错而不是继续污染通道。
      *
      * <p>本方法 {@code synchronized}:同一时刻只允许一个读线程,从传输层再兜一道。
      *
@@ -157,18 +157,17 @@ public final class StdioTransport implements Transport {
             readerThread.join(timeout);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            // 审查 §8.2:中断与超时同属"调用方不再等待",必须与超时分支同纪律。
+            // 旧写法只 interrupt()+抛 IOException,不置失效位也不关流 → 旧虚拟线程仍
+            // 阻塞在 readLine 并持有 BufferedReader 内部锁,下一次 receiveLine 会起
+            // 第二个读者,通道永久错乱。
+            markBrokenAndClose();
             throw new IOException("等待 MCP 服务端响应时被中断", e);
         }
         if (readerThread.isAlive()) {
-            // 三件事必须一起做:标记失效(后续调用不再起第二个读线程)、
-            // 关流(让阻塞中的读线程抛异常退出、卡死的子进程被 destroy 收尾)、
-            // 再抛超时(让调用方知道这一轮没拿到响应)
-            broken.set(true);
-            try {
-                close();
-            } catch (IOException ignored) {
-                // close 的异常不该盖掉超时这个真正的原因
-            }
+            // 标记失效 + 关流两件事收在 markBrokenAndClose();再抛超时让调用方知道
+            // 这一轮没拿到响应。
+            markBrokenAndClose();
             throw new IOException("等待 MCP 服务端响应超时(超过 " + timeout
                     + "ms 未收到一行;可用 JCC_MCP_STDIO_TIMEOUT_MS 调整;该连接已失效)");
         }
@@ -179,6 +178,31 @@ public final class StdioTransport implements Transport {
             throw new IOException("MCP 服务端进程已退出(stdout 关闭)");
         }
         return box[0];
+    }
+
+    /**
+     * 读失败(超时 / 被中断)的统一收尾:置失效位 + 关流,让阻塞中的读线程退出。
+     *
+     * <p>抽成一个方法而不是在两条出口各内联一份 —— "同一个事实两张表"最容易漏一处,
+     * 审查 §8.2 的中断分支正是这么漏的。
+     */
+    private void markBrokenAndClose() {
+        broken.set(true);
+        // close() 里的 ProcessTree.killTree 用 taskkill.waitFor(5s)、process.waitFor(3s),
+        // 两者都是可中断等待。若在中断标志置位时调用,会立刻抛 InterruptedException,
+        // taskkill 来不及杀干净孙进程 → stdout 管道写端仍开着 → 阻塞中的 readLine 不退出,
+        // 随后 close() 末尾的 reader.close() 会去抢 BufferedReader 内部锁而永久挂起。
+        // 故临时消费中断位让杀树完整执行,收尾后原样恢复(上层仍需感知这次取消)。
+        boolean interrupted = Thread.interrupted();
+        try {
+            close();
+        } catch (IOException ignored) {
+            // close 的异常不该盖掉"超时 / 被中断"这个真正的原因
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
     }
 
     /**

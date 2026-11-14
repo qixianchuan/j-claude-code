@@ -298,7 +298,7 @@ public final class BashTool implements Tool {
                 : "\n[stdout]\n" + out.text + (out.truncated ? "\n[stdout 超长已截断]" : "");
         String errBlock = err.text.isEmpty() ? ""
                 : "\n[stderr]\n" + err.text + (err.truncated ? "\n[stderr 超长已截断]" : "");
-        int budget = (int) TruncateService.DEFAULT_MAX_CHARS - content.length() - footer.length();
+        int budget = outputBudget(TruncateService.DEFAULT_MAX_CHARS, content.length(), footer.length());
         if (outBlock.length() + errBlock.length() > Math.max(budget, 0)) {
             int share = Math.max(budget, 0) / 2;
             int outBudget = Math.min(outBlock.length(), share);
@@ -337,6 +337,38 @@ public final class BashTool implements Tool {
             return command;
         }
         return TruncateService.safeCut(command, 50) + "...";
+    }
+
+    /**
+     * 挂账 6.4:留给 stdout/stderr 的预算下界(字符)。
+     *
+     * <p>总上限若被调小到连命令摘要 + footer 都装不下,{@code budget} 会变负,
+     * {@code Math.max(budget, 0)} 把两层截断一起归零 —— 输出全丢、模型只看得到 footer。
+     * 这个下界保证"至少保留 N 字符 stdout"的语义不随上限调整而消失。
+     */
+    static final int MIN_OUTPUT_BUDGET = 1024;
+
+    /**
+     * 装配期分配给 stdout/stderr 的总预算(round 340):从总上限里扣掉命令摘要与 footer。
+     *
+     * <p>抽成包级方法,是为了让"预算口径"能被单测直接钉住 —— 这段逻辑原先内联在结果
+     * 装配里,只有真跑一次 Bash 子进程才能观察到,而触发它的边界条件(总上限被调小)
+     * 在测试里没法从外部注入。
+     *
+     * <p><b>挂账 6.4:为什么要有下界</b>。原先 {@code budget} 无下界,下游三处
+     * {@code Math.max(budget, 0)} 只保证"不为负":一旦将来把
+     * {@link TruncateService#DEFAULT_MAX_CHARS} 调小到连 content + footer 都装不下,
+     * budget 归零 → {@code share} 与 {@code leftover} 全为 0 → 两层截断把 stdout/stderr
+     * 一起砍光,模型只看得到 footer。下界钉住"至少保留 N 字符 stdout"这一语义,
+     * 让它不随上限调整而消失;常态(30k)下 {@code Math.max} 不生效,行为不变。
+     *
+     * @param maxChars   总输出字符上限
+     * @param contentLen 已装配的命令摘要长度
+     * @param footerLen  退出码/耗时/超时提示等恒保留块的长度
+     * @return 留给 stdout/stderr 的字符预算;恒不小于 {@link #MIN_OUTPUT_BUDGET}
+     */
+    static int outputBudget(long maxChars, int contentLen, int footerLen) {
+        return (int) Math.max(MIN_OUTPUT_BUDGET, maxChars - contentLen - footerLen);
     }
 
     /**
