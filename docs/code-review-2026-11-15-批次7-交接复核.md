@@ -127,3 +127,74 @@ B 路：§2.13 三个子项是否 100% 收敛、共享 Hooks 实例的线程安�
   「取消时从外部 `close(response.body())`」，307ms、中断标志干净，但需放开 `net/` 文件所有权
   并处理与 `IdleGuard` 两套机制叠加的生命周期）。
 - 建议这两项**各起独立专项轮**，不要再塞进文档轮或挂账清零轮 —— `OPEN-ITEMS` §1 标题已写明。
+
+---
+
+## 附录 A · B 路独立复核结论（会话级 Hooks 上移 / §2.13）
+
+> 独立只读复核，7 组探针（真实 `Cli.run(-p)` 全链路、13 参 `runRepl` + `/model` 脚本、并发幂等、
+> 共享可变状态、`WARNED_MATCHERS` 竞态、旧签名回归、loader 全局性）+ 定向测试 5/5 绿。
+> 全程未改项目文件。
+
+### A.1 §2.13 三个子项：**生产装配链上已 100% 收敛，但靠约定维持**
+
+| # | 子项 | 结论 |
+|---|---|---|
+| ① | `/model` 重建主 loop 重复触发 SessionStart | ✅ 已收敛（顶层装配一次 + 实例级 CAS 幂等；探针 `/model` 脚本 load=1/fire=1） |
+| ② | `Cli` / `Fullscreen` 的 `onUserPromptSubmit` 各自 `Hooks.load` | ✅ 代码已收敛，**但 Fullscreen 端零测试覆盖** |
+| ③ | 每会话配置读取 2 次 → 1 次 | ✅ 已收敛（真实 `Cli.run(-p)` 实测 `loadCount=1`） |
+
+旧 public 签名一字未动且仍可达，误用即回到 2 次（探针 Part7 实测 `loads=2`）；
+`SessionHooksShareTest` 无一处 `Fullscreen` 触达。建议在收口记录里写成"已知边界"，
+不要写"无条件 100%"。
+
+### A.2 发现（按严重度）
+
+**【中 · 真缺陷】`WARNED_MATCHERS` / `MATCHER_CACHE` 的 check-then-act 竞态**
+`tool/Hooks.java:362-380`：`contains` → `compileMatcher`（内部告警）→ `add` 三步非原子。
+本轮把 Hooks 实例跨 REPL/TUI/子代理/并行工具共享，并发度提高，使这个**既有**竞态稳定复现：
+16 虚拟线程并发首次遇到同一非法 matcher，stderr "不是合法正则" 出现 **11~15 次**（承诺是 1 次）。
+容器本身并发安全（24 线程混合 4 类事件异常 0、SessionStart=1），危害是 stderr 刷屏 + 重复编译。
+**建议**：`ConcurrentHashMap<String, Optional<Pattern>>` + `computeIfAbsent` 把编译/告警/负缓存
+收成一次原子操作（CHM 保证同一 key 的 mapping function 至多执行一次）。
+
+**【中】Fullscreen 端零测试 + 双端漂移**
+`Fullscreen.java:687`（onUserPromptSubmit 改用 `sessionHooks`）、`:1777/:1794`（两个 `newLoop`）、
+`:1116`（`/model` 重注册）全被改了却无测试；`Fullscreen:1104` 的 `/model` 仍硬编码
+`Providers.fromEnv(name)`，而 `Cli:932` 已改走可注入的 `providerForRun` → **TUI 的 `/model`
+重建路径在当前测试设施下根本无法被假 provider 驱动**（无密钥必抛）。
+**建议**：把 `Fullscreen:1104` 也改走 `Cli.providerForRun(name)`，补 `runAll(7参)` + `/model` 用例。
+
+**【中低】旧签名仍各自 `Hooks.load` + fire**：`Cli:501/:1085/:476`、`Fullscreen:218/:277`、
+`SubAgents:78/:86`、`AgentLoop:389/:477` 无 `@Deprecated`、无架构断言。生产调用点已逐个核实
+不使用，但新装配点误用会静默退回 §2.13 未收敛态。建议加 `@Deprecated` 或静态断言。
+
+**【中低】"先红后绿"未真正成立**：`SessionHooksShareTest` 依赖 `Hooks` 三个成员从包私有
+放宽为 public（`tool` 包 / 测试在 `cli` 包），红阶段**整类编译不过**，不是实跑的红；
+且 `repl()` 走旧 12 参 wrapper（自行 load），非 `Cli.run → interactive → runRepl(13参)`
+真实顶层注入链。实现本身经探针验证是对的，**缺口在测试**。
+
+**【低 · 有意识取舍，非回归】**：幂等键是实例且无 reset（`/clear` 不重新 fire，探针证实）——
+与 `serve` 单 loop 串行、`/clear` 定义为"清空上下文"一致；共享实例不重读配置与
+`/trust-hooks confirm` 的"下次启动生效"**完全一致**，且顺带消除了 TUI 每次输入重判信任门的
+双端不一致（健康副效果）；`sessionStartCalls` 改为"真正触发次数"后恒为 1，对装配链重复
+调用失去检测力（`SubAgentHooksReuseTest:33` 注释已过时）；静态全局 `loader` 是第 6 批已挂账项。
+
+### A.3 与交接复核结论的关系
+
+B 路**支持**本报告总体判断（在途工作健康、实现正确），但补充两点未覆盖的：
+① **一个真缺陷**（并发告警竞态，被共享实例放大）；② **收敛的脆弱性**（靠约定 + TUI 零覆盖）。
+这不改变"不碰在途代码"的处置，但**应写进给在途作者的建议**，并建议把 `OPEN-ITEMS` §2.13
+标成「✅ 已修(第7批)，已知边界见批次 7 报告附录 A」，而非无条件收口。
+
+### A.4 给在途作者的补充建议（Top 3，与 §5.2 合并看）
+
+1. **补 TUI 端测试**（最优先）：`Fullscreen:1104` 改走 `Cli.providerForRun`，再补
+   `runAll(7参)` + `/model` 脚本断言 `loadCount=1`/`sessionStartCalls()=1`。
+2. **修 `WARNED_MATCHERS` 竞态**：`computeIfAbsent` 原子化，兑现 R548"只告警一次"承诺。
+3. **给收敛加防护**：旧签名加 `@Deprecated` 或架构断言；如实标注"红阶段为推测"；
+   在 `Hooks.sessionStartFired` 注释写明"实例 = 用户会话、不可 reset"。
+
+---
+
+> **附录 B（A 路：限流专项三契约 / 平行实现复核）**：独立复核仍在进行，结论回来后追加。
