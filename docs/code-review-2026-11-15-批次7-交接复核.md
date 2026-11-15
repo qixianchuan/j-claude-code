@@ -93,10 +93,16 @@ is IOException   = true
 `BoundedBodyHandlers`（184 行）提供了 `ofString()` + `maxBytes()` 系统属性接缝（非法值回退默认并告警，
 与 `Timeouts` 同口径）、`DEFAULT_MAX_BYTES = 4 MiB`（与 `WebFetchTool.MAX_BODY_BYTES` 同量级）、
 独立 `ResponseBodyTooLargeException`（带 `bytesRead()`/`maxBytes()` 与可读提示）。
-方向上符合「先统一可复用抽象，再一次性收编」。另派了两路独立只读复核
-（A 路：三个契约是否都收编、是否形成平行实现、超限是否在读取中即中断；
-B 路：§2.13 三个子项是否 100% 收敛、共享 Hooks 实例的线程安全与幂等边界），
-**结论出来后作为附录追加到本报告**，不阻塞本次交付。
+**⚠️ 本节结论已由附录 B 的 A 路复核纠偏**：方向对、**限流真实落地**（实测 64MiB 响应在
+读到 4097 字节时即抛、服务端仅写出 0.37%），但「**一次性收编**」**未做成** ——
+抽象造出来了却只被测试调用，4 处旧 `private static` 有界读取一处未收编，
+反而新增了第 6 个平行实现；`split(...,-1)` 二次复制仍在；三个契约靠
+`mapping(...,→String)` 保持 `HttpResponse<String>` 类型不变而绕开（技术上正确，
+但按立项字面是「未改」）。故 **§2.1 不能标「已修 / 根治」**，只能算
+「rawPost 单点限流 + 一个待收编的抽象雏形」。另 A 路实测发现
+**1 个 P1 真缺陷**（`Long.MAX_VALUE` 溢出让正常响应静默变空串，详见附录 B）。
+
+两路独立只读复核（A 限流专项、B §2.13 收敛）**均已完成**，结论见附录 A / B。
 
 ---
 
@@ -197,4 +203,97 @@ B 路**支持**本报告总体判断（在途工作健康、实现正确），�
 
 ---
 
-> **附录 B（A 路：限流专项三契约 / 平行实现复核）**：独立复核仍在进行，结论回来后追加。
+## 附录 B · A 路独立复核结论（限流响应体专项 / §2.1）
+
+> 独立只读复核：探针 4 组（chunked 64MiB、固定 CL 8MiB、5 种上限配置、畸形 CL）+ 定向测试
+> 12/12 绿。全程未改项目文件、未提交。
+
+### B.1 发现（按严重度）
+
+**【P1 · 真缺陷】`Long.MAX_VALUE` 上限让正常响应被静默读成空串**
+`net/BoundedBodyHandlers.java:169`：`int cap = (int) Math.min(maxBytes + 1L, Integer.MAX_VALUE);`
+当 `maxBytes = Long.MAX_VALUE` 时 `+1L` 溢出为 `Long.MIN_VALUE` → `Math.min` 仍是它 →
+`(int)` 得 **0** → `readNBytes(0)` 返回空数组 → **任何正常响应都被静默吞成 `""`**，
+不抛异常、不告警。运维为"关闭限流"设一个超大上限是很自然的操作，结果全链路空响应，
+且排障方向会被带到"JSON 意外结束"。
+实测：上限 4096 / 2147483648 → 28 字节中文 JSON 完整；上限 `9223372036854775807` → **长度 0**。
+**修法（一行）**：钳位改在 long 域再加一 ——
+`long effective = Math.min(maxBytes, Integer.MAX_VALUE - 1L); int cap = (int)(effective + 1L);`
+并补 `ofString(Long.MAX_VALUE)` 发小响应必须逐字返回的边界测试。**性价比最高的一条**。
+
+**【P1 · 流程漂移】§3.1 未拍板即单方面定了接口形态，`OPEN-ITEMS` 零同步**
+代码已按 §3.1 选项 **② 报错终止** 定死 `BodyHandler` 形态（超限抛 `IOException` + cause 链
+marker + 默认 4MiB + 系统属性 `jcc.http.max.response.bytes`），但 `OPEN-ITEMS.md:80` 仍是
+"待拍板"、`:60` §2.1 仍标"未修"、`git status docs/` 为空，而 `BoundedBodyHandlers.java:12`
+却自称"§2.1 **根治**"。违反 `OPEN-ITEMS.md:4-6` 的"唯一权威口径 / 每批修完只改本文件"。
+本报告 §5.2 建议 3/4 已独立指出。**该补**：§3.1 记一行"已定②"；§2.1 改
+"✅ 已修(第7批，**rawPost 单点限流**)"但前置列如实保留"4 处未收编 / split 仍在"；
+源码"根治"改"读取阶段限流"。
+
+**【P1 · 立项验收未达成】"一次性收编"没做，反增第 6 个平行实现**
+立项原文（§2.1 + 批次 3 报告）是"**先统一可复用抽象，再一次性收编**"，并点名
+"4 处 `private static` 有界读取…复制一份就是平行实现"。实测：
+
+| 位置 | 语义 | 收编 |
+|---|---|---|
+| `AnthropicProvider:731` / `OpenAICompatProvider:605` `readLimited` | 静默截断 | ❌ |
+| `WebFetchTool:290` `readLimitedText` / `WebSearchTool:58` `readCapped` | 截断 / 截断+提示 | ❌ |
+| `HeadlessHttpServer:180` `readBounded` | 超限 → 413 | ❌ |
+| `net/BoundedBodyHandlers:167` | **超限即抛** | 🆕 本次新增，**生产零调用**（仅测试用） |
+
+`rawPost:874` / `terminateSession:1031` 两处 `ofString` 已换 handler（2/2 无残留）；
+三契约 `probeAndSend:575` / `handleResponse:893` / `doLegacyPost:822` **签名与逻辑一字未改**
+（靠 `mapping` 保持类型不变而绕开，技术上正确且巧妙，但按立项字面是"未改"）；
+`sseBody.split(...,-1)`（`:934`）二次复制仍在，只是被 4MiB 间接兜住。
+作者 `:155-158` 已写明"未来若要统一 4 处…须先对齐 §3.1"——**是有意识取舍，不是疏忽**，
+但与"自称根治"自相矛盾。建议二选一：(a) 承认本批只做单点限流，把收编写成后续专项登记；
+(b) 先拍板 §3.1，给抽象加截断模式，收编 5 处并补一条零豁免源码扫描纪律测试。
+**别停在"抽象造了但只被测试调用"的半成品**：`readBounded` 要么有生产调用点，要么降为 private。
+
+**【P2 · 当前无回归，设计意图未落地】可判定标记生产侧零消费**
+`ResponseBodyTooLargeException` 类注释宣称"让上层可靠区分响应体太大与网络断了"，但全
+`src/main` **无任何** `catch`/`instanceof` 引用；mapper 抛 `UncheckedIOException` 后被 JDK
+解包成顶层普通 `IOException`，marker 埋在 cause 链里，而 `WithRetry.shouldRetryNetwork`
+只判顶层类型/消息、不遍历 cause。"不重试"目前是**脆弱的偶然**（依赖 message 恰好不含
+那些英文关键词）。A 路独立复测：顶层 IOException / 裸 marker / `new IOException(marker)`
+在 attempt 0/1 **全部 -1**，与本报告 §4 ① 探针一致 → **当前无回归**。
+建议在 `WithRetry` 开头加 marker 短路、在 `rawPost` 解包后把 marker 提升到顶层。
+
+**【P3 · 非本次回归】限流只封体积、不封时间**：畸形 Content-Length 下 `readNBytes` 会阻塞，
+`HttpRequest.timeout()` 在 `ofInputStream` 收到响应头后不再保护 body 阶段（改动前
+`ofString` 同样如此）。探针 D1/D2 是人为畸形 server，不计为缺陷；建议类注释如实标注
+"仅防体积不防挂起"。
+
+### B.2 确认健康（限流核心是真有效的）
+
+- **边读边判、非全量入堆**：chunked 64MiB 响应、上限 4096 → **202ms 抛**，`bytesRead=4097`，
+  服务端仅写出 **253952/67108864 字节（0.37%）** 即被关流；固定 CL 8MiB 同样 6ms 抛。
+  OOM 风险被真正消除。
+- 正常响应逐字不变（5 种上限配置，含中文 JSON）；三个契约零改动，无回归。
+- `maxBytes()` 对 `abc/0/-1/12x/空格` 回退默认并告警、不缓存进 static final；用系统属性
+  而非 `JCC_*` 环境变量，避开 `EnvVarDocDisciplineTest` 的双向清单校验（作者论证成立）。
+- 两个新测试类**无零命中假绿**：`CountingInputStream` 确定性记录底层真实读取量并断言
+  `<= LIMIT+1`（能当场抓住"改回 `readAllBytes`"）；`HttpTransportBoundedResponseTest` 断言
+  `reportedRead <= 4096+64`（全量入堆 64KiB 会当场红）；`@ResourceLock(SYSTEM_PROPERTIES)`；
+  无 sleep / 无 GC 采样。
+- 异常类有 `serialVersionUID`、消息含已读/上限、`bytesRead()`/`maxBytes()` 结构化访问器。
+
+**测试缺口**：超大上限用例、marker 被上层消费的断言、CL 与流长不一致用例、
+`split` 是否消除、"4 处已收编"的源码扫描纪律测试 —— 均未覆盖，正是上述 P1 漏网的原因。
+
+### B.3 一句话结论
+
+在途改动**编译与测试健康、限流核心真实有效、未引入重试回归，可以交付**；但
+**§2.1 未真正收口**（4 处旧实现未收编、反增第 6 个平行实现、三契约未改、split 仍在）、
+**§3.1 未拍板即单方面定形态且文档零同步**，另有 **1 个 `Long.MAX_VALUE` 静默吞响应的 P1
+真缺陷**。建议按 Top 5 收尾后再标"已修"。
+
+### B.4 两路合并后给在途作者的 Top 5
+
+1. **修 `Long.MAX_VALUE` 溢出**（B.1 P1，一行钳位 + 一个边界测试）—— 静默数据丢失，优先级最高。
+2. **同步 `OPEN-ITEMS` 三处状态、把用词改准**（§3.1 记"已定②"、§2.1 标"单点限流"并如实保留前置、
+   源码"根治"改"读取阶段限流"）—— 最低成本避免下批照旧文档误判。
+3. **补 TUI 端测试 + 消除 `Fullscreen:1104` 双端漂移**（附录 A）；顺手修 `WARNED_MATCHERS` 竞态。
+4. **把"不重试"变成契约 + 给"收编"一个明确收尾**（marker 短路；承认单点或真收口，别留半成品）。
+5. **补测试缺口 + 如实标注边界**：超大上限、marker 被消费、畸形 CL（须 `Future.get(timeout)` 包
+   `send`，否则测试自身会挂）、类注释补"只封体积不封时间"。
