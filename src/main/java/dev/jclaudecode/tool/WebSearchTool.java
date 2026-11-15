@@ -54,32 +54,9 @@ public final class WebSearchTool implements Tool {
      */
     private static final int MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 
-    /** 流式读取至多 {@code maxBytes};超出部分丢弃并附提示,绝不因体积抛错。 */
-    private static String readCapped(java.io.InputStream in, int maxBytes) throws IOException {
-        java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
-        byte[] chunk = new byte[8192];
-        int total = 0;
-        int n;
-        boolean capped = false;
-        while ((n = in.read(chunk)) != -1) {
-            int room = maxBytes - total;
-            if (room <= 0) {
-                capped = true;
-                break;
-            }
-            if (n <= room) {
-                buf.write(chunk, 0, n);
-                total += n;
-            } else {
-                buf.write(chunk, 0, room);
-                total += room;
-                capped = true;
-                break;
-            }
-        }
-        String body = buf.toString(StandardCharsets.UTF_8);
-        return capped ? body + "\n<!-- 响应体超过 " + maxBytes + " 字节,已截断 -->" : body;
-    }
+    // 第 8 批:原 private static readCapped(手写 8192 字节块循环)已删除,
+    // 字节级有界读取统一走 BoundedReads.readAtMost;本处只保留
+    // 「截断并附 HTML 注释提示」这一层语义,提示文本逐字不变。
 
     private static void closeQuietly(java.io.InputStream in) {
         if (in == null) {
@@ -165,7 +142,12 @@ public final class WebSearchTool implements Tool {
         long idle = dev.jclaudecode.net.Timeouts.idleMillis();
         java.io.InputStream guarded = dev.jclaudecode.net.IdleGuard.wrap(response.body(), idle);
         try (java.io.InputStream in = guarded) {
-            html = readCapped(in, MAX_RESPONSE_BYTES);
+            dev.jclaudecode.net.BoundedReads.CappedBytes capped =
+                    dev.jclaudecode.net.BoundedReads.readAtMost(in, MAX_RESPONSE_BYTES);
+            html = capped.text(StandardCharsets.UTF_8)
+                    + (capped.capped()
+                            ? "\n<!-- 响应体超过 " + MAX_RESPONSE_BYTES + " 字节,已截断 -->"
+                            : "");
         } catch (IOException e) {
             if (dev.jclaudecode.net.IdleGuard.wasIdleClosed(guarded)) {
                 throw new ToolException("搜索响应中断:超过 " + idle

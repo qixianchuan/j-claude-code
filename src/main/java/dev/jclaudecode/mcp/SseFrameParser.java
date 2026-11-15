@@ -28,8 +28,9 @@ import java.util.List;
  *
  * <p>现有生产调用方都已接线:{@code HttpTransport#nextEvent} 在 EOF 处、
  * {@code HttpTransport#drainGetStream} 在读循环结束后、{@code HttpTransport#readSseForResponse}
- * 在 split 循环后各调一次。后者仍保留 {@code split(..., -1)},是因为它能把"末尾有换行"
- * 的帧正常收尾,而 {@code flush()} 兜的是"末尾连换行都没有"的单帧 EOF 场景(审查 §8.7)。
+ * 在逐行循环后各调一次(第 8 批起后者改为 {@code BufferedReader} 逐行迭代,并对末尾带
+ * 换行的响应体补喂一次空行,以保持与旧 {@code split(..., -1)} 逐字等价)。
+ * {@code flush()} 兜的是"末尾连换行都没有"的单帧 EOF 场景(审查 §8.7)。
  *
  * <p><b>注意本类是有状态的</b>(内部累积 data 行),一个实例只服务一条流、不可跨流复用,
  * 也不保证线程安全——不要像"纯函数"那样共享它。

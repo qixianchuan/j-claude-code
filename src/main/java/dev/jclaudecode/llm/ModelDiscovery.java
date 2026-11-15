@@ -75,7 +75,9 @@ public final class ModelDiscovery {
                 .build();
         HttpResponse<String> resp;
         try {
-            resp = client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+            // 第 8 批:模型列表响应同样走有界读取 —— 配错端点时可能返回整页 HTML 甚至
+            // 无限流,裸 ofString 会把响应无上限读进堆。正常响应逐字不变,超限抛 IOException。
+            resp = client.send(builder.build(), dev.jclaudecode.net.BoundedBodyHandlers.ofString());
         } catch (java.net.ConnectException | java.net.http.HttpTimeoutException e) {
             throw new IOException("模型列表拉取失败(网络/超时): " + e.getMessage(), e);
         }

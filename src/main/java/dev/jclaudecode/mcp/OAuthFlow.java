@@ -163,7 +163,9 @@ final class OAuthFlow {
                     .header("Content-Type", "application/x-www-form-urlencoded")
                     .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
                     .build();
-            HttpResponse<String> resp = HttpHolder.CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
+            // 第 8 批:token 响应也走有界读取(4MiB),避免异常/被动端点返回巨包撑爆堆;
+            // 正常 token JSON 逐字不变,超限时抛 IOException 由下方统一包装。
+            HttpResponse<String> resp = HttpHolder.CLIENT.send(request, dev.jclaudecode.net.BoundedBodyHandlers.ofString());
             if (resp.statusCode() != 200) {
                 throw new IOException("OAuth token exchange HTTP " + resp.statusCode() + ": "
                         + dev.jclaudecode.tool.TruncateService.safeCut(resp.body(), 200));
@@ -204,7 +206,9 @@ final class OAuthFlow {
                     .header("Content-Type", "application/x-www-form-urlencoded")
                     .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
                     .build();
-            HttpResponse<String> resp = HttpHolder.CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
+            // 第 8 批:token 响应也走有界读取(4MiB),避免异常/被动端点返回巨包撑爆堆;
+            // 正常 token JSON 逐字不变,超限时抛 IOException 由下方统一包装。
+            HttpResponse<String> resp = HttpHolder.CLIENT.send(request, dev.jclaudecode.net.BoundedBodyHandlers.ofString());
             if (resp.statusCode() != 200) {
                 throw new IOException("OAuth refresh HTTP " + resp.statusCode() + ": "
                         + dev.jclaudecode.tool.TruncateService.safeCut(resp.body(), 200));

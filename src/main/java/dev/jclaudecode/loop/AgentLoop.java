@@ -546,6 +546,14 @@ public final class AgentLoop {
      */
     public TurnResult runOnce(String userText, List<ContentBlock.Image> images,
             ChatProvider.Listener listener) throws IOException, InterruptedException {
+        // §2.3(第 8 批):一次 runOnce 只在入口清一次取消标志,**不在每个工具轮清零**。
+        // 旧实现把清零放在 while 循环体内,于是"工具相位收口检查 → 下一轮 while 顶部清零"
+        // 之间存在一个微秒级窗口:此刻到达的 ESC 被无条件抹掉,本轮照常发出完整请求。
+        // 移到入口后,各工具轮共享同一个标志,取消会被本轮任一检查点(压缩后重检 /
+        // IOException / 成功路径 / 工具相位)捕获并以 cancelled 收口。
+        // 红线:字段名/类型/可见性不变(FullscreenLifecycleTest 按名反射读),
+        // 下一次 runOnce 仍会清零(TurnCancelTest 的断言保持成立)。
+        cancelRequested = false;
         session.add(images == null || images.isEmpty()
                 ? Message.userText(userText)
                 : userMessageWithImages(userText, images));
@@ -564,12 +572,11 @@ public final class AgentLoop {
                 }
             }
             // 先准备请求消息(可能触发压缩、改写会话),再组装 system(摘要在压缩后已就绪)
-            // R542(P2-8)：清零必须提前到“可能触发压缩”之前，且压缩后要重新检查。
-            // 旧顺序把 cancelRequested = false 放在 prepareRequestMessages() 之后，而 auto 压缩
-            // 窗口下这一步会发一次完整的 LLM 摘要调用（可达十几秒）；期间用户按“停止”只能置标记
-            // （provider 相位 toolPhaseThread 为 null，中断投递不出去）—— 那一次取消就被这行直接
-            // 抹掉，本轮照常发出完整请求，用户要等整轮跑完才停得下来。
-            cancelRequested = false;
+            // R542(P2-8) + 第 8 批 §2.3:清零已移到 runOnce 入口(见上方注释),此处**不再清零**。
+            // 保留 prepareRequestMessages() 后的重检:auto 压缩会发一次完整的 LLM 摘要调用
+            // (可达十几秒),期间用户按「停止」只能置标记(provider 相位 toolPhaseThread 为 null,
+            // 中断投递不出去);这一步确保压缩窗口内到达的取消立即收口,而不是等整轮跑完。
+            // 原先「清零 + 重检」的两段式在入口清零后简化为「只重检」,行为更强、不会误吞。
             List<Message> requestMessages = prepareRequestMessages();
             if (cancelRequested) {
                 // 压缩期间新到达的取消不能被吞：本轮就此收口（停因仍记 cancelled）
@@ -753,8 +760,9 @@ public final class AgentLoop {
             if (cancelRequested) {
                 // R502:工具相位取消 —— 已产出的工具结果已保留落盘(配对完整),
                 // 本轮到此为止;停因记 "cancelled",与 provider 相位的 finishCancelledTurn
-                // 同口径(取消不是错误,不抛异常、不计失败)。下一轮 while 顶部的
-                // cancelRequested=false 不会先于本检查执行 —— 本检查在同一个循环体内。
+                // 同口径(取消不是错误,不抛异常、不计失败)。第 8 批起 while 顶部已无
+                // cancelRequested=false(只在 runOnce 入口清一次),因此本次检查之后
+                // 到达的取消会一直保留到下一轮的检查点,不再被轮次边界抹掉。
                 // R505/R548:上面落盘前已经消费过一次,这里再消费是幂等兜底 ——
                 // 并行批的收割分支(shutdownBounded 等)仍可能在落盘后补上一个标记。
                 Thread.interrupted();

@@ -126,7 +126,10 @@ public final class HeadlessHttpServer {
         try {
             // R504:请求体限量读 —— /run 只需要 prompt 与少量配置,1MB 绰绰有余;
             // 此前 readAllBytes 无上限,失控客户端(或被利用的脚本)可用巨包撑爆堆。
-            byte[] raw = readBounded(ex.getRequestBody(), MAX_BODY_BYTES);
+            // 第 8 批:字节级有界读取统一走 BoundedReads;本处保留「超限回 413」语义。
+            dev.jclaudecode.net.BoundedReads.CappedBytes bounded =
+                    dev.jclaudecode.net.BoundedReads.readAtMost(ex.getRequestBody(), MAX_BODY_BYTES);
+            byte[] raw = bounded.capped() ? null : bounded.payload();
             if (raw == null) {
                 respond(ex, 413, "{\"error\":\"body too large (limit 1MB)\"}");
                 return;
@@ -173,22 +176,9 @@ public final class HeadlessHttpServer {
     /** R504:请求体软上限(1MB)。/run 的合法负载远小于此;超限按 413 拒绝。 */
     static final int MAX_BODY_BYTES = 1024 * 1024;
 
-    /**
-     * R504:限量读请求体 —— 累计超过 max 即返回 {@code null}(调用方回 413),
-     * 绝不把超限内容读进内存。
-     */
-    private static byte[] readBounded(java.io.InputStream in, int max) throws IOException {
-        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-        byte[] buf = new byte[8192];
-        int read;
-        while ((read = in.read(buf)) > 0) {
-            if (out.size() + read > max) {
-                return null;
-            }
-            out.write(buf, 0, read);
-        }
-        return out.toByteArray();
-    }
+    // 第 8 批:原 private static readBounded(手写 8192 字节块循环)已删除。
+    // 行为保持一致:恰好等于 1MB 仍是合法请求体;超过 1MB 时 capped() 为 true,
+    // 调用方据此回 413。新原语用 max+1 探测字节判定,最多只多读 1 字节。
 
     private boolean authorized(HttpExchange ex) {
         String auth = ex.getRequestHeaders().getFirst("Authorization");

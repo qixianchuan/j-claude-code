@@ -10,19 +10,21 @@ import java.util.Objects;
 
 /**
  * 有上限的 HTTP 响应体 {@link HttpResponse.BodyHandler}(OPEN-ITEMS §2.1 的
- * **rawPost 单点限流**)。
+ * **超限即抛**出口)。
  *
- * <p><b>口径说明</b>:§2.1 立项要求「先统一可复用抽象，再一次性收编」。本类目前只完成
- * 前者 + {@code HttpTransport.rawPost}/{@code terminateSession} 两处换装；项目里另有
- * 4 处 {@code private static} 有界读取(语义是静默截断)与 {@code split} 二次复制**未收编**，
- * 详见批次 7 报告附录 B 发现 3。因此这里只称「读取阶段限流」，**不称根治**。
+ * <p><b>口径说明(第 8 批更新)</b>:第 7 批只完成了「rawPost / terminateSession 两处换装」，
+ * 当时项目里另有 5 处 {@code private static} 有界读取未收编、{@code split} 二次复制仍在，
+ * 故只称「读取阶段限流」。<b>第 8 批已把字节级读取统一到 {@link BoundedReads}</b>：
+ * 本类只负责"超限时抛 {@link IOException}"这一种语义，另外 5 处调用点各自保留
+ * 「静默截断 / 截断加提示 / 413 / 诊断文本」的语义但不再自己读字节；
+ * {@code sseBody.split(..., -1)} 也改为逐行迭代，消除等大数组复制。
+ * 防复发由 {@code BoundedReadsDisciplineTest} 零豁免源码扫描负责。
  *
  * <p><b>为什么要这个抽象</b>:{@code HttpResponse.BodyHandlers.ofString(...)} 会把响应体
  * <b>无上限全量读进堆</b>,失控或恶意的 MCP server 只要返回一个超大响应就能把 JVM 打爆;
- * 其后 {@code sseBody.split(..., -1)} 还会把整份字符串再复制成一个等大数组,而
- * {@code truncate()} 只作用于报错消息,救不了读取阶段。本类把"有界读取"收成
- * <b>单一公共出口</b>,而不是在每个调用点再写一份 {@code private static readLimited}
- * (项目里已有 4 处这样的平行实现),避免同一个事实散成五张表。
+ * {@code truncate()} 只作用于报错消息,救不了读取阶段。本类把"HTTP 响应体的有界读取"
+ * 收成<b>单一公共出口</b>,字节级原语则统一复用 {@link BoundedReads},
+ * 避免同一个事实散成六张表(第 7 批附录 B 发现 3)。
  *
  * <h3>为什么用 {@code BodySubscribers.mapping(ofInputStream(), ...)}</h3>
  * <ul>
@@ -164,10 +166,10 @@ public final class BoundedBodyHandlers {
      * 在收到响应头后不再保护 body 阶段。时间维度由调用方的 {@code IdleGuard}
      * 或请求级超时负责,不要把本类当成"有界返回"的保证(批次 7 附录 B 发现 5)。
      *
-     * <p>package-private:是抽象的核心逻辑,开放给同包测试注入计数 InputStream 做确定性
-     * 校验;不扩大 public API 面。<b>未来若要统一项目里 4 处 {@code private static}
-     * 有界读取</b>,可把它提升为 public —— 但须注意它们是"静默截断"语义,与本方法
-     * "超限即抛"不同,统一前必须先对齐 §3.1 决策,不能直接替换。
+     * <p><b>第 8 批:字节级读取已委托 {@link BoundedReads#readAtMost}</b>,本方法只保留
+     * "超限即抛"这一种语义。package-private:开放给同包测试注入计数 InputStream 做确定性
+     * 校验,不扩大 public API 面。{@code max + 1} 探测与 long 域钳位的唯一实现在
+     * {@code BoundedReads},改动请去那里,不要在本类再复制一份循环。
      *
      * @param in       响应流(方法内负责关闭)
      * @param maxBytes 上限字节数,{@code > 0}
@@ -177,19 +179,15 @@ public final class BoundedBodyHandlers {
      *                              底层读取失败时 cause 为原始 {@link IOException}
      */
     static String readBounded(InputStream in, long maxBytes, Charset charset) {
-        // 钳位必须在 long 域完成、再加 1:若写成 Math.min(maxBytes + 1L, Integer.MAX_VALUE),
-        // maxBytes = Long.MAX_VALUE 时 +1L 溢出成 Long.MIN_VALUE,钳位后 (int) 得 0,
-        // readNBytes(0) 会把任何正常响应静默读成空串(批次 7 附录 B 发现 1,P1)。
-        long effective = Math.min(maxBytes, Integer.MAX_VALUE - 1L);
-        int cap = (int) (effective + 1L);
         try (in) {
-            byte[] bytes = in.readNBytes(cap);
-            if (bytes.length > maxBytes) {
+            BoundedReads.CappedBytes result = BoundedReads.readAtMost(in, maxBytes);
+            if (result.capped()) {
+                // result.bytes().length == maxBytes + 1,即"已读取"的确定值。
                 // 超过上限:不再多读一个字节,直接抛可判定标记(消息含已读字节数与上限)。
                 throw new UncheckedIOException(
-                        new ResponseBodyTooLargeException(bytes.length, maxBytes));
+                        new ResponseBodyTooLargeException(result.bytes().length, maxBytes));
             }
-            return new String(bytes, charset);
+            return result.text(charset);
         } catch (IOException e) {
             // 读取/关闭流本身失败:包成 UncheckedIOException 交给 send 解包成 IOException。
             // 注意 UncheckedIOException 不是 IOException 的子类,上面的超限异常不会被这里吞掉。

@@ -286,18 +286,14 @@ public final class WebFetchTool implements Tool {
         return b.length > 1 && (b[0] & 0xFF) == 100 && (b[1] & 0xC0) == 0x40; // 100.64.0.0/10
     }
 
-    /** 限量读流并转文本(超限部分丢弃——我们只承诺前 max 字节可用)。 */
-    private static String readLimitedText(InputStream in, long max) throws IOException {
-        try (in) {
-            byte[] buf = in.readNBytes((int) Math.min(max, Integer.MAX_VALUE));
-            return new String(buf, StandardCharsets.UTF_8);
-        }
-    }
+    // 第 8 批:原 private static readLimitedText 已删除,统一走
+    // BoundedReads.readStringAndClose(静默截断 + 读完关流)。关流语义与原来逐字一致,
+    // 下方 catch 里的 IdleGuard.wasIdleClosed(in) 判定不受影响。
 
     /** 错误响应的摘要片段;把看门狗触发的关流翻译成明确错误,而不是裸 IOException。 */
     private static String readSnippet(InputStream in, long idleMillis) throws ToolException {
         try {
-            return readLimitedText(in, 500);
+            return dev.jclaudecode.net.BoundedReads.readStringAndClose(in, 500, StandardCharsets.UTF_8);
         } catch (IOException e) {
             if (dev.jclaudecode.net.IdleGuard.wasIdleClosed(in)) {
                 throw new ToolException("抓取中断:超过 " + idleMillis
@@ -311,7 +307,8 @@ public final class WebFetchTool implements Tool {
     /** 正文读取;同样把空闲超时翻译成可操作提示。 */
     private static String readBody(InputStream in, long idleMillis) throws ToolException {
         try {
-            return readLimitedText(in, MAX_BODY_BYTES);
+            return dev.jclaudecode.net.BoundedReads.readStringAndClose(
+                    in, MAX_BODY_BYTES, StandardCharsets.UTF_8);
         } catch (IOException e) {
             if (dev.jclaudecode.net.IdleGuard.wasIdleClosed(in)) {
                 throw new ToolException("抓取中断:超过 " + idleMillis

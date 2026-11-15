@@ -42,6 +42,13 @@ public final class McpClient implements AutoCloseable {
     public static final String PROTOCOL_VERSION = "2025-03-26";
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
+    /**
+     * 单次 {@link #drainPush()} 的消费预算(第 8 批)。与 {@code HttpTransport} 推送队列
+     * 容量 256 同量级:正常场景待消费推送数远小于它,语义仍是"一次清空";
+     * 洪泛场景下超出的留给下一次 RPC 入口继续消费,不丢消息、不引入阻塞等待。
+     */
+    private static final int DRAIN_PUSH_BUDGET = 256;
+
     /** 服务端暴露的一个工具(名称/描述/参数 JSON Schema)。 */
     public record ToolSpec(String name, String description, JsonNode inputSchema) {
     }
@@ -262,11 +269,19 @@ public final class McpClient implements AutoCloseable {
     /**
      * 轮询推送队列(notes/42 D1):从 transport.pollPush() 消费 server 主动推送,
      * notification→日志;request→警告(未来支持响应)。非阻塞,队列空即返回。
+     *
+     * <p><b>第 8 批:单次消费加 {@value #DRAIN_PUSH_BUDGET} 条预算</b>。GET 守护线程用
+     * 有界队列 {@code put} 持续填充,若 server 推送快于消费,{@code pollPush()} 会一直
+     * 非 null —— 无上界的 while 会把 {@code callTool / readResource / getPrompt}
+     * 三个同步 RPC 入口永久卡在推送消费里,工具调用永不返回。加预算后,
+     * 单次 RPC 入口最多消费一个队列容量的量,剩余推送由下一次入口继续处理;
+     * 不改 notes/42 D1 的"call() 前轮询"模型,也不把非阻塞语义改成阻塞等待。
      */
     void drainPush() {
         if (transport == null) return;
+        int budget = DRAIN_PUSH_BUDGET;
         String data;
-        while ((data = transport.pollPush()) != null) {
+        while (budget-- > 0 && (data = transport.pollPush()) != null) {
             try {
                 JsonNode node = MAPPER.readTree(data);
                 if (node.has("id")) {

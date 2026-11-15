@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.jclaudecode.model.ContentBlock;
 import dev.jclaudecode.model.Message;
+import dev.jclaudecode.net.BoundedReads;
 import dev.jclaudecode.tool.ToolSpec;
 
 import java.io.BufferedReader;
@@ -287,7 +288,7 @@ public final class AnthropicProvider implements ChatProvider {
             // (重试时每轮至多泄漏一条);try-with-resources 显式关闭。
             String errorBody;
             try (InputStream errIn = response.body()) {
-                errorBody = readLimited(errIn, 800);
+                errorBody = BoundedReads.readDiagnostic(errIn, 800, StandardCharsets.UTF_8);
             }
             Map<String, String> hdrs = response.headers().map().entrySet().stream()
                     .collect(java.util.stream.Collectors.toMap(
@@ -718,22 +719,7 @@ public final class AnthropicProvider implements ChatProvider {
         }
     }
 
-    /**
-     * 读取响应体的前 max 字节用于错误提示。
-     *
-     * <p>必须限量:错误响应体可能很大(网关返回的 HTML 等),全量读进异常消息会污染终端输出。
-     * 读取本身失败也不抛新异常,而是把失败原因拼进返回文本 —— 诊断信息优先于异常链完整性。
-     *
-     * @param in  响应流
-     * @param max 最多读取的字节数
-     * @return 截断后的响应体文本,或读取失败的原因说明
-     */
-    private static String readLimited(InputStream in, int max) {
-        try {
-            byte[] bytes = in.readNBytes(max);
-            return new String(bytes, StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            return "(读取响应体失败: " + e.getMessage() + ")";
-        }
-    }
+    // 第 8 批:原 private static readLimited 已删除。错误响应体的有界读取统一走
+    // BoundedReads.readDiagnostic(静默截断 + 失败转诊断文本),与 OpenAICompatProvider
+    // 共用同一份字节级实现,不再各自复制 readNBytes 循环。
 }

@@ -7,6 +7,7 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.StringReader;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -460,6 +461,8 @@ public final class HttpTransport implements Transport {
      * 队列满时 {@code put} 阻塞,对 server 形成天然背压(读不到就不再读),不会无限积压。
      * {@code close()} 置 {@code closed} 并中断本线程:阻塞在 {@code put} 上的中断会以
      * {@link InterruptedException} 退出,阻塞在 {@code readLine} 上的则由关闭底层流放出。
+     * 第 8 批起 {@link #flushGetStreamTail} 改用有界 {@code offer},避免"中断位已被消费 +
+     * 队列满"时收尾冲刷自己把守护线程挂死,从而保证下面的 finally 一定能跑到终态收尾。
      * 空闲超时(审查 §8.3)由 {@code net/IdleGuard} 从外部关流,同样以 IOException 走到
      * 下面的 finally —— 这条 finally 是"下行流已死"唯一可靠的终态出口,也是唯一能覆盖
      * 全部收尾出口的冲刷点(F1),不能省。
@@ -508,11 +511,21 @@ public final class HttpTransport implements Transport {
      * 冲刷 GET 下行流的流尾半帧并入推送队列(只在 {@code drainGetStream} 的 finally 调一次)。
      *
      * <p>为什么单独处理中断位:{@code close()} 在关掉底层流之后还会 {@code interrupt()} 本守护
-     * 线程;若中断位在 {@link java.util.concurrent.ArrayBlockingQueue#put} 之前被置,{@code put}
-     * 的 {@code lockInterruptibly} 会立即抛 {@link InterruptedException},刚冲刷出的半帧又丢掉
-     * —— 异常出口补了 {@code flush()} 却仍收不到,正是这种隐蔽竞态。故临时消费中断位、冲刷完
-     * 在 finally 原样恢复(与 {@code StdioTransport#markBrokenAndClose} 的 8.2 纪律同款):
-     * 既保住帧,也不吞掉"曾被中断"这个事实。
+     * 线程;若中断位在入队之前被置,阻塞式入队的 {@code lockInterruptibly} 会立即抛
+     * {@link InterruptedException},刚冲刷出的半帧又丢掉 —— 异常出口补了 {@code flush()}
+     * 却仍收不到,正是这种隐蔽竞态。故临时消费中断位、冲刷完在 finally 原样恢复
+     * (与 {@code StdioTransport#markBrokenAndClose} 的 8.2 纪律同款):既保住帧,
+     * 也不吞掉"曾被中断"这个事实。
+     *
+     * <p><b>第 8 批:收尾路径不得再无限阻塞</b>。原先这里用 {@code put}:当 server 洪泛推送
+     * 已把 256 槽队列灌满、{@code close()} 只 {@code interrupt()} 一次而中断位又被上面的
+     * {@code Thread.interrupted()} 消费掉时,{@code put} 面对满队列且无后续消费者会
+     * <b>永久挂住</b>,导致 {@code drainGetStream} 的 finally 后半段
+     * ({@code getStreamUnavailable=true} / {@code getIn=null} / {@code in.close()})全部不执行,
+     * "下行流已死"的终态不变量失效、daemon 线程残留。改为<b>带短超时的 offer</b>:
+     * 队列有空位时尾帧照常入队(与旧行为逐字一致),满则最多等 250ms 后放弃,
+     * 保证收尾路径有界返回。此时流已关闭、队列里那 256 条本就无人消费,丢弃尾帧是
+     * 正确取舍 —— 用"丢一条尾帧"换"终态一定落地"。
      */
     private void flushGetStreamTail(SseFrameParser parser) {
         SseFrameParser.SseEvent tail = parser.flush();
@@ -521,7 +534,9 @@ public final class HttpTransport implements Transport {
         }
         boolean interrupted = Thread.interrupted();
         try {
-            pushQueue.put(tail.data());
+            if (!pushQueue.offer(tail.data(), 250, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                System.err.println("[推送] 收尾尾帧因队列已满被丢弃(下行流已关闭,无人消费)");
+            }
         } catch (InterruptedException e) {
             interrupted = true;
         } finally {
@@ -921,30 +936,46 @@ public final class HttpTransport implements Transport {
      * 因此读完整流,返回 id 匹配的那条;其余消息交 {@link #dispatchSseEvent} 在纯 POST 模式下
      * 入推送队列,不误当 response 交给上层导致死循环;找不到则报错。
      *
-     * <p>切分用 {@code limit = -1} 保留末尾空串,能把"末尾有换行"的最后一帧正常收尾;
-     * 但单帧直接 EOF(末尾既无空行也无换行)时仍压在解析器里,故循环后必须显式
-     * {@link SseFrameParser#flush()} 兜底(审查 §8.7)。
-     *
-     * @param sseBody 完整的 SSE 响应体
-     * @return id 与 {@code pendingRequestId} 匹配的那条 JSON-RPC
-     * @throws IOException 流中没有匹配当前 id 的 response
-     */
-    private String readSseForResponse(String sseBody) throws IOException {
-        SseFrameParser parser = new SseFrameParser();
-        for (String line : sseBody.split("\\r\\n|\\r|\\n", -1)) {
+ * <p><b>第 8 批:逐行迭代取代 {@code split(..., -1)}</b>。原实现会把整份响应体再复制成
+ * 一个等大的 {@code String[]}(4MiB 上限只是把损失兜住,并没有消除);改用
+ * {@link BufferedReader} 逐行喂入,行尾符识别({@code \r\n / \r / \n})与 split 完全一致,
+ * 但不产生数组副本。<b>关键等价性</b>:{@code split(..., -1)} 在响应体为空或以行尾符
+ * 结尾时,末尾会多出一个空串(正是它给"末尾有换行"的帧补的空行);逐行读没有这一项,
+ * 因此循环后按同一条件显式补喂一次空行。14 组边界输入(空体、单 \r、CRLF、
+ * 末尾换行、单帧 EOF、多帧、注释行、UTF-8 多字节)已用探针验证两种喂行序列等价。
+ *
+ * <p>单帧直接 EOF(末尾既无空行也无换行)时最后一帧仍压在解析器里,故最后必须显式
+ * {@link SseFrameParser#flush()} 兜底(审查 §8.7)。
+ *
+ * @param sseBody 完整的 SSE 响应体
+ * @return id 与 {@code pendingRequestId} 匹配的那条 JSON-RPC
+ * @throws IOException 流中没有匹配当前 id 的 response
+ */
+private String readSseForResponse(String sseBody) throws IOException {
+    SseFrameParser parser = new SseFrameParser();
+    try (BufferedReader reader = new BufferedReader(new StringReader(sseBody))) {
+        String line;
+        while ((line = reader.readLine()) != null) {
             String matched = dispatchSseEvent(parser.feedLine(line));
             if (matched != null) {
                 return matched;
             }
         }
-        // 审查 §8.7:split(..., -1) 只在"末尾有换行"时多喂一个空串;单帧直接 EOF 时
-        // 最后一帧仍是半帧,必须冲刷出来,否则静默丢一个响应。
-        String matched = dispatchSseEvent(parser.flush());
+    }
+    // 等价 split(..., -1) 的末尾空串:它负责给"末尾有换行"的最后一帧补空行。
+    if (sseBody.isEmpty() || sseBody.endsWith("\n") || sseBody.endsWith("\r")) {
+        String matched = dispatchSseEvent(parser.feedLine(""));
         if (matched != null) {
             return matched;
         }
-        throw new IOException("MCP SSE 流中未找到 id=" + pendingRequestId + " 的 response");
     }
+    // 审查 §8.7:单帧直接 EOF 时最后一帧仍是半帧,必须冲刷出来,否则静默丢一个响应。
+    String matched = dispatchSseEvent(parser.flush());
+    if (matched != null) {
+        return matched;
+    }
+    throw new IOException("MCP SSE 流中未找到 id=" + pendingRequestId + " 的 response");
+}
 
     /**
      * 分派一帧 POST SSE 事件:命中当前请求 id 则返回该 response;其余消息按语义入推送队列。
