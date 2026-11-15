@@ -23,9 +23,24 @@
 
 ---
 
-## 1. P0 / P1 根治专项（**单独立项，别塞进文档轮**）
+## 1. 历史定级复核：两条边界项（**已由 P0/P1 下调为 P2/P3**）
 
-### 1.1 【P0】8.4 根治：`ProcessTree.killTree` 对 reparent 孤儿孙进程无效
+> **定级复核（2026-11-15，齐工提出「P0/P1 不能有吧」后重新核查）**。
+> 结论：**齐工是对的 —— 真正的 P0 早已修复**。
+> `代码审查报告-2026-11-07.md` §1 那个 P0 是「中断标志残留 → `FileChannel` 抛
+> `ClosedByInterruptException` → 会话线程永久毒化」，**R548 已修**，且由
+> `AgentLoopToolPhaseCancelTest.escDuringUninterruptibleSerialToolStillPersistsAndDoesNotPoisonNextTurn`
+> 钉住回归。本仓把后来挂的「8.4 退出挂起」继续标成 P0，是把历史报告的定级**错误继承**了。
+>
+> | 项 | 实际触发面 | 现有兜底 | 原定 | **复核后** |
+> |---|---|---|---|---|
+> | 8.4 | Windows + 父进程先死 + 孙进程 reparent 的**异常拓扑**下，退出路径 `close()` 挂起；不涉数据损坏/安全绕过 | `close()` 内已有 `ProcessTree.killTree` + `waitFor(3s)` + `descendants().destroyForcibly()` 共 9 处兜底；常规 MCP server（父仍存活）树杀有效 | P0 | **P2** |
+> | provider 取消盲区 | 等响应头/帧间空隙时 ESC 响应延迟；批次 2 已修「ESC 被完全忽略」的放大器 | 生产有界：`IdleGuard` 默认 **120s** 空闲 + **600s** 响应超时（第 8 批已校正批次 3B 的 2701~2749ms 是探针值、非生产默认） | P1 | **P3** |
+>
+> 两者都不是无限挂起、不影响正确性与安全。**不再作为「P0/P1 根治专项」占位**；
+> 若将来要做，按 P2/P3 边界项排期即可。下方 §1.1/§1.2 保留全部实测数据作为技术档案。
+
+### 1.1 【P2，原误标 P0】8.4 根治：`ProcessTree.killTree` 对 reparent 孤儿孙进程无效
 
 - **现象**：父进程先死后 `taskkill /T /F` exit=128「没有找到进程」，孤儿孙仍持 stdout 管道写端 → Windows `CloseHandle` 等阻塞中的 `ReadFile` → `StdioTransport.close()` 挂死（实测 4508ms）。
 - **唯一内核级根治**：Windows **Job Object**（`TerminateJobObject` / `KILL_ON_JOB_CLOSE`）。批次 3A 已实测：**机制确实有效**（父死、孙 reparent 后 `gcInJob=true`，Terminate 后孙 0ms 死），且绑定只靠 `OpenProcess`+`AssignProcessToJobObject`、**管道捕获方式不用改**。
@@ -36,7 +51,7 @@
 - **测试纪律（必须写进立项书）**：**不得**用信号文件/marker 把"孙在 Assign 之后创建"做成人工理想时序——那测的是 X-2 而非生产形态 X-4，绿得漂亮却覆盖不到 1/10 逃逸。测试要能在父已死、孙 reparent 后确定性地观测"close 有界返回 + 孙进程归零"。
 - **证据**：`docs/code-review-2026-11-14-批次3-协议数据面与根治可行性.md` §1（含 X/Y/Z 三方案全部实测数据）。
 
-### 1.2 【P1】provider 相位 ESC 取消盲区
+### 1.2 【P3，原误标 P1】provider 相位 ESC 取消盲区
 
 - **现象**：`http.send()` 等响应头（默认 10 分钟）、帧间 `readLine()` 阻塞（2 分钟）期间按 ESC 完全无效（实测 ESC 后 2701~2749ms；健康对照 66ms）。
   - **第 8 批口径校正**：上述 2701~2749ms 是批次 3B **把 idle 调小后的探针值**，不是生产默认；生产实际是 120s（帧间）/ 600s（等响应头）。第 8 批 B 路复核后建议**继续挂账**：`IdleGuard.wrap` 在 `http.send()` 之后，(a) 等响应头阶段物理上没有流可关，只扩展 IdleGuard 只能修 (b)(c)，属于批次 3 明令禁止的「部分修复」。

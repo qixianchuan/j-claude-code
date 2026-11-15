@@ -748,6 +748,12 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 | [docs/code-review-2026-11-14-批次1-挂账核实与修复.md](docs/code-review-2026-11-14-批次1-挂账核实与修复.md) | 分期分批审查 · 批次1:挂账核实与修复 |
 | [docs/code-review-2026-11-14-批次2-并发与生命周期.md](docs/code-review-2026-11-14-批次2-并发与生命周期.md) | 分期分批审查 · 批次2:并发与生命周期 |
 | [docs/code-review-2026-11-14-批次3-协议数据面与根治可行性.md](docs/code-review-2026-11-14-批次3-协议数据面与根治可行性.md) | 分期分批审查 · 批次3:协议数据面与 P0/P1 根治可行性 |
+| [docs/code-review-2026-11-14-批次4-文档口径与决策收口.md](docs/code-review-2026-11-14-批次4-文档口径与决策收口.md) | 批次4:文档口径与决策收口 |
+| [docs/code-review-2026-11-15-批次5-挂账清零与纪律固化.md](docs/code-review-2026-11-15-批次5-挂账清零与纪律固化.md) | 批次5:挂账清零与纪律固化 |
+| [docs/code-review-2026-11-15-批次6-Hooks外层注入.md](docs/code-review-2026-11-15-批次6-Hooks外层注入.md) | 批次6:Hooks 外层注入专项 |
+| [docs/code-review-2026-11-15-批次7-交接复核.md](docs/code-review-2026-11-15-批次7-交接复核.md) | 批次7:rawPost 限流 + 会话级 Hooks 上移(含两路独立复核附录) |
+| [docs/code-review-2026-11-15-批次8-有界读取收口与并发生命周期.md](docs/code-review-2026-11-15-批次8-有界读取收口与并发生命周期.md) | 批次8:有界读取统一出口与并发生命周期 |
+| [docs/code-review-2026-11-15-批次8-专家复核.md](docs/code-review-2026-11-15-批次8-专家复核.md) | 批次8:专家对抗式独立复核 |
 | [docs/OPEN-ITEMS.md](docs/OPEN-ITEMS.md) | **当前挂账单一来源**(待修项 / 待拍板决策 / 已收口) |
 
 ---
