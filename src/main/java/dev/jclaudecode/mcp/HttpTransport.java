@@ -94,8 +94,16 @@ public final class HttpTransport implements Transport {
     /**
      * 推送队列容量(有界)。server 高频 push 而上层来不及消费时,生产者阻塞在
      * {@code put()} 上形成天然背压——无界队列在这种场景下只会把内存撑爆。
+     *
+     * <p><b>单一真相源</b>(专家复核第 8 批):{@code McpClient.DRAIN_PUSH_BUDGET}
+     * 直接引用本常量,不再另写一份 256 —— 两个独立硬编码一旦只改一个,
+     * 「预算 < 队列容量」会让洪泛时每轮都剩一堆消息没人收。故改为包内可见,
+     * 并由 {@code McpClientDrainPushBudgetTest.budgetMatchesPushQueueCapacity} 钉住。
      */
-    private static final int PUSH_QUEUE_CAPACITY = 256;
+    static final int PUSH_QUEUE_CAPACITY = 256;
+
+    /** 收尾尾帧入队的最长等待:队列满且无人消费时,不能为一条尾帧把守护线程挂死。 */
+    static final long TAIL_FLUSH_OFFER_TIMEOUT_MS = 250;
     /**
      * legacy 流读取用的线程执行器(每次 {@code readLegacyLine} 提交一个任务)。
      *
@@ -534,7 +542,8 @@ public final class HttpTransport implements Transport {
         }
         boolean interrupted = Thread.interrupted();
         try {
-            if (!pushQueue.offer(tail.data(), 250, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+            if (!pushQueue.offer(tail.data(), TAIL_FLUSH_OFFER_TIMEOUT_MS,
+                    java.util.concurrent.TimeUnit.MILLISECONDS)) {
                 System.err.println("[推送] 收尾尾帧因队列已满被丢弃(下行流已关闭,无人消费)");
             }
         } catch (InterruptedException e) {

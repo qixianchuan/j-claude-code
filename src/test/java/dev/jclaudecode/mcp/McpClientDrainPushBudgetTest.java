@@ -133,4 +133,18 @@ class McpClientDrainPushBudgetTest {
         }
     }
 
+    /**
+     * 专家复核(第 8 批后):预算与队列容量必须是同一个数,不得各写一份 256。
+     * 独立的两个硬编码一旦只改一个,「预算 &lt; 容量」会让洪泛时每轮都剩一堆消息没人收。
+     */
+    @Test
+    void budgetMatchesPushQueueCapacity() throws Exception {
+        java.lang.reflect.Field f = McpClient.class.getDeclaredField("DRAIN_PUSH_BUDGET");
+        f.setAccessible(true);
+        assertEquals(HttpTransport.PUSH_QUEUE_CAPACITY, f.getInt(null),
+                "drainPush 预算必须直接取 HttpTransport.PUSH_QUEUE_CAPACITY,不能是独立硬编码");
+        assertTrue(HttpTransport.TAIL_FLUSH_OFFER_TIMEOUT_MS > 0,
+                "收尾尾帧的 offer 超时必须为正,否则退化成无条件丢帧");
+    }
+
 }

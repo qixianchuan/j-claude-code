@@ -43,11 +43,15 @@ public final class McpClient implements AutoCloseable {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     /**
-     * 单次 {@link #drainPush()} 的消费预算(第 8 批)。与 {@code HttpTransport} 推送队列
-     * 容量 256 同量级:正常场景待消费推送数远小于它,语义仍是"一次清空";
-     * 洪泛场景下超出的留给下一次 RPC 入口继续消费,不丢消息、不引入阻塞等待。
+     * 单次 {@link #drainPush()} 的消费预算(第 8 批)。
+     *
+     * <p><b>直接取 {@link HttpTransport#PUSH_QUEUE_CAPACITY}</b>(专家复核第 8 批):
+     * 原先两边各写一个 256,改了队列容量却忘记改预算就会出现「预算 < 容量」——
+     * 洪泛时每次 RPC 都消费不完一整轮积压。保持同一个常量,并由
+     * {@code McpClientDrainPushBudgetTest.budgetMatchesPushQueueCapacity} 钉住。
+     * 正常场景待消费推送数远小于容量,语义仍是"一次清空";超出的留给下一次入口。
      */
-    private static final int DRAIN_PUSH_BUDGET = 256;
+    private static final int DRAIN_PUSH_BUDGET = HttpTransport.PUSH_QUEUE_CAPACITY;
 
     /** 服务端暴露的一个工具(名称/描述/参数 JSON Schema)。 */
     public record ToolSpec(String name, String description, JsonNode inputSchema) {

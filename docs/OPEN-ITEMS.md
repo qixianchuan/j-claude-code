@@ -1,11 +1,11 @@
 # OPEN-ITEMS —— 当前挂账单一来源
 
-> **同步于**：第 8 批（2026-11-15 校准，提交见 `git log -1`）· 上一版 `f0f6aa9` → `6c8d821` → `216869b` → 本轮
+> **同步于**：第 8 批 + 专家复核（2026-11-15 校准，提交见 `git log -1`）· 上一版 `f0f6aa9` → `6c8d821` → `216869b` → `20a7547` → 本轮
 > **权威口径**：本文件是**当前还有哪些没解决**的唯一来源。各审查报告正文的「未修 / 待定 / 挂账」是**当时快照**，一律不作当前态使用；报告只引用本文件，不重述状态。
 > **维护纪律**：每批修完，只改本文件 + 在对应报告头部留一行校准说明；**旧报告正文原样保留不删**。
 > **校准头部「同步于第 N 批」时，必须同步核对 §0 基线的测试数/轮次** —— 第 5、6 批都只改了
 > 挂账状态或头部，把 §0 留在第 4 批的 2560，造成「头部写第 6 批、正文写第 4 批数字」自相矛盾
-> （批次 7 报告 §3.2 定位到失守点；第 7 批已校准到 2593，**第 8 批再校准到 2617**）。
+> （批次 7 报告 §3.2 定位到失守点；第 7 批 2593 → **第 8 批 2617 → 专家复核 2622**）。
 > **为什么需要它**：前 3 批反复踩同一个坑 —— 报告标"未修"的项后来修好了（批次 1 一次性抓到 4 项），照旧报告去"修"轻则白干、重则改坏正确实现（见 `代码审查报告-2026-11-07.md` §6.2 记录的失败模式）。
 
 ---
@@ -15,8 +15,8 @@
 | 指标 | 值 |
 |---|---|
 | 版本 | 0.7.0 |
-| 轮次 | R548 + 分期分批 Code Review 第 1~8 批 |
-| 测试 | **2617 全绿**（2613 通过 / 4 skipped）· JaCoCo 门禁通过 |
+| 轮次 | R548 + 分期分批 Code Review 第 1~8 批 + 专家复核 |
+| 测试 | **2622 全绿**（2618 通过 / 4 skipped）· JaCoCo 门禁通过 |
 | 笔记 | 430 篇（编号 00~450） |
 | 主源码 | 108 文件 / 约 28k 行 |
 | 工具链 | JDK `D:/software/jdk-21.0.2` · Maven `C:/tools/apache-maven-3.9.9`（旧 `F:/environment/*` 已失效） |
@@ -61,7 +61,7 @@
 
 | # | 项 | 状态 | 前置/阻塞 | 出处 |
 |---|---|---|---|---|
-| 2.1 | 有界读取统一出口 / `split` 二次复制 / 裸 `ofString` | ✅ **已收口(第8批)** | 新增 `net/BoundedReads` 作为**唯一字节级原语**（`max+1` 探测 + long 域钳位），`BoundedBodyHandlers.readBounded` 委托之；5 处平行实现（2×`readLimited` / `readLimitedText` / `readCapped` / `readBounded`）全部删除、各自只保留语义层；`sseBody.split(...,-1)` 改 `BufferedReader` 逐行迭代（14 组边界探针等价）；`ModelDiscovery` + `OAuthFlow`×2 三处裸 `ofString` 换装有界出口；`BoundedReadsDisciplineTest` 零豁免扫描防第 7 份复发。**口径更正**：批次 7 附录 B 说的「`readBounded` 生产零调用」不成立 —— 它经 `ofString` 的 mapper 被 `rawPost`/`terminateSession` 调用；真正的问题是「语义不统一」而非「没人用」 | 批次 1 §2.1 / 批次 3 §3.1 / 批次 7 附录 B / **第 8 批报告 §2** |
+| 2.1 | 有界读取统一出口 / `split` 二次复制 / 裸 `ofString` | ✅ **已收口(第8批)** | 新增 `net/BoundedReads` 作为**唯一字节级原语**（`max+1` 探测 + long 域钳位），`BoundedBodyHandlers.readBounded` 委托之；5 处平行实现（2×`readLimited` / `readLimitedText` / `readCapped` / `readBounded`）全部删除、各自只保留语义层；`sseBody.split(...,-1)` 改 `BufferedReader` 逐行迭代（14 组边界探针等价）；`ModelDiscovery` + `OAuthFlow`×2 三处裸 `ofString` 换装有界出口；`BoundedReadsDisciplineTest` 零豁免扫描防第 7 份复发。**口径更正**：批次 7 附录 B 说的「`readBounded` 生产零调用」不成立 —— 它经 `ofString` 的 mapper 被 `rawPost`/`terminateSession` 调用；真正的问题是「语义不统一」而非「没人用」。**专家复核补注**：「静默截断」两处出口`readDiagnostic`/`readStringAndClose` 必须走 `readPrefix`（不探测第 N+1 字节），见 §2.17 | 批次 1 §2.1 / 批次 3 §3.1 / 批次 7 附录 B / **第 8 批报告 §2 / 专家复核报告 §2.1** |
 | 2.2 | `Timeouts` idle/stdio 超大值（`Long.MAX_VALUE`）无上限 → 看门狗永不触发 | ✅ 已修(第5批) | 加合理上限或让 `Guarded` 在 EOF 自行置 `closed`；后者需连 `wasIdleClosed()` 语义一起回归 | 批次 2 §1.3 F3 |
 | 2.3 | `AgentLoop`（原 `:503`，当前 `:572` 已漂移）无条件 `cancelRequested=false` 吞掉 turn 边界到达的取消 | ✅ 已修(第8批) | 清零从 `while` 循环体内移到 `runOnce` 入口，一次用户消息只清一次；6 层补偿逻辑与两条红线测试（`TurnCancelTest` / `FullscreenLifecycleTest`）原样保留。用 `AgentLoopTurnBoundaryCancelDisciplineTest` 零豁免结构断言钉住（微秒窗口不做概率性压测）。**根因表述更正**：清零位于 while 内、每工具轮一次，窗口是 `:753 检查 → 下一轮 :572` | 批次 2 发现 6 / **第 8 批报告 §3** |
 | 2.4 | 并行批 `Future.get()` 无独立超时、`shutdownBounded` 在 `finally` 保护不到 `.get()` 挂住 | 未修(P3) | **主要属已声明取舍**（挂死工具靠自身超时），R492 有界关闭本身有效；不宜为它推翻设计 | 批次 2 发现 7 |
@@ -78,7 +78,8 @@
 | 2.14 | `HttpTransport.flushGetStreamTail()` 在「队列满 + close()」时 `pushQueue.put()` 永久阻塞 | ✅ 已修(第8批) | 收尾路径不得再无限阻塞：改用 `offer(data, 250ms)`，队列有空位时尾帧照常入队，满则短等后丢弃、保证 finally 的 `getStreamUnavailable/getIn/in.close()` 一定落地。既有两条测试分别是零推送 / 1 条哨兵，都没构造满队列组合 | **第 8 批报告 §4**（C 路候选 2，先红后绿 TimeoutException） |
 | 2.15 | `McpClient.drainPush()` 的 `while` 无消费上限，推送洪泛会饿死三个同步 RPC 入口 | ✅ 已修(第8批) | 单次消费加 256 预算（与推送队列容量同量级），剩余留给下一次 RPC 入口；不改 notes/42 D1 轮询模型、不引入阻塞等待 | **第 8 批报告 §4**（C 路候选 4，先红后绿 TimeoutException） |
 | 2.16 | `McpClient.drainPush()` 里 `onToolsChanged` 回调无 try/catch，抛 `RuntimeException` 会把**已成功的 RPC** 变成工具调用失败 | 未修(P3) | 窄修法：回调包一层 `try/catch(RuntimeException)` 打日志即可，1 文件 + 1 测试；第 8 批未做，登记避免遗漏 | **第 8 批报告 §6**（C 路次要观察） |
----
+
+| 2.17 | `BoundedReads.readDiagnostic` / `readStringAndClose` 被统一到 `readAtMost` 后**多读了第 N+1 个探测字节** | ✅ 已修(专家复核) | 这两处只承诺「前 N 字节可用」，不关心是否超限；流恰好发满 N 字节却不 EOF 时会为探测字节一直等到连接超时（`HttpRequest.timeout()` 不保护 body 阶段）。新增 `readPrefix` 只读前 N 字节、不判 capped；`readAtMost` 保持不变以守住「超限即抛 / 413 / 截断提示」三条语义 | **专家复核报告 §2.1**（先红后绿 `IllegalStateException: 探测了第 N+1 字节`） |---
 
 ## 3. 待拍板决策（**需齐工定，不是技术缺陷**）
 
@@ -112,6 +113,7 @@
 | 三处状态行 + 工程记录当前位置 | **第 4 批** | 统一到 R548 / 2560(4 skipped) / 430 篇(至 450) / 0.7.0；工程记录采用覆盖制，旧段标为历史快照 |
 | 分期分批 Code Review 第 1~4 批 | `299f580` / `f7d6f5e` / `9c2be44` / 本批 | 四批进度表在各报告的"待启动"字样已是历史值 |
 | §2.7 Hooks 外层注入（子代理重复 SessionStart） | **第 6 批** | 新增注入构造重载 + 唯一装配出口；子代理复用外层 Hooks 并跳过 fire；public 构造签名零改动、headless/serve 全路径覆盖；`SubAgentHooksReuseTest` 2 例先红后绿（3 子代理 4 次 → 1 次、并发 4 子代理 5 次 → 1 次）。遗留见 `2.13` |
+| 专家复核：静默截断探测回归 / 两个独立 256 / 250ms 魔法值 | **第 8 批专家复核** | 新增 `BoundedReads.readPrefix`；`DRAIN_PUSH_BUDGET` 直接取 `HttpTransport.PUSH_QUEUE_CAPACITY` 并加恒等断言；超时提常量；30000 组 SSE 模糊 + 240 组语义等价 + 状态机审计确认其余改动无回归 |
 | §2.1 有界读取 / `split` 二次复制 / 3 处裸 `ofString` | **第 8 批** | 统一到 `net/BoundedReads`；5 处平行实现删除；`sseBody.split` 改逐行迭代并补 7 个真实 HttpServer 边界用例；`BoundedReadsDisciplineTest` 零豁免扫描防复发 |
 | §2.3 轮次边界取消被吞 | **第 8 批** | 清零移到 `runOnce` 入口（1 个生产文件 + 1 条结构纪律测试）；红线测试一行未改、全绿 |
 | `flushGetStreamTail` 满队列挂死 / `drainPush` 无界消费 | **第 8 批** | 两个并发缺陷均为「先红后绿 TimeoutException」；详见第 8 批报告 §4 |
@@ -150,4 +152,6 @@
 **第 8 批再落地 2 条（均零豁免、自检防零命中假绿）**：
 
 6. **`BoundedReadsDisciplineTest` ✅（5 例）**：全仓源码扫描，禁止 `readNBytes(` 出现在 `net/BoundedReads.java` 之外、禁止第二份 `private static readLimited/readCapped/readBounded`、禁止 `HttpResponse.BodyHandlers.ofString(`、禁止 `sseBody.split(`。根治「第 7 份平行实现」复发。
+8. **`BoundedReadsPrefixTest` ✅（4 例，专家复核新增）**：用「第 N+1 字节被请求就抛异常」的流，钉住静默截断出口**不得探测第 N+1 字节**；同时断言 `readAtMost` 的 capped 判定没有被弱化。这是「字节内容等价 ≠ 读取行为等价」的针对性防线。
+
 7. **`AgentLoopTurnBoundaryCancelDisciplineTest` ✅（1 例）**：断言 `cancelRequested = false` 全仓仅一处且位于 `runOnce` 的 `while (true)` 之前。微秒级时序窗口改用结构不变量钉住，避免概率性压测的假绿/假红。
