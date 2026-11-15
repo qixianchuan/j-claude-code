@@ -119,6 +119,9 @@ is IOException   = true
 - **唯一明确缺陷是文档口径漂移**（三处状态行 + 权威清单 §0），且已定位到批次 5/6 的失守点。
 - **未修改、未提交任何代码文件**；在途改动保持原样。
 
+> **本节为交接复核当时（上午）的快照**：下面 §5.1~5.3 的判断与建议，已由同日下午的
+> **收尾轮**逐条落实（见「收尾轮：缺陷已全部修复」）。原文保留不删，便于追溯。
+
 ### 5.2 给在途作者的建议（按性价比）
 
 1. 提交批次 7 时**一并校准三处状态行 + `OPEN-ITEMS` §0**（当前 2560 → 2587 / 已提交 HEAD 数），
@@ -137,6 +140,54 @@ is IOException   = true
   「取消时从外部 `close(response.body())`」，307ms、中断标志干净，但需放开 `net/` 文件所有权
   并处理与 `IdleGuard` 两套机制叠加的生命周期）。
 - 建议这两项**各起独立专项轮**，不要再塞进文档轮或挂账清零轮 —— `OPEN-ITEMS` §1 标题已写明。
+
+---
+
+## 收尾轮：缺陷已全部修复（2026-11-15 下午）
+
+用户授权收尾在途批次 7。本轮把交接复核 + 两路附录发现的缺陷**全部落地**，并把在途 10 个改动一并提交。
+
+### R.1 修了什么
+
+| # | 缺陷 / 加固 | 修法 | 先红后绿证据 |
+|---|---|---|---|
+| 1 | **P1 `Long.MAX_VALUE` 溢出 → 正常响应静默变空串** | `net/BoundedBodyHandlers.java` 钳位改在 long 域再加一：`Math.min(maxBytes, Integer.MAX_VALUE-1L)`；类注释补「只封体积不封时间」边界 | 新增 2 例。红：`expected <{"ok":true,...}> but was <>`；绿：抽象 11 + 契约 3 = **14/14** |
+| 2 | **中 `WARNED_MATCHERS` 并发告警竞态** | `tool/Hooks.java` 两个容器合并为 `ConcurrentHashMap<String, Optional<Pattern>>` + `computeIfAbsent`，把编译/告警/负缓存收成一次原子操作 | 新增 `HooksTest` 并发用例（32 虚拟线程 + `CountDownLatch` 起跑门）。**连续 3 次红、稳定 20 次告警**；修复后 Hooks 全族 **34/34 绿** |
+| 3 | **文档口径漂移** | README(3 处) / SRS(1 处) / `OPEN-ITEMS` §0 统一校准到 **2593（2589 通过 / 4 跳过）**；头部改「同步于第 7 批收尾轮」；轮次改「第 1~7 批」；维护纪律新增「校准头部须同步核对 §0」 | 替换 8 处，逐处校验命中数 |
+| 4 | **加固：响应体超限「不重试」从偶然变契约** | `WithRetry.shouldRetry` 开头按 cause 链查 `ResponseBodyTooLargeException` 短路返回 -1（深度上限 16 防成环） | 新增 `WithRetryTest` 用例。红：`expected <-1> but was <1107>`（消息伪装成 `Connection reset` 时被误判可重试）；绿：**38/38** |
+| 5 | **加固：消除 `/model` 双端漂移 + 补 TUI 覆盖** | `Fullscreen.hModel` 改走 `Cli.providerForRun(name)`；`providerForRun`/`providerFactoryForTest`/`ProviderFactory` 提为 public（跨包 lambda 必须）；删 Fullscreen 里已无用的 `Providers` import | 新增 `FullscreenModelSwitchTest` 2 例，用「注入工厂是否被调用」做确定性断言（硬编码实现下必然为 false）；**2/2 绿** |
+| 6 | **口径纠偏** | `BoundedBodyHandlers` 类注释「§2.1 根治」改为「rawPost 单点限流」并写明 4 处未收编 / split 仍在；`OPEN-ITEMS` §2.1 → ✅部分、§2.13 → ✅已修(有已知边界)、§3.1 → 已定②报错终止、§4 增本批收口行 | 与附录 B 实测结论一致 |
+
+### R.2 验证
+
+```
+JAVA_HOME=D:/software/jdk-21.0.2 /c/tools/apache-maven-3.9.9/bin/mvn -B test
+→ Tests run: 2593, Failures: 0, Errors: 0, Skipped: 4
+→ All coverage checks have been met · BUILD SUCCESS
+```
+
+`2593 = 2587（交接基线） + 2（溢出） + 1（告警竞态） + 1（marker 契约） + 2（TUI）`，数量吻合。
+自检 gate：**未删改任何既有测试断言**；新增 6 例均先红后绿（TUI 2 例为新增覆盖，其
+「factory 是否被调用」断言能直接区分硬编码与可注入两种实现）。
+
+### R.3 保留的已知边界（如实登记，不假装收口）
+
+- **§2.1 未完全收口**：4 处 `private static` 有界读取未收编、`split` 二次复制仍在、
+  新增 `readBounded` 暂为第 6 个平行实现（生产零调用）。`OPEN-ITEMS` §2.1 已标「✅部分」
+  并列明前置，源码不再自称「根治」。真收口需先拍板 §3.1 再统一抽象 —— **独立专项**。
+- **§2.13 收敛靠约定**：旧 public 签名仍可达、无 `@Deprecated` / 架构断言；TUI 测试经
+  `hModel` 反射驱动，未走完整终端事件循环；`sessionStartFired` 幂等键 = 实例且无 reset
+  （`/clear` 不重新 fire，与产品定义一致，属有意识取舍）。
+- **`OPEN-ITEMS` §1 两条根治专项仍未动**：P0 Job Object、P1 provider 相位取消空窗
+  —— 各自单独立项，不在本轮范围。
+
+### R.4 本批交付物
+
+- 生产代码：`net/BoundedBodyHandlers.java`、`net/ResponseBodyTooLargeException.java`（在途）、
+  `tool/Hooks.java`、`llm/WithRetry.java`、`cli/Cli.java`、`tui/Fullscreen.java`、
+  `mcp/HttpTransport.java`、`cli/SubAgents.java`（在途）
+- 测试：3 个在途新类 + 4 个既有类追加方法 + `tui/FullscreenModelSwitchTest`（新）
+- 文档：本报告（正文 + 附录 A/B + 收尾章节）、`docs/OPEN-ITEMS.md`、`README.md`、`docs/srs.md`
 
 ---
 

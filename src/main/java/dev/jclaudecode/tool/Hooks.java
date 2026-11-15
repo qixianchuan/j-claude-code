@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
@@ -57,17 +58,36 @@ public final class Hooks {
     private final Path cwd;
     private final ProcessStarter starter;
     /**
-     * 观测接缝(批次 6 §2.7):{@link #sessionStart} 被<b>调用</b>的次数。
+     * 会话级幂等闩(批次 7 §2.13):一个 {@link Hooks} 实例就是一个用户会话,
+     * {@link #sessionStart} 只允许真正触发一次。
      *
-     * <p><b>为什么数调用而不是数异步 starter</b>:真正的 hook 执行是 fire-and-forget
+     * <p><b>为什么放在实例上,而不是靠装配路径跳过</b>:{@code /model} 切换会重建主 loop、
+     * 全屏 TUI 每次用户输入都会新建 loop、子代理复用同一实例 —— 这些路径难以逐一保证
+     * "绝不再次调用 sessionStart"。用实例级 CAS 把「恰好一次」钉在 Hooks 自身,
+     * 任一装配点重复调用都只是无副作用的空操作,并发下也只有一个线程能赢得触发权。
+     */
+    private final java.util.concurrent.atomic.AtomicBoolean sessionStartFired =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    /**
+     * 观测接缝(批次 6 §2.7):{@link #sessionStart} <b>真正触发</b>的次数
+     * (批次 7 §2.13 起:被幂等闩拦下的重复调用不计数,故一个会话恒为 1)。
+     *
+     * <p><b>为什么数同步触发而不是数异步 starter</b>:真正的 hook 执行是 fire-and-forget
      * 线程,去数它的命令就得赌时序;而"某个 AgentLoop 是否又触发了一次会话启动"
-     * 是构造期的同步事实,数入口调用即可确定性断言「一次会话恰好一次」。
+     * 是构造期的同步事实,数真正触发的入口即可确定性断言「一次会话恰好一次」。
      */
     private final java.util.concurrent.atomic.AtomicInteger sessionStartCalls =
             new java.util.concurrent.atomic.AtomicInteger();
 
-    /** 测试接缝:规则与进程启动可注入(超时属于生产实现细节,由 load 的 lambda 携带)。 */
-    Hooks(SettingsManager.HooksSettings rules, Path cwd, ProcessStarter starter) {
+    /**
+     * 测试接缝:规则与进程启动可注入(超时属于生产实现细节,由 load 的 lambda 携带)。
+     *
+     * <p><b>为什么 public</b>(批次 7 §2.13):会话级 Hooks 的回归测试放在 {@code cli} 包
+     * (要驱动 {@code Cli.runRepl} 等装配点),需要自己构造一个"空规则 + 同步 starter"的
+     * 计数实例,而不依赖真实 {@code ~/.jcc/settings.json}。放宽可见性不改任何生产路径。
+     */
+    public Hooks(SettingsManager.HooksSettings rules, Path cwd, ProcessStarter starter) {
         this.rules = rules;
         this.cwd = cwd;
         this.starter = starter;
@@ -85,8 +105,14 @@ public final class Hooks {
      */
     private static volatile java.util.function.Function<Path, Hooks> loader = Hooks::loadInternal;
 
-    /** 注入 load 工厂;传 {@code null} 恢复生产实现(测试 {@code @AfterEach} 用)。 */
-    static void setLoaderForTest(java.util.function.Function<Path, Hooks> f) {
+    /**
+     * 注入 load 工厂;传 {@code null} 恢复生产实现(测试 {@code @AfterEach} 用)。
+     *
+     * <p><b>为什么 public</b>(批次 7 §2.13):会话级共享实例的回归测试在 {@code cli} 包,
+     * 需要跨包注入"始终返回同一个计数实例"的工厂。与 {@link #sessionStartCalls()} 同款
+     * 纯观测接缝,生产路径恒为 {@link #loadInternal}。
+     */
+    public static void setLoaderForTest(java.util.function.Function<Path, Hooks> f) {
         loader = f == null ? Hooks::loadInternal : f;
     }
 
@@ -123,9 +149,18 @@ public final class Hooks {
      * R471:SessionStart 事件(agent 会话启动时,fire-and-forget)——stdout/stderr 不进对话,
      * 退出码只用于告警;异步执行不阻塞启动。
      *
+     * <p><b>实例级幂等(批次 7 §2.13)</b>:同一 {@link Hooks} 实例(一个用户会话)只真正
+     * 触发一次;重复调用空操作。详见 {@link #sessionStartFired}。
+     *
      * @param source 触发来源描述(如 "repl"/"tui"/"headless")
      */
     public void sessionStart(String source) {
+        // 会话级幂等(批次 7 §2.13):同一实例只触发一次。/model 重建主 loop、TUI 每次输入
+        // 新建 loop、子代理复用同一实例都会再次走到这里 —— 一律由 CAS 拦成空操作,
+        // 不依赖每条装配链都记得跳过。赢得触发权的那一次才计入 sessionStartCalls。
+        if (!sessionStartFired.compareAndSet(false, true)) {
+            return;
+        }
         sessionStartCalls.incrementAndGet();
         List<SettingsManager.HookRule> hookRules = this.rules.sessionStart();
         if (hookRules.isEmpty()) {
@@ -143,8 +178,13 @@ public final class Hooks {
         worker.start();
     }
 
-    /** 包私有观测入口(批次 6 §2.7):供"子代理复用外层 Hooks"测试断言恰好一次。 */
-    int sessionStartCalls() {
+    /**
+     * 观测入口(批次 6 §2.7):供"子代理复用外层 Hooks"测试断言恰好一次。
+     *
+     * <p><b>为什么 public</b>(批次 7 §2.13):会话级回归测试在 {@code cli} 包,需跨包读取。
+     * 语义见 {@link #sessionStartCalls} 字段。
+     */
+    public int sessionStartCalls() {
         return sessionStartCalls.get();
     }
 
@@ -316,53 +356,44 @@ public final class Hooks {
      *
      * <p><b>R548(P3)：编译结果要缓存，非法规则只告警一次</b>。此前每次匹配都
      * {@code Pattern.compile} —— hook 是"每次工具调用 × 每条规则"的频次，而正则编译
-     * 并非零成本；更糟的是**非法正则每次调用都往 stderr 刷一遍**警告（{@code PermissionGate}
-     * 早就有 {@code WARNED_RULES} 去重，这里一直没有）。现在按 matcher 字符串缓存编译结果，
-     * 编译失败缓存 {@code null} 并只告警一次。
+     * 并非零成本；更糟的是**非法正则每次调用都往 stderr 刷一遍**警告。现在按 matcher
+     * 字符串把「编译 + 告警 + 负缓存」收进一次 {@code computeIfAbsent} 原子操作
+     * （批次 7 附录 A 发现 1：共享实例后并发度提高，原先三步非原子会重复告警）。
      */
     private boolean matches(SettingsManager.HookRule rule, String tool) {
         if (rule.matcher() == null || rule.matcher().isBlank()) {
             return true; // 空白 matcher = 匹配全部
         }
-        Pattern compiled;
-        if (WARNED_MATCHERS.contains(rule.matcher())) {
-            return false; // 已知非法：负缓存，不再编译也不再刷屏
-        }
-        compiled = MATCHER_CACHE.get(rule.matcher());
-        if (compiled == null) {
-            compiled = compileMatcher(rule.matcher());
-            if (compiled == null) {
-                WARNED_MATCHERS.add(rule.matcher());
-                return false;
-            }
-            MATCHER_CACHE.put(rule.matcher(), compiled);
-        }
-        return compiled.matcher(tool).matches();
+        // ConcurrentHashMap 保证同一 key 的 mapping function 至多执行一次,故告警恰好一次。
+        return MATCHER_CACHE.computeIfAbsent(rule.matcher(), this::compileMatcher)
+                .map(pattern -> pattern.matcher(tool).matches())
+                .orElse(false); // 非法正则按不匹配处理,绝不误阻断
     }
 
-    /** matcher 正则缓存：只存编译成功的 Pattern（失败走 {@link #WARNED_MATCHERS} 负缓存）。 */
-    private final java.util.Map<String, Pattern> MATCHER_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
-
-    /** 已告警/已确认非法的 matcher（每条只编译与提示一次，与 {@code PermissionGate.WARNED_RULES} 同口径）。 */
-    private final java.util.Set<String> WARNED_MATCHERS =
-            java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /**
+     * matcher 正则缓存：成功存 {@code Optional.of(Pattern)}，非法存 {@code Optional.empty()}
+     * 作负缓存（{@code ConcurrentHashMap} 不接受 null 值）。
+     * 正负结果共用一个容器，避免「缓存」与「已告警」两张表各改各的。
+     */
+    private final Map<String, Optional<Pattern>> MATCHER_CACHE =
+            new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
-     * 编译 matcher；非法正则返回 {@code null} 并告警一次。
+     * 编译 matcher；非法正则返回 {@code Optional.empty()} 并告警一次。
      *
-     * <p>非法结果不进 {@link #MATCHER_CACHE}：{@code ConcurrentHashMap} 不接受 null 值，
-     * 且这里的负缓存本来就该与"已告警"是同一个集合 —— 两件事合成一个 {@link #WARNED_MATCHERS}。
+     * <p>只由 {@link #MATCHER_CACHE}{@code .computeIfAbsent} 调用，同一 matcher 至多执行一次，
+     * 因此这里可以放心地打印告警而不必再做去重。
      *
      * @param matcher 规则里的正则串
-     * @return 编译结果；非法时为 {@code null}
+     * @return 编译结果；非法时为空
      */
-    private Pattern compileMatcher(String matcher) {
+    private Optional<Pattern> compileMatcher(String matcher) {
         try {
-            return Pattern.compile(matcher);
+            return Optional.of(Pattern.compile(matcher));
         } catch (RuntimeException e) {
             System.err.println("[警告] hook matcher 不是合法正则,已按不匹配处理: "
                     + matcher + " (" + e.getMessage() + ")");
-            return null;
+            return Optional.empty();
         }
     }
 

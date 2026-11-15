@@ -45,8 +45,9 @@ public final class SubAgents implements TaskTool.SubAgentRunner {
     /** R496:角色声明 model 时的 provider 工厂(默认走环境选型)。 */
     private final RoleProviderFactory roleProviderFactory;
     /**
-     * 批次 6 §2.7:本会话共享的 Hooks 实例。构造时读一次两层 settings.json,
-     * 之后每个子 loop 都复用它 —— 子代理不再各自 load,也不再各自 fire SessionStart。
+     * 批次 6 §2.7 / 批次 7 §2.13:本会话共享的 Hooks 实例。每个子 loop 都复用它 ——
+     * 子代理不各自 load、不各自 fire SessionStart。批次 7 起由顶层装配<b>直接注入</b>
+     * (见 7 参构造),不再在 SubAgents 内部 Hooks.load,跨装配点合并为每会话一次。
      */
     private final dev.jclaudecode.tool.Hooks hooks;
 
@@ -73,23 +74,38 @@ public final class SubAgents implements TaskTool.SubAgentRunner {
     public SubAgents(ChatProviderHolder providerHolder, ObserverHolder observerHolder,
                      PermissionGate gate, Path cwd, Path mainTranscriptDir) {
         this(providerHolder, observerHolder, gate, cwd, mainTranscriptDir,
-                dev.jclaudecode.llm.Providers::fromEnv);
+                dev.jclaudecode.llm.Providers::fromEnv,
+                dev.jclaudecode.tool.Hooks.load(cwd.toAbsolutePath().normalize()));
     }
 
     /** R496 测试接缝:显式注入"按模型名建 provider"的工厂。 */
     SubAgents(ChatProviderHolder providerHolder, ObserverHolder observerHolder,
               PermissionGate gate, Path cwd, Path mainTranscriptDir,
               RoleProviderFactory roleProviderFactory) {
+        this(providerHolder, observerHolder, gate, cwd, mainTranscriptDir, roleProviderFactory,
+                dev.jclaudecode.tool.Hooks.load(cwd.toAbsolutePath().normalize()));
+    }
+
+    /**
+     * 批次 7 §2.13 会话级共享构造:直接复用外层(顶层装配)已加载的 {@code sharedHooks},
+     * <b>不再自行 Hooks.load</b> —— 主 loop、SubAgents、onUserPromptSubmit 共用同一实例,
+     * 每会话只读一次两层 settings.json。5/6 参 public/测试接缝签名一字未动,仍走"自行加载"
+     * 路径(经 7 参构造),生产默认行为不变。
+     *
+     * <p><b>安全语义一字不动</b>:{@link Approver#alwaysDeny()}、只读四件套、角色前缀、
+     * R523 越界读修复整段逻辑都在 {@link #run} 里,本构造只改 hooks 的来源。
+     */
+    SubAgents(ChatProviderHolder providerHolder, ObserverHolder observerHolder,
+              PermissionGate gate, Path cwd, Path mainTranscriptDir,
+              RoleProviderFactory roleProviderFactory,
+              dev.jclaudecode.tool.Hooks sharedHooks) {
         this.roleProviderFactory = roleProviderFactory;
         this.providerHolder = providerHolder;
         this.observerHolder = observerHolder;
         this.gate = gate;
         this.cwd = cwd;
         this.subDir = mainTranscriptDir.resolve("subagents");
-        // 批次 6 §2.7:配置只读一次(此前是每个子 loop 各读一遍);子 loop 全部复用这个实例。
-        // cwd 绝对化:与原子 loop 的 Hooks.load(this.cwd) 严格同口径,事件 JSON 的 cwd 与
-        // hook 进程工作目录都不因"外层提前加载"而变化
-        this.hooks = dev.jclaudecode.tool.Hooks.load(cwd.toAbsolutePath().normalize());
+        this.hooks = sharedHooks;
     }
 
     @Override

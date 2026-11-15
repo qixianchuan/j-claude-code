@@ -867,7 +867,11 @@ public final class HttpTransport implements Transport {
         }
         injectAuth(builder); // notes/201 D3
         try {
-            return http.send(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            // §2.1:ofString 全量入堆无上限,失控 server 可用超大响应打爆堆。统一走 net/ 限流
+            // 抽象:超限由 BodyHandler 抛 IOException(含已读字节数/上限),正常响应逐字不变;
+            // HttpResponse<String> 类型不变,故下面三个契约(probeAndSend/handleResponse/doLegacyPost)
+            // 的签名与逻辑一字不动。详见 dev.jclaudecode.net.BoundedBodyHandlers 类注释。
+            return http.send(builder.build(), dev.jclaudecode.net.BoundedBodyHandlers.ofString());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException("HTTP 请求被中断", e);
@@ -1023,7 +1027,8 @@ public final class HttpTransport implements Transport {
                 for (var e : headers.entrySet()) {
                     builder.header(e.getKey(), e.getValue());
                 }
-                http.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+                // §2.1:与 rawPost 同口径,全文件 ofString 一律收编到限流抽象(此处响应体被忽略)。
+                http.send(builder.build(), dev.jclaudecode.net.BoundedBodyHandlers.ofString());
             } catch (Exception ignored) {
                 // 会话终止失败不阻塞退出
             }

@@ -4,10 +4,19 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -114,6 +123,55 @@ class HooksTest {
         assertNull(hooks.preToolUse("Read", JsonNodeFactory.instance.objectNode()),
                 "非法正则按不匹配处理,绝不误阻断");
         assertEquals(0, starter.calls.size());
+    }
+
+    /**
+     * 批次 7 附录 A 发现 1:非法 matcher 的「编译 / 告警 / 负缓存」三步原先非原子。
+     * 把 Hooks 改成跨 REPL/TUI/子代理共享实例后并发度提高,16 个线程同时首次遇到同一
+     * 非法规则会各自告警一次(实测 11~15 次),与 R548「只告警一次」的注释承诺不符。
+     * 这里捕获 stderr 做确定性断言:无论多少个线程并发,告警必须恰好 1 次。
+     */
+    @Test
+    @ResourceLock(Resources.SYSTEM_ERR)
+    void invalidMatcherWarnsExactlyOnceUnderConcurrency() throws Exception {
+        ScriptedStarter starter = new ScriptedStarter(0, "");
+        Hooks hooks = new Hooks(new SettingsManager.HooksSettings(
+                new ArrayList<>(List.of(rule("[", "broken"))), new ArrayList<>(), new ArrayList<>()),
+                Path.of("cwd"), starter);
+
+        PrintStream original = System.err;
+        ByteArrayOutputStream captured = new ByteArrayOutputStream();
+        System.setErr(new PrintStream(captured, true, StandardCharsets.UTF_8));
+        try {
+            // 起跑门:让所有虚拟线程同时进入 matches(),否则先到的线程建好缓存后
+            // 其余线程只会命中负缓存,竞态窗口根本撞不上(第一次写测试就踩了这个坑)。
+            java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+            try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
+                List<Future<?>> futures = new ArrayList<>();
+                for (int i = 0; i < 32; i++) {
+                    futures.add(pool.submit(() -> {
+                        start.await();
+                        return hooks.preToolUse("Read", JsonNodeFactory.instance.objectNode());
+                    }));
+                }
+                start.countDown();
+                for (Future<?> f : futures) {
+                    f.get(10, TimeUnit.SECONDS);
+                }
+            }
+        } finally {
+            System.setErr(original);
+        }
+
+        String stderr = captured.toString(StandardCharsets.UTF_8);
+        int warnings = 0;
+        int idx = 0;
+        while ((idx = stderr.indexOf("不是合法正则", idx)) >= 0) {
+            warnings++;
+            idx += "不是合法正则".length();
+        }
+        assertEquals(1, warnings, "并发下非法 matcher 只应告警一次,实际 stderr = " + stderr);
+        assertEquals(0, starter.calls.size(), "非法 matcher 必须按不匹配处理,不执行 hook");
     }
 
     @Test

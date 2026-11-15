@@ -1,8 +1,11 @@
 # OPEN-ITEMS —— 当前挂账单一来源
 
-> **同步于**：第 6 批（2026-11-15 校准，提交见 `git log -1`）· 上一版 `f0f6aa9`
+> **同步于**：第 7 批收尾轮（2026-11-15 校准，提交见 `git log -1`）· 上一版 `f0f6aa9` → `6c8d821` → 本轮
 > **权威口径**：本文件是**当前还有哪些没解决**的唯一来源。各审查报告正文的「未修 / 待定 / 挂账」是**当时快照**，一律不作当前态使用；报告只引用本文件，不重述状态。
 > **维护纪律**：每批修完，只改本文件 + 在对应报告头部留一行校准说明；**旧报告正文原样保留不删**。
+> **校准头部「同步于第 N 批」时，必须同步核对 §0 基线的测试数/轮次** —— 第 5、6 批都只改了
+> 挂账状态或头部，把 §0 留在第 4 批的 2560，造成「头部写第 6 批、正文写第 4 批数字」自相矛盾
+> （批次 7 报告 §3.2 定位到失守点；本轮已统一校准到 2593）。
 > **为什么需要它**：前 3 批反复踩同一个坑 —— 报告标"未修"的项后来修好了（批次 1 一次性抓到 4 项），照旧报告去"修"轻则白干、重则改坏正确实现（见 `代码审查报告-2026-11-07.md` §6.2 记录的失败模式）。
 
 ---
@@ -12,8 +15,8 @@
 | 指标 | 值 |
 |---|---|
 | 版本 | 0.7.0 |
-| 轮次 | R548 + 分期分批 Code Review 第 1~4 批 |
-| 测试 | **2560 全绿**（2556 通过 / 4 skipped）· JaCoCo 门禁通过 |
+| 轮次 | R548 + 分期分批 Code Review 第 1~7 批 |
+| 测试 | **2593 全绿**（2589 通过 / 4 skipped）· JaCoCo 门禁通过 |
 | 笔记 | 430 篇（编号 00~450） |
 | 主源码 | 108 文件 / 约 28k 行 |
 | 工具链 | JDK `D:/software/jdk-21.0.2` · Maven `C:/tools/apache-maven-3.9.9`（旧 `F:/environment/*` 已失效） |
@@ -57,7 +60,7 @@
 
 | # | 项 | 状态 | 前置/阻塞 | 出处 |
 |---|---|---|---|---|
-| 2.1 | `HttpTransport.rawPost` 用 `BodyHandlers.ofString` 全量入堆 + `split` 二次复制 | 未修 | **JDK 21.0.2 根本没有 `BodyHandlers.limiting`**（`javap` 核实）。换 `ofInputStream` 要改 `probeAndSend`/`handleResponse`/`doLegacyPost` **三个契约**；自定义限流 BodyHandler 又会与项目 4 处 `private static` 有界读取形成平行实现 → **应作独立专项：先统一可复用抽象，再一次性收编** | 批次 1 §2.1 / 批次 3 §3.1 |
+| 2.1 | `HttpTransport.rawPost` 用 `BodyHandlers.ofString` 全量入堆 + `split` 二次复制 | ✅ **部分(第7批)** | **rawPost 单点限流已落地**：`BoundedBodyHandlers` 默认 4MiB、读取阶段边读边封顶、超限抛 `ResponseBodyTooLargeException`（附录 B 实测 64MiB 响应在 4097 字节即停、服务端仅写出 0.37%）。**仍未收口**：4 处 `private static` 有界读取未收编、`split(...,-1)` 二次复制仍在、新增的 `readBounded` 暂为第 6 个平行实现（生产零调用，见附录 B 发现 3）→ 后续独立专项：先拍板 §3.1 再统一抽象。**别标"根治"** | 批次 1 §2.1 / 批次 3 §3.1 / **批次 7 附录 B** |
 | 2.2 | `Timeouts` idle/stdio 超大值（`Long.MAX_VALUE`）无上限 → 看门狗永不触发 | ✅ 已修(第5批) | 加合理上限或让 `Guarded` 在 EOF 自行置 `closed`；后者需连 `wasIdleClosed()` 语义一起回归 | 批次 2 §1.3 F3 |
 | 2.3 | `AgentLoop:503` 无条件 `cancelRequested=false` 吞掉 turn 边界到达的取消 | 未修(P3) | 窗口极窄、仅同形模式验证；改为"消费"语义或 generation 计数 | 批次 2 发现 6 |
 | 2.4 | 并行批 `Future.get()` 无独立超时、`shutdownBounded` 在 `finally` 保护不到 `.get()` 挂住 | 未修(P3) | **主要属已声明取舍**（挂死工具靠自身超时），R492 有界关闭本身有效；不宜为它推翻设计 | 批次 2 发现 7 |
@@ -69,7 +72,7 @@
 | 2.10 | README/USAGE 环境变量表缺 `JCC_HTTP_TOKEN` 等 13 个已读变量 | ✅ 已修(第5批) | 与 2.9 一并做（单一来源）；`EnvVarDocDisciplineTest` 可根治反复过期 | 4A D3-2 |
 | 2.11 | `Main.java` 退出码 Javadoc 漏 4 / 5 | ✅ 已修(第5批) | 补 `4`=预算超限、`5`=`--json-schema` 不合规 | 4A D4-4 |
 | 2.12 | `/goal resume` 口径、`Goal`→`goal` 命名（USAGE）、USAGE 重复 `ANTHROPIC_MODEL` 行 | ✅ 已修(第5批) | README 侧已在第 4 批修正；USAGE 待同步 | 4A D1-5 / D2-1 / D3-3 |
-| 2.13 | **第 6 批遗留**：`/model` 切换会重建主 loop 并重注册 TaskTool，会再触发一次 SessionStart；`Cli:1045`/`Fullscreen:653` 的 `onUserPromptSubmit` 仍各自 `Hooks.load`；每会话配置读取 = 2 次（主 loop 1 + SubAgents 1），子代理路径已 0 重复 | 未修(低) | 要 100% 收敛需把会话级 Hooks 上移到顶层装配（方案 B）或给 `sessionStart` 加实例级幂等；单独一轮 | 第 6 批报告 §6 |
+| 2.13 | **第 6 批遗留**：`/model` 重建重复触发 SessionStart、两端 `onUserPromptSubmit` 各自 `Hooks.load`、每会话配置读取 2 次 | ✅ 已修(第7批)，**有已知边界** | 顶层装配（方案 B）+ 实例级 CAS 幂等，生产链实测 `loadCount=1`（批次 7 附录 A）。**边界**：旧 public 签名仍可达、误用即退回 2 次；收敛靠约定而非架构断言；TUI 端已补 `FullscreenModelSwitchTest` 2 例但 `/model` 经 `hModel` 反射驱动，未走完整事件循环。**本批另修**：`WARNED_MATCHERS` 并发告警竞态（`computeIfAbsent` 原子化，32 线程实测从 20 次降到 1 次） | 第 6 批报告 §6 / **批次 7 附录 A** |
 
 ---
 
@@ -77,7 +80,7 @@
 
 | # | 决策点 | 选项 | 影响 |
 |---|---|---|---|
-| **3.1** | **`rawPost` 超限语义**（§2.1 立项时一并定） | ① 截断并给模型可读提示 ② 报错终止 ③ 落盘给路径 | 决定限流 BodyHandler 的接口形态 |
+| **3.1** | ~~**`rawPost` 超限语义**（§2.1 立项时一并定）~~ → **已定(第7批)=② 报错终止** | ① 截断并给模型可读提示 **② 报错终止（已选）** ③ 落盘给路径 | 实现：超限抛 `IOException`，cause 链带 `ResponseBodyTooLargeException`（含已读/上限），默认 4MiB，接缝为**系统属性** `jcc.http.max.response.bytes`（非 `JCC_*` 环境变量，故不进 `EnvVarDocDisciplineTest` 清单）。①③ 留待后续。`WithRetry` 已按 marker 类型短路「一律不重试」（批次 7 收尾轮） |
 | **3.2** | **JCC_* 代理变量是"完全接管"还是"只覆盖显式配置的 scheme"** | ① 现状：任一 JCC 变量非空即返回自定义 `Selector`，系统属性全失效 ② 未配置的 scheme 沿用 JVM 默认 | `ProxySettingsTest.unconfiguredSchemeFallsBackToDirect` 编码的是①。**直接改成②会让该断言"假绿"**（测试环境无系统属性代理），必须先改断言语义前提。另需定 NO_PROXY-only 场景是否单独分支、以及"叠加顺序：NO_PROXY 命中仍须直连"不得回退 |
 | **3.3** | **8.4 根治接受 90% 捕获率吗**（§1.1 立项时定） | ① 批准 `CREATE_SUSPENDED` 启动改造换 100% ② 书面接受 90% + close 有界超时兜底 | 决定要不要动 stdout/stderr 管道与 ADR-006 语义 |
 | **3.4** | **`/export` 是否收口 `isInside`** | ① 现状：目标来自**用户输入**非模型，`PathBoundaryDisciplineTest` 已豁免并写明"若将来支持模型构造路径必须改回 isInside" ② 现在就收口 | 批次 1 §4 已判定为**有意识取舍、不动**；仅在威胁模型变化时重开 |
@@ -105,6 +108,7 @@
 | 三处状态行 + 工程记录当前位置 | **第 4 批** | 统一到 R548 / 2560(4 skipped) / 430 篇(至 450) / 0.7.0；工程记录采用覆盖制，旧段标为历史快照 |
 | 分期分批 Code Review 第 1~4 批 | `299f580` / `f7d6f5e` / `9c2be44` / 本批 | 四批进度表在各报告的"待启动"字样已是历史值 |
 | §2.7 Hooks 外层注入（子代理重复 SessionStart） | **第 6 批** | 新增注入构造重载 + 唯一装配出口；子代理复用外层 Hooks 并跳过 fire；public 构造签名零改动、headless/serve 全路径覆盖；`SubAgentHooksReuseTest` 2 例先红后绿（3 子代理 4 次 → 1 次、并发 4 子代理 5 次 → 1 次）。遗留见 `2.13` |
+| 批次 7 收尾轮的 3 个缺陷 | **第 7 批** | ① `BoundedBodyHandlers` 的 `Long.MAX_VALUE` 溢出让正常响应静默变空串 → 钳位改在 long 域再加一（`maxValueLimitDoesNotSilentlyReturnEmptyBody` 2 例）；② `Hooks.WARNED_MATCHERS` check-then-act 并发告警竞态 → `computeIfAbsent` + `Optional<Pattern>` 原子化（32 线程实测 20→1 次）；③ 三处状态行 + 本文件 §0 基线数字漂移 → 统一校准。另把「响应体超限不重试」从消息串偶然改为 `WithRetry` 的 marker 类型契约、`Fullscreen /model` 改走 `Cli.providerForRun` 消除双端漂移并补 `FullscreenModelSwitchTest` 2 例。详见 `code-review-2026-11-15-批次7-交接复核.md` 附录 A/B 与收尾章节 |
 
 ---
 

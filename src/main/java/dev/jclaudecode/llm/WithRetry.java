@@ -1,5 +1,7 @@
 package dev.jclaudecode.llm;
 
+import dev.jclaudecode.net.ResponseBodyTooLargeException;
+
 import java.io.IOException;
 import java.time.Duration;
 import java.time.ZonedDateTime;
@@ -46,6 +48,13 @@ public final class WithRetry {
         if (error == null || attempt >= MAX_ATTEMPTS) {
             return -1;
         }
+        // 响应体超限是确定性失败:重发多少次都会再超限,重试只会放大流量与延迟。
+        // marker 可能被 HttpClient 解包后埋在 cause 链里、外层消息也可能恰好长得像
+        // 网络错误("Connection reset" 等),故在其它判定之前先按类型短路 —— 把
+        // "不重试"从依赖消息串的偶然变成契约(批次 7 附录 B 发现 4)。
+        if (hasOversizedBodyMarker(error)) {
+            return -1;
+        }
 
         // --- 结构化路径:HttpStatusException ---
         if (error instanceof HttpStatusException hse) {
@@ -76,6 +85,23 @@ public final class WithRetry {
      * - 408 Request Timeout → 重试(同 payload)
      * - 401/403/422/其他 4xx → 不重试(客户端错误)
      */
+    /**
+     * 沿 cause 链查找响应体超限标记。
+     *
+     * <p>{@code HttpClient.send} 会把 BodyHandler 抛出的 {@code UncheckedIOException}
+     * 解包成顶层 {@code IOException},marker 因此常被埋在 cause 链里;只看顶层类型会漏判。
+     * 深度上限防止异常链意外成环时死循环(异常对象可被人为自引用)。
+     */
+    private static boolean hasOversizedBodyMarker(Throwable error) {
+        Throwable current = error;
+        for (int depth = 0; current != null && depth < 16; depth++, current = current.getCause()) {
+            if (current instanceof ResponseBodyTooLargeException) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static long shouldRetryHttp(HttpStatusException hse, int attempt) {
         int status = hse.statusCode();
         String retryAfter = hse.header("retry-after");

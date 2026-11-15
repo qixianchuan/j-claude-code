@@ -1,5 +1,6 @@
 package dev.jclaudecode.llm;
 
+import dev.jclaudecode.net.ResponseBodyTooLargeException;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -157,6 +158,27 @@ class WithRetryTest {
         assertEquals(-1, WithRetry.parseRetryAfter(null));
         assertEquals(-1, WithRetry.parseRetryAfter(""));
         assertEquals(-1, WithRetry.parseRetryAfter("  "));
+    }
+
+    /**
+     * 批次 7 附录 B 发现 4:响应体超限时重试毫无意义(重发多少次都会再超限)。
+     * 当前"不重试"只是偶然 —— 顶层是普通 IOException 且消息恰好不含重试关键词。
+     * 若将来有人 unwrap cause、或外层把异常消息写成 "Connection reset by peer",
+     * shouldRetryNetwork 就会误判为可重试。这里把「marker 一律不重试」钉成契约。
+     */
+    @Test
+    void oversizedResponseBodyMarkerNeverRetriesEvenIfMessageLooksLikeNetworkError() {
+        ResponseBodyTooLargeException marker =
+                new ResponseBodyTooLargeException(5_000_000L, 4L * 1024 * 1024);
+        assertEquals(-1, WithRetry.shouldRetry(marker, 0), "裸 marker 不得重试");
+        assertEquals(-1, WithRetry.shouldRetry(new IOException(marker), 0),
+                "包装一层 IOException 也不得重试");
+        assertEquals(-1, WithRetry.shouldRetry(
+                        new IOException("Connection reset by peer", marker), 0),
+                "消息像网络错误、但 cause 是超限 marker 时仍不得重试");
+        assertEquals(-1, WithRetry.shouldRetry(
+                        new IOException("timed out", marker), 1),
+                "任意 attempt 都不得重试");
     }
 
     @Test

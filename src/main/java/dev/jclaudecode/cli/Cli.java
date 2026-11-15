@@ -290,6 +290,12 @@ public final class Cli {
         String systemPromptFile = cfg.systemPromptFile();
         String outputFormat = cfg.outputFormat();
         Path cwd = Path.of("").toAbsolutePath().normalize();
+        // 批次 7 §2.13:会话级 Hooks 在顶层装配**一次**,向下贯穿 registerTaskTool / newLoop /
+        // interactive / resume 全部装配点与 runRepl 的 onUserPromptSubmit。此前主 loop、
+        // SubAgents、promptHooks 各自 Hooks.load(一次会话读 2~4 遍两层 settings.json),
+        // /model 重建还会重复 fire SessionStart。现在全部共用这一个实例(配合 Hooks.sessionStart
+        // 的实例级幂等,一个会话恰好 load 一次、恰好 fire 一次)。
+        dev.jclaudecode.tool.Hooks sessionHooks = dev.jclaudecode.tool.Hooks.load(cwd);
 
         // --continue(notes/333,学自 soloncode-ref ContinueCommand):等价于"自动解析最近会话 id
         // 的 --resume",省掉手工复制会话 id;无会话时明确报错而不是静默新开一个
@@ -334,9 +340,10 @@ public final class Cli {
             // R507(审查 §2.2):--resume <id> -p <任务> 必须走无头恢复(见 resumeMode 的说明)。
             if (resumeMode(resumeSession, printPrompt) == ResumeMode.HEADLESS) {
                 return resumeHeadless(resumeSession, printPrompt, cwd, tools, gate, bypass,
-                        modelOverride, systemPrompt, outputFormat, jsonSchemaText);
+                        modelOverride, systemPrompt, outputFormat, jsonSchemaText, sessionHooks);
             }
-            return resumeSession(resumeSession, cwd, tools, gate, bypass, modelOverride, systemPrompt);
+            return resumeSession(resumeSession, cwd, tools, gate, bypass, modelOverride,
+                    systemPrompt, sessionHooks);
         }
 
         ChatProvider provider;
@@ -360,7 +367,8 @@ public final class Cli {
 
         // 子代理工具(notes/323):provider 就绪后注册,headless/interactive 共用;
         // 轮3 子代理固定用启动时模型(/model 跟随留轮4 并行改造时一并处理)
-        registerTaskTool(tools, gate, cwd, provider);
+        // 批次 7 §2.13:透传会话级 Hooks,SubAgents 不再自行 load
+        registerTaskTool(tools, gate, cwd, provider, sessionHooks);
 
         if (printPrompt != null) {
             // 无头输出(notes/333):三种格式共用同一个 HeadlessOutput——它同时是 ToolObserver,
@@ -370,13 +378,16 @@ public final class Cli {
                     session.sessionId(), provider.info().displayName(), toolNames(tools),
                     dev.jclaudecode.llm.UsageTracker.shared());
             return headless(newLoop(provider, tools, gate, approverFor(bypass, null),
-                    session, cwd, out, systemPrompt), printPrompt, out, jsonSchemaText);
+                    session, cwd, out, systemPrompt, sessionHooks), printPrompt, out, jsonSchemaText);
         }
         if (serve) {
             // 无头 HTTP SSE 服务(notes/329,轮9):同 headless 内核,零依赖 JDK httpserver;
             // token 必须来自 JCC_HTTP_TOKEN(未配置则 start 拒绝——不提供无鉴权模式)
+            // 批次 7 §2.13:一个 serve 进程只有一个 newLoop / 一个 session / 一个 sessionHooks,
+            // 所有 /run 请求都是同一会话里的一次 runOnce(见 HeadlessHttpServer 的 executor
+            // 复用同一 serveLoop 且 execLock 串行),故 SessionStart 整进程恰好一次是正确边界。
             AgentLoop serveLoop = newLoop(provider, tools, gate, approverFor(bypass, null),
-                    session, cwd, ToolObserver.noop(), systemPrompt);
+                    session, cwd, ToolObserver.noop(), systemPrompt, sessionHooks);
             HeadlessHttpServer server = new HeadlessHttpServer(
                     System.getenv("JCC_HTTP_TOKEN"),
                     (prompt, onDelta) -> serveLoop.runOnce(prompt,
@@ -408,7 +419,8 @@ public final class Cli {
                 return 130;
             }
         }
-        return interactive(provider, tools, gate, session, cwd, bypass, planAtStartup, systemPrompt);
+        return interactive(provider, tools, gate, session, cwd, bypass, planAtStartup,
+                systemPrompt, sessionHooks);
     }
 
     /** 注册全套默认工具(FR-10~17 + FR-18 ToolSearch;G57 WebFetch,notes/375)。 */
@@ -443,20 +455,34 @@ public final class Cli {
      *
      * <p><b>用毕必须复原</b>:本仓 surefire 刻意不开并行、共用一个 fork JVM,漏一份假
      * provider 给后续用例会污染整个测试会话 —— 测试须在 {@code @AfterEach} 传 {@code null} 还原。
+     *
+     * <p>public:批次 7 起 {@link #providerFactoryForTest} 被 {@code tui} 包的测试调用,
+     * 参数类型若仍是包私有,跨包连 lambda 都无法推断(实测编译期即报"不是公共的")。
      */
-    interface ProviderFactory {
+    public interface ProviderFactory {
         ChatProvider create(String modelOverride);
     }
 
     private static ProviderFactory providerFactory = Providers::fromEnv;
 
-    /** 注入 provider 工厂;传 {@code null} 恢复生产实现(测试 {@code @AfterEach} 用)。 */
-    static void providerFactoryForTest(ProviderFactory factory) {
+    /**
+     * 注入 provider 工厂;传 {@code null} 恢复生产实现(测试 {@code @AfterEach} 用)。
+     *
+     * <p>public:批次 7 起 TUI 的 {@code /model} 也走 {@link #providerForRun},
+     * 两端必须能注入同一个假 provider,否则 TUI 的重建路径在测试里根本驱动不了。
+     */
+    public static void providerFactoryForTest(ProviderFactory factory) {
         providerFactory = factory == null ? Providers::fromEnv : factory;
     }
 
-    /** 按当前配置构建 provider(生产 = 环境变量;测试 = 注入的工厂)。 */
-    static ChatProvider providerForRun(String modelOverride) {
+    /**
+     * 按当前配置构建 provider(生产 = 环境变量;测试 = 注入的工厂)。
+     *
+     * <p>public:供 {@code tui} 包的 {@code /model} 重建共用,消除"REPL 可注入、
+     * TUI 硬编码 {@code Providers.fromEnv}"的双端漂移(批次 7 附录 A 发现 2)。
+     * 生产默认仍是 {@code Providers::fromEnv},行为不变。
+     */
+    public static ChatProvider providerForRun(String modelOverride) {
         return providerFactory.create(modelOverride);
     }
 
@@ -468,12 +494,38 @@ public final class Cli {
     }
 
     /**
+     * 批次 7 §2.13 会话级重载:复用顶层已加载的 {@code sessionHooks},不 Hooks.load;
+     * loop 走 AgentLoop 的 11 参注入构造(复用实例、不 fire)。SessionStart 由
+     * {@code Hooks.sessionStart} 的<b>实例级幂等</b>保证整个会话恰好一次——初始 loop 触发,
+     * /model 重建的 loop 再次调用即空操作。旧 8 参签名一字未动(自行 load+fire,供单 loop
+     * 调用方与既有测试使用)。
+     */
+    static AgentLoop newLoop(ChatProvider provider, ToolRegistry tools, PermissionGate gate,
+            Approver approver, Session session, Path cwd, ToolObserver observer, String systemPrompt,
+            dev.jclaudecode.tool.Hooks sessionHooks) {
+        sessionHooks.sessionStart("cli");
+        return new AgentLoop(provider, tools, gate, approver, session, cwd, systemPrompt,
+                AgentLoop.DEFAULT_MAX_TOKENS, AgentLoop.DEFAULT_MAX_TURNS, observer, sessionHooks);
+    }
+
+    /**
      * 注册子代理工具(notes/323):headless/interactive/resume 共用一套注册时机——
      * 在 provider 就绪后的调用方侧执行。子会话文件落在 {@code .jcc/subagents/}。
      */
     public static void registerTaskTool(ToolRegistry tools, PermissionGate gate, Path cwd, ChatProvider provider) {
         tools.register(new TaskTool(new SubAgents(
                 () -> provider, () -> ToolObserver.noop(), gate, cwd, cwd.resolve(".jcc"))));
+    }
+
+    /**
+     * 批次 7 §2.13 会话级重载:把顶层已加载的 Hooks 透传给 SubAgents(7 参构造),
+     * 子代理不再自行 Hooks.load。旧 4 参 public 签名一字未动(自行加载,供单 loop 调用方使用)。
+     */
+    public static void registerTaskTool(ToolRegistry tools, PermissionGate gate, Path cwd,
+            ChatProvider provider, dev.jclaudecode.tool.Hooks sessionHooks) {
+        tools.register(new TaskTool(new SubAgents(
+                () -> provider, () -> ToolObserver.noop(), gate, cwd, cwd.resolve(".jcc"),
+                dev.jclaudecode.llm.Providers::fromEnv, sessionHooks)));
     }
 
     /**
@@ -888,8 +940,10 @@ public final class Cli {
             out.println("可用模型: claude-sonnet-4-6 / gpt-4o-mini");
             return current;
         }
-        // 有参时切换模型(notes/73)
-        return Providers.fromEnv(modelName);
+        // 有参时切换模型(notes/73)。批次 7 §2.13:改走 providerForRun —— 它生产默认是
+        // Providers.fromEnv,行为逐字不变;复用既有 provider 工厂缝隙,让 "/model 切换会重建
+        // 主 loop" 这条产品行为能在测试里被确定性触发(否则测试进程内无密钥,fromEnv 必抛)。
+        return providerForRun(modelName);
     }
     /**
      * 连接 .mcp.json 配置的全部 MCP server 并注册其工具(notes/15 §6)。
@@ -1039,10 +1093,28 @@ public final class Cli {
             Session session, Path cwd, ToolObserver observer, String systemPrompt,
             BufferedReader reader, PrintStream out, boolean ansi, boolean planFeatures)
             throws IOException, InterruptedException {
-        AgentLoop loop = newLoop(provider, tools, gate, approver, session, cwd, observer, systemPrompt);
+        // 批次 7 §2.13:无顶层装配的调用方(既有测试/单 loop)自行加载一次会话级实例,
+        // 与"顶层加载一次再贯穿"等价;旧 12 参签名与行为保持不变。
+        return runRepl(provider, tools, gate, approver, session, cwd, observer, systemPrompt,
+                reader, out, ansi, planFeatures, dev.jclaudecode.tool.Hooks.load(cwd));
+    }
+
+    /**
+     * 批次 7 §2.13 会话级重载:整个 REPL 复用同一个 {@code sessionHooks} —— 主 loop、
+     * /model 重建、UserPromptSubmit、重注册 TaskTool 全部共用,不再各自 Hooks.load(cwd)。
+     * 显式 13 参由 interactive / resumeSession 传入顶层共享实例,避免 wrapper 再读一遍。
+     */
+    static int runRepl(
+            ChatProvider provider, ToolRegistry tools, PermissionGate gate, Approver approver,
+            Session session, Path cwd, ToolObserver observer, String systemPrompt,
+            BufferedReader reader, PrintStream out, boolean ansi, boolean planFeatures,
+            dev.jclaudecode.tool.Hooks sessionHooks)
+            throws IOException, InterruptedException {
+        AgentLoop loop = newLoop(provider, tools, gate, approver, session, cwd, observer,
+                systemPrompt, sessionHooks);
         List<McpClient> mcpClients = connectMcp(cwd, tools);
-        // UserPromptSubmit hook(notes/382,阶段十一 G70):输入进模型前的最后一道闸
-        dev.jclaudecode.tool.Hooks promptHooks = dev.jclaudecode.tool.Hooks.load(cwd);
+        // UserPromptSubmit hook(notes/382,阶段十一 G70):输入进模型前的最后一道闸。
+        // 批次 7 起直接用 sessionHooks,不再 Hooks.load(cwd)(此前每次 runRepl 都多读一遍配置)
         // Goal 持续执行(notes/328,轮8):验证命令来自 JCC_GOAL_VALIDATE_CMD(用户显式配置,
         // 模型不可注入);未配置时用 noop 验证器(模型自证完成)
         String validateCmd = System.getenv("JCC_GOAL_VALIDATE_CMD");
@@ -1311,9 +1383,12 @@ public final class Cli {
                         provider = switched;
                         try {
                             session.writeMeta(metaFor(provider, session));
-                            loop = newLoop(provider, tools, gate, approver, session, cwd, observer, systemPrompt);
+                            // 批次 7 §2.13:/model 重建复用同一会话级 Hooks —— 不重新 load、
+                            // 不重复 fire(sessionStart 实例级幂等),产品行为(重建 loop)保持不变
+                            loop = newLoop(provider, tools, gate, approver, session, cwd, observer,
+                                    systemPrompt, sessionHooks);
                             // 子代理跟随新模型(notes/324,轮4):同名覆盖重注册,TaskTool 换绑新 provider
-                            registerTaskTool(tools, gate, cwd, provider);
+                            registerTaskTool(tools, gate, cwd, provider, sessionHooks);
                             // R508(审查 §3.5):GoalRunner 持的是旧 loop,必须一并重建 —— 否则
                             // /model 之后 /goal 迭代仍走切换前的 provider/模型(TUI 侧早已置 null,
                             // REPL 此前漏了,属双端漂移)。
@@ -1470,7 +1545,7 @@ public final class Cli {
                 }
                 // UserPromptSubmit hook(notes/382):exit 2 拒绝本次输入(理由给用户看),
                 // stdout 作为附加上下文拼在输入之后;两侧都不改变"没配 hook 时逐字不变"
-                var verdict = promptHooks.onUserPromptSubmit(effective);
+                var verdict = sessionHooks.onUserPromptSubmit(effective);
                 if (verdict.blocked()) {
                     out.println("[已被 UserPromptSubmit hook 拒绝] " + verdict.blockReason());
                     continue;
@@ -1603,7 +1678,8 @@ public final class Cli {
 
     private static int interactive(
             ChatProvider provider, ToolRegistry tools, PermissionGate gate,
-            Session session, Path cwd, boolean bypass, boolean planAtStartup, String systemPrompt) {
+            Session session, Path cwd, boolean bypass, boolean planAtStartup, String systemPrompt,
+            dev.jclaudecode.tool.Hooks sessionHooks) {
 
         // plan 模式(ADR-003 round 25 / notes/25):启动旗标 --plan → 交互初始即 plan
         if (planAtStartup && !bypass) {
@@ -1614,7 +1690,8 @@ public final class Cli {
         // plan 模式暂强制区块模式(全屏审批 UI 未实现,notes/25 D5 范围)
         if (!gate.isPlanMode() && dev.jclaudecode.tui.Fullscreen.supported()) {
             try {
-                return dev.jclaudecode.tui.Fullscreen.runAll(provider, tools, gate, session, cwd, bypass);
+                return dev.jclaudecode.tui.Fullscreen.runAll(provider, tools, gate, session, cwd,
+                        bypass, sessionHooks);
             } catch (Exception e) {
                 System.err.println("[全屏 TUI 不可用,回退区块模式] " + e.getMessage());
             }
@@ -1651,7 +1728,7 @@ public final class Cli {
 
         try {
             return runRepl(provider, tools, gate, approver, session, cwd, observer, systemPrompt,
-                    reader, out, ansi, true);
+                    reader, out, ansi, true, sessionHooks);
         } catch (InterruptedException e) {
             // R544(P1-2 附带)：文案与行为对齐 —— 下面就是 return 0，并不会“回到输入态”。
             // 真要循环内可恢复需把 catch 下推进 runRepl（需单独一轮），至少先把话说对。
@@ -1743,14 +1820,16 @@ public final class Cli {
     }
 
     private static int resumeSession(String sessionIdArg, Path cwd, ToolRegistry tools, PermissionGate gate,
-            boolean bypass, String modelOverride, String systemPrompt) {
+            boolean bypass, String modelOverride, String systemPrompt,
+            dev.jclaudecode.tool.Hooks sessionHooks) {
         try {
             ResumedSession resumed = openResumedSession(sessionIdArg, cwd, modelOverride);
             Session session = resumed.session();
             ChatProvider provider = resumed.provider();
 
             // 子代理工具(notes/323):resume 路径同样注册(tools 与 runRepl 共用同一 registry)
-            registerTaskTool(tools, gate, cwd, provider);
+            // 批次 7 §2.13:复用会话级 Hooks
+            registerTaskTool(tools, gate, cwd, provider, sessionHooks);
 
             boolean ansi = Tui.enabled(); // JCC_ANSI=0 / NO_COLOR 降级纯文本(notes/16 D4)
             PrintStream out0 = System.out;
@@ -1776,7 +1855,7 @@ public final class Cli {
             try {
                 // resume 路径无 plan 切换/审批(planFeatures=false,notes/33 D4)
                 return runRepl(provider, tools, gate, approver, session, cwd, observer, systemPrompt,
-                        reader, out, ansi, false);
+                        reader, out, ansi, false, sessionHooks);
             } catch (InterruptedException e) {
                 System.out.println("\n[已中断]");
                 return 130;
@@ -1799,18 +1878,18 @@ public final class Cli {
      */
     private static int resumeHeadless(String sessionIdArg, String printPrompt, Path cwd, ToolRegistry tools,
             PermissionGate gate, boolean bypass, String modelOverride, String systemPrompt,
-            String outputFormat, String jsonSchemaText) {
+            String outputFormat, String jsonSchemaText, dev.jclaudecode.tool.Hooks sessionHooks) {
         try {
             ResumedSession resumed = openResumedSession(sessionIdArg, cwd, modelOverride);
             Session session = resumed.session();
             ChatProvider provider = resumed.provider();
-            registerTaskTool(tools, gate, cwd, provider);
+            registerTaskTool(tools, gate, cwd, provider, sessionHooks);
             HeadlessOutput out = new HeadlessOutput(
                     outputFormat == null ? FORMAT_JSON : outputFormat, System.out,
                     session.sessionId(), provider.info().displayName(), toolNames(tools),
                     dev.jclaudecode.llm.UsageTracker.shared());
             return headless(newLoop(provider, tools, gate, approverFor(bypass, null),
-                    session, cwd, out, systemPrompt), printPrompt, out, jsonSchemaText);
+                    session, cwd, out, systemPrompt, sessionHooks), printPrompt, out, jsonSchemaText);
         } catch (Exception e) {
             System.err.println("恢复失败: " + e.getMessage());
             return 1;

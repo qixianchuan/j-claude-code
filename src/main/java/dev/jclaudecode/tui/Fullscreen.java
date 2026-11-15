@@ -1,7 +1,6 @@
 package dev.jclaudecode.tui;
 
 import dev.jclaudecode.llm.ChatProvider;
-import dev.jclaudecode.llm.Providers;
 import dev.jclaudecode.loop.AgentLoop;
 import dev.jclaudecode.loop.Approver;
 import dev.jclaudecode.loop.ToolObserver;
@@ -78,6 +77,13 @@ public final class Fullscreen implements AutoCloseable {
     private final Session session;
     private final Path cwd;
     private final boolean bypass;
+    /**
+     * 批次 7 §2.13:会话级 Hooks(Cli.run 顶层加载一次后经 runAll 注入)。
+     * 主 loop 的 newLoop、每次用户输入的 onUserPromptSubmit、/model 重建重注册 TaskTool
+     * 全部共用这一实例,不再各自 Hooks.load(cwd);配合 Hooks.sessionStart 实例级幂等,
+     * 一个 TUI 会话恰好 load 一次、恰好 fire 一次。
+     */
+    private final dev.jclaudecode.tool.Hooks sessionHooks;
 
     private Terminal terminal;
     /**
@@ -200,10 +206,22 @@ public final class Fullscreen implements AutoCloseable {
      * 全参构造器(round 348,G51):{@code history} 为 TUI 输入历史落盘通道——
      * 生产路径(runAll)显式传 {@link dev.jclaudecode.cli.InputHistory#defaultHistory()}
      * (TUI 下 System.console() 语义不可靠,不靠探测);测试/旧签名传 null → disabled() 零操作。
+     *
+     * <p>批次 7 §2.13:本 8 参构造保留原签名,仅供 forTest / 旧调用方使用,自行加载一次
+     * 会话级 Hooks;生产路径走下面 9 参构造,由 Cli.run 顶层注入共享实例,不重复 load。
      */
     private Fullscreen(ChatProvider provider, ToolRegistry tools, PermissionGate gate,
                        Session session, Path cwd, boolean bypass, Terminal terminal,
                        dev.jclaudecode.cli.InputHistory history) {
+        this(provider, tools, gate, session, cwd, bypass, terminal, history,
+                dev.jclaudecode.tool.Hooks.load(cwd.toAbsolutePath().normalize()));
+    }
+
+    /** 批次 7 §2.13 会话级全参构造:直接复用外层注入的 {@code sessionHooks},不 Hooks.load。 */
+    private Fullscreen(ChatProvider provider, ToolRegistry tools, PermissionGate gate,
+                       Session session, Path cwd, boolean bypass, Terminal terminal,
+                       dev.jclaudecode.cli.InputHistory history,
+                       dev.jclaudecode.tool.Hooks sessionHooks) {
         this.provider = provider;
         this.tools = tools;
         this.gate = gate;
@@ -212,6 +230,7 @@ public final class Fullscreen implements AutoCloseable {
         this.bypass = bypass;
         this.terminal = terminal;
         this.history = history == null ? dev.jclaudecode.cli.InputHistory.disabled() : history;
+        this.sessionHooks = sessionHooks;
     }
 
     /**
@@ -251,10 +270,23 @@ public final class Fullscreen implements AutoCloseable {
      */
     public static int runAll(ChatProvider provider, ToolRegistry tools, PermissionGate gate,
                              Session session, Path cwd, boolean bypass) throws IOException, InterruptedException {
+        // 批次 7 §2.13:无顶层装配的旧签名自行加载一次会话级实例,委托给 7 参重载。
+        // 原 6 参 public 签名不变;生产路径由 Cli.run 走下面的 7 参重载注入共享实例。
+        return runAll(provider, tools, gate, session, cwd, bypass,
+                dev.jclaudecode.tool.Hooks.load(cwd.toAbsolutePath().normalize()));
+    }
+
+    /**
+     * 批次 7 §2.13 会话级重载:Cli.run 顶层已加载的 {@code sessionHooks} 直接注入 Fullscreen,
+     * 主 loop / onUserPromptSubmit / /model 重注册全部共用,不再各自 Hooks.load(cwd)。
+     */
+    public static int runAll(ChatProvider provider, ToolRegistry tools, PermissionGate gate,
+                             Session session, Path cwd, boolean bypass,
+                             dev.jclaudecode.tool.Hooks sessionHooks) throws IOException, InterruptedException {
         // 生产路径显式传 defaultHistory(notes/284 G51,round 348):TUI 下 System.console()
         // 语义不可靠,不靠探测;测试经 forTest/旧构造器传 null → disabled 零操作
         try (Fullscreen app = new Fullscreen(provider, tools, gate, session, cwd, bypass, null,
-                dev.jclaudecode.cli.InputHistory.defaultHistory())) {
+                dev.jclaudecode.cli.InputHistory.defaultHistory(), sessionHooks)) {
             // 主题持久化接线(notes/296 D2,round 360):settings.json theme 字段优先于 env;
             // palette 为实例字段(默认 fromEnv),启动时按 settings 覆盖。
             // R517(整体审查):必须走 projectSettingsForRead —— 此前硬编码旧路径 .jcc/settings.json,
@@ -649,8 +681,9 @@ public final class Fullscreen implements AutoCloseable {
         }
         // UserPromptSubmit hook(notes/382,阶段十一 G70):与 REPL 同口径同一实现;
         // 拒绝时只提示理由、不再起 worker(输入没进模型,不产生任何会话记录)
+        // 批次 7 §2.13:复用会话级实例,不再每次用户输入都 Hooks.load(cwd)
         dev.jclaudecode.tool.Hooks.PromptVerdict verdict =
-                dev.jclaudecode.tool.Hooks.load(cwd).onUserPromptSubmit(effective);
+                sessionHooks.onUserPromptSubmit(effective);
         if (verdict.blocked()) {
             state.notice = "已被 UserPromptSubmit hook 拒绝: " + verdict.blockReason();
             dirty.set(true);
@@ -1067,7 +1100,10 @@ public final class Fullscreen implements AutoCloseable {
             state.notice = "当前模型: " + provider.info().displayName() + "(/model <name> 切换)";
         } else {
             try {
-                ChatProvider next = Providers.fromEnv(name);
+                // 批次 7 附录 A 发现 2:与 REPL 共用同一个可注入出口,消除双端漂移。
+                // 此前硬编码 Providers.fromEnv,导致 TUI 的 /model 重建路径在测试里
+                // 无法被假 provider 驱动(无密钥必抛),Fullscreen 端因此长期零覆盖。
+                ChatProvider next = dev.jclaudecode.cli.Cli.providerForRun(name);
                 // 先构建成功再发布字段:newLoop 若抛异常,不留“provider 已换、loop 仍旧”的半状态。
                 AgentLoop nextLoop = newLoop(next);
                 // R532(第 5 批):此前 provider 字段是 final,只换了 loop/state.model,
@@ -1078,7 +1114,8 @@ public final class Fullscreen implements AutoCloseable {
                 state.model = next.info().model();
                 // 内存态先全部收敛(provider/loop/TaskTool/goalRunner),即使 meta 落盘失败,
                 // 当前会话也不会出现“界面新模型、子代理旧模型”的半切换状态。
-                dev.jclaudecode.cli.Cli.registerTaskTool(tools, gate, cwd, provider);
+                // 批次 7 §2.13:/model 重建复用同一会话级 Hooks,SubAgents 不再重新 load
+                dev.jclaudecode.cli.Cli.registerTaskTool(tools, gate, cwd, provider, sessionHooks);
                 boolean goalDropped = onModelSwitched(); // notes/350(轮25):goalRunner 持旧模型 loop,置空待重建
                 try {
                     session.writeMeta(dev.jclaudecode.cli.Cli.metaFor(provider, session));
@@ -1737,10 +1774,14 @@ public final class Fullscreen implements AutoCloseable {
      * @return 新的 AgentLoop
      */
     private AgentLoop newLoop(ChatProvider p) {
+        // 批次 7 §2.13:复用会话级实例(11 参注入构造,不 load);sessionStart 实例级幂等,
+        // /model 重建 / 多次输入重建 loop 都只算一次触发
+        sessionHooks.sessionStart("tui");
         return new AgentLoop(p, tools, gate,
                 bypass ? Approver.alwaysAllow() : approver(),
                 session, cwd, null,
-                AgentLoop.DEFAULT_MAX_TOKENS, AgentLoop.DEFAULT_MAX_TURNS, ToolObserver.noop());
+                AgentLoop.DEFAULT_MAX_TOKENS, AgentLoop.DEFAULT_MAX_TURNS, ToolObserver.noop(),
+                sessionHooks);
     }
 
     /**
@@ -1751,10 +1792,13 @@ public final class Fullscreen implements AutoCloseable {
      * @return 新的 AgentLoop
      */
     private AgentLoop newLoop(ChatProvider p, ToolObserver observer) {
+        // 批次 7 §2.13:同上,复用会话级实例,不重复 load / fire
+        sessionHooks.sessionStart("tui");
         return new AgentLoop(p, tools, gate,
                 bypass ? Approver.alwaysAllow() : approver(),
                 session, cwd, null,
-                AgentLoop.DEFAULT_MAX_TOKENS, AgentLoop.DEFAULT_MAX_TURNS, observer);
+                AgentLoop.DEFAULT_MAX_TOKENS, AgentLoop.DEFAULT_MAX_TURNS, observer,
+                sessionHooks);
     }
 
     /**
