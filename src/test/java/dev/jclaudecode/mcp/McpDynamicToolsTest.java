@@ -97,6 +97,25 @@ class McpDynamicToolsTest {
     }
 
     @Test
+    void notificationCallbackFailureDoesNotInterruptToolCall() throws Exception {
+        ScriptedTransport transport = new ScriptedTransport();
+        transport.responses.add(response(1,
+                "{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{\"tools\":{}}}"));
+        transport.responses.add(response(2, toolsListJson("echo")));
+        try (McpClient client = McpClient.connect(transport, "t")) {
+            transport.pushes.add("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}");
+            transport.responses.add(response(3, toolsListJson("echo", "newTool")));
+            transport.responses.add(response(4, "{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}"));
+            client.onToolsChanged(() -> {
+                throw new IllegalStateException("观察者暂时不可用");
+            });
+
+            assertEquals("ok", client.callTool("echo", MAPPER.createObjectNode()));
+            assertEquals("newTool", client.tools().get(1).name());
+        }
+    }
+
+    @Test
     void aliveReflectsCloseState() throws Exception {
         ScriptedTransport transport = new ScriptedTransport();
         transport.responses.add(response(1,

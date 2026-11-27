@@ -304,7 +304,13 @@ public final class McpClient implements AutoCloseable {
                                     + fresh.size() + " 个)");
                             Runnable cb = onToolsChanged;
                             if (cb != null) {
-                                cb.run();
+                                try {
+                                    cb.run();
+                                } catch (RuntimeException callbackFailure) {
+                                    // 清单已经更新，观察者失败不能中止接下来的工具调用。
+                                    System.err.println("[推送] 工具清单变更回调失败: "
+                                            + callbackFailure.getClass().getSimpleName());
+                                }
                             }
                         } catch (IOException refreshFailed) {
                             recordError("tools/list 刷新失败: " + refreshFailed.getMessage());

@@ -125,6 +125,42 @@ class HttpTransportBoundedResponseTest {
         assertNormalBodyIntact("text/event-stream", sse, data);
     }
 
+    @Test
+    void postReportsResponseBodyIdleTimeout() throws Exception {
+        String key = "jcc.api.idle.timeout.ms";
+        String previous = System.getProperty(key);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/mcp", ex -> {
+            try (ex) {
+                ex.getRequestBody().readAllBytes();
+                ex.getResponseHeaders().set("Content-Type", "application/json");
+                ex.sendResponseHeaders(200, 0);
+                ex.getResponseBody().write('{');
+                ex.getResponseBody().flush();
+                release.await(5, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        System.setProperty(key, "100");
+        server.start();
+        HttpTransport transport = newTransport(server);
+        try {
+            IOException failure = assertThrows(IOException.class, () -> oneRequest(transport));
+            assertTrue(failure.getMessage().contains("响应体空闲超时"), failure::getMessage);
+        } finally {
+            release.countDown();
+            transport.close();
+            server.stop(0);
+            if (previous == null) {
+                System.clearProperty(key);
+            } else {
+                System.setProperty(key, previous);
+            }
+        }
+    }
+
     private void assertNormalBodyIntact(String contentType, String rawBody, String expected) throws Exception {
         byte[] bytes = rawBody.getBytes(StandardCharsets.UTF_8);
         assertTrue(bytes.length < SMALL_LIMIT,

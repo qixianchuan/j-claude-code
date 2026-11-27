@@ -1,6 +1,6 @@
 # OPEN-ITEMS —— 当前挂账单一来源
 
-> **同步于**：第 8 批 + 专家复核（2026-11-15 校准，提交见 `git log -1`）· 上一版 `f0f6aa9` → `6c8d821` → `216869b` → `20a7547` → 本轮
+> **同步于** 2026-11-27 分批复核，审查基线 `80008f0`。
 > **权威口径**：本文件是**当前还有哪些没解决**的唯一来源。各审查报告正文的「未修 / 待定 / 挂账」是**当时快照**，一律不作当前态使用；报告只引用本文件，不重述状态。
 > **维护纪律**：每批修完，只改本文件 + 在对应报告头部留一行校准说明；**旧报告正文原样保留不删**。
 > **校准头部「同步于第 N 批」时，必须同步核对 §0 基线的测试数/轮次** —— 第 5、6 批都只改了
@@ -16,29 +16,23 @@
 |---|---|
 | 版本 | 0.7.0 |
 | 轮次 | R548 + 分期分批 Code Review 第 1~8 批 + 专家复核 |
-| 测试 | **2622 全绿**（2618 通过 / 4 skipped）· JaCoCo 门禁通过 |
+| 测试 | **2624 例**（2620 通过 / 4 跳过）· JaCoCo 门禁通过 |
 | 笔记 | 430 篇（编号 00~450） |
-| 主源码 | 108 文件 / 约 28k 行 |
+| 主源码 | 111 个 Java 文件 |
 | 工具链 | JDK `D:/software/jdk-21.0.2` · Maven `C:/tools/apache-maven-3.9.9`（旧 `F:/environment/*` 已失效） |
 
 ---
 
 ## 1. 历史定级复核：两条边界项（**已由 P0/P1 下调为 P2/P3**）
 
-> **定级复核（2026-11-15，齐工提出「P0/P1 不能有吧」后重新核查）**。
-> 结论：**齐工是对的 —— 真正的 P0 早已修复**。
-> `代码审查报告-2026-11-07.md` §1 那个 P0 是「中断标志残留 → `FileChannel` 抛
-> `ClosedByInterruptException` → 会话线程永久毒化」，**R548 已修**，且由
-> `AgentLoopToolPhaseCancelTest.escDuringUninterruptibleSerialToolStillPersistsAndDoesNotPoisonNextTurn`
-> 钉住回归。本仓把后来挂的「8.4 退出挂起」继续标成 P0，是把历史报告的定级**错误继承**了。
+> R548 修复了历史 P0，即工具取消后残留中断标志导致后续会话写入失败。`AgentLoopToolPhaseCancelTest.escDuringUninterruptibleSerialToolStillPersistsAndDoesNotPoisonNextTurn` 覆盖该回归。下表记录 2026-11-15 对另外两项故障的单独定级，2026-11-27 复核补充了各自的等待边界。
 >
 > | 项 | 实际触发面 | 现有兜底 | 原定 | **复核后** |
 > |---|---|---|---|---|
-> | 8.4 | Windows + 父进程先死 + 孙进程 reparent 的**异常拓扑**下，退出路径 `close()` 挂起；不涉数据损坏/安全绕过 | `close()` 内已有 `ProcessTree.killTree` + `waitFor(3s)` + `descendants().destroyForcibly()` 共 9 处兜底；常规 MCP server（父仍存活）树杀有效 | P0 | **P2** |
-> | provider 取消盲区 | 等响应头/帧间空隙时 ESC 响应延迟；批次 2 已修「ESC 被完全忽略」的放大器 | 生产有界：`IdleGuard` 默认 **120s** 空闲 + **600s** 响应超时（第 8 批已校正批次 3B 的 2701~2749ms 是探针值、非生产默认） | P1 | **P3** |
+> | 8.4 | Windows + 父进程先死 + 孙进程 reparent 的**异常拓扑**下，退出路径 `close()` 挂起；不涉数据损坏/安全绕过 | `close()` 内已有 `ProcessTree.killTree` + `waitFor(3s)` + `descendants().destroyForcibly()` 可处理父进程仍存活的常规退出。父进程先退出且后代仍持有管道时，最终关闭流可能一直等待 | P0 | **P2** |
+> | provider 取消盲区 | 等响应头/帧间空隙时 ESC 响应延迟；批次 2 已修「ESC 被完全忽略」的放大器 | 默认配置：`IdleGuard` 空闲超时 **120s**，响应头超时 **600s**（第 8 批已校正批次 3B 的 2701~2749ms 是探针值、非生产默认） | P1 | **P3** |
 >
-> 两者都不是无限挂起、不影响正确性与安全。**不再作为「P0/P1 根治专项」占位**；
-> 若将来要做，按 P2/P3 边界项排期即可。下方 §1.1/§1.2 保留全部实测数据作为技术档案。
+> 两项均保持开放。8.4 的 3 秒等待只约束对子进程退出的等待，后续 `reader.close()` 没有总时限。Provider 的 120 秒空闲超时与 600 秒响应头超时是默认配置，其中空闲超时可显式关闭。下方保留实测记录和修复范围。
 
 ### 1.1 【P2，原误标 P0】8.4 根治：`ProcessTree.killTree` 对 reparent 孤儿孙进程无效
 
@@ -54,7 +48,7 @@
 ### 1.2 【P3，原误标 P1】provider 相位 ESC 取消盲区
 
 - **现象**：`http.send()` 等响应头（默认 10 分钟）、帧间 `readLine()` 阻塞（2 分钟）期间按 ESC 完全无效（实测 ESC 后 2701~2749ms；健康对照 66ms）。
-  - **第 8 批口径校正**：上述 2701~2749ms 是批次 3B **把 idle 调小后的探针值**，不是生产默认；生产实际是 120s（帧间）/ 600s（等响应头）。第 8 批 B 路复核后建议**继续挂账**：`IdleGuard.wrap` 在 `http.send()` 之后，(a) 等响应头阶段物理上没有流可关，只扩展 IdleGuard 只能修 (b)(c)，属于批次 3 明令禁止的「部分修复」。
+  - **第 8 批口径校正**：上述 2701~2749ms 是批次 3B **把 idle 调小后的探针值**，不是生产默认；当前默认配置是 120s（帧间空闲）和 600s（等响应头）。第 8 批 B 路复核后建议**继续挂账**：`IdleGuard.wrap` 在 `http.send()` 之后，(a) 等响应头阶段物理上没有流可关，只扩展 IdleGuard 只能修 (b)(c)，属于批次 3 明令禁止的「部分修复」。
 - **批次 2 已修掉放大器**：`AgentLoop` 的 `catch(IOException)` / 成功路径补 `cancelRequested` 判定、`runOnce(listener=null)` 断链。**剩的是"阻塞等待期间的空窗"**。
 - **三方案全部挂账**（批次 3B 实测）：
   - `sendAsync` + `cf.cancel`：CF 在**响应头到达即 complete**，而真实 SSE 一定先发响应头再逐帧写 → (b) 首字节未到 **2540ms 无效**、(c) 帧间空隙 **2514ms 无效**；只修了 (a) 等响应头（322ms 有效）。**部分修复把"已修"假象钉死比不修更糟**。
@@ -89,12 +83,15 @@
 | 2.11 | `Main.java` 退出码 Javadoc 漏 4 / 5 | ✅ 已修(第5批) | 补 `4`=预算超限、`5`=`--json-schema` 不合规 | 4A D4-4 |
 | 2.12 | `/goal resume` 口径、`Goal`→`goal` 命名（USAGE）、USAGE 重复 `ANTHROPIC_MODEL` 行 | ✅ 已修(第5批) | README 侧已在第 4 批修正；USAGE 待同步 | 4A D1-5 / D2-1 / D3-3 |
 | 2.13 | **第 6 批遗留**：`/model` 重建重复触发 SessionStart、两端 `onUserPromptSubmit` 各自 `Hooks.load`、每会话配置读取 2 次 | ✅ 已修(第7批)，**有已知边界** | 顶层装配（方案 B）+ 实例级 CAS 幂等，生产链实测 `loadCount=1`（批次 7 附录 A）。**边界**：旧 public 签名仍可达、误用即退回 2 次；收敛靠约定而非架构断言；TUI 端已补 `FullscreenModelSwitchTest` 2 例但 `/model` 经 `hModel` 反射驱动，未走完整事件循环。**本批另修**：`WARNED_MATCHERS` 并发告警竞态（`computeIfAbsent` 原子化，32 线程实测从 20 次降到 1 次） | 第 6 批报告 §6 / **批次 7 附录 A** |
-
 | 2.14 | `HttpTransport.flushGetStreamTail()` 在「队列满 + close()」时 `pushQueue.put()` 永久阻塞 | ✅ 已修(第8批) | 收尾路径不得再无限阻塞：改用 `offer(data, 250ms)`，队列有空位时尾帧照常入队，满则短等后丢弃、保证 finally 的 `getStreamUnavailable/getIn/in.close()` 一定落地。既有两条测试分别是零推送 / 1 条哨兵，都没构造满队列组合 | **第 8 批报告 §4**（C 路候选 2，先红后绿 TimeoutException） |
 | 2.15 | `McpClient.drainPush()` 的 `while` 无消费上限，推送洪泛会饿死三个同步 RPC 入口 | ✅ 已修(第8批) | 单次消费加 256 预算（与推送队列容量同量级），剩余留给下一次 RPC 入口；不改 notes/42 D1 轮询模型、不引入阻塞等待 | **第 8 批报告 §4**（C 路候选 4，先红后绿 TimeoutException） |
-| 2.16 | `McpClient.drainPush()` 里 `onToolsChanged` 回调无 try/catch，抛 `RuntimeException` 会把**已成功的 RPC** 变成工具调用失败 | 未修(P3) | 窄修法：回调包一层 `try/catch(RuntimeException)` 打日志即可，1 文件 + 1 测试；第 8 批未做，登记避免遗漏 | **第 8 批报告 §6**（C 路次要观察） |
+| 2.16 | `McpClient.drainPush()` 的工具清单变更回调异常中止后续 RPC | 已修（2026-11-27） | 清单刷新后隔离观察者的 `RuntimeException`，保留新清单并继续工具调用。`McpDynamicToolsTest.notificationCallbackFailureDoesNotInterruptToolCall` 验证两项行为 | 第 8 批报告 §6 |
+| 2.17 | `BoundedReads.readDiagnostic` / `readStringAndClose` 被统一到 `readAtMost` 后**多读了第 N+1 个探测字节** | ✅ 已修(专家复核) | 这两处只承诺「前 N 字节可用」，不关心是否超限；流恰好发满 N 字节却不 EOF 时会为探测字节一直等到连接超时（`HttpRequest.timeout()` 不保护 body 阶段）。新增 `readPrefix` 只读前 N 字节、不判 capped；`readAtMost` 保持不变以守住「超限即抛 / 413 / 截断提示」三条语义 | **专家复核报告 §2.1**（先红后绿 `IllegalStateException: 探测了第 N+1 字节`） |
+| 2.18 | MCP POST 响应体读取缺少空闲保护 | 已修（2026-11-27） | `rawPost` 先取响应头，再按字节上限读取响应流并复用 `IdleGuard`。配置为 0 时关闭空闲检测。`HttpTransportBoundedResponseTest` 覆盖超时、字节超限与正常 JSON/SSE 回包 | 第 7 批交接复核附录 B |
+| 2.19 | Windows 进程树清理忽略 `taskkill` 的失败结果 | 已修（2026-11-27） | 仅在辅助进程正常退出且退出码为 0 时视为成功，失败时使用 Java 进程句柄清理。已退出父进程下的孤儿仍受 §1.1 限制 | 本轮静态复核 |
+| 2.20 | MCP 旧版端点同源校验把缺失主机名视为相等 | 已加固（2026-11-27） | 同源比较前要求两侧均有有效主机名，继续按协议、主机和有效端口比较 | 本轮静态复核 |
 
-| 2.17 | `BoundedReads.readDiagnostic` / `readStringAndClose` 被统一到 `readAtMost` 后**多读了第 N+1 个探测字节** | ✅ 已修(专家复核) | 这两处只承诺「前 N 字节可用」，不关心是否超限；流恰好发满 N 字节却不 EOF 时会为探测字节一直等到连接超时（`HttpRequest.timeout()` 不保护 body 阶段）。新增 `readPrefix` 只读前 N 字节、不判 capped；`readAtMost` 保持不变以守住「超限即抛 / 413 / 截断提示」三条语义 | **专家复核报告 §2.1**（先红后绿 `IllegalStateException: 探测了第 N+1 字节`） |---
+---
 
 ## 3. 待拍板决策（**需齐工定，不是技术缺陷**）
 

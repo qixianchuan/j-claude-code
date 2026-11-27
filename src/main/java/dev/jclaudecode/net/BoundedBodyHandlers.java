@@ -146,6 +146,24 @@ public final class BoundedBodyHandlers {
                 in -> readBounded(in, maxBytes, charset));
     }
 
+    /** 使用当前字节上限读取并关闭 UTF-8 响应流，空闲超时以 IOException 报告。 */
+    public static String readStringWithIdleTimeout(InputStream in, long idleMillis) throws IOException {
+        InputStream guarded = IdleGuard.wrap(in, idleMillis);
+        String text;
+        try {
+            text = readBounded(guarded, maxBytes(), StandardCharsets.UTF_8);
+        } catch (UncheckedIOException failure) {
+            if (IdleGuard.wasIdleClosed(guarded)) {
+                throw new IOException("HTTP 响应体空闲超时（" + idleMillis + "ms）", failure.getCause());
+            }
+            throw failure.getCause();
+        }
+        if (IdleGuard.wasIdleClosed(guarded)) {
+            throw new IOException("HTTP 响应体空闲超时（" + idleMillis + "ms）");
+        }
+        return text;
+    }
+
     /**
      * 有界读取一个 {@link InputStream} 到 {@link String}:<b>最多读 {@code maxBytes + 1}
      * 字节</b>,一旦读满第 {@code maxBytes + 1} 个字节即判定超限、停止读取并抛异常;

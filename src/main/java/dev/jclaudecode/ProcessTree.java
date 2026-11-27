@@ -42,9 +42,7 @@ public final class ProcessTree {
      * @param process 要终止的进程(可以是已退出的进程,{@code destroy} 无害)
      */
     public static void killTree(Process process) {
-        if (isWindows()) {
-            taskkill(process.pid());
-        } else {
+        if (!isWindows() || !taskkill(process.pid())) {
             process.descendants().forEach(ProcessHandle::destroy);
         }
         process.destroy();
@@ -56,28 +54,33 @@ public final class ProcessTree {
      * @param pid 目标进程 id(可能已退出,或本 JVM 从未 spawn 过它)
      */
     public static void killTree(long pid) {
-        if (isWindows()) {
-            taskkill(pid);
-            return;
-        }
         ProcessHandle.of(pid).ifPresent(handle -> {
-            handle.descendants().forEach(ProcessHandle::destroy);
-            handle.destroy();
+            if (!isWindows() || !taskkill(pid)) {
+                handle.descendants().forEach(ProcessHandle::destroy);
+                handle.destroy();
+            }
         });
     }
 
     /** Windows 专用:{@code taskkill /PID <pid> /T /F} 内核级树杀,输出丢弃防撑满管道。 */
-    private static void taskkill(long pid) {
+    private static boolean taskkill(long pid) {
+        Process helper = null;
         try {
-            new ProcessBuilder("taskkill", "/PID", String.valueOf(pid), "/T", "/F")
+            helper = new ProcessBuilder("taskkill", "/PID", String.valueOf(pid), "/T", "/F")
                     .redirectErrorStream(true)
                     .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                    .start()
-                    .waitFor(5, TimeUnit.SECONDS);
+                    .start();
+            return helper.waitFor(5, TimeUnit.SECONDS) && helper.exitValue() == 0;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-        } catch (Exception e) {
-            // taskkill 不可用/失败不致命,继续走 JVM 兜底
+            return false;
+        } catch (java.io.IOException | SecurityException e) {
+            return false;
+        } finally {
+            // 超时或中断时回收辅助进程，由调用方走 JVM 回退。
+            if (helper != null && helper.isAlive()) {
+                helper.destroyForcibly();
+            }
         }
     }
 

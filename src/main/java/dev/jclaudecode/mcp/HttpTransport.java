@@ -10,6 +10,7 @@ import java.io.InputStreamReader;
 import java.io.StringReader;
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
@@ -597,7 +598,7 @@ public final class HttpTransport implements Transport {
      * @throws IOException 新旧两种协议都失败;降级后仍拿不到 endpoint 事件也算失败
      */
     private String probeAndSend(String body) throws IOException {
-        HttpResponse<String> resp = rawPost(body, startUrl, ACCEPT);
+        PostResponse resp = rawPost(body, startUrl, ACCEPT);
         int status = resp.statusCode();
         if (status == 200 || status == 202) {
             // 200 = 直接给了 JSON/SSE 回话,202 = 只接受不回话;两者都证明这是 NEW 端点
@@ -724,8 +725,9 @@ public final class HttpTransport implements Transport {
 
     /** scheme + host + 有效端口 三者一致(端口缺省按 scheme 补 80/443)。 */
     private static boolean sameOrigin(URI a, URI b) {
-        return eqIgnoreCase(a.getScheme(), b.getScheme())
-                && eqIgnoreCase(a.getHost(), b.getHost())
+        return a.getHost() != null && b.getHost() != null
+                && eqIgnoreCase(a.getScheme(), b.getScheme())
+                && a.getHost().equalsIgnoreCase(b.getHost())
                 && effectivePort(a) == effectivePort(b);
     }
 
@@ -844,7 +846,7 @@ public final class HttpTransport implements Transport {
      * @throws IOException 服务端未以 200/202 确认
      */
     private void doLegacyPost(String body) throws IOException {
-        HttpResponse<String> resp = rawPost(body, postEndpoint, "application/json");
+        PostResponse resp = rawPost(body, postEndpoint, "application/json");
         // 202 或 200 均可;response 本身通过 GET 流送达,POST 回话忽略
         if (resp.statusCode() != 202 && resp.statusCode() != 200) {
             throw new IOException("MCP HTTP " + resp.statusCode() + ": " + truncate(resp.body()));
@@ -862,6 +864,9 @@ public final class HttpTransport implements Transport {
         return handleResponse(rawPost(body, postEndpoint, ACCEPT));
     }
 
+    private record PostResponse(int statusCode, HttpHeaders headers, String body) {
+    }
+
     /**
      * 发一次 POST:统一装配 Accept/Content-Type、会话头、自定义头。
      *
@@ -874,7 +879,7 @@ public final class HttpTransport implements Transport {
      * @return 服务端响应(字符串体)
      * @throws IOException 网络错误,或等待被中断
      */
-    private HttpResponse<String> rawPost(String body, URI uri, String accept) throws IOException {
+    private PostResponse rawPost(String body, URI uri, String accept) throws IOException {
         HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
                 .timeout(Duration.ofSeconds(120))
                 .header("Accept", accept)
@@ -891,11 +896,11 @@ public final class HttpTransport implements Transport {
         }
         injectAuth(builder); // notes/201 D3
         try {
-            // §2.1:ofString 全量入堆无上限,失控 server 可用超大响应打爆堆。统一走 net/ 限流
-            // 抽象:超限由 BodyHandler 抛 IOException(含已读字节数/上限),正常响应逐字不变;
-            // HttpResponse<String> 类型不变,故下面三个契约(probeAndSend/handleResponse/doLegacyPost)
-            // 的签名与逻辑一字不动。详见 dev.jclaudecode.net.BoundedBodyHandlers 类注释。
-            return http.send(builder.build(), dev.jclaudecode.net.BoundedBodyHandlers.ofString());
+            // 先获取响应头，再在调用线程读取响应体，避免 HTTP 客户端重包装空闲超时。
+            HttpResponse<InputStream> response = http.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
+            String text = dev.jclaudecode.net.BoundedBodyHandlers.readStringWithIdleTimeout(
+                    response.body(), dev.jclaudecode.net.Timeouts.idleMillis());
+            return new PostResponse(response.statusCode(), response.headers(), text);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException("HTTP 请求被中断", e);
@@ -914,7 +919,7 @@ public final class HttpTransport implements Transport {
      * @throws IOException 非预期状态码或未知 Content-Type
      * @throws SessionExpiredException 携带会话却收到 404,需上层重新握手
      */
-    private String handleResponse(HttpResponse<String> resp) throws IOException {
+    private String handleResponse(PostResponse resp) throws IOException {
         int status = resp.statusCode();
         if (status == 202) {
             return "202"; // 占位:通知/response 被接受,无回话
