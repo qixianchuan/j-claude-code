@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -21,6 +20,9 @@ import java.util.Locale;
 final class OAuthFlow {
 
     private static final SecureRandom RANDOM = new SecureRandom();
+
+    /** token / refresh 请求的响应头等待上限（秒）；响应体读取的空闲看门狗取 min(全局 idle, 本值)。 */
+    private static final long TOKEN_REQUEST_TIMEOUT_SECONDS = 30L;
 
     private OAuthFlow() {
     }
@@ -159,13 +161,18 @@ final class OAuthFlow {
                     + "&code_verifier=" + urlEncode(verifier)
                     + "&redirect_uri=" + urlEncode(redirectUri);
             HttpRequest request = HttpRequest.newBuilder(URI.create(tokenEndpoint))
-                    .timeout(Duration.ofSeconds(30))
+                    .timeout(Duration.ofSeconds(TOKEN_REQUEST_TIMEOUT_SECONDS))
                     .header("Content-Type", "application/x-www-form-urlencoded")
                     .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
                     .build();
             // 第 8 批:token 响应也走有界读取(4MiB),避免异常/被动端点返回巨包撑爆堆;
             // 正常 token JSON 逐字不变,超限时抛 IOException 由下方统一包装。
-            HttpResponse<String> resp = HttpHolder.CLIENT.send(request, dev.jclaudecode.net.BoundedBodyHandlers.ofString());
+            // 第 13 批(OPEN-ITEMS §2.22):改走 sendAndRead —— 响应体读取再加空闲看门狗,
+            // 上限取 min(全局 idle, 30s) 与请求头超时同量级;全局 idle<=0 时不做空闲检测。
+            long idle = dev.jclaudecode.net.Timeouts.idleMillis();
+            long bodyIdle = idle <= 0 ? 0 : Math.min(idle, TOKEN_REQUEST_TIMEOUT_SECONDS * 1000L);
+            dev.jclaudecode.net.BoundedBodyHandlers.BoundedResponse resp =
+                    dev.jclaudecode.net.BoundedBodyHandlers.sendAndRead(HttpHolder.CLIENT, request, bodyIdle);
             if (resp.statusCode() != 200) {
                 throw new IOException("OAuth token exchange HTTP " + resp.statusCode() + ": "
                         + dev.jclaudecode.tool.TruncateService.safeCut(resp.body(), 200));
@@ -202,13 +209,17 @@ final class OAuthFlow {
                     + "&refresh_token=" + urlEncode(refreshToken)
                     + "&client_id=" + urlEncode(clientId);
             HttpRequest request = HttpRequest.newBuilder(URI.create(tokenEndpoint))
-                    .timeout(Duration.ofSeconds(30))
+                    .timeout(Duration.ofSeconds(TOKEN_REQUEST_TIMEOUT_SECONDS))
                     .header("Content-Type", "application/x-www-form-urlencoded")
                     .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
                     .build();
             // 第 8 批:token 响应也走有界读取(4MiB),避免异常/被动端点返回巨包撑爆堆;
             // 正常 token JSON 逐字不变,超限时抛 IOException 由下方统一包装。
-            HttpResponse<String> resp = HttpHolder.CLIENT.send(request, dev.jclaudecode.net.BoundedBodyHandlers.ofString());
+            // 第 13 批(OPEN-ITEMS §2.22):与 exchangeCode 同口径改走 sendAndRead(空闲看门狗)。
+            long idle = dev.jclaudecode.net.Timeouts.idleMillis();
+            long bodyIdle = idle <= 0 ? 0 : Math.min(idle, TOKEN_REQUEST_TIMEOUT_SECONDS * 1000L);
+            dev.jclaudecode.net.BoundedBodyHandlers.BoundedResponse resp =
+                    dev.jclaudecode.net.BoundedBodyHandlers.sendAndRead(HttpHolder.CLIENT, request, bodyIdle);
             if (resp.statusCode() != 200) {
                 throw new IOException("OAuth refresh HTTP " + resp.statusCode() + ": "
                         + dev.jclaudecode.tool.TruncateService.safeCut(resp.body(), 200));

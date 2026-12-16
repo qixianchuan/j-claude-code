@@ -43,7 +43,8 @@ import java.util.Arrays;
  *   <caption>各调用点的语义由调用点自己决定，本类只提供字节与判定</caption>
  *   <tr><th>调用点</th><th>超限时</th><th>出口</th></tr>
  *   <tr><td>{@code HttpTransport.rawPost}（{@link BoundedBodyHandlers#readStringWithIdleTimeout}）/
- *       {@code terminateSession} 等 {@code http.send} 调用点（{@link BoundedBodyHandlers#ofString}）</td>
+ *       {@code ModelDiscovery}、{@code OAuthFlow}（{@link BoundedBodyHandlers#sendAndRead}，内部同走
+ *       {@code readStringWithIdleTimeout}）；{@link BoundedBodyHandlers#ofString} 为保留出口（生产零调用）</td>
  *       <td>抛可判定异常</td><td>{@link #readAtMost}</td></tr>
      *   <tr><td>{@code WebFetchTool}</td><td>静默截断（只承诺前 N 字节）</td>
      *       <td>{@link #readStringAndClose} → {@link #readPrefix}</td></tr>

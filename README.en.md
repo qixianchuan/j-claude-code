@@ -528,7 +528,7 @@ the read-only Bash tier already blocks symlink escapes and sensitive paths
 | `JCC_NO_PROXY` | Proxy bypass list (comma-separated; `host`/`.domain`/`*`) | unset |
 | `JCC_API_CONNECT_TIMEOUT_MS` | LLM connect timeout | 30000 |
 | `JCC_API_RESPONSE_TIMEOUT_MS` | LLM response-header timeout | 600000 |
-| `JCC_API_IDLE_TIMEOUT_MS` | Max no-data time while reading a response stream (SSE, web fetch, MCP HTTP POST; 0 = watchdog off) | 120000 |
+| `JCC_API_IDLE_TIMEOUT_MS` | Max no-data time while reading a response stream/body (SSE, web fetch, MCP HTTP POST, OAuth & model discovery; 0 = watchdog off) | 120000 |
 | `JCC_MCP_STDIO_TIMEOUT_MS` | MCP stdio per-line read timeout (0 = unlimited) | 120000 |
 | `JCC_PRICE_INPUT_PER_MTOK` / `JCC_PRICE_OUTPUT_PER_MTOK` | Unit price (USD/million tokens) for `/usage` & budget | unset (no money reported) |
 | `JCC_MAX_BUDGET_USD` | Session cost ceiling, stop on exceed (exit code 4) | unset (unlimited) |

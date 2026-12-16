@@ -93,15 +93,19 @@ class BoundedReadsDisciplineTest {
                 if (line.contains("readNBytes(")) {
                     readNBytesHits++;
                 }
-                if (line.contains("BoundedBodyHandlers.ofString(")) {
+                // 第 13 批(§2.22):ofString 形态已从生产代码清零,自检目标改为带时间界的
+                // 两个出口(sendAndRead / readStringWithIdleTimeout)。
+                if (line.contains("BoundedBodyHandlers.sendAndRead(")
+                        || line.contains("BoundedBodyHandlers.readStringWithIdleTimeout(")) {
                     boundedExitHits++;
                 }
             }
         }
         assertTrue(readNBytesHits >= 1,
                 "扫描器连唯一实现里的 readNBytes 都找不到 —— 其余断言此刻全是假绿");
-        assertTrue(boundedExitHits >= 2,
-                "扫描器找不到生产侧的有界出口调用,扫描根或模式可能错了");
+        assertTrue(boundedExitHits >= 3,
+                "扫描器找不到生产侧的有界出口调用(sendAndRead/readStringWithIdleTimeout),"
+                        + "扫描根或模式可能错了: " + boundedExitHits);
     }
 
     @Test
@@ -153,7 +157,27 @@ class BoundedReadsDisciplineTest {
             }
         }
         assertTrue(offenders.isEmpty(),
-                "HTTP 响应体必须走有界出口 BoundedBodyHandlers.ofString(),裸 ofString 会全量入堆:"
+                "HTTP 响应体必须走有界出口 BoundedBodyHandlers.sendAndRead / readStringWithIdleTimeout"
+                        + "(或显式 ofInputStream + 关流),裸 ofString 会全量入堆:"
+                        + "\n  " + String.join("\n  ", offenders));
+    }
+
+    @Test
+    void noProductionUseOfUntimedOfStringBodyHandler() throws IOException {
+        // 第 13 批(OPEN-ITEMS §2.22):ofString 形态把响应体读取封在 send 内 —— 只有字节上限、
+        // 没有时间界(HttpRequest.timeout 只保护到响应头),对端发完头后停住不发完 body 即无限阻塞。
+        // 生产代码自本批起零调用;需要「发送 + 读体」请走 BoundedBodyHandlers.sendAndRead。
+        List<String> offenders = new ArrayList<>();
+        for (Path p : sources) {
+            for (String line : codeLines(p)) {
+                if (line.contains("BoundedBodyHandlers.ofString(")) {
+                    offenders.add(relative(p) + " | " + line);
+                }
+            }
+        }
+        assertTrue(offenders.isEmpty(),
+                "生产代码不得再用 BoundedBodyHandlers.ofString(BodyHandler 形态没有时间界);"
+                        + "请改走 BoundedBodyHandlers.sendAndRead / readStringWithIdleTimeout:"
                         + "\n  " + String.join("\n  ", offenders));
     }
 

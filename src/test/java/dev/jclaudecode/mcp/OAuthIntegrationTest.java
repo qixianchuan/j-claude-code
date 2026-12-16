@@ -9,6 +9,12 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -156,5 +162,90 @@ class OAuthIntegrationTest {
         } finally {
             tokenServer.stop(0);
         }
+    }
+
+    @FunctionalInterface
+    private interface TokenCall {
+        Object run(String endpoint) throws Exception;
+    }
+
+    /** 模拟 token endpoint:先发响应头与半截 body,然后停住不发完(等测试收尾放行)。 */
+    private static HttpServer startStalledTokenServer(CountDownLatch arrived, CountDownLatch release)
+            throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/token", exchange -> {
+            try {
+                exchange.getRequestBody().readAllBytes();
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, 0); // chunked:先发响应头
+                exchange.getResponseBody().write("{\"access_token\":\"partial".getBytes(StandardCharsets.UTF_8));
+                exchange.getResponseBody().flush();    // 半截 body 后停住
+                arrived.countDown();
+                release.await(10, TimeUnit.SECONDS);
+            } catch (Exception ignored) {
+                // 客户端看门狗关流/测试收尾:预期
+            } finally {
+                exchange.close();
+            }
+        });
+        server.start();
+        return server;
+    }
+
+    /**
+     * 第 13 批(OPEN-ITEMS §2.22):旧实现 http.send(ofString) 把响应体读取封在 send 内,
+     * timeout(30s) 只保护到响应头 —— 对端发完头后停住不发完 body 会无限阻塞。
+     * 现改走 sendAndRead(空闲看门狗取 min(全局 idle, 30s)):注入 300ms idle 后必须按时返回。
+     */
+    private void assertStalledBodyBoundedByIdleWatchdog(TokenCall call) throws Exception {
+        String key = "jcc.api.idle.timeout.ms";
+        String previous = System.getProperty(key);
+        CountDownLatch arrived = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        HttpServer server = startStalledTokenServer(arrived, release);
+        AtomicReference<Throwable> error = new AtomicReference<>();
+        Thread worker = null;
+        try {
+            System.setProperty(key, "300");
+            String endpoint = "http://127.0.0.1:" + server.getAddress().getPort() + "/token";
+            worker = Thread.ofVirtual().start(() -> {
+                try {
+                    call.run(endpoint);
+                } catch (Throwable t) {
+                    error.set(t);
+                }
+            });
+            assertTrue(arrived.await(5, TimeUnit.SECONDS), "前置：token 服务端未在 5s 内发出半截响应");
+            worker.join(3_000);
+            assertFalse(worker.isAlive(), "OAuth token 响应体读取必须受空闲看门狗约束（旧实现无限阻塞）");
+            IOException ex = assertInstanceOf(IOException.class, error.get(),
+                    "空闲超时应转成可读 IOException: " + error.get());
+            assertTrue(ex.getMessage().contains("空闲超时"), "应给出可读的超时说明: " + ex.getMessage());
+        } finally {
+            if (previous == null) {
+                System.clearProperty(key);
+            } else {
+                System.setProperty(key, previous);
+            }
+            release.countDown();
+            if (worker != null) {
+                worker.join(3_000);
+            }
+            server.stop(0);
+        }
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    void exchangeCodeStalledResponseBodyIsBoundedByIdleWatchdog() throws Exception {
+        assertStalledBodyBoundedByIdleWatchdog(endpoint ->
+                OAuthFlow.exchangeCode(endpoint, "my-client", "auth-code", "verifier"));
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    void refreshTokenStalledResponseBodyIsBoundedByIdleWatchdog() throws Exception {
+        assertStalledBodyBoundedByIdleWatchdog(endpoint ->
+                OAuthFlow.refreshToken(endpoint, "my-client", "old-refresh"));
     }
 }

@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -73,12 +72,19 @@ public final class ModelDiscovery {
                 .connectTimeout(Duration.ofMillis(dev.jclaudecode.net.Timeouts.connectMillis()))
                 .proxy(dev.jclaudecode.net.ProxySettings.fromEnv())
                 .build();
-        HttpResponse<String> resp;
+        // 第 13 批(OPEN-ITEMS §2.22):原 http.send(ofString) 把响应体读取封在 send 内 ——
+        // HttpRequest.timeout(8s) 只保护到响应头,对端发完头后停住不发完 body 会无限阻塞。
+        // 改走 sendAndRead:响应体读取受空闲看门狗约束,上限取 min(全局 idle, 本调用 8s) 与
+        // 请求头超时同量级;全局 idle<=0(显式禁用看门狗)时保持旧口径不做空闲检测。
+        long idle = dev.jclaudecode.net.Timeouts.idleMillis();
+        long bodyIdle = idle <= 0 ? 0 : Math.min(idle, TIMEOUT_SECONDS * 1000L);
+        dev.jclaudecode.net.BoundedBodyHandlers.BoundedResponse resp;
         try {
             // 第 8 批:模型列表响应同样走有界读取 —— 配错端点时可能返回整页 HTML 甚至
             // 无限流,裸 ofString 会把响应无上限读进堆。正常响应逐字不变,超限抛 IOException。
-            resp = client.send(builder.build(), dev.jclaudecode.net.BoundedBodyHandlers.ofString());
-        } catch (java.net.ConnectException | java.net.http.HttpTimeoutException e) {
+            resp = dev.jclaudecode.net.BoundedBodyHandlers.sendAndRead(client, builder.build(), bodyIdle);
+        } catch (java.io.IOException e) {
+            // ConnectException / HttpTimeoutException 及空闲超时/超限统一成可读的拉取失败
             throw new IOException("模型列表拉取失败(网络/超时): " + e.getMessage(), e);
         }
         if (resp.statusCode() < 200 || resp.statusCode() >= 300) {

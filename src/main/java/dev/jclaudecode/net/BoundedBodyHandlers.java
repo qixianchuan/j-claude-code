@@ -3,6 +3,9 @@ package dev.jclaudecode.net;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.net.http.HttpClient;
+import java.net.http.HttpHeaders;
+import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
@@ -58,8 +61,14 @@ import java.util.Objects;
  * 出口,{@code probeAndSend / handleResponse / doLegacyPost} 的入参也随之改为该记录。
  * 两个出口共用同一字节级原语({@link #readBounded} → {@link BoundedReads#readAtMost}),
  * 字节上限与「超限即抛」语义完全一致,只是读取时机与超时保护不同。
- * {@link #ofString()} 仍服务其余 {@code http.send} 调用点(ModelDiscovery / OAuthFlow /
- * {@code HttpTransport.close()} 的 DELETE)。
+ *
+ * <p><b>第 13 批（2026-12-16，§2.22）</b>:剩余的 {@code http.send(req, ofString())} 调用点
+ * （ModelDiscovery / OAuthFlow×2）也被发现缺时间界 —— {@code HttpRequest.timeout()} 只保护到
+ * 响应头。现统一改走 {@link #sendAndRead(HttpClient, HttpRequest, long)}（内部即
+ * {@code ofInputStream()} + {@link #readStringWithIdleTimeout}）；{@code HttpTransport.close()}
+ * 的 DELETE 改为 {@code ofInputStream()} 后立即关流。生产代码自本批起<b>零调用</b>
+ * {@link #ofString()}，由 {@code BoundedReadsDisciplineTest} 新增的零豁免规则守住；
+ * {@code ofString()} 作为公开工具保留给测试/外部调用方。
  *
  * <h3>上限与接缝</h3>
  * 默认 {@value #DEFAULT_MAX_BYTES} 字节(4 MiB):与 {@code WebFetchTool.MAX_BODY_BYTES}
@@ -121,13 +130,15 @@ public final class BoundedBodyHandlers {
     /**
      * 用当前生效上限、UTF-8 返回一个有上限的 {@code BodyHandler<String>}。
      *
-     * <p>供 {@code http.send(req, BodyHandler<String>)} 形态的调用点使用
-     * (ModelDiscovery / OAuthFlow / {@code HttpTransport.close()} 的 DELETE 等);
-     * {@code HttpTransport.rawPost} 自 2026-11-27 起走
-     * {@link #readStringWithIdleTimeout(InputStream, long)}(见类注释「类型不变」后的说明)。
-     * 替换 {@code BodyHandlers.ofString(StandardCharsets.UTF_8)} 即可,{@code HttpResponse<String>}
-     * 类型不变。UTF-8 与原实现逐字一致(原 {@code ofString} 也是固定 UTF-8,不看
-     * Content-Type 的 charset)。
+     * <p><b>保留的 BodyHandler 形态出口（生产代码自第 13 批起零调用）</b>：
+ * {@code http.send(req, BodyHandler<String>)} 形态把响应体读取封在 {@code send} 内，只有
+ * 字节上限、没有时间界（响应头到达后 {@code timeout} 不再保护 body）。ModelDiscovery /
+ * OAuthFlow 已改走 {@link #sendAndRead}，{@code HttpTransport.close()} 的 DELETE 改为
+ * {@code ofInputStream()} + 立即关流，生产代码不得再新增本方法的调用
+ * （{@code BoundedReadsDisciplineTest} 零豁免扫描）。本方法保留为公开工具供测试与外部调用方。
+ * 替换 {@code BodyHandlers.ofString(StandardCharsets.UTF_8)} 即可,{@code HttpResponse<String>}
+ * 类型不变。UTF-8 与原实现逐字一致(原 {@code ofString} 也是固定 UTF-8,不看
+ * Content-Type 的 charset)。
      */
     public static HttpResponse.BodyHandler<String> ofString() {
         return ofString(maxBytes(), StandardCharsets.UTF_8);
@@ -196,6 +207,42 @@ public final class BoundedBodyHandlers {
             throw new IOException("HTTP 响应体空闲超时（" + idleMillis + "ms）");
         }
         return text;
+    }
+
+    /**
+     * 轻量「发送 + 有界读取响应体」出口（第 13 批，OPEN-ITEMS §2.22）：先用
+     * {@code BodyHandlers.ofInputStream()} 拿响应头，再在调用线程用
+     * {@link #readStringWithIdleTimeout(InputStream, long)} 按 4MiB 字节上限 + 空闲看门狗
+     * 读出 UTF-8 响应体，返回 {@link BoundedResponse} 快照（状态码 + 响应头 + 响应体文本）。
+     *
+     * <p><b>为什么需要它</b>：{@link #ofString()} 形态的 {@code http.send(req, BodyHandler)}
+     * 把响应体读取封在 {@code send} 内部，最多只受 {@code HttpRequest.timeout}（只保护到响应头）
+     * 与字节上限约束 —— 对端发完响应头后停住不发完 body 时会无限阻塞（第 12 批 §2.21 同族缺陷）。
+     * 本出口把「等响应头」与「读 body」拆开：前者仍由请求超时保护，后者由空闲看门狗保护。
+     *
+     * @param http       使用的 HttpClient
+     * @param request    已完成构建的请求（其 {@code timeout} 照旧只保护到响应头）
+     * @param idleMillis 响应体最长允许的无数据毫秒数；{@code <= 0} 关闭空闲看门狗（只保留字节上限）
+     * @return 状态码 + 响应头 + 完整响应体文本（UTF-8）
+     * @throws IOException          网络错误、请求超时、响应体超限（{@link ResponseBodyTooLargeException}）、
+     *                              响应体空闲超时或底层读取失败
+     * @throws InterruptedException 发送/等待被中断
+     */
+    public static BoundedResponse sendAndRead(HttpClient http, HttpRequest request, long idleMillis)
+            throws IOException, InterruptedException {
+        HttpResponse<InputStream> response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+        String body = readStringWithIdleTimeout(response.body(), idleMillis);
+        return new BoundedResponse(response.statusCode(), response.headers(), body);
+    }
+
+    /**
+     * {@link #sendAndRead} 的响应快照：状态码 + 响应头 + 已读取的响应体文本。
+     *
+     * @param statusCode HTTP 状态码
+     * @param headers    响应头（JDK 只读视图）
+     * @param body       已按字节上限 + 空闲看门狗读取的响应体文本（UTF-8）
+     */
+    public record BoundedResponse(int statusCode, HttpHeaders headers, String body) {
     }
 
     /**

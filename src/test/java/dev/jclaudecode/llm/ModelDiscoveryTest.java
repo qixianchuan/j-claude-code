@@ -8,8 +8,16 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -106,5 +114,64 @@ class ModelDiscoveryTest {
         org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException.class,
                 () -> ModelDiscovery.list("http://my proxy/v1", "k", false),
                 "含空格的 URL 同样要转 IOException");
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    void stalledResponseBodyIsBoundedByIdleWatchdog() throws Exception {
+        // 第 13 批(OPEN-ITEMS §2.22):旧实现 http.send(ofString) 把响应体读取封在 send 内,
+        // HttpRequest.timeout(8s) 只保护到响应头 —— 对端发完头后停住不发完 body 会无限阻塞。
+        // 现改走 sendAndRead(空闲看门狗取 min(全局 idle, 8s)):注入 300ms idle 后必须按时返回。
+        String key = "jcc.api.idle.timeout.ms";
+        String previous = System.getProperty(key);
+        CountDownLatch arrived = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/models", exchange -> {
+            try {
+                exchange.getRequestBody().readAllBytes();
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, 0); // chunked:先发响应头
+                exchange.getResponseBody().write("{\"data\":[{\"id\":\"gpt-4o\"".getBytes(StandardCharsets.UTF_8));
+                exchange.getResponseBody().flush();   // 半截 body 后停住不发
+                arrived.countDown();
+                release.await(10, TimeUnit.SECONDS);
+            } catch (Exception ignored) {
+                // 客户端看门狗关流/测试收尾:预期
+            } finally {
+                exchange.close();
+            }
+        });
+        server.start();
+        AtomicReference<Throwable> error = new AtomicReference<>();
+        Thread worker = null;
+        try {
+            System.setProperty(key, "300");
+            String base = "http://127.0.0.1:" + server.getAddress().getPort();
+            worker = Thread.ofVirtual().start(() -> {
+                try {
+                    ModelDiscovery.list(base, "k", false);
+                } catch (Throwable t) {
+                    error.set(t);
+                }
+            });
+            assertTrue(arrived.await(5, TimeUnit.SECONDS), "前置：服务端未在 5s 内发出半截响应");
+            worker.join(3_000);
+            assertFalse(worker.isAlive(), "模型列表响应体读取必须受空闲看门狗约束（旧实现无限阻塞）");
+            IOException ex = assertInstanceOf(IOException.class, error.get(),
+                    "空闲超时应转成可读 IOException: " + error.get());
+            assertTrue(ex.getMessage().contains("空闲超时"), "应给出可读的超时说明: " + ex.getMessage());
+        } finally {
+            if (previous == null) {
+                System.clearProperty(key);
+            } else {
+                System.setProperty(key, previous);
+            }
+            release.countDown();
+            if (worker != null) {
+                worker.join(3_000);
+            }
+            server.stop(0);
+        }
     }
 }
