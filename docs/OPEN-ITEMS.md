@@ -1,11 +1,11 @@
 # OPEN-ITEMS —— 当前挂账单一来源
 
-> **同步于** 2026-12-16 批次 17，审查基线 `c53d501`。
+> **同步于** 2026-12-16 批次 18，审查基线 `128efaf`。
 > **权威口径**：本文件是**当前还有哪些没解决**的唯一来源。各审查报告正文的「未修 / 待定 / 挂账」是**当时快照**，一律不作当前态使用；报告只引用本文件，不重述状态。
 > **维护纪律**：每批修完，只改本文件 + 在对应报告头部留一行校准说明；**旧报告正文原样保留不删**。
 > **校准头部「同步于第 N 批」时，必须同步核对 §0 基线的测试数/轮次** —— 第 5、6 批都只改了
 > 挂账状态或头部，把 §0 留在第 4 批的 2560，造成「头部写第 6 批、正文写第 4 批数字」自相矛盾
-> （批次 7 报告 §3.2 定位到失守点；第 7 批 2593 → **第 8 批 2617 → 专家复核 2622 → 2026-11-27 回查 2624 → 第 9 批 2632 → 第 10 批 2634 → 第 11 批 2643 → 第 12 批 2649 → 第 13 批 2654 → 第 14 批 2670 → 第 15 批 2676 → 第 16 批 2679 → 第 17 批 2680**）。
+> （批次 7 报告 §3.2 定位到失守点；第 7 批 2593 → **第 8 批 2617 → 专家复核 2622 → 2026-11-27 回查 2624 → 第 9 批 2632 → 第 10 批 2634 → 第 11 批 2643 → 第 12 批 2649 → 第 13 批 2654 → 第 14 批 2670 → 第 15 批 2676 → 第 16 批 2679 → 第 17 批 2680 → 第 18 批 2683**）。
 > **为什么需要它**：前 3 批反复踩同一个坑 —— 报告标"未修"的项后来修好了（批次 1 一次性抓到 4 项），照旧报告去"修"轻则白干、重则改坏正确实现（见 `代码审查报告-2026-11-07.md` §6.2 记录的失败模式）。
 
 ---
@@ -15,8 +15,8 @@
 | 指标 | 值 |
 |---|---|
 | 版本 | 0.7.0 |
-| 轮次 | R548 + 分期分批 Code Review 第 1~17 批 + 专家复核 |
-| 测试 | **2680 例**（2676 通过 / 4 跳过）· JaCoCo 门禁通过 |
+| 轮次 | R548 + 分期分批 Code Review 第 1~18 批 + 专家复核 |
+| 测试 | **2683 例**（2679 通过 / 4 跳过）· JaCoCo 门禁通过 |
 | 笔记 | 430 篇（编号 00~450） |
 | 主源码 | 113 个 Java 文件 |
 | 工具链 | JDK `D:/software/jdk-21.0.2` · Maven `C:/tools/apache-maven-3.9.9`（旧 `F:/environment/*` 已失效） |
@@ -29,12 +29,16 @@
 >
 > | 项 | 实际触发面 | 现有兜底 | 原定 | **复核后** |
 > |---|---|---|---|---|
-> | 8.4 | Windows + 父进程先死 + 孙进程 reparent 的**异常拓扑**下，退出路径 `close()` 挂起；不涉数据损坏/安全绕过 | `close()` 内已有 `ProcessTree.killTree` + `waitFor(3s)` + `descendants().destroyForcibly()` 可处理父进程仍存活的常规退出。父进程先退出且后代仍持有管道时，最终关闭流可能一直等待 | P0 | **P2** |
+> | 8.4 | Windows + 父进程先死 + 孙进程 reparent 的**异常拓扑**下，退出路径 `close()` 挂起；不涉数据损坏/安全绕过 | `close()` 内已有 `ProcessTree.killTree` + `waitFor(3s)` + `descendants().destroyForcibly()` 可处理父进程仍存活的常规退出。父进程先退出且后代仍持有管道时，最终关闭流可能一直等待 | P0 | **P2 → 已按 §3.3 决策② 收口（第 18 批）** |
 > | provider 取消盲区 | 等响应头/帧间空隙时 ESC 响应延迟；批次 2 已修「ESC 被完全忽略」的放大器 | 默认配置：`IdleGuard` 空闲超时 **120s**，响应头超时 **600s**（第 8 批已校正批次 3B 的 2701~2749ms 是探针值、非生产默认） | P1 | **P3 → 已修（第 11 批）** |
 >
-> 8.4 仍保持开放：其 3 秒等待只约束对子进程退出的等待，后续 `reader.close()` 没有总时限。Provider 取消盲区已由第 11 批收口（上表「120 秒空闲超时 / 600 秒响应头超时」是修复前的兜底口径，保留为历史记录）。下方保留实测记录和修复范围。
+> 8.4 已按 §3.3 决策② 收口（第 18 批，2026-12-16）：书面接受该异常拓扑 ~90% 捕获率，并把 `StdioTransport.close()` 末尾的 `reader.close()` 改为虚拟线程有界关闭（`READER_CLOSE_TIMEOUT_MS = 2000ms`，超时放弃等待，幂等）；真实两跳逃逸拓扑下旧写法实测挂 12048ms，恢复后有界返回（`StdioTransportCloseBoundedTest` 3 例）。Provider 取消盲区已由第 11 批收口（上表「120 秒空闲超时 / 600 秒响应头超时」是修复前的兜底口径，保留为历史记录）。下方保留实测记录、决策过程与残余限制。
 
-### 1.1 【P2，原误标 P0】8.4 根治：`ProcessTree.killTree` 对 reparent 孤儿孙进程无效
+### 1.1 【已按 §3.3 决策② 收口（第 18 批）；P2，原误标 P0】8.4 根治：`ProcessTree.killTree` 对 reparent 孤儿孙进程无效
+
+> **第 18 批收口（决策②）**：`StdioTransport.close()` 末尾 `reader.close()` 改 `closeReaderBounded(reader, READER_CLOSE_TIMEOUT_MS=2000)`（虚拟线程 + `join(timeout)`，超时返回 false 放弃等待；`readerCloseStarted` 幂等）；`close()` 总上界 ≈ taskkill 5s + waitFor 3s + reader 2s ≈ 10s。新增 `StdioTransportCloseBoundedTest` 3 例：假阻塞 reader 直测有界语义；真实两跳拓扑（launcher → Intermediate → powershell Start-Sleep 12，launcher/中继退出后 `p.descendants()=[]`，调用方阻塞在 `receiveLine`）断言 `close()` < 5s 返回；变异回直接 `reader.close()` 实测 12048ms 红 → 恢复后 ~2.5s 绿。**残余（书面接受）**：两跳逃逸形态（~1/10）孤儿孙进程可能存活到自然结束；超时后后台虚拟线程/读线程等到孙进程退出才真正收尾（daemon 不阻 JVM 退出）；Job Object / `CREATE_SUSPENDED` 根治未做；jna scope / ADR-006 语义未动。详见 [第 18 批报告](code-review-2026-12-16-批次18-8.4close有界超时兜底.md)。
+>
+> 下方为第 3 批（修复前）的实测记录与三样前置条件，保留不删。
 
 - **现象**：父进程先死后 `taskkill /T /F` exit=128「没有找到进程」，孤儿孙仍持 stdout 管道写端 → Windows `CloseHandle` 等阻塞中的 `ReadFile` → `StdioTransport.close()` 挂死（实测 4508ms）。
 - **唯一内核级根治**：Windows **Job Object**（`TerminateJobObject` / `KILL_ON_JOB_CLOSE`）。批次 3A 已实测：**机制确实有效**（父死、孙 reparent 后 `gcInJob=true`，Terminate 后孙 0ms 死），且绑定只靠 `OpenProcess`+`AssignProcessToJobObject`、**管道捕获方式不用改**。
@@ -109,7 +113,7 @@
 |---|---|---|---|
 | **3.1** | ~~**`rawPost` 超限语义**（§2.1 立项时一并定）~~ → **已定(第7批)=② 报错终止** | ① 截断并给模型可读提示 **② 报错终止（已选）** ③ 落盘给路径 | 实现：超限抛 `IOException`，cause 链带 `ResponseBodyTooLargeException`（含已读/上限），默认 4MiB，接缝为**系统属性** `jcc.http.max.response.bytes`（非 `JCC_*` 环境变量，故不进 `EnvVarDocDisciplineTest` 清单）。①③ 留待后续。`WithRetry` 已按 marker 类型短路「一律不重试」（批次 7 收尾轮）。**第 8 批 A 路口径更正**：`shouldRetry` 的唯一生产调用点是 `AgentLoop:621`，包的是 `provider.stream()`；MCP 传输层**根本不走 WithRetry**，故该短路对 MCP 响应体是防御性空转（不是缺陷，但别写成「所有路径都遵守」）。DELETE 的 `catch(Exception ignored)` 是设计如此 |
 | **3.2** | **JCC_* 代理变量是"完全接管"还是"只覆盖显式配置的 scheme"** | ① 现状：任一 JCC 变量非空即返回自定义 `Selector`，系统属性全失效 ② 未配置的 scheme 沿用 JVM 默认 | `ProxySettingsTest.unconfiguredSchemeFallsBackToDirect` 编码的是①。**直接改成②会让该断言"假绿"**（测试环境无系统属性代理），必须先改断言语义前提。另需定 NO_PROXY-only 场景是否单独分支、以及"叠加顺序：NO_PROXY 命中仍须直连"不得回退 |
-| **3.3** | **8.4 根治接受 90% 捕获率吗**（§1.1 立项时定） | ① 批准 `CREATE_SUSPENDED` 启动改造换 100% ② 书面接受 90% + close 有界超时兜底 | 决定要不要动 stdout/stderr 管道与 ADR-006 语义 |
+| **3.3** | ~~**8.4 根治接受 90% 捕获率吗**（§1.1 立项时定）~~ → **已决策(第18批)=② 书面接受 90% + close 有界超时兜底** | ① 批准 `CREATE_SUSPENDED` 启动改造换 100% ② 书面接受 90% + close 有界超时兜底（已选） | 决策②已落地：`StdioTransport.close()` 改为有界关闭（`READER_CLOSE_TIMEOUT_MS=2000` + 虚拟线程），不动 stdout/stderr 管道与 ADR-006 语义；残余限制见 §1.1。① 的 Job Object + `CREATE_SUSPENDED` 路径保留为未来可选根治方案（需扩权 pom jna scope + native 反射配置 + 重验三条语义） |
 | **3.4** | **`/export` 是否收口 `isInside`** | ① 现状：目标来自**用户输入**非模型，`PathBoundaryDisciplineTest` 已豁免并写明"若将来支持模型构造路径必须改回 isInside" ② 现在就收口 | 批次 1 §4 已判定为**有意识取舍、不动**；仅在威胁模型变化时重开 |
 | **3.5** | **权限规则大小写是否按平台分化** | ① 现状：按字面大小写匹配，README 已知限制表已告知 Windows/macOS 上 `.env` vs `.ENV` 的坑 ② 仅当 `os.name` 表明不敏感时 `equalsIgnoreCase` | 作者已选"文档告知"；改机制会在 Linux case-sensitive 卷上误伤 `Config.java` vs `config.java`、扩大 deny 面 |
 | **3.6** | **WebSearch SSRF 是否收口** | ① 现状 `followRedirects(NORMAL)`，主机来自环境变量、query 已 URL 编码 ② 与 WebFetch 共用 SafeRedirects 逐跳复检 | 四批独立复核 §6 已复核论证"不是模型可用绕过"，定性不修；工程记录 R546 段曾把它列成待办，口径以本文件为准 |
@@ -145,6 +149,7 @@
 | `InputHistory` 无上限 / 整读 / 不净化 / 权限（§2.24） | **第 15 批** | 补登 09-13 报告 2.37 与 11-01 复审 §5.5 长期挂账；`append` 超 512KiB 轮转 `history.1` + POSIX 0600；`recent` 流式尾部读 + 双向净化（`Tui.stripAnsi` + ISO 控制字符折叠）；`InputHistoryGuardTest` 6 例（旧实现 4 失败 → 恢复后全绿）；测试 2670→2676；详见 [第 15 批报告](code-review-2026-12-16-批次15-InputHistory无上限与净化收口.md) |
 | `Session.summaryLine` 列表路径副作用与整读（§2.25） | **第 16 批** | 补登 11-01 复审 §5.5 长期挂账；`summaryLine` 不再 `resume`，新增 `readMetaNameOnly`（头部 20 行找 meta name）+ `firstUserSnippet` 回落；不删 `.tmp`、不打修复提示/坏行告警、不整读；`SessionSummaryLineTest` 3 例（旧实现 2 失败 → 恢复后全绿）；测试 2676→2679；详见 [第 16 批报告](code-review-2026-12-16-批次16-Session摘要列表去副作用与去整读.md) |
 | §5.5 口径校准与 `Doctor.hooksCheck` 注入化（§2.26） | **第 17 批** | `Doctor.hooksCheck(Path, Map)` + `SettingsManager.loadHooks(Path, Map)` 注入 env；`Cli.doctorItems` 传 env；`DoctorTest` +1 例；`Session` 类注释纠偏（删过期「已知缺陷未修」）；`UiState.appendBlock` 锁约定 Javadoc；`Keys` CSI 注释校准；测试 2679→2680；详见 [第 17 批报告](code-review-2026-12-16-批次17-§5.5口径校准与Doctor注入化.md) |
+| 8.4 `StdioTransport.close()` 有界超时兜底（§1.1，§3.3 决策②） | **第 18 批** | 决策②：书面接受 ~90% 捕获率 + `reader.close()` 改虚拟线程有界关闭（`READER_CLOSE_TIMEOUT_MS=2000`，超时放弃、幂等）；`StdioTransportCloseBoundedTest` 3 例（含真实两跳逃逸拓扑：旧写法实测挂 12048ms 红 → 恢复后有界返回绿）；测试 2680→2683；详见 [第 18 批报告](code-review-2026-12-16-批次18-8.4close有界超时兜底.md) |
 | §2.1 有界读取 / `split` 二次复制 / 3 处裸 `ofString` | **第 8 批** | 统一到 `net/BoundedReads`；5 处平行实现删除；`sseBody.split` 改逐行迭代并补 7 个真实 HttpServer 边界用例；`BoundedReadsDisciplineTest` 零豁免扫描防复发 |
 | §2.3 轮次边界取消被吞 | **第 8 批** | 清零移到 `runOnce` 入口（1 个生产文件 + 1 条结构纪律测试）；红线测试一行未改、全绿 |
 | `flushGetStreamTail` 满队列挂死 / `drainPush` 无界消费 | **第 8 批** | 两个并发缺陷均为「先红后绿 TimeoutException」；详见第 8 批报告 §4 |

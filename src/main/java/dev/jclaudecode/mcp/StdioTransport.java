@@ -38,6 +38,21 @@ public final class StdioTransport implements Transport {
     private final Process process;
     private final BufferedWriter writer;
     private final BufferedReader reader;
+    /** reader.close 是否已交给收尾线程(幂等:多次 close 不重复起线程;超时后也不重试)。 */
+    private final java.util.concurrent.atomic.AtomicBoolean readerCloseStarted =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    /**
+     * 关闭 reader 的有界等待上限(毫秒,第 18 批 §1.1 8.4 / §3.3 决策②)。
+     *
+     * <p>异常拓扑下 {@code reader.close()} 会去抢 {@code BufferedReader} 内部锁,而读线程
+     * 仍阻塞在 {@code ReadFile} 上(Windows 父进程先死、孙进程 reparent 后仍持有 stdout
+     * 管道写端) → 无限等待、CLI 退不出。这里把 {@code reader.close()} 交给虚拟线程并至多等
+     * {@value #READER_CLOSE_TIMEOUT_MS}ms:超时即放弃等待,{@code close()} 本体有界返回;
+     * 虚拟线程不阻止 JVM 退出,孙进程退出后自然收尾。决策②已书面接受该异常拓扑 ~90% 捕获率。
+     */
+    static final long READER_CLOSE_TIMEOUT_MS = 2_000L;
+
     /**
      * 通道是否已失效(审查 §2.9):读超时/被中断后置位,此后 {@link #receiveLine()} 直接报错。
      * 用 AtomicBoolean 是因为 {@link #close()} 可能在另一个线程被调用。
@@ -190,9 +205,10 @@ public final class StdioTransport implements Transport {
         broken.set(true);
         // close() 里的 ProcessTree.killTree 用 taskkill.waitFor(5s)、process.waitFor(3s),
         // 两者都是可中断等待。若在中断标志置位时调用,会立刻抛 InterruptedException,
-        // taskkill 来不及杀干净孙进程 → stdout 管道写端仍开着 → 阻塞中的 readLine 不退出,
-        // 随后 close() 末尾的 reader.close() 会去抢 BufferedReader 内部锁而永久挂起。
-        // 故临时消费中断位让杀树完整执行,收尾后原样恢复(上层仍需感知这次取消)。
+        // taskkill 来不及杀干净孙进程 → stdout 管道写端仍开着 → 阻塞中的 readLine 不退出。
+        // 旧实现随后的 reader.close() 会去抢 BufferedReader 内部锁而永久挂起;第 18 批起
+        // reader.close() 由 closeReaderBounded 有界兜底(至多 READER_CLOSE_TIMEOUT_MS)。
+        // 仍临时消费中断位让杀树完整执行,收尾后原样恢复(上层仍需感知这次取消)。
         boolean interrupted = Thread.interrupted();
         try {
             close();
@@ -208,10 +224,16 @@ public final class StdioTransport implements Transport {
     /**
      * 关闭 stdin 并终止子进程:先 {@code destroy},3 秒内未退出则 {@code destroyForcibly}。
      *
-     * <p>幂等:{@code writer.close()} 的异常被吞掉(管道早已断开是常态),
-     * 对已结束的进程调 {@code destroy}/{@code waitFor} 也是无害的,因此可重复调用。
+     * <p><b>有界返回(第 18 批 §1.1 8.4 / §3.3 决策②)</b>:末尾 {@code reader.close()} 通过
+     * {@link #closeReaderBounded} 至多等 {@value #READER_CLOSE_TIMEOUT_MS}ms;Windows 上父进程
+     * 先死、孙进程 reparent 仍持 stdout 管道写端时不再无限挂住 CLI 退出(超时放弃等待,
+     * 由虚拟线程在孙进程退出后收尾)。
      *
-     * @throws IOException 关闭 reader 失败;子进程的终止失败不会抛出
+     * <p>幂等:{@code writer.close()} 的异常被吞掉(管道早已断开是常态),
+     * 对已结束的进程调 {@code destroy}/{@code waitFor} 也是无害的,reader.close 只发起一次,
+     * 因此可重复调用。
+     *
+     * @throws IOException 关闭 reader 在时限内完成且失败;超时放弃等待不抛;子进程的终止失败不会抛出
      */
     @Override
     public void close() throws IOException {
@@ -239,6 +261,55 @@ public final class StdioTransport implements Transport {
             process.descendants().forEach(ProcessHandle::destroyForcibly);
             process.destroyForcibly();
         }
-        reader.close();
+        // 第 18 批(§1.1 8.4 / §3.3 决策②):reader.close() 必须有界。
+        // 旧实现直接调用:Windows 上父进程先死、孙进程 reparent 后仍持 stdout 管道写端时,
+        // 读线程卡在 ReadFile 持有 BufferedReader 内部锁,close() 抢锁无限等待,CLI 退不出
+        // (批次 3A 实测 4508ms+;批次 18 用 OrphanGrandchildLauncher+ping 实测 >4s 仍存活)。
+        // 决策②:书面接受 90% 捕获率 + close 有界超时兜底 —— 放到虚拟线程里关,至多等
+        // READER_CLOSE_TIMEOUT_MS;超时返回 false(放弃等待,虚拟线程不阻止 JVM 退出)。
+        if (readerCloseStarted.compareAndSet(false, true)) {
+            closeReaderBounded(reader, READER_CLOSE_TIMEOUT_MS);
+        }
+    }
+
+    /**
+     * 有界关闭 {@code reader}:把 {@code reader.close()} 放到虚拟线程执行并至多等
+     * {@code timeoutMs};超时返回 {@code false}(线程继续在后台等 BufferedReader 锁 / 管道收尾,
+     * 虚拟线程不阻止 JVM 退出,不打断调用线程)。
+     *
+     * <p>包内可见供单元测试直接注入"close 阻塞"的假 reader,确定性验证有界语义,
+     * 不依赖真实 Windows 管道拓扑。
+     *
+     * @param reader    待关 reader
+     * @param timeoutMs 最长等待毫秒(<=0 视为不等:发起后立即放弃)
+     * @return true = close 在时限内完成;false = 超时放弃等待(或等待被中断,中断位已恢复)
+     * @throws IOException 在时限内完成且 close 抛出 IO 异常
+     */
+    static boolean closeReaderBounded(BufferedReader reader, long timeoutMs) throws IOException {
+        java.util.concurrent.atomic.AtomicReference<IOException> failure =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        Thread closer = Thread.ofVirtual().name("jcc-mcp-reader-close").start(() -> {
+            try {
+                reader.close();
+            } catch (IOException e) {
+                failure.set(e);
+            }
+        });
+        try {
+            if (timeoutMs > 0) {
+                closer.join(timeoutMs);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+        if (closer.isAlive()) {
+            return false;
+        }
+        IOException err = failure.get();
+        if (err != null) {
+            throw err;
+        }
+        return true;
     }
 }
