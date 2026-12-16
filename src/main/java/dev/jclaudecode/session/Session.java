@@ -826,6 +826,14 @@ public final class Session {
 
     /**
      * R460:单行摘要(id 前 8 + 名字或首条用户消息摘要 + 修改时间),供 /sessions 列表。
+     *
+     * <p><b>第 16 批(OPEN-ITEMS §2.25)</b>:旧实现这里直接 {@code resume(file)} 只为拿
+     * {@code displayName()},带来三重副作用/放大:① 整读整个转写(消息/压缩点全量解析进内存);
+     * ② 触发 {@code repairOrphanToolUses} 占位修复并向 stderr 打「[提示] …」,以及坏行
+     * 「[警告] 会话文件第 N 行解析失败」; ③ 构造器 {@code cleanupStaleTmpFiles} 在「列个表」
+     * 时顺手删 .tmp 文件。现改为只流式读转写头部找 {@code session_meta} 的 name
+     * ({@link #readMetaNameOnly}),找不到再回落 {@link #firstUserSnippet}(最多读前 60 行);
+     * 不调用 {@code resume} → 零删除副作用、零 stderr 噪声、不整读大文件。
      */
     public static String summaryLine(Path file) {
         String id = file.getFileName().toString();
@@ -834,8 +842,7 @@ public final class Session {
         }
         String label;
         try {
-            Session s = resume(file);
-            label = s.displayName();
+            label = readMetaNameOnly(file);
             if (label == null || label.isBlank()) {
                 label = firstUserSnippet(file);
             }
@@ -853,6 +860,43 @@ public final class Session {
         String shown = label == null || label.isBlank() ? "(无备注)" : label;
         shown = shown.length() > 40 ? dev.jclaudecode.tool.TruncateService.safeCut(shown, 40) + "…" : shown;
         return id.substring(0, Math.min(8, id.length())) + "  " + time + "  " + shown;
+    }
+
+    /**
+     * 读摘要时只扫转写头部这么多行找 {@code session_meta}（本仓落盘恒把 meta 写首行,
+     * 留 20 行余量兼容外部/夹具文件；避免为找 meta 把超大旧文件整读一遍）。
+     */
+    private static final int SUMMARY_META_SCAN_LINES = 20;
+
+    /**
+     * 只读转写头部取 {@code session_meta} 的 {@code name}（供 {@link #summaryLine}）。
+     *
+     * <p>不调用 {@link #resume}：不整读全文件、不触发 {@code repairOrphanToolUses} 与
+     * stderr 告警、也不触发构造器的 {@code cleanupStaleTmpFiles} 删除副作用。
+     *
+     * @param file 转写文件路径
+     * @return meta 行的 name 文本；无 meta 行或 meta 无 name 时返回 null
+     * @throws IOException 文件打不开 / 读取失败（与旧 resume 的「(读取失败)」口径一致）
+     */
+    private static String readMetaNameOnly(Path file) throws IOException {
+        try (var reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+            String line;
+            int seen = 0;
+            while (seen++ < SUMMARY_META_SCAN_LINES && (line = reader.readLine()) != null) {
+                if (!line.contains("\"session_meta\"")) {
+                    continue;
+                }
+                try {
+                    JsonNode node = MAPPER.readTree(line);
+                    if ("session_meta".equals(node.path("type").asText(""))) {
+                        return node.path("name").asText(null);
+                    }
+                } catch (IOException ignored) {
+                    // 坏行跳过,继续找 meta（与 resume 的坏行容错同口径）
+                }
+            }
+        }
+        return null;
     }
 
     /** 首条用户消息的文本摘要(最多读前 60 行,找不到返回 null)。 */
