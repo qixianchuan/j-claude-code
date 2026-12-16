@@ -708,10 +708,13 @@ public final class Fullscreen implements AutoCloseable {
     /**
      * 处理斜杠命令:/exit /compact /model;返回 true 表示已消费。
      *
+     * <p>第 20 批改为包内可见:作为可测 seam 供斜杠命令矩阵测试直接驱动
+     * (与 {@link #submit()} / {@link #stateForTest()} 同款测试缝隙,不改任何行为)。
+     *
      * @param text 已 strip 的输入文本
      * @return {@code true} 表示输入是斜杠命令且已处理,调用方不应再起 worker
      */
-    private boolean slashCommand(String text) {
+    boolean slashCommand(String text) {
         // R527(阶段 5 后续/TUI 第 1 步):原 419 行 if 链拆成「命令表 + 独立 handler」。
         // 分支体、匹配条件、**判定顺序**均逐字保留 —— 本次是纯结构搬迁,零行为变化。
         // 顺序敏感(例如 /models 必须先于 /model);表项顺序即原 if 链顺序,不要重排。

@@ -89,13 +89,19 @@ class SlashCommandParityTest {
 
     @Test
     void unknownSlashCommandIsNotSentToTheModel() throws Exception {
-        // 兜底逻辑本身:slash 开头且未匹配任何命令时,必须被识别为"已处理"(返回 true)
-        // 并给出提示,而不是原样落回对话流。
-        Path src = Path.of("src", "main", "java", "dev", "jclaudecode", "tui", "Fullscreen.java");
-        String raw = Files.readString(src, StandardCharsets.UTF_8);
-        String code = BLOCK_COMMENT.matcher(LINE_COMMENT.matcher(raw).replaceAll("")).replaceAll("");
-
-        assertTrue(code.contains("未知命令:"),
-                "TUI 应有未知命令兜底提示,否则 /tasks xyz 这类输入会被当普通消息发给模型");
+        // 第 20 批:原实现只断言源码含 "未知命令:" 字面量(伪断言)。改为直接驱动
+        // Fullscreen.slashCommand 行为:未知斜杠输入必须返回 true(已消费,submit 不再
+        // 起 worker)并给出提示,而不是落回模型对话。
+        Path dir = Files.createTempDirectory("jcc-slash-unknown");
+        try (Fullscreen app = Fullscreen.forTest(new dev.jclaudecode.TestProvider(false),
+                new dev.jclaudecode.tool.ToolRegistry(),
+                dev.jclaudecode.tool.PermissionGate.defaults(),
+                dev.jclaudecode.session.Session.create(dir), dir, false, null)) {
+            boolean handled = app.slashCommand("/nope arg");
+            assertTrue(handled, "未知斜杠命令必须被消费(返回 true),不能落入模型对话");
+            String notice = app.stateForTest().notice;
+            assertTrue(notice != null && notice.startsWith("未知命令: /nope"),
+                    "应提示未知命令并带上命令词,实际 notice = " + notice);
+        }
     }
 }

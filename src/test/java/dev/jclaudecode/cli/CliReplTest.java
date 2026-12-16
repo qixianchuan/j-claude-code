@@ -236,6 +236,48 @@ class CliReplTest {
         assertTrue(text.contains("仍在 plan 模式"), "拒绝批准应留在 plan 模式:" + text);
     }
 
+    /**
+     * 第 20 批(11-01 复审 §5.5 遗留):REPL 逐命令不崩/不落未知兜底矩阵。
+     *
+     * <p>{@code SlashCommandParityTest} 只守命令名集合,不能证明每条命令在 REPL 分发链里
+     * 被正确消费;本用例把规格里全部 28 主名 + /quit 别名各喂一次(带安全参数,避网),
+     * 断言返回 0、无未检查异常、不出现「[未知命令]」且没有任何输入漏给模型。
+     */
+    @Test
+    void runReplEverySpecSlashCommandIsHandledWithoutCrashOrUnknownFallback() throws Exception {
+        Cli.providerFactoryForTest(name -> new dev.jclaudecode.TestProvider(false));
+        try {
+            for (String exitCommand : List.of("/exit", "/quit")) {
+                Path dir = Files.createTempDirectory("jcc-repl-matrix");
+                Session session = Session.create(dir);
+                ToolRegistry tools = Cli.defaultTools();
+                PermissionGate gate = PermissionGate.defaults();
+                dev.jclaudecode.TestProvider provider = new dev.jclaudecode.TestProvider(false);
+                String script = String.join("\n",
+                        "/help", "/history", "/clear", "/compact", "/rewind", "/restore", "/diff",
+                        "/export", "/usage", "/status", "/mode", "/plan", "/effort", "/model",
+                        "/models fake-model", "/theme", "/init", "/doctor", "/todo", "/tasks",
+                        "/goal", "/goal status", "/trust-hooks", "/trust-mcp", "/sessions",
+                        "/cleanup", "/audit", "/mcp", exitCommand);
+                BufferedReader reader = new BufferedReader(new StringReader(script + "\n"));
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                PrintStream out = new PrintStream(bos, true, StandardCharsets.UTF_8);
+                Approver approver = Cli.approverFor(false, reader);
+
+                int code = Cli.runRepl(provider, tools, gate, approver, session, dir,
+                        ToolObserver.noop(), "system", reader, out, false, false);
+
+                String text = bos.toString(StandardCharsets.UTF_8);
+                assertEquals(0, code, "全部斜杠命令应正常执行并以 " + exitCommand + " 退出");
+                assertEquals(0, provider.mainCalls, "斜杠命令不得漏给模型对话");
+                assertFalse(text.contains("[未知命令]"),
+                        "规格内命令不得落入未知命令兜底: " + text);
+            }
+        } finally {
+            Cli.providerFactoryForTest(null);
+        }
+    }
+
     @Test
     void runReplPlanToggleBlockedByBypass() throws Exception {
         Path dir = Files.createTempDirectory("jcc-repl");

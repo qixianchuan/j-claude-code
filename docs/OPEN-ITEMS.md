@@ -1,11 +1,11 @@
 # OPEN-ITEMS —— 当前挂账单一来源
 
-> **同步于** 2026-12-16 批次 19，审查基线 `3ea4869`。
+> **同步于** 2026-12-16 批次 20，审查基线 `1fda959`。
 > **权威口径**：本文件是**当前还有哪些没解决**的唯一来源。各审查报告正文的「未修 / 待定 / 挂账」是**当时快照**，一律不作当前态使用；报告只引用本文件，不重述状态。
 > **维护纪律**：每批修完，只改本文件 + 在对应报告头部留一行校准说明；**旧报告正文原样保留不删**。
 > **校准头部「同步于第 N 批」时，必须同步核对 §0 基线的测试数/轮次** —— 第 5、6 批都只改了
 > 挂账状态或头部，把 §0 留在第 4 批的 2560，造成「头部写第 6 批、正文写第 4 批数字」自相矛盾
-> （批次 7 报告 §3.2 定位到失守点；第 7 批 2593 → **第 8 批 2617 → 专家复核 2622 → 2026-11-27 回查 2624 → 第 9 批 2632 → 第 10 批 2634 → 第 11 批 2643 → 第 12 批 2649 → 第 13 批 2654 → 第 14 批 2670 → 第 15 批 2676 → 第 16 批 2679 → 第 17 批 2680 → 第 18 批 2683 → 第 19 批 2684**）。
+> （批次 7 报告 §3.2 定位到失守点；第 7 批 2593 → **第 8 批 2617 → 专家复核 2622 → 2026-11-27 回查 2624 → 第 9 批 2632 → 第 10 批 2634 → 第 11 批 2643 → 第 12 批 2649 → 第 13 批 2654 → 第 14 批 2670 → 第 15 批 2676 → 第 16 批 2679 → 第 17 批 2680 → 第 18 批 2683 → 第 19 批 2684 → 第 20 批 2687**）。
 > **为什么需要它**：前 3 批反复踩同一个坑 —— 报告标"未修"的项后来修好了（批次 1 一次性抓到 4 项），照旧报告去"修"轻则白干、重则改坏正确实现（见 `代码审查报告-2026-11-07.md` §6.2 记录的失败模式）。
 
 ---
@@ -15,8 +15,8 @@
 | 指标 | 值 |
 |---|---|
 | 版本 | 0.7.0 |
-| 轮次 | R548 + 分期分批 Code Review 第 1~19 批 + 专家复核 |
-| 测试 | **2684 例**（2680 通过 / 4 跳过）· JaCoCo 门禁通过 |
+| 轮次 | R548 + 分期分批 Code Review 第 1~20 批 + 专家复核 |
+| 测试 | **2687 例**（2683 通过 / 4 跳过）· JaCoCo 门禁通过 |
 | 笔记 | 430 篇（编号 00~450） |
 | 主源码 | 113 个 Java 文件 |
 | 工具链 | JDK `D:/software/jdk-21.0.2` · Maven `C:/tools/apache-maven-3.9.9`（旧 `F:/environment/*` 已失效） |
@@ -151,6 +151,7 @@
 | §5.5 口径校准与 `Doctor.hooksCheck` 注入化（§2.26） | **第 17 批** | `Doctor.hooksCheck(Path, Map)` + `SettingsManager.loadHooks(Path, Map)` 注入 env；`Cli.doctorItems` 传 env；`DoctorTest` +1 例；`Session` 类注释纠偏（删过期「已知缺陷未修」）；`UiState.appendBlock` 锁约定 Javadoc；`Keys` CSI 注释校准；测试 2679→2680；详见 [第 17 批报告](code-review-2026-12-16-批次17-§5.5口径校准与Doctor注入化.md) |
 | 8.4 `StdioTransport.close()` 有界超时兜底（§1.1，§3.3 决策②） | **第 18 批** | 决策②：书面接受 ~90% 捕获率 + `reader.close()` 改虚拟线程有界关闭（`READER_CLOSE_TIMEOUT_MS=2000`，超时放弃、幂等）；`StdioTransportCloseBoundedTest` 3 例（含真实两跳逃逸拓扑：旧写法实测挂 12048ms 红 → 恢复后有界返回绿）；测试 2680→2683；详见 [第 18 批报告](code-review-2026-12-16-批次18-8.4close有界超时兜底.md) |
 | §3.2 代理语义决策②（§2.6 前半） | **第 19 批** | `Selector` 未配置 scheme 回落 `ProxySelector.getDefault()`（回环/NO_PROXY 先判，显式 scheme 优先）；`ProxySettingsTest` 改写 `unconfiguredSchemeFallsBackToJvmDefault`（假默认选择器防假绿）+ 新增 `noProxyRulesOverrideJvmDefaultAndLoopbackStaysDirect`；旧实现 2 失败 → 恢复后全绿；测试 2683→2684；详见 [第 19 批报告](code-review-2026-12-16-批次19-代理语义决策②未配置scheme回落JVM默认.md) |
+| 11-01 复审 §5.5 遗留两项测试基建：`SlashCommandParityTest` 伪断言行为化 + TUI/REPL 逐命令"不崩进程"矩阵 | **第 20 批** | `Fullscreen.slashCommand` 改包内可见 seam（零行为变化）；未知命令源码 grep 断言改行为测试（返回 true + notice 带命令词）；新增 `SlashCommandMatrixTest` 2 例（28+1 全命令 + 畸形参数）与 `CliReplTest` +1 例（REPL 全命令含 `/exit`/`/quit` 两遍，`provider.mainCalls==0`）；M1 兜底 return false 行为测试红、M2 `/todo` handler return false 矩阵红而 parity 仍绿；旧测试均绿；测试 2684→2687；详见 [第 20 批报告](code-review-2026-12-16-批次20-斜杠命令测试基建与逐命令矩阵.md) |
 | §2.1 有界读取 / `split` 二次复制 / 3 处裸 `ofString` | **第 8 批** | 统一到 `net/BoundedReads`；5 处平行实现删除；`sseBody.split` 改逐行迭代并补 7 个真实 HttpServer 边界用例；`BoundedReadsDisciplineTest` 零豁免扫描防复发 |
 | §2.3 轮次边界取消被吞 | **第 8 批** | 清零移到 `runOnce` 入口（1 个生产文件 + 1 条结构纪律测试）；红线测试一行未改、全绿 |
 | `flushGetStreamTail` 满队列挂死 / `drainPush` 无界消费 | **第 8 批** | 两个并发缺陷均为「先红后绿 TimeoutException」；详见第 8 批报告 §4 |
@@ -170,7 +171,7 @@
 - `SseFrameParser.flush()` 幂等、三条 SSE 路径无跨流复用（批次 3 C4 已改为每流局部）
 - `UsageTracker` 64 线程 128000 次零丢失；`ToolRegistry`/`TodoStore`/`Session`/`HeadlessOutput` 均在锁内且有不可变快照
 - **`HeadlessHttpServer` 没有广播队列/订阅者集合**（每个 `/run` 是一次性 SSE），别按"订阅者泄漏"假设复核
-- 命令名集合 28 主名 + `/quit`，两端由 `SlashCommandParityTest` 钉住；6 个纯函数两端由 `CommandParityTest` 钉住
+- 命令名集合 28 主名 + `/quit`，两端由 `SlashCommandParityTest` 钉住（第 20 批已把未知命令源码 grep 伪断言改为行为测试，并新增 `SlashCommandMatrixTest` / `CliReplTest` 逐命令矩阵）；6 个纯函数两端由 `CommandParityTest` 钉住
 - 退出码 0/1/2/4/5/130 实现与文档一致
 
 ---
