@@ -119,12 +119,9 @@ class StdioTransportCloseBoundedTest {
         long grandchildPid = -1;
         try {
             long launcherPid = Long.parseLong(waitForPid(launcherPidFile));
-            long waitFiles = System.currentTimeMillis() + 8_000;
-            while (!Files.exists(grandchildPidFile) && System.currentTimeMillis() < waitFiles) {
-                Thread.sleep(50);
-            }
-            assertTrue(Files.exists(grandchildPidFile), "中继进程应已写出孙进程 pid");
-            grandchildPid = Long.parseLong(Files.readString(grandchildPidFile, StandardCharsets.UTF_8).trim());
+            // 第 21 批补稳:Files.writeString 先创建再写入,Files.exists 为真时内容可能还是空串;
+            // 必须像 launcher.pid 一样等文件内容非空再解析(此前偶发 NumberFormatException: "")。
+            grandchildPid = Long.parseLong(waitForPid(grandchildPidFile));
             // 等两跳中继全部退出（父先死、孙 reparent 持管），只剩孙进程存活
             long finalLauncher = launcherPid;
             long waitExit = System.currentTimeMillis() + 6_000;
