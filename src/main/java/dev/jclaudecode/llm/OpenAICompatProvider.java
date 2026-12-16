@@ -193,9 +193,19 @@ public final class OpenAICompatProvider implements ChatProvider {
         if (response.statusCode() >= 300) {
             // 审查修复:错误路径此前读 800 字节后不关响应流,连接无法归还连接池
             // (重试时每轮至多泄漏一条);try-with-resources 显式关闭。
+            // 第 12 批(OPEN-ITEMS §2.21):与 Anthropic 侧同口径 —— 错误响应体读取也套
+            // 「空闲看门狗 + 取消轮询」,防止服务端发完错误响应头后卡住导致无限阻塞。
+            long errIdle = dev.jclaudecode.net.Timeouts.idleMillis();
+            InputStream guardedErr = dev.jclaudecode.net.IdleGuard.wrap(response.body(), errIdle, cancelCheck);
             String errorBody;
-            try (InputStream errIn = response.body()) {
+            try (InputStream errIn = guardedErr) {
                 errorBody = BoundedReads.readDiagnostic(errIn, 800, StandardCharsets.UTF_8);
+            }
+            if (dev.jclaudecode.net.IdleGuard.wasCancelledClosed(guardedErr)) {
+                throw new java.util.concurrent.CancellationException("用户取消了本轮");
+            }
+            if (dev.jclaudecode.net.IdleGuard.wasIdleClosed(guardedErr)) {
+                errorBody = "(读取错误响应体超时:超过 " + errIdle + "ms 未收到新数据)";
             }
             Map<String, String> hdrs = response.headers().map().entrySet().stream()
                     .collect(java.util.stream.Collectors.toMap(
