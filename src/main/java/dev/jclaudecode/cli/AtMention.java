@@ -2,7 +2,6 @@ package dev.jclaudecode.cli;
 
 import dev.jclaudecode.model.ContentBlock;
 
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -214,14 +213,20 @@ public final class AtMention {
 
     private static String quoteBlock(String mention, Path file) {
         String content;
+        boolean truncated;
         try {
-            content = Files.readString(file, StandardCharsets.UTF_8);
+            // 第 21 批:只读前 MAX_FILE_CHARS+1 个字符,不再为 2000 字符预览整读大文件
+            // (整读会在超大文件上直接吃满堆;前缀后的坏字节也不再阻断预览)。
+            dev.jclaudecode.tool.TextFilePrefix.Result prefix =
+                    dev.jclaudecode.tool.TextFilePrefix.read(file, MAX_FILE_CHARS);
+            content = prefix.text();
+            truncated = prefix.truncated();
         } catch (Exception e) {
             // 读不出(二进制/权限)就不展开——原样保留 @token,模型可自行 Read 得到可读错误
             return "@" + mention;
         }
         String head = "\n--- 引用文件 @" + mention + " ---\n";
-        if (content.length() <= MAX_FILE_CHARS) {
+        if (!truncated) {
             return head + content.stripTrailing() + "\n--- 引用结束 ---\n";
         }
         return head + dev.jclaudecode.tool.TruncateService.safeCut(content, MAX_FILE_CHARS).stripTrailing()

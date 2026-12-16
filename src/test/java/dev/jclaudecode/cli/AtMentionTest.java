@@ -61,6 +61,24 @@ class AtMentionTest {
     }
 
     @Test
+    void invalidUtf8FarBeyondPreviewDoesNotBlockExpansion() throws Exception {
+        // 第 21 批:旧实现 Files.readString 整读全文,前缀远处的坏字节会让 @file 直接不展开;
+        // 有界前缀只读 MAX_FILE_CHARS+1 字符,应正常展开并给出截断提示。
+        Path f = dir.resolve("big-bad-tail.txt");
+        byte[] prefix = "y".repeat(20_000).getBytes(StandardCharsets.UTF_8);
+        byte[] bytes = new byte[prefix.length + 4];
+        System.arraycopy(prefix, 0, bytes, 0, prefix.length);
+        bytes[prefix.length] = (byte) 0xFF;
+        Files.write(f, bytes);
+
+        String out = AtMention.expand(dir, "@big-bad-tail.txt");
+
+        assertTrue(out.contains("引用文件 @big-bad-tail.txt"), "前缀可读就应展开: " + out);
+        assertTrue(out.contains("y".repeat(AtMention.MAX_FILE_CHARS)), "应保留前缀正文");
+        assertTrue(out.contains("超长已截断"), "应标记截断");
+    }
+
+    @Test
     void binaryFileIsNotExpanded() throws Exception {
         Files.write(dir.resolve("raw.bin"), new byte[]{(byte) 0xFF, (byte) 0xFE, 0x00});
 

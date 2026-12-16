@@ -115,4 +115,25 @@ class ProjectContextTest {
         assertNotNull(section, "约定读不出来也不能让注入流程崩掉");
         assertTrue(section.contains("约定文件读取失败"));
     }
+
+    @Test
+    void invalidUtf8BeyondPreviewDoesNotBreakConventionSection() throws Exception {
+        // 第 21 批:旧实现 Files.readString 整读 JCC.md,前缀远处的坏字节会让整个约定被跳过;
+        // 有界前缀只读 MAX_FILE_CHARS+1 字符,应照常注入前缀并标截断。
+        Path sub = dir.resolve("bad-tail");
+        Files.createDirectories(sub);
+        byte[] prefix = "z".repeat(20_000).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] bytes = new byte[prefix.length + 4];
+        System.arraycopy(prefix, 0, bytes, 0, prefix.length);
+        bytes[prefix.length] = (byte) 0xFF;
+        Files.write(sub.resolve("JCC.md"), bytes);
+
+        Set<Path> seen = new HashSet<>();
+        String section = ProjectContext.subdirectorySection(dir, sub.resolve("a.txt"), seen);
+
+        assertNotNull(section);
+        assertFalse(section.contains("约定文件读取失败"), "前缀远处的坏字节不应阻断约定注入: " + section);
+        assertTrue(section.contains("z".repeat(ProjectContext.MAX_FILE_CHARS)), "应保留前缀正文");
+        assertTrue(section.contains("约定过长已截断"), "应标注截断");
+    }
 }

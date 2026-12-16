@@ -1,7 +1,6 @@
 package dev.jclaudecode.cli;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -141,12 +140,17 @@ public final class ProjectContext {
     /** 读文件并截断到 {@link #MAX_FILE_CHARS};读取失败返回可读的错误说明(不让注入炸掉会话)。 */
     private static String readTruncated(Path file) {
         String content;
+        boolean truncated;
         try {
-            content = Files.readString(file, StandardCharsets.UTF_8);
+            // 第 21 批:只读前 MAX_FILE_CHARS+1 个字符,不再为 4000 字符约定预览整读整个 JCC.md。
+            dev.jclaudecode.tool.TextFilePrefix.Result prefix =
+                    dev.jclaudecode.tool.TextFilePrefix.read(file, MAX_FILE_CHARS);
+            content = prefix.text();
+            truncated = prefix.truncated();
         } catch (IOException e) {
             return "(约定文件读取失败,已跳过: " + e.getMessage() + ")";
         }
-        if (content.length() <= MAX_FILE_CHARS) {
+        if (!truncated) {
             return content.strip();
         }
         return dev.jclaudecode.tool.TruncateService.safeCut(content, MAX_FILE_CHARS).strip()
