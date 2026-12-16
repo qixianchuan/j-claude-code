@@ -42,8 +42,9 @@ import java.util.Arrays;
  * <table border="1">
  *   <caption>各调用点的语义由调用点自己决定，本类只提供字节与判定</caption>
  *   <tr><th>调用点</th><th>超限时</th><th>出口</th></tr>
- *   <tr><td>{@code HttpTransport.rawPost / terminateSession}</td><td>抛可判定异常</td>
- *       <td>{@link BoundedBodyHandlers#ofString}</td></tr>
+ *   <tr><td>{@code HttpTransport.rawPost}（{@link BoundedBodyHandlers#readStringWithIdleTimeout}）/
+ *       {@code terminateSession} 等 {@code http.send} 调用点（{@link BoundedBodyHandlers#ofString}）</td>
+ *       <td>抛可判定异常</td><td>{@link #readAtMost}</td></tr>
      *   <tr><td>{@code WebFetchTool}</td><td>静默截断（只承诺前 N 字节）</td>
      *       <td>{@link #readStringAndClose} → {@link #readPrefix}</td></tr>
  *   <tr><td>{@code WebSearchTool}</td><td>截断并附 HTML 注释提示</td>

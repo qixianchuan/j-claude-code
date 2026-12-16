@@ -158,6 +158,60 @@ class BoundedBodyHandlersTest {
                 () -> BoundedBodyHandlers.ofString(LIMIT, null));
     }
 
+    // ---- readStringWithIdleTimeout（2026-11-27 新增出口，批次 9 补直接单测） ----
+
+    /** 正常读完：逐字返回 UTF-8 文本，并关闭底层响应流（否则连接不会归还连接池）。 */
+    @Test
+    void idleGuardedReadReturnsBodyAndClosesUnderlyingStream() throws Exception {
+        String body = "{\"ok\":true,\"text\":\"逐字-é中\"}";
+        ClosingProbeStream in = new ClosingProbeStream(body.getBytes(StandardCharsets.UTF_8));
+        assertEquals(body, BoundedBodyHandlers.readStringWithIdleTimeout(in, 5_000),
+                "空闲看门狗启用时正常响应必须逐字返回");
+        assertTrue(in.closed, "读完必须关闭底层响应流（readBounded 的 try(in)）");
+    }
+
+    /** idleMillis<=0 与 IdleGuard 同口径：关闭看门狗，只保留字节上限，流仍要关闭。 */
+    @Test
+    void idleGuardedReadWithNonPositiveIdleDisablesWatchdog() throws Exception {
+        ClosingProbeStream in = new ClosingProbeStream("plain".getBytes(StandardCharsets.UTF_8));
+        assertEquals("plain", BoundedBodyHandlers.readStringWithIdleTimeout(in, 0),
+                "idle<=0 表示不启用看门狗，不得因此改变正常读取结果");
+        assertTrue(in.closed, "关闭看门狗不影响流的关闭责任");
+    }
+
+    /**
+     * 超限时保留可判定标记：异常必须直接是 {@link ResponseBodyTooLargeException}，
+     * 不能因为走了「空闲看门狗」分支被改写成普通超时 IOException；提前退出也要关流。
+     */
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    void idleGuardedReadKeepsTypedMarkerWhenBodyTooLarge() {
+        String key = BoundedBodyHandlers.MAX_BYTES_PROPERTY;
+        String prev = System.getProperty(key);
+        try {
+            System.setProperty(key, "16");
+            ClosingProbeStream in = new ClosingProbeStream(filled(1024, (byte) 'A'));
+            IOException ex = assertThrows(IOException.class,
+                    () -> BoundedBodyHandlers.readStringWithIdleTimeout(in, 5_000));
+            ResponseBodyTooLargeException marker = assertInstanceOf(ResponseBodyTooLargeException.class, ex,
+                    "超限异常必须是可判定标记本身,不能被空闲超时翻译吞掉: " + ex);
+            assertEquals(16, marker.maxBytes());
+            assertTrue(in.closed, "超限提前退出也必须关流");
+        } finally {
+            restore(key, prev);
+        }
+    }
+
+    /** 服务端发完一半后停住：看门狗从外部关流，阻塞中的读被唤醒并报可读的「空闲超时」。 */
+    @Test
+    void idleGuardedReadTurnsIdleCloseIntoReadableTimeout() {
+        BlockingStream in = new BlockingStream();
+        IOException ex = assertThrows(IOException.class,
+                () -> BoundedBodyHandlers.readStringWithIdleTimeout(in, 50));
+        assertTrue(ex.getMessage().contains("响应体空闲超时"), ex.getMessage());
+        assertTrue(ex.getMessage().contains("50ms"), ex.getMessage());
+    }
+
     // ---- BodyHandler 端到端:正常产出 String / 超限 send 抛顶层 IOException 且 cause 带标记 ----
 
     @Test
@@ -245,6 +299,52 @@ class BoundedBodyHandlersTest {
         return HttpRequest.newBuilder(
                 URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/x"))
                 .GET().build();
+    }
+
+    /** 记录是否被 close() 的字节流探针（验证「方法负责关流」的契约）。 */
+    private static final class ClosingProbeStream extends ByteArrayInputStream {
+        boolean closed;
+
+        ClosingProbeStream(byte[] data) {
+            super(data);
+        }
+
+        @Override
+        public void close() throws IOException {
+            closed = true;
+            super.close();
+        }
+    }
+
+    /** 一直阻塞到被 close() 唤醒的流：模拟「服务端发完响应头后停住不再发字节」。 */
+    private static final class BlockingStream extends InputStream {
+        private final java.util.concurrent.CountDownLatch closed = new java.util.concurrent.CountDownLatch(1);
+
+        @Override
+        public int read() throws IOException {
+            awaitClose();
+            throw new IOException("stream closed");
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            awaitClose();
+            throw new IOException("stream closed");
+        }
+
+        private void awaitClose() throws IOException {
+            try {
+                closed.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("interrupted", e);
+            }
+        }
+
+        @Override
+        public void close() {
+            closed.countDown();
+        }
     }
 
     /** 记录底层 read 真实返回字节总量的 InputStream,用于确定性断言"读取有界"。 */

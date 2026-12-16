@@ -15,7 +15,7 @@ import java.util.Set;
  * <ul>
  *   <li>{@code JCC_API_CONNECT_TIMEOUT_MS} —— 建连,默认 30000</li>
  *   <li>{@code JCC_API_RESPONSE_TIMEOUT_MS} —— 等响应头,默认 600000(沿用既有的 10 分钟)</li>
- *   <li>{@code JCC_API_IDLE_TIMEOUT_MS} —— 流内最长无数据时间(SSE 与网页抓取共用),默认 120000;{@code <=0} 关闭</li>
+ *   <li>{@code JCC_API_IDLE_TIMEOUT_MS} —— 流内最长无数据时间(SSE、网页抓取与 MCP HTTP POST 响应体共用),默认 120000;{@code <=0} 关闭</li>
  *   <li>{@code JCC_MCP_STDIO_TIMEOUT_MS} —— MCP stdio 读一行的最长等待,默认 120000;{@code <=0} 关闭</li>
  * </ul>
  *

@@ -876,8 +876,8 @@ public final class HttpTransport implements Transport {
      * @param body 请求体(一行 JSON-RPC)
      * @param uri 目标端点
      * @param accept Accept 头取值
-     * @return 服务端响应(字符串体)
-     * @throws IOException 网络错误,或等待被中断
+     * @return 状态码、响应头与有界读取后的响应体文本
+     * @throws IOException 网络错误,响应体超限或空闲超时,或等待被中断
      */
     private PostResponse rawPost(String body, URI uri, String accept) throws IOException {
         HttpRequest.Builder builder = HttpRequest.newBuilder(uri)

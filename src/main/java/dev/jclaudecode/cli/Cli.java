@@ -2673,7 +2673,7 @@ public final class Cli {
         out.println("                        形如 http://host:port;no_proxy 逗号分隔支持 主机名/.后缀/*;回环恒直连");
         out.println("  JCC_API_CONNECT_TIMEOUT_MS   建连超时(默认 30000)");
         out.println("  JCC_API_RESPONSE_TIMEOUT_MS  等响应头超时(默认 600000)");
-        out.println("  JCC_API_IDLE_TIMEOUT_MS      SSE 流内最长无数据时间(默认 120000;0=关闭看门狗)");
+        out.println("  JCC_API_IDLE_TIMEOUT_MS      响应流内最长无数据时间(SSE/网页抓取/MCP POST;默认 120000;0=关闭看门狗)");
         out.println("  JCC_MCP_STDIO_TIMEOUT_MS     MCP stdio 读一行超时(默认 120000;0=不限)");
         out.println("  JCC_PRICE_INPUT_PER_MTOK / JCC_PRICE_OUTPUT_PER_MTOK   单价(美元/百万 token),用于 /usage 与预算");
         out.println("  JCC_MAX_BUDGET_USD           本会话成本上限,超限即停(headless 退出码 4);未配则不限制");

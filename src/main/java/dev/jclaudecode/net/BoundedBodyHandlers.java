@@ -45,11 +45,21 @@ import java.util.Objects;
  * {@link ResponseBodyTooLargeException} 作为可判定标记),齐工后续若改判"截断并提示"
  * 或"落盘给路径",只需改 {@link #readBounded} 这一处,接口形态不受影响。
  *
- * <h3>类型不变</h3>
+ * <h3>类型不变（只对 {@link #ofString()} 出口成立）</h3>
  * 正常路径下 mapper 返回完整 {@link String},{@code send(...)} 仍是
  * {@code HttpResponse<String>};超限时不返回 {@code HttpResponse} 而是抛异常。
- * 因此 {@code HttpTransport.rawPost} 只需替换 BodyHandler 实参,
- * {@code probeAndSend / handleResponse / doLegacyPost} 三个契约的签名与逻辑完全不动。
+ * 因此 {@code http.send(req, BoundedBodyHandlers.ofString())} 形态的调用点只替换了
+ * BodyHandler 实参,方法签名与上层逻辑不动。
+ *
+ * <p><b>2026-11-27 起的第二个出口（批次 9 校准）</b>:{@code HttpTransport.rawPost} 为给
+ * 响应体读取加空闲看门狗,改用 {@code BodyHandlers.ofInputStream()} 先拿响应头,再在调用
+ * 线程调 {@link #readStringWithIdleTimeout(InputStream, long)} 读流,返回私有记录
+ * {@code PostResponse(statusCode, headers, body)}—— 它<b>不再</b>经 {@code ofString()}
+ * 出口,{@code probeAndSend / handleResponse / doLegacyPost} 的入参也随之改为该记录。
+ * 两个出口共用同一字节级原语({@link #readBounded} → {@link BoundedReads#readAtMost}),
+ * 字节上限与「超限即抛」语义完全一致,只是读取时机与超时保护不同。
+ * {@link #ofString()} 仍服务其余 {@code http.send} 调用点(ModelDiscovery / OAuthFlow /
+ * {@code HttpTransport.close()} 的 DELETE)。
  *
  * <h3>上限与接缝</h3>
  * 默认 {@value #DEFAULT_MAX_BYTES} 字节(4 MiB):与 {@code WebFetchTool.MAX_BODY_BYTES}
@@ -111,8 +121,11 @@ public final class BoundedBodyHandlers {
     /**
      * 用当前生效上限、UTF-8 返回一个有上限的 {@code BodyHandler<String>}。
      *
-     * <p>这是给 {@code HttpTransport.rawPost} 用的默认出口:替换
-     * {@code BodyHandlers.ofString(StandardCharsets.UTF_8)} 即可,{@code HttpResponse<String>}
+     * <p>供 {@code http.send(req, BodyHandler<String>)} 形态的调用点使用
+     * (ModelDiscovery / OAuthFlow / {@code HttpTransport.close()} 的 DELETE 等);
+     * {@code HttpTransport.rawPost} 自 2026-11-27 起走
+     * {@link #readStringWithIdleTimeout(InputStream, long)}(见类注释「类型不变」后的说明)。
+     * 替换 {@code BodyHandlers.ofString(StandardCharsets.UTF_8)} 即可,{@code HttpResponse<String>}
      * 类型不变。UTF-8 与原实现逐字一致(原 {@code ofString} 也是固定 UTF-8,不看
      * Content-Type 的 charset)。
      */
@@ -146,7 +159,28 @@ public final class BoundedBodyHandlers {
                 in -> readBounded(in, maxBytes, charset));
     }
 
-    /** 使用当前字节上限读取并关闭 UTF-8 响应流，空闲超时以 IOException 报告。 */
+    /**
+     * 读取有界、带空闲看门狗的 UTF-8 响应体（供 {@code HttpTransport.rawPost} 等先取响应头、
+     * 再在调用线程读流的调用点使用）。
+     *
+     * <p>与 {@link #ofString()} 共用同一字节级原语 {@link BoundedReads#readAtMost}
+     * （经 {@link #readBounded}）：<b>超限即抛</b>，异常本身就是
+     * {@link ResponseBodyTooLargeException}（不经过 {@code HttpClient} 的异常解包层），
+     * 超限提前退出时同样关流。响应体读取阶段受 {@link IdleGuard} 保护：服务端发完响应头后
+     * 停住不再发字节时，看门狗从外部关流，阻塞中的读被唤醒后由本方法报 <b>空闲超时</b>
+     * （而不是笼统的流关闭）。
+     *
+     * <p><b>流的生命周期</b>：本方法负责关闭 {@code in} —— 正常读完、超限、空闲超时、读取失败
+     * 四条出口都经 {@link #readBounded} 的 {@code try (in)} 关流。
+     * {@code idleMillis <= 0} 表示关闭看门狗（与 {@link IdleGuard#wrap} 同口径），
+     * 此时不做空闲检测，只保留字节上限。
+     *
+     * @param in         响应体输入流（由本方法负责关闭，不得为 {@code null}）
+     * @param idleMillis 最长允许的无数据毫秒数；{@code <= 0} 关闭看门狗
+     * @return 完整响应体文本（UTF-8，字节数不超过 {@link #maxBytes()}）
+     * @throws IOException 响应体超限时抛出 {@link ResponseBodyTooLargeException}（带已读/上限）；
+     *                     空闲超时或底层读取失败时抛出 {@code IOException}
+     */
     public static String readStringWithIdleTimeout(InputStream in, long idleMillis) throws IOException {
         InputStream guarded = IdleGuard.wrap(in, idleMillis);
         String text;

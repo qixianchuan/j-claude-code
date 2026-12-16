@@ -55,7 +55,7 @@ BashTool 的 timeout 变量通过 BashTool.envLong() 读取,不在 grep 中直�
 | `JCC_ANSI` | tui/Tui.java:139 | ANSI 颜色开关(0 / false 禁用) | 1(开) |
 | `JCC_ANTHROPIC_THINKING` | llm/ModelDialect.java:104 | 强制开/关 Anthropic 扩展思考(1 开 / 0 关) | 未设置(按模型名判断) |
 | `JCC_API_CONNECT_TIMEOUT_MS` | net/Timeouts.java:62 | LLM 建连超时 | 30000 |
-| `JCC_API_IDLE_TIMEOUT_MS` | net/Timeouts.java:103 | SSE 流内最长无数据时间(0 = 关看门狗) | 120000 |
+| `JCC_API_IDLE_TIMEOUT_MS` | net/Timeouts.java:103 | 流内最长无数据时间(SSE、网页抓取与 MCP HTTP POST 响应体共用;0 = 关看门狗) | 120000 |
 | `JCC_API_RESPONSE_TIMEOUT_MS` | net/Timeouts.java:71 | LLM 等响应头超时 | 600000 |
 | `JCC_AUDIT` | tool/PermissionGate.java:536 | 权限审计日志开关(0 = 关) | 开(默认记录) |
 | `JCC_AUDIT_GZIP` | tool/PermissionGate.java:630 | 审计日志轮转 gzip 压缩(1 = 开) | 关 |

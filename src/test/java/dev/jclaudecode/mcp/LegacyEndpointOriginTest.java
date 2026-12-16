@@ -64,4 +64,19 @@ class LegacyEndpointOriginTest {
                 () -> HttpTransport.sameOriginEndpoint(START, "file:///etc/passwd"),
                 "非 http/https 协议必须拒绝");
     }
+
+    /**
+     * 批次 9（2026-12-16）回归锚点：OPEN-ITEMS §2.20「同源比较前两侧都必须有有效主机名」。
+     *
+     * <p>旧口径直接写 {@code eqIgnoreCase(a.getHost(), b.getHost())}，
+     * {@code null == null} 为真 —— 两侧都是无主机名的层级 URI（如 {@code https:///sse}）
+     * 时会被判成"同源"，把加固前的那条判据当场暴露。修复后必须抛 {@code IOException}。
+     */
+    @Test
+    void missingHostnameOnBothSidesIsRejected() {
+        URI hostlessStart = URI.create("https:///sse"); // 合法层级 URI，但 getHost() == null
+        assertThrows(IOException.class,
+                () -> HttpTransport.sameOriginEndpoint(hostlessStart, "https:///messages"),
+                "两侧都没有有效主机名时不得因『null 等于 null』判同源");
+    }
 }

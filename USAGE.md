@@ -231,7 +231,7 @@ java -jar target/jcc.jar --dangerously-skip-permissions
 | `JCC_NO_PROXY` | 未设置 | 代理白名单(兼容 no_proxy / NO_PROXY) |
 | `JCC_API_CONNECT_TIMEOUT_MS` | `30000` | LLM 建连超时 |
 | `JCC_API_RESPONSE_TIMEOUT_MS` | `600000` | LLM 等响应头超时 |
-| `JCC_API_IDLE_TIMEOUT_MS` | `120000` | SSE 流内最长无数据时间(0=关看门狗) |
+| `JCC_API_IDLE_TIMEOUT_MS` | `120000` | SSE / 网页抓取 / MCP HTTP POST 响应体最长无数据时间(0=关看门狗) |
 | `JCC_MCP_STDIO_TIMEOUT_MS` | `120000` | MCP stdio 读一行超时(0=不限) |
 | `JCC_PRICE_INPUT_PER_MTOK` / `JCC_PRICE_OUTPUT_PER_MTOK` | 未设置 | 单价(美元/百万 token),用于 `/usage` 与预算 |
 | `JCC_PROMPT_CACHE` | 关 | Anthropic 提示词缓存断点(1=开) |
