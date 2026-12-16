@@ -117,4 +117,34 @@ class IdleGuardTest {
         // 关流后看门狗应自行退出;这里只验证不抛异常且状态正确(线程数不做断言,避免脆弱)
         assertFalse(IdleGuard.wasIdleClosed(in), "正常关闭不算超时");
     }
+
+    // ---- 取消感知变体（第 11 批，OPEN-ITEMS §1.2）----
+
+    @Test
+    void cancelCheckClosesStuckStreamAndMarksCancelled() {
+        InputStream in = IdleGuard.wrap(new StuckStream(), 60_000, () -> true);
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () ->
+                assertThrows(IOException.class, in::read, "取消命中必须从外部关流唤醒阻塞的读"));
+        assertTrue(IdleGuard.wasCancelledClosed(in), "应标记为取消关闭");
+        assertFalse(IdleGuard.wasIdleClosed(in), "取消关闭不能被误记为空闲超时");
+    }
+
+    @Test
+    void cancelCheckWorksEvenWhenIdleTimeoutDisabled() {
+        InputStream in = IdleGuard.wrap(new StuckStream(), 0, () -> true);
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () ->
+                assertThrows(IOException.class, in::read,
+                        "idle<=0 只关空闲超时,不能连取消关流一起关掉"));
+        assertTrue(IdleGuard.wasCancelledClosed(in));
+        assertFalse(IdleGuard.wasIdleClosed(in));
+    }
+
+    @Test
+    void idleTimeoutStillFiresWhenCancelWatchEnabledButNotCancelled() {
+        InputStream in = IdleGuard.wrap(new StuckStream(), 300, () -> false);
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () ->
+                assertThrows(IOException.class, in::read));
+        assertTrue(IdleGuard.wasIdleClosed(in), "取消未命中时,空闲超时仍按原口径生效");
+        assertFalse(IdleGuard.wasCancelledClosed(in));
+    }
 }

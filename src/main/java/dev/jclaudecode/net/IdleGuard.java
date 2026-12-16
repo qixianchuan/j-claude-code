@@ -3,6 +3,7 @@ package dev.jclaudecode.net;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.function.BooleanSupplier;
 
 /**
  * SSE 流空闲看门狗(notes/335):把"网关卡在中途不再推数据"从永久挂死变成可报错的超时。
@@ -20,22 +21,52 @@ import java.io.InputStream;
  */
 public final class IdleGuard {
 
+    /**
+     * 取消感知看门狗的轮询间隔（毫秒；第 11 批，OPEN-ITEMS §1.2）。
+     *
+     * <p>与空闲超时的 1s 轮询分开：取消是用户按 ESC 后的交互反馈，需要亚秒级响应；
+     * 100ms 把取消延迟压在 ~100ms 量级，同时每个活跃流每秒只多醒 10 次（虚拟线程 sleep 成本可忽略）。
+     */
+    static final long CANCEL_POLL_MS = 100L;
+
     private IdleGuard() {
     }
 
     /**
-     * 包裹输入流并启动看门狗。
+     * 包裹输入流并启动空闲看门狗（不感知取消，与第 11 批之前逐字同语义）。
      *
      * @param in         原始响应流
      * @param idleMillis 最长允许的无数据时间;{@code <= 0} 表示不启用(原样返回,零开销)
      * @return 被包裹的流;用 {@link #wasIdleClosed(InputStream)} 可判断超时是否发生过
      */
     public static InputStream wrap(InputStream in, long idleMillis) {
-        if (in == null || idleMillis <= 0) {
+        return wrap(in, idleMillis, null);
+    }
+
+    /**
+     * 取消感知变体（第 11 批，OPEN-ITEMS §1.2）：除空闲超时外，看门狗每
+     * {@value #CANCEL_POLL_MS}ms 轮询一次 {@code cancelCheck}，返回 {@code true} 时从外部
+     * {@code close()} 该流 —— 阻塞中的 {@code readLine()} 被唤醒并以 {@code IOException} 退出，
+     * 调用方据此用 {@link #wasCancelledClosed(InputStream)} 翻译为取消。
+     *
+     * <p><b>为什么 idleMillis<=0 时仍起看门狗</b>：{@code 0} 是「关闭空闲超时」开关，
+     * 不是「关闭取消」开关；关掉空闲看门狗不该让 ESC 在阻塞读期间失效。此时看门狗只轮询
+     * 取消，不判空闲。
+     *
+     * @param in          原始响应流；{@code null} 时原样返回
+     * @param idleMillis  最长允许的无数据时间；{@code <= 0} 表示不做空闲超时检测
+     * @param cancelCheck 取消轮询；{@code null} 表示纯空闲看门狗（与两参重载逐字同语义）
+     * @return 被包裹的流
+     */
+    public static InputStream wrap(InputStream in, long idleMillis, BooleanSupplier cancelCheck) {
+        if (in == null) {
+            return null;
+        }
+        if (idleMillis <= 0 && cancelCheck == null) {
             return in;
         }
         Guarded guarded = new Guarded(in, idleMillis);
-        Thread.ofVirtual().start(() -> watchdog(guarded));
+        Thread.ofVirtual().start(() -> watchdog(guarded, cancelCheck));
         return guarded;
     }
 
@@ -44,15 +75,26 @@ public final class IdleGuard {
         return in instanceof Guarded g && g.idleClosed();
     }
 
-    private static void watchdog(Guarded guarded) {
-        long check = Math.min(1_000L, guarded.limitMillis());
+    /** 该流是否因取消轮询命中而被看门狗关闭（调用方据此翻译成取消，而不是超时/网络错误）。 */
+    public static boolean wasCancelledClosed(InputStream in) {
+        return in instanceof Guarded g && g.cancelledClosed();
+    }
+
+    private static void watchdog(Guarded guarded, BooleanSupplier cancelCheck) {
+        // 纯空闲看门狗保持原节拍(≤1s)；取消感知时统一用更细的 CANCEL_POLL_MS。
+        long step = cancelCheck != null ? CANCEL_POLL_MS : Math.min(1_000L, guarded.limitMillis());
         try {
             while (!guarded.isClosed()) {
-                Thread.sleep(check);
+                Thread.sleep(step);
                 if (guarded.isClosed()) {
                     return;
                 }
-                if (guarded.idleMillis() >= guarded.limitMillis()) {
+                if (cancelCheck != null && cancelCheck.getAsBoolean()) {
+                    guarded.markCancelledClosed();
+                    guarded.close();   // 唤醒阻塞在 read 上的主线程
+                    return;
+                }
+                if (guarded.limitMillis() > 0 && guarded.idleMillis() >= guarded.limitMillis()) {
                     guarded.markIdleClosed();
                     guarded.close();   // 唤醒阻塞在 read 上的主线程
                     return;
@@ -72,6 +114,7 @@ public final class IdleGuard {
         private volatile long lastReadNanos = System.nanoTime();
         private volatile boolean closed;
         private volatile boolean idleClosed;
+        private volatile boolean cancelledClosed;
 
         Guarded(InputStream in, long limitMillis) {
             super(in);
@@ -92,6 +135,14 @@ public final class IdleGuard {
 
         void markIdleClosed() {
             idleClosed = true;
+        }
+
+        boolean cancelledClosed() {
+            return cancelledClosed;
+        }
+
+        void markCancelledClosed() {
+            cancelledClosed = true;
         }
 
         long idleMillis() {

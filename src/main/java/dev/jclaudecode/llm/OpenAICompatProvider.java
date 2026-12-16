@@ -185,7 +185,11 @@ public final class OpenAICompatProvider implements ChatProvider {
                 .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
                 .build();
 
-        HttpResponse<InputStream> response = http.send(httpRequest, HttpResponse.BodyHandlers.ofInputStream());
+        // 第 11 批(OPEN-ITEMS §1.2):取消检查统一取自 listener.isCancelled()(始终非中断标志)。
+        java.util.function.BooleanSupplier cancelCheck = () -> listener != null && listener.isCancelled();
+        // 「等响应头」窗口 (a):sendAsync + 轮询取消;命中即 cancel(true) 并抛 CancellationException
+        HttpResponse<InputStream> response = dev.jclaudecode.net.CancellableHttp.sendAwaitingCancel(
+                http, httpRequest, cancelCheck);
         if (response.statusCode() >= 300) {
             // 审查修复:错误路径此前读 800 字节后不关响应流,连接无法归还连接池
             // (重试时每轮至多泄漏一条);try-with-resources 显式关闭。
@@ -212,12 +216,16 @@ public final class OpenAICompatProvider implements ChatProvider {
             throw e;
         }
 
-        // 流内空闲看门狗(notes/335):与 AnthropicProvider 同口径
+        // 流内空闲看门狗(notes/335):与 AnthropicProvider 同口径;
+        // 第 11 批(OPEN-ITEMS §1.2):同一看门狗同时轮询取消,覆盖首字节未到(b)与帧间空隙(c)
         long idle = dev.jclaudecode.net.Timeouts.idleMillis();
-        InputStream in = dev.jclaudecode.net.IdleGuard.wrap(response.body(), idle);
+        InputStream in = dev.jclaudecode.net.IdleGuard.wrap(response.body(), idle, cancelCheck);
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
             return consumeSse(reader, listener);
         } catch (IOException e) {
+            if (dev.jclaudecode.net.IdleGuard.wasCancelledClosed(in)) {
+                throw new java.util.concurrent.CancellationException("用户取消了本轮");
+            }
             if (dev.jclaudecode.net.IdleGuard.wasIdleClosed(in)) {
                 throw new IOException("模型响应中断:超过 " + idle
                         + "ms 未收到新数据(可用 JCC_API_IDLE_TIMEOUT_MS 调整)", e);
