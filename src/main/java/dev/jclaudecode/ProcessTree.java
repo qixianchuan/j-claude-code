@@ -1,6 +1,7 @@
 package dev.jclaudecode;
 
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongPredicate;
 
 /**
  * 进程树终止的平台口径(R523,审查挂账 3 / notes/430)。
@@ -42,7 +43,22 @@ public final class ProcessTree {
      * @param process 要终止的进程(可以是已退出的进程,{@code destroy} 无害)
      */
     public static void killTree(Process process) {
-        if (!isWindows() || !taskkill(process.pid())) {
+        killTree(process, isWindows(), ProcessTree::taskkill);
+    }
+
+    /**
+     * {@link #killTree(Process)} 的包内可注入变体（第 10 批测试接缝）：把「是否 Windows」与
+     * 「taskkill 是否成功」两个外部条件外提，使「taskkill 返回 false → JVM 回退清理后代」分支
+     * 可以被决定论测试（不改生产语义；生产入口永远传 {@code isWindows()} 与真实
+     * {@link #taskkill(long)}）。
+     *
+     * @param process  要终止的进程
+     * @param windows  是否按 Windows 口径处理；{@code false} 直接走 JVM 后代替换
+     * @param taskkill 返回 {@code true} 表示内核级树杀成功；{@code false} 时必须回退到
+     *                 {@code descendants().forEach(destroy)} + {@code destroy}
+     */
+    static void killTree(Process process, boolean windows, LongPredicate taskkill) {
+        if (!windows || !taskkill.test(process.pid())) {
             process.descendants().forEach(ProcessHandle::destroy);
         }
         process.destroy();
@@ -54,8 +70,21 @@ public final class ProcessTree {
      * @param pid 目标进程 id(可能已退出,或本 JVM 从未 spawn 过它)
      */
     public static void killTree(long pid) {
+        killTree(pid, isWindows(), ProcessTree::taskkill);
+    }
+
+    /**
+     * {@link #killTree(long)} 的包内可注入变体（第 10 批测试接缝），语义与
+     * {@link #killTree(Process, boolean, LongPredicate)} 同款：{@code taskkill} 返回
+     * {@code false} 时必须回退到 JVM 句柄清理（后代 + 本人），而不是静默留下半棵树。
+     *
+     * @param pid      目标进程 id
+     * @param windows  是否按 Windows 口径处理
+     * @param taskkill 返回 {@code true} 表示内核级树杀成功
+     */
+    static void killTree(long pid, boolean windows, LongPredicate taskkill) {
         ProcessHandle.of(pid).ifPresent(handle -> {
-            if (!isWindows() || !taskkill(pid)) {
+            if (!windows || !taskkill.test(pid)) {
                 handle.descendants().forEach(ProcessHandle::destroy);
                 handle.destroy();
             }

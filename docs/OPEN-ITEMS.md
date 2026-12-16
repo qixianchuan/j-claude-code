@@ -1,11 +1,11 @@
 # OPEN-ITEMS —— 当前挂账单一来源
 
-> **同步于** 2026-12-16 批次 9，审查基线 `aac983f`。
+> **同步于** 2026-12-16 批次 10，审查基线 `b3b048e`。
 > **权威口径**：本文件是**当前还有哪些没解决**的唯一来源。各审查报告正文的「未修 / 待定 / 挂账」是**当时快照**，一律不作当前态使用；报告只引用本文件，不重述状态。
 > **维护纪律**：每批修完，只改本文件 + 在对应报告头部留一行校准说明；**旧报告正文原样保留不删**。
 > **校准头部「同步于第 N 批」时，必须同步核对 §0 基线的测试数/轮次** —— 第 5、6 批都只改了
 > 挂账状态或头部，把 §0 留在第 4 批的 2560，造成「头部写第 6 批、正文写第 4 批数字」自相矛盾
-> （批次 7 报告 §3.2 定位到失守点；第 7 批 2593 → **第 8 批 2617 → 专家复核 2622 → 2026-11-27 回查 2624 → 第 9 批 2632**）。
+> （批次 7 报告 §3.2 定位到失守点；第 7 批 2593 → **第 8 批 2617 → 专家复核 2622 → 2026-11-27 回查 2624 → 第 9 批 2632 → 第 10 批 2634**）。
 > **为什么需要它**：前 3 批反复踩同一个坑 —— 报告标"未修"的项后来修好了（批次 1 一次性抓到 4 项），照旧报告去"修"轻则白干、重则改坏正确实现（见 `代码审查报告-2026-11-07.md` §6.2 记录的失败模式）。
 
 ---
@@ -15,8 +15,8 @@
 | 指标 | 值 |
 |---|---|
 | 版本 | 0.7.0 |
-| 轮次 | R548 + 分期分批 Code Review 第 1~9 批 + 专家复核 |
-| 测试 | **2632 例**（2628 通过 / 4 跳过）· JaCoCo 门禁通过 |
+| 轮次 | R548 + 分期分批 Code Review 第 1~10 批 + 专家复核 |
+| 测试 | **2634 例**（2630 通过 / 4 跳过）· JaCoCo 门禁通过 |
 | 笔记 | 430 篇（编号 00~450） |
 | 主源码 | 111 个 Java 文件 |
 | 工具链 | JDK `D:/software/jdk-21.0.2` · Maven `C:/tools/apache-maven-3.9.9`（旧 `F:/environment/*` 已失效） |
@@ -88,7 +88,7 @@
 | 2.16 | `McpClient.drainPush()` 的工具清单变更回调异常中止后续 RPC | 已修（2026-11-27） | 清单刷新后隔离观察者的 `RuntimeException`，保留新清单并继续工具调用。`McpDynamicToolsTest.notificationCallbackFailureDoesNotInterruptToolCall` 验证两项行为 | 第 8 批报告 §6 |
 | 2.17 | `BoundedReads.readDiagnostic` / `readStringAndClose` 被统一到 `readAtMost` 后**多读了第 N+1 个探测字节** | ✅ 已修(专家复核) | 这两处只承诺「前 N 字节可用」，不关心是否超限；流恰好发满 N 字节却不 EOF 时会为探测字节一直等到连接超时（`HttpRequest.timeout()` 不保护 body 阶段）。新增 `readPrefix` 只读前 N 字节、不判 capped；`readAtMost` 保持不变以守住「超限即抛 / 413 / 截断提示」三条语义 | **专家复核报告 §2.1**（先红后绿 `IllegalStateException: 探测了第 N+1 字节`） |
 | 2.18 | MCP POST 响应体读取缺少空闲保护 | 已修（2026-11-27） | `rawPost` 先取响应头，再按字节上限读取响应流并复用 `IdleGuard`。配置为 0 时关闭空闲检测。`HttpTransportBoundedResponseTest` 覆盖超时、字节超限与正常 JSON/SSE 回包 | 第 7 批交接复核附录 B |
-| 2.19 | Windows 进程树清理忽略 `taskkill` 的失败结果 | 已修（2026-11-27） | 仅在辅助进程正常退出且退出码为 0 时视为成功，失败时使用 Java 进程句柄清理。已退出父进程下的孤儿仍受 §1.1 限制。批次 9 新增 `ProcessTreeTest` 3 例直测两个公共入口的成功路径与已退出容忍；「`taskkill` 非 0 → 回退」分支需注入接缝才能造出活进程失败条件，仍无决定论单测 | 本轮静态复核 / 第 9 批 §1.1 |
+| 2.19 | Windows 进程树清理忽略 `taskkill` 的失败结果 | 已修（2026-11-27） | 仅在辅助进程正常退出且退出码为 0 时视为成功，失败时使用 Java 进程句柄清理。已退出父进程下的孤儿仍受 §1.1 限制。批次 9 新增 `ProcessTreeTest` 3 例直测两个公共入口的成功路径与已退出容忍；**第 10 批**为 `ProcessTree` 增加两个包内可注入重载（`windows` 标志 + `LongPredicate taskkill`），`ProcessTreeTest` 补 2 例注入 `taskkill=false` 断言回退清理父进程与后代进程（旧口径模拟 `Tests run: 5, Failures: 2`，恢复后 5/5 绿）——回退分支已有决定论回归锚点。纯孤儿仍受 §1.1 限制 | 本轮静态复核 / 第 9 批 §1.1 / 第 10 批 §2 |
 | 2.20 | MCP 旧版端点同源校验把缺失主机名视为相等 | 已加固（2026-11-27） | 同源比较前要求两侧均有有效主机名，继续按协议、主机和有效端口比较。`LegacyEndpointOriginTest.missingHostnameOnBothSidesIsRejected` 先红后绿钉住（旧口径 `Tests run: 7, Failures: 1`） | 本轮静态复核 / 第 9 批 §3 |
 
 ---
@@ -127,6 +127,7 @@
 | §2.7 Hooks 外层注入（子代理重复 SessionStart） | **第 6 批** | 新增注入构造重载 + 唯一装配出口；子代理复用外层 Hooks 并跳过 fire；public 构造签名零改动、headless/serve 全路径覆盖；`SubAgentHooksReuseTest` 2 例先红后绿（3 子代理 4 次 → 1 次、并发 4 子代理 5 次 → 1 次）。遗留见 `2.13` |
 | 专家复核：静默截断探测回归 / 两个独立 256 / 250ms 魔法值 | **第 8 批专家复核** | 新增 `BoundedReads.readPrefix`；`DRAIN_PUSH_BUDGET` 直接取 `HttpTransport.PUSH_QUEUE_CAPACITY` 并加恒等断言；超时提常量；30000 组 SSE 模糊 + 240 组语义等价 + 状态机审计确认其余改动无回归 |
 | 2026-11-27 收尾提交（`aac983f`）复核与口径校准 | **第 9 批** | 4 处生产改动（POST 响应体空闲看门狗 / `taskkill` 回退 / 同源主机名 / 回调隔离）无逻辑回归；4 组注释/文档口径漂移校准；补 8 例测试（`readStringWithIdleTimeout` 直测 4、§2.20 先红后绿锚点 1、`ProcessTreeTest` 3）；详见 [第 9 批报告](code-review-2026-12-16-批次9-收尾提交复核与口径校准.md) |
+| §2.19 `taskkill` 失败回退分支可测化 | **第 10 批（微批）** | `ProcessTree` 加包内可注入重载（生产语义不变）；`ProcessTreeTest` 补 2 例先红后绿的决定论回归（`taskkill=false` → 回退清理父进程与后代进程）；测试 2632→2634；详见 [第 10 批报告](code-review-2026-12-16-批次10-ProcessTree回退分支可测化.md) |
 | §2.1 有界读取 / `split` 二次复制 / 3 处裸 `ofString` | **第 8 批** | 统一到 `net/BoundedReads`；5 处平行实现删除；`sseBody.split` 改逐行迭代并补 7 个真实 HttpServer 边界用例；`BoundedReadsDisciplineTest` 零豁免扫描防复发 |
 | §2.3 轮次边界取消被吞 | **第 8 批** | 清零移到 `runOnce` 入口（1 个生产文件 + 1 条结构纪律测试）；红线测试一行未改、全绿 |
 | `flushGetStreamTail` 满队列挂死 / `drainPush` 无界消费 | **第 8 批** | 两个并发缺陷均为「先红后绿 TimeoutException」；详见第 8 批报告 §4 |
