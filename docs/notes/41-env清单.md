@@ -70,8 +70,8 @@ BashTool 的 timeout 变量通过 BashTool.envLong() 读取,不在 grep 中直�
 | `JCC_GOAL_VALIDATE_CMD` | cli/Cli.java:1048 | goal 模式客观验证命令(用户显式配置,模型不可注入) | 未设置(noop 验证器) |
 | `JCC_HOME` | JccPaths.java:60 | 配置与数据根(回落系统属性 user.home) | user.home |
 | `JCC_HOOK_TIMEOUT_MS` | tool/Hooks.java:80 | 单条生命周期 hook 超时(非法/非正回退默认) | 10000 |
-| `JCC_HTTPS_PROXY` | net/ProxySettings.java:47 | HTTPS 出网代理(JCC 自有名,优先于标准名) | 未设置(回落 JVM 默认) |
-| `JCC_HTTP_PROXY` | net/ProxySettings.java:48 | HTTP 出网代理(JCC 自有名,优先于标准名) | 未设置(回落 JVM 默认) |
+| `JCC_HTTPS_PROXY` | net/ProxySettings.java | HTTPS 出网代理(JCC 自有名,优先于标准名) | 未设置(该 scheme 回落 JVM 默认) |
+| `JCC_HTTP_PROXY` | net/ProxySettings.java | HTTP 出网代理(JCC 自有名,优先于标准名) | 未设置(该 scheme 回落 JVM 默认) |
 | `JCC_HTTP_TOKEN` | cli/Cli.java:381 | Headless HTTP 服务鉴权 token | 未设置(不鉴权) |
 | `JCC_MAX_BUDGET_USD` | llm/UsageTracker.java:82 | 本会话成本上限(超限退出码 4) | 未设置(不限制) |
 | `JCC_MAX_DIRECT_TOOLS` | loop/AgentLoop.java:1408 | 工具直发上限(超出仅发核心工具 + ToolSearch) | 50 |
@@ -80,7 +80,7 @@ BashTool 的 timeout 变量通过 BashTool.envLong() 读取,不在 grep 中直�
 | `JCC_MCP_STDIO_TIMEOUT_MS` | net/Timeouts.java:127 | MCP stdio 读一行超时(0 = 不限) | 120000 |
 | `JCC_MODEL` | llm/Providers.java:48 | 中立默认模型名(优先于各家 `*_MODEL`,`--model` 再覆盖) | 各家内置默认 |
 | `JCC_MVN_CMD` | scripts/pre-push-check.sh:103 | pre-push 门禁 Maven 命令(shell 脚本变量) | 自动探测 |
-| `JCC_NO_PROXY` | net/ProxySettings.java:49 | 代理白名单(JCC 自有名) | 未设置 |
+| `JCC_NO_PROXY` | net/ProxySettings.java | 代理白名单(JCC 自有名;命中恒直连,先于 JVM 默认回落) | 未设置 |
 | `JCC_OPENAI_INCLUDE_USAGE` | llm/OpenAICompatProvider.java:355 | 流式 usage 上报(自建网关设 1) | 仅官方端点开 |
 | `JCC_OPENAI_TOKEN_FIELD` | llm/ModelDialect.java:70 | 强制输出上限字段名(方言逃生口) | 按模型自动判定 |
 | `JCC_PRICE_INPUT_PER_MTOK` | llm/UsageTracker.java:80 | 输入单价(美元/百万 token) | 未设置(不报金额) |

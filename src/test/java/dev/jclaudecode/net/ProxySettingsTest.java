@@ -105,10 +105,66 @@ class ProxySettingsTest {
     }
 
     @Test
-    void unconfiguredSchemeFallsBackToDirect() {
-        ProxySelector sel = selector(null, "http-p:8080", null);
-        assertEquals(Proxy.NO_PROXY, first(sel, "https://api.anthropic.com/v1/messages"),
-                "只配了 http 代理时 https 目标不应被硬塞给 http 代理");
+    void unconfiguredSchemeFallsBackToJvmDefault() {
+        // §3.2 决策②（第 19 批）：未在 JCC 变量里显式配置的 scheme 不再一律直连，
+        // 而是沿用 JVM 默认选择器。这里安装一个"仅 https 返回系统代理"的假默认选择器，
+        // 让断言真正验证回落到 JVM 默认（而不是环境本无系统属性代理时的假绿）。
+        ProxySelector prev = ProxySelector.getDefault();
+        Proxy sysProxy = new Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved("sys-p", 3128));
+        ProxySelector.setDefault(new ProxySelector() {
+            @Override
+            public List<Proxy> select(URI uri) {
+                return "https".equalsIgnoreCase(uri.getScheme()) ? List.of(sysProxy) : List.of(Proxy.NO_PROXY);
+            }
+
+            @Override
+            public void connectFailed(URI uri, java.net.SocketAddress sa, java.io.IOException ioe) {
+            }
+        });
+        try {
+            ProxySelector sel = selector(null, "http-p:8080", null);
+            Proxy httpsTarget = first(sel, "https://api.anthropic.com/v1/messages");
+            assertEquals(Proxy.Type.HTTP, httpsTarget.type());
+            assertEquals(InetSocketAddress.createUnresolved("sys-p", 3128), httpsTarget.address(),
+                    "JCC 未配置 https 代理时应沿用 JVM 默认选择器,不再一律直连");
+            assertEquals(InetSocketAddress.createUnresolved("http-p", 8080),
+                    first(sel, "http://example.com/x").address(),
+                    "显式配置的 scheme 仍优先于 JVM 默认");
+        } finally {
+            ProxySelector.setDefault(prev);
+        }
+    }
+
+    @Test
+    void noProxyRulesOverrideJvmDefaultAndLoopbackStaysDirect() {
+        // §3.2 决策② 叠加顺序硬约束：NO_PROXY 命中仍须直连（不得回落到 JVM 默认代理）；
+        // 只配 NO_PROXY 时白名单外目标走 JVM 默认（修复 C3「只配 NO_PROXY 系统属性代理失效」）；
+        // 回环恒直连同样优先于 JVM 默认。
+        ProxySelector prev = ProxySelector.getDefault();
+        Proxy sysProxy = new Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved("sys-p", 3128));
+        ProxySelector.setDefault(new ProxySelector() {
+            @Override
+            public List<Proxy> select(URI uri) {
+                return List.of(sysProxy);
+            }
+
+            @Override
+            public void connectFailed(URI uri, java.net.SocketAddress sa, java.io.IOException ioe) {
+            }
+        });
+        try {
+            ProxySelector sel = ProxySettings.fromEnvMap(Map.of("JCC_NO_PROXY", "internal.dev"));
+            assertEquals(Proxy.NO_PROXY, first(sel, "https://internal.dev/api"),
+                    "NO_PROXY 命中必须直连,不得回落到 JVM 默认代理");
+            Proxy fallback = first(sel, "https://api.anthropic.com/v1");
+            assertEquals(Proxy.Type.HTTP, fallback.type());
+            assertEquals(InetSocketAddress.createUnresolved("sys-p", 3128), fallback.address(),
+                    "只配 NO_PROXY 时白名单外目标应沿用 JVM 默认代理");
+            assertEquals(Proxy.NO_PROXY, first(sel, "http://127.0.0.1:8787/run"),
+                    "回环恒直连优先于 JVM 默认");
+        } finally {
+            ProxySelector.setDefault(prev);
+        }
     }
 
     @Test

@@ -524,7 +524,7 @@ the read-only Bash tier already blocks symlink escapes and sensitive paths
 | `JCC_AUTO_COMPACT_BUFFER` | Compaction safety margin (tokens) | 20000 |
 | `JCC_BASH_DEFAULT_TIMEOUT_MS` | Bash default timeout | 120000 |
 | `JCC_BASH_MAX_TIMEOUT_MS` | Bash timeout ceiling | 600000 |
-| `JCC_HTTP_PROXY` / `JCC_HTTPS_PROXY` | Outbound proxy (also honors `http_proxy`/`HTTPS_PROXY`) | unset (JVM default) |
+| `JCC_HTTP_PROXY` / `JCC_HTTPS_PROXY` | Outbound proxy (also honors `http_proxy`/`HTTPS_PROXY`; unconfigured scheme falls back to JVM default) | unset (JVM default) |
 | `JCC_NO_PROXY` | Proxy bypass list (comma-separated; `host`/`.domain`/`*`) | unset |
 | `JCC_API_CONNECT_TIMEOUT_MS` | LLM connect timeout | 30000 |
 | `JCC_API_RESPONSE_TIMEOUT_MS` | LLM response-header timeout | 600000 |

@@ -31,6 +31,13 @@ import java.util.Map;
  *
  * <p><b>未配置时</b>:返回 {@link ProxySelector#getDefault()},让 JVM 自带的
  * {@code -Dhttp.proxyHost} 等系统属性继续生效——不配置 ≠ 强制直连。</p>
+ *
+ * <p><b>未配置 scheme 的回落(§3.2 决策②,第 19 批)</b>:只要 JCC_ 系/通用变量有任意一个非空,
+ * 仍返回自定义 {@link Selector};但某个 scheme 未显式配置代理时,<b>先判回环 / NO_PROXY</b>
+ * (命中恒直连,绝不回落到系统代理),未命中则沿用 {@link ProxySelector#getDefault()} 对该 URI
+ * 的选择({@code -Dhttps.proxyHost} / {@code java.net.useSystemProxies} 等 JVM 默认继续生效)
+ * —— 不再「未配置的 scheme 一律直连」。这样只配了 {@code http_proxy} 时 https 目标、
+ * 以及只配了 {@code NO_PROXY} 时未命中白名单的目标,都不会让 JVM 系统属性代理失效。</p>
  */
 public final class ProxySettings {
 
@@ -51,7 +58,7 @@ public final class ProxySettings {
             return ProxySelector.getDefault();
         }
         return new Selector(parse(https, DEFAULT_HTTPS_PORT), parse(http, DEFAULT_HTTP_PORT), noProxy,
-                parseUserInfo(https), parseUserInfo(http));
+                parseUserInfo(https), parseUserInfo(http), ProxySelector.getDefault());
     }
 
     /**
@@ -404,14 +411,17 @@ public final class ProxySettings {
         /** 代理认证凭据(外部 review P1):https/http 各自 {@code user:pass};无凭据为 null。 */
         private final String httpsProxyUserInfo;
         private final String httpProxyUserInfo;
+        /** 未显式配置的 scheme 回落的 JVM 默认选择器(§3.2 决策②;捕获自 fromEnvMap 调用时)。 */
+        private final ProxySelector jvmDefault;
 
         Selector(InetSocketAddress httpsProxy, InetSocketAddress httpProxy, String noProxy,
-                String httpsProxyUserInfo, String httpProxyUserInfo) {
+                String httpsProxyUserInfo, String httpProxyUserInfo, ProxySelector jvmDefault) {
             this.httpsProxy = httpsProxy;
             this.httpProxy = httpProxy;
             this.noProxy = noProxy;
             this.httpsProxyUserInfo = httpsProxyUserInfo;
             this.httpProxyUserInfo = httpProxyUserInfo;
+            this.jvmDefault = jvmDefault;
         }
 
         @Override
@@ -426,9 +436,30 @@ public final class ProxySettings {
             InetSocketAddress addr = "https".equalsIgnoreCase(uri.getScheme())
                     ? httpsProxy : httpProxy;
             if (addr == null) {
-                return List.of(Proxy.NO_PROXY);
+                // §3.2 决策②(第 19 批):该 scheme 未在 JCC_*/通用代理变量里显式配置,
+                // 沿用 JVM 默认选择器(-Dhttp(s).proxyHost / java.net.useSystemProxies 等);
+                // 此前直接返回 NO_PROXY,导致「只配 http_proxy」时 https 目标、
+                // 以及「只配 NO_PROXY」时白名单外目标,系统属性代理全部失效(C3)。
+                // 注意:回环 / NO_PROXY 命中已在上面先判,不会回落到系统代理。
+                return jvmFallback(uri);
             }
             return List.of(new Proxy(Proxy.Type.HTTP, addr));
+        }
+
+        /** 委托 JVM 默认选择器;空/null/异常一律保守回落直连(绝不因系统选择器故障阻断请求)。 */
+        private List<Proxy> jvmFallback(URI uri) {
+            if (jvmDefault == null || jvmDefault == this) {
+                return List.of(Proxy.NO_PROXY);
+            }
+            try {
+                List<Proxy> proxies = jvmDefault.select(uri);
+                if (proxies == null || proxies.isEmpty()) {
+                    return List.of(Proxy.NO_PROXY);
+                }
+                return proxies;
+            } catch (RuntimeException e) {
+                return List.of(Proxy.NO_PROXY);
+            }
         }
 
         @Override

@@ -227,7 +227,7 @@ java -jar target/jcc.jar --dangerously-skip-permissions
 | `JCC_COMPACT_SUMMARY_TOKENS` | `4096` | LLM 总结输出上限 token |
 | `JCC_BASH_DEFAULT_TIMEOUT_MS` | `120000` | Bash 默认超时 |
 | `JCC_BASH_MAX_TIMEOUT_MS` | `600000` | Bash 超时上限 |
-| `JCC_HTTP_PROXY` / `JCC_HTTPS_PROXY` | 未设置 | 出网代理(兼容 http_proxy / https_proxy / HTTP_PROXY / HTTPS_PROXY) |
+| `JCC_HTTP_PROXY` / `JCC_HTTPS_PROXY` | 未设置 | 出网代理(兼容 http_proxy / https_proxy / HTTP_PROXY / HTTPS_PROXY;未配置的 scheme 回落 JVM 默认代理) |
 | `JCC_NO_PROXY` | 未设置 | 代理白名单(兼容 no_proxy / NO_PROXY) |
 | `JCC_API_CONNECT_TIMEOUT_MS` | `30000` | LLM 建连超时 |
 | `JCC_API_RESPONSE_TIMEOUT_MS` | `600000` | LLM 等响应头超时 |
