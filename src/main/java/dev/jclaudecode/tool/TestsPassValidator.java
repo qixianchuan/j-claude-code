@@ -17,6 +17,12 @@ public final class TestsPassValidator implements GoalValidator {
     /** 验证命令执行超时(秒):验证是长操作,但不能无限等。 */
     static final int TIMEOUT_SECONDS = 300;
 
+    /**
+     * 输出尾部捕获缓冲容量(字符):最终只取尾部 500 字符({@link #tail}),16K 给足余量并保持有界
+     * (第 14 批,OPEN-ITEMS §2.23)。
+     */
+    static final int TAIL_CAPTURE_CHARS = 16_384;
+
     /** 执行接缝:便于测试注入假 runner。 */
     @FunctionalInterface
     public interface Runner {
@@ -60,22 +66,15 @@ public final class TestsPassValidator implements GoalValidator {
             } catch (IOException ignored) {
                 // 关不上不致命:下面的独立抽干线程 + 超时仍能兜底
             }
-            // 在独立线程抽干输出:管道缓冲写满会阻塞子进程 → 进程不退出 → waitFor 等不到;
-            // 顺带把"输出无上限堆内存"变成有界读取(最终只保留尾部)。
-            StringBuilder output = new StringBuilder();
-            Thread drain = new Thread(() -> {
-                try (var in = process.getInputStream()) {
-                    byte[] buf = new byte[8192];
-                    int n;
-                    while ((n = in.read(buf)) >= 0) {
-                        synchronized (output) {
-                            output.append(new String(buf, 0, n, ShellRunner.outputCharset()));
-                        }
-                    }
-                } catch (IOException ignored) {
-                    // 读失败:输出可能不完整,退出码/超时仍可判定
-                }
-            }, "goal-validate-drain");
+            // 在独立线程抽干输出:管道缓冲写满会阻塞子进程 → 进程不退出 → waitFor 等不到。
+            // 第 14 批(OPEN-ITEMS §2.23):旧实现把全部输出追加进无界 StringBuilder(注释声称
+            // "把输出无上限堆内存变成有界读取(最终只保留尾部)"但实际并未封顶),且按 8KB 字节块
+            // 各自 new String(...) 独立解码(多字节字符跨块即乱码,R520 在 BashTool 修过的同病根)。
+            // 改走 ProcessOutputDrain.Tail:InputStreamReader 增量解码 + 环形尾部缓冲,
+            // 内存恒定封顶;最终只取尾部 500 字符的语义与旧实现逐字一致。
+            ProcessOutputDrain.Tail output = new ProcessOutputDrain.Tail(TAIL_CAPTURE_CHARS);
+            Thread drain = new Thread(() -> output.drain(process.getInputStream(),
+                    ShellRunner.outputCharset()), "goal-validate-drain");
             drain.setDaemon(true);
             drain.start();
             if (!process.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
@@ -90,11 +89,7 @@ public final class TestsPassValidator implements GoalValidator {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
-            String text;
-            synchronized (output) {
-                text = output.toString();
-            }
-            return new Runner.Result(process.exitValue(), tail(text));
+            return new Runner.Result(process.exitValue(), tail(output.text()));
         };
     }
 

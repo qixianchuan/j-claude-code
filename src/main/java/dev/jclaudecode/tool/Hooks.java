@@ -54,6 +54,16 @@ public final class Hooks {
     /** hook 超时默认值:lint 类命令秒级足够;更慢的请显式调 JCC_HOOK_TIMEOUT_MS。 */
     static final long DEFAULT_TIMEOUT_MS = 10_000;
 
+    /**
+     * hook 输出捕获上限(字符,与 {@code TruncateService.DEFAULT_MAX_CHARS} 同量级):
+     * stdout 会拼进用户输入(UserPromptSubmit 附加上下文)、stderr 进告警,输出无界会打爆内存与 prompt
+     * (第 14 批,OPEN-ITEMS §2.23)。
+     */
+    static final int MAX_OUTPUT_CHARS = 30_000;
+
+    /** 输出超限截断时附在捕获文本末尾的提示(首行/首段语义不受影响)。 */
+    static final String TRUNCATED_NOTICE = "\n[hook 输出超过 " + MAX_OUTPUT_CHARS + " 字符已截断]";
+
     private final SettingsManager.HooksSettings rules;
     private final Path cwd;
     private final ProcessStarter starter;
@@ -436,8 +446,11 @@ public final class Hooks {
         Thread stdinWriter = null;
         Thread outDrain = null;
         Thread errDrain = null;
-        StringBuffer out = new StringBuffer();
-        StringBuffer err = new StringBuffer();
+        // 第 14 批(OPEN-ITEMS §2.23):旧 StringBuffer 无上限累积 + 4KB 块各自
+        // new String(...) 独立解码(多字节跨块乱码)。改走 ProcessOutputDrain.Head:
+        // InputStreamReader 增量解码 + 头部封顶 MAX_OUTPUT_CHARS。
+        ProcessOutputDrain.Head out = new ProcessOutputDrain.Head(MAX_OUTPUT_CHARS);
+        ProcessOutputDrain.Head err = new ProcessOutputDrain.Head(MAX_OUTPUT_CHARS);
         try {
             final Process proc = ShellRunner.newProcess(command, cwd).start();
             p = proc;
@@ -463,8 +476,10 @@ public final class Hooks {
                 }
             });
             // R512(审查 §4.4):虚拟线程写、主线程有界 join 后读 → 必须线程安全容器
-            outDrain = Thread.ofVirtual().start(() -> drain(proc.getInputStream(), out));
-            errDrain = Thread.ofVirtual().start(() -> drain(proc.getErrorStream(), err));
+            outDrain = Thread.ofVirtual().start(() ->
+                    out.drain(proc.getInputStream(), ShellRunner.outputCharset()));
+            errDrain = Thread.ofVirtual().start(() ->
+                    err.drain(proc.getErrorStream(), ShellRunner.outputCharset()));
             boolean finished = proc.waitFor(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS);
             if (!finished) {
                 // 超时:与取消共用同一清理出口,不在这里各写一份
@@ -474,7 +489,7 @@ public final class Hooks {
             outDrain.join(1000);
             errDrain.join(1000);
             stdinWriter.join(1000);
-            return new Result(proc.exitValue(), out.toString(), err.toString());
+            return new Result(proc.exitValue(), capturedText(out), capturedText(err));
         } catch (InterruptedException e) {
             // 取消:进程/三条虚拟线程/管道都还活着,与超时分支共用 abortAndCleanup(...)。
             // 不再只 interrupt()+返回 —— 那是本轮实测到的零清理缺陷(原 :411-413)。
@@ -512,13 +527,13 @@ public final class Hooks {
      * @param stdinWriter stdin 写入虚拟线程,可能为 {@code null}
      * @param outDrain    stdout 排空虚拟线程,可能为 {@code null}
      * @param errDrain    stderr 排空虚拟线程,可能为 {@code null}
-     * @param out         已排空的 stdout(超时文案原样带回)
+     * @param out         已排空的 stdout(超时文案原样带回;超限时附截断提示)
      * @param timeoutMs   超时阈值(超时文案原样带回)
      * @param cancelled   true = 取消(被中断),false = 超时
      * @return exitCode -1 的 Result,stderr 区分取消与超时
      */
     private static Result abortAndCleanup(Process p, Thread stdinWriter, Thread outDrain,
-                                         Thread errDrain, StringBuffer out,
+                                         Thread errDrain, ProcessOutputDrain.Head out,
                                          long timeoutMs, boolean cancelled) {
         boolean interrupted = Thread.interrupted();
         try {
@@ -544,8 +559,13 @@ public final class Hooks {
         if (cancelled) {
             return new Result(-1, "", "hook 等待被中断");
         }
-        return new Result(-1, out.toString(), "hook 超时(" + timeoutMs
+        return new Result(-1, capturedText(out), "hook 超时(" + timeoutMs
                 + "ms,可用 JCC_HOOK_TIMEOUT_MS 调整),已强杀");
+    }
+
+    /** 捕获快照 + 超限截断提示(仅超限时追加;首行/首段语义不受影响)。 */
+    private static String capturedText(ProcessOutputDrain.Head capture) {
+        return capture.text() + (capture.truncated() ? TRUNCATED_NOTICE : "");
     }
 
     /**
@@ -556,23 +576,4 @@ public final class Hooks {
         return new Result(-1, "", "hook 启动失败: " + e.getMessage());
     }
 
-    /**
-     * 排空一条流到 sink;读失败按 EOF 处理(结果已拿到的部分仍有效)。
-     *
-     * <p><b>容器必须是线程安全的</b>(R512,审查 §4.4):调用方在虚拟线程里跑本方法,
-     * 主线程只做<b>有界</b> {@code join} 就读内容 —— 超时路径下抽干线程仍在写,
-     * 与读并发会破坏 StringBuilder 的内部数组(文本错乱 / ArrayIndexOutOfBoundsException)。
-     * 与 {@code BashTool} 同一取舍(见其 {@code StringBuffer} 处注释)。
-     */
-    private static void drain(java.io.InputStream in, StringBuffer sink) {
-        try (in) {
-            byte[] buf = new byte[4096];
-            int n;
-            while ((n = in.read(buf)) >= 0) {
-                sink.append(new String(buf, 0, n, ShellRunner.outputCharset()));
-            }
-        } catch (IOException ignored) {
-            // 流断了就算了:已经读到的部分够用
-        }
     }
-}

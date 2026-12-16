@@ -1,11 +1,11 @@
 # OPEN-ITEMS —— 当前挂账单一来源
 
-> **同步于** 2026-12-16 批次 13，审查基线 `b6e3966`。
+> **同步于** 2026-12-16 批次 14，审查基线 `d23ff8f`。
 > **权威口径**：本文件是**当前还有哪些没解决**的唯一来源。各审查报告正文的「未修 / 待定 / 挂账」是**当时快照**，一律不作当前态使用；报告只引用本文件，不重述状态。
 > **维护纪律**：每批修完，只改本文件 + 在对应报告头部留一行校准说明；**旧报告正文原样保留不删**。
 > **校准头部「同步于第 N 批」时，必须同步核对 §0 基线的测试数/轮次** —— 第 5、6 批都只改了
 > 挂账状态或头部，把 §0 留在第 4 批的 2560，造成「头部写第 6 批、正文写第 4 批数字」自相矛盾
-> （批次 7 报告 §3.2 定位到失守点；第 7 批 2593 → **第 8 批 2617 → 专家复核 2622 → 2026-11-27 回查 2624 → 第 9 批 2632 → 第 10 批 2634 → 第 11 批 2643 → 第 12 批 2649 → 第 13 批 2654**）。
+> （批次 7 报告 §3.2 定位到失守点；第 7 批 2593 → **第 8 批 2617 → 专家复核 2622 → 2026-11-27 回查 2624 → 第 9 批 2632 → 第 10 批 2634 → 第 11 批 2643 → 第 12 批 2649 → 第 13 批 2654 → 第 14 批 2670**）。
 > **为什么需要它**：前 3 批反复踩同一个坑 —— 报告标"未修"的项后来修好了（批次 1 一次性抓到 4 项），照旧报告去"修"轻则白干、重则改坏正确实现（见 `代码审查报告-2026-11-07.md` §6.2 记录的失败模式）。
 
 ---
@@ -15,10 +15,10 @@
 | 指标 | 值 |
 |---|---|
 | 版本 | 0.7.0 |
-| 轮次 | R548 + 分期分批 Code Review 第 1~13 批 + 专家复核 |
-| 测试 | **2654 例**（2650 通过 / 4 跳过）· JaCoCo 门禁通过 |
+| 轮次 | R548 + 分期分批 Code Review 第 1~14 批 + 专家复核 |
+| 测试 | **2670 例**（2666 通过 / 4 跳过）· JaCoCo 门禁通过 |
 | 笔记 | 430 篇（编号 00~450） |
-| 主源码 | 112 个 Java 文件 |
+| 主源码 | 113 个 Java 文件 |
 | 工具链 | JDK `D:/software/jdk-21.0.2` · Maven `C:/tools/apache-maven-3.9.9`（旧 `F:/environment/*` 已失效） |
 
 ---
@@ -96,6 +96,7 @@
 | 2.20 | MCP 旧版端点同源校验把缺失主机名视为相等 | 已加固（2026-11-27） | 同源比较前要求两侧均有有效主机名，继续按协议、主机和有效端口比较。`LegacyEndpointOriginTest.missingHostnameOnBothSidesIsRejected` 先红后绿钉住（旧口径 `Tests run: 7, Failures: 1`） | 本轮静态复核 / 第 9 批 §3 |
 | 2.21 | provider 的 `>=300` 错误响应体读取缺空闲/取消保护（裸 `readDiagnostic(errIn, 800)` 在服务端发半截错误体后挂住时无限阻塞，ESC 也无效） | ✅ 已修（第 12 批） | 错误分支先 `IdleGuard.wrap(response.body(), errIdle, cancelCheck)` 再 `readDiagnostic`：取消 → `CancellationException(\"用户取消了本轮\")`；空闲超时 → `HttpStatusException(500)` 且 body 带「读取错误响应体超时:超过 N ms 未收到新数据」；完整错误体与按状态码的重试判定不变。`ProviderErrorBodyGuardTest` 6 例先红后绿（旧实现 4 失败 / 2 对照通过） | 第 12 批 §0 / §1 / §2 |
 | 2.22 | 剩余 4 处 `http.send(..., BoundedBodyHandlers.ofString())` 生产调用点（`ModelDiscovery` / `OAuthFlow`×2 / `HttpTransport.close()` 的 DELETE）只有字节上限、没有响应体时间界（`HttpRequest.timeout` 只保护到响应头，对端发完头后停住不发完 body 即无限阻塞 / `close()` 被吊住） | ✅ 已修（第 13 批） | 新增 `BoundedBodyHandlers.sendAndRead(HttpClient, HttpRequest, long)`（`ofInputStream()` + `readStringWithIdleTimeout`，返回记录 `BoundedResponse(statusCode, headers, body)`）；`ModelDiscovery` / `OAuthFlow`×2 接入，空闲看门狗取 `min(全局 idle, 自身头超时 8s/30s)`，全局 `idle<=0` 时不做空闲检测；`HttpTransport.close()` 的 DELETE 改 `ofInputStream()` 拿响应头后立即关流；`BoundedBodyHandlers.ofString()` 保留为公开工具但生产零调用，`BoundedReadsDisciplineTest` 新增零豁免规则禁止生产再用并切换自检目标。新增/扩充 5 例（`ModelDiscoveryTest`+1、`OAuthIntegrationTest`+2、`HttpTransportCloseDeleteTest` 新 1、`BoundedReadsDisciplineTest`+1，旧实现 6 失败 → 恢复后全绿） | 第 12 批报告「已知限制」/ 第 13 批 §0 / §1 / §2 |
+| 2.23 | 其余三处子进程输出抽干点（`TestsPassValidator` / `Hooks.drain` / `Cli.runGit`）仍按字节块各自 `new String(buf, 0, n, charset)` 独立解码（多字节字符跨块劈成 U+FFFD，R520 只在 `BashTool` 修过）且输出无上限累积（`TestsPassValidator` 注释声称「有界读取(最终只保留尾部)」但实为无界 `StringBuilder`；`Hooks` stdout 还会拼进用户输入） | ✅ 已修（第 14 批） | 新增 `tool/ProcessOutputDrain`（`Head` 头部封顶 + `truncated()` / `Tail` 环形尾部缓冲；两者均 `InputStreamReader` 增量解码、负责关流）；`TestsPassValidator` 改 `Tail(16_384)`（尾部 500 字符契约逐字不变）、`Hooks` 改 `Head(30_000)` 并超限附截断提示、`Cli.runGit` 改 `Head(16_384)`；新增 `ProcessOutputDrainTest` 10 例 + `HooksOutputBoundTest` 2 例 + `TestsPassValidatorTailTest` 2 例 + `ProcessOutputDisciplineTest` 2 例（零豁免禁止 `new String(buf,` + 自检三处接线；旧实现 42 例中 3 失败 → 恢复后 51/51 绿） | 第 14 批 §0 / §1 / §2 |
 
 ---
 
@@ -137,6 +138,7 @@
 | §1.2 provider 相位 ESC 取消盲区（a/b/c 三窗口） | **第 11 批** | 新增 `net/CancellableHttp`（sendAsync+轮询取消）与 `IdleGuard` 取消感知变体；两个 provider 接入；`ProviderCancelWindowTest` 6 例（两 provider × 三窗口，先红后绿）+ `IdleGuardTest` 3 例；测试 2634→2643；详见 [第 11 批报告](code-review-2026-12-16-批次11-provider取消盲区三窗口收口.md) |
 | provider 错误响应体读取盲区（§2.21） | **第 12 批** | 两个 provider 的 `>=300` 错误响应体读取套上「空闲看门狗 + 取消轮询」，保留 `HttpStatusException` 状态码语义；`ProviderErrorBodyGuardTest` 6 例（取消 / 空闲超时 / 完整错误体对照，旧实现 4 失败 → 恢复后 6/6 绿）；测试 2643→2649；详见 [第 12 批报告](code-review-2026-12-16-批次12-provider错误响应体读取盲区.md) |
 | 剩余 `ofString` 调用点响应体时间界收口（§2.22） | **第 13 批** | 新增 `BoundedBodyHandlers.sendAndRead` + `BoundedResponse`；`ModelDiscovery` / `OAuthFlow`×2 接入空闲看门狗（`min(全局 idle, 自身头超时)`）；`HttpTransport.close()` DELETE 改 `ofInputStream()` 立即关流；`BoundedReadsDisciplineTest` 新增零豁免规则禁止生产再用 `ofString`（5→6 例）并切换自检目标；新增/扩充 5 例（旧实现 6 失败 → 恢复后全绿）；测试 2649→2654；详见 [第 13 批报告](code-review-2026-12-16-批次13-剩余ofString调用点响应体时间界收口.md) |
+| 子进程输出抽干统一收口（§2.23） | **第 14 批** | 新增 `ProcessOutputDrain`（`Head`/`Tail`：`InputStreamReader` 增量解码 + 有界缓冲）；`TestsPassValidator` / `Hooks` / `Cli.runGit` 三处接入，`Hooks` 超限附截断提示；新增 16 例（`ProcessOutputDrainTest` 10 / `HooksOutputBoundTest` 2 / `TestsPassValidatorTailTest` 2 / `ProcessOutputDisciplineTest` 2，旧实现 3 失败 → 恢复后全绿）；测试 2654→2670；详见 [第 14 批报告](code-review-2026-12-16-批次14-子进程输出抽干统一收口.md) |
 | §2.1 有界读取 / `split` 二次复制 / 3 处裸 `ofString` | **第 8 批** | 统一到 `net/BoundedReads`；5 处平行实现删除；`sseBody.split` 改逐行迭代并补 7 个真实 HttpServer 边界用例；`BoundedReadsDisciplineTest` 零豁免扫描防复发 |
 | §2.3 轮次边界取消被吞 | **第 8 批** | 清零移到 `runOnce` 入口（1 个生产文件 + 1 条结构纪律测试）；红线测试一行未改、全绿 |
 | `flushGetStreamTail` 满队列挂死 / `drainPush` 无界消费 | **第 8 批** | 两个并发缺陷均为「先红后绿 TimeoutException」；详见第 8 批报告 §4 |
@@ -178,3 +180,7 @@
 8. **`BoundedReadsPrefixTest` ✅（4 例，专家复核新增）**：用「第 N+1 字节被请求就抛异常」的流，钉住静默截断出口**不得探测第 N+1 字节**；同时断言 `readAtMost` 的 capped 判定没有被弱化。这是「字节内容等价 ≠ 读取行为等价」的针对性防线。
 
 7. **`AgentLoopTurnBoundaryCancelDisciplineTest` ✅（1 例）**：断言 `cancelRequested = false` 全仓仅一处且位于 `runOnce` 的 `while (true)` 之前。微秒级时序窗口改用结构不变量钉住，避免概率性压测的假绿/假红。
+
+**第 14 批新增 1 条（零豁免、自检防假绿）**：
+
+9. **`ProcessOutputDisciplineTest` ✅（2 例）**：全仓源码扫描，禁止生产代码出现 `new String(buf,`（子进程输出按字节块独立解码，多字节字符跨块会劈成 U+FFFD）；自检三处调用点已接上 `ProcessOutputDrain.Head`/`Tail`（Hooks×2 + Cli + TestsPassValidator）。

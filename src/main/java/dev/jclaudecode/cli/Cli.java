@@ -730,6 +730,9 @@ public final class Cli {
     /** git 子命令超时(秒):本方法在启动期被调用,卡住的 git 不能把整个 CLI 拖死。 */
     private static final long GIT_TIMEOUT_SECONDS = 10;
 
+    /** git 输出捕获上限(字符):gitContext 只用首行分支名与判空,头部封顶即可防大仓库 status 撑内存。 */
+    private static final int GIT_MAX_OUTPUT_CHARS = 16_384;
+
     private static String runGit(Path cwd, String... args) throws Exception {
         // 用 git -C <dir> 语法,不依赖 ProcessBuilder.directory (更可控,notes/47)
         // R523 修复:此前数组按 args.length + 2 分配,但 "git" / "-C" / dir 占 3 个槽,
@@ -750,20 +753,12 @@ public final class Cli {
         // R517(整体审查):readAllBytes 必须先于 waitFor 的问题 —— readAllBytes 会阻塞到
         // EOF,git 活着不关 stdout 时 waitFor(10s) 根本执行不到,超时形同虚设。
         // 改为:主线程 waitFor(timeout) 兜底,读流挪到守护线程(与 TestsPassValidator 同口径)。
-        StringBuilder out = new StringBuilder();
-        Thread drain = Thread.ofVirtual().start(() -> {
-            try (var in = p.getInputStream()) {
-                byte[] buf = new byte[8192];
-                int n;
-                while ((n = in.read(buf)) >= 0) {
-                    synchronized (out) {
-                        out.append(new String(buf, 0, n, StandardCharsets.UTF_8));
-                    }
-                }
-            } catch (Exception ignored) {
-                // 读失败:git 信息可能不完整,退出码仍可判定
-            }
-        });
+        // 第 14 批(OPEN-ITEMS §2.23):旧实现按 8KB 块各自 new String(...) 解码(多字节字符跨块乱码)
+        // 且输出无上限;改走 ProcessOutputDrain.Head(InputStreamReader 增量解码 + 头部封顶)。
+        dev.jclaudecode.tool.ProcessOutputDrain.Head out =
+                new dev.jclaudecode.tool.ProcessOutputDrain.Head(GIT_MAX_OUTPUT_CHARS);
+        Thread drain = Thread.ofVirtual().start(
+                () -> out.drain(p.getInputStream(), StandardCharsets.UTF_8));
         try {
             if (!p.waitFor(GIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
                 p.destroyForcibly();
@@ -775,10 +770,7 @@ public final class Cli {
             throw e;
         }
         drain.join(1000);
-        String text;
-        synchronized (out) {
-            text = out.toString();
-        }
+        String text = out.text();
         return p.exitValue() == 0 ? text : null;
     }
 
