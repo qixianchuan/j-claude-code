@@ -33,6 +33,8 @@ import java.util.Set;
  * <p><b>为什么不含执行逻辑</b>:REPL 把结果写到 {@code PrintStream},TUI 写到
  * {@code state.notice} —— 这个差异需要"输出槽抽象"才能收敛,属独立的结构性重构
  * (见 {@code docs/code-review-2026-10-18-变更集复审.md} §5.3 第 3 步)。
+ * 第 23 批审查决策:保留当前分层(REPL 与 TUI 各自承担并发/输出/副作用语义),
+ * 该结构性重构作为 v0.8 专项另行立项,不在 review 批次内机械合并。
  * 本类只收敛"有哪些命令"这一层。
  */
 public final class SlashCommands {

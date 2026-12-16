@@ -1,11 +1,11 @@
 # OPEN-ITEMS —— 当前挂账单一来源
 
-> **同步于** 2026-12-16 批次 22，审查基线 `4d55cb8`。
+> **同步于** 2026-12-17 批次 23，审查基线 `33c2194`。
 > **权威口径**：本文件是**当前还有哪些没解决**的唯一来源。各审查报告正文的「未修 / 待定 / 挂账」是**当时快照**，一律不作当前态使用；报告只引用本文件，不重述状态。
 > **维护纪律**：每批修完，只改本文件 + 在对应报告头部留一行校准说明；**旧报告正文原样保留不删**。
 > **校准头部「同步于第 N 批」时，必须同步核对 §0 基线的测试数/轮次** —— 第 5、6 批都只改了
 > 挂账状态或头部，把 §0 留在第 4 批的 2560，造成「头部写第 6 批、正文写第 4 批数字」自相矛盾
-> （批次 7 报告 §3.2 定位到失守点；第 7 批 2593 → **第 8 批 2617 → 专家复核 2622 → 2026-11-27 回查 2624 → 第 9 批 2632 → 第 10 批 2634 → 第 11 批 2643 → 第 12 批 2649 → 第 13 批 2654 → 第 14 批 2670 → 第 15 批 2676 → 第 16 批 2679 → 第 17 批 2680 → 第 18 批 2683 → 第 19 批 2684 → 第 20 批 2687 → 第 21 批 2696 → 第 22 批 2704**）。
+> （批次 7 报告 §3.2 定位到失守点；第 7 批 2593 → **第 8 批 2617 → 专家复核 2622 → 2026-11-27 回查 2624 → 第 9 批 2632 → 第 10 批 2634 → 第 11 批 2643 → 第 12 批 2649 → 第 13 批 2654 → 第 14 批 2670 → 第 15 批 2676 → 第 16 批 2679 → 第 17 批 2680 → 第 18 批 2683 → 第 19 批 2684 → 第 20 批 2687 → 第 21 批 2696 → 第 22 批 2704 → 第 23 批 2704**）。
 > **为什么需要它**：前 3 批反复踩同一个坑 —— 报告标"未修"的项后来修好了（批次 1 一次性抓到 4 项），照旧报告去"修"轻则白干、重则改坏正确实现（见 `代码审查报告-2026-11-07.md` §6.2 记录的失败模式）。
 
 ---
@@ -15,10 +15,10 @@
 | 指标 | 值 |
 |---|---|
 | 版本 | 0.7.0 |
-| 轮次 | R548 + 分期分批 Code Review 第 1~22 批 + 专家复核 |
+| 轮次 | R548 + 分期分批 Code Review 第 1~23 批 + 专家复核 |
 | 测试 | **2704 例**（2700 通过 / 4 跳过）· JaCoCo 门禁通过 |
 | 笔记 | 430 篇（编号 00~450） |
-| 主源码 | 113 个 Java 文件 |
+| 主源码 | 114 个 Java 文件 |
 | 工具链 | JDK `D:/software/jdk-21.0.2` · Maven `C:/tools/apache-maven-3.9.9`（旧 `F:/environment/*` 已失效） |
 
 ---
@@ -81,11 +81,11 @@
 | 2.1 | 有界读取统一出口 / `split` 二次复制 / 裸 `ofString` | ✅ **已收口(第8批)** | 新增 `net/BoundedReads` 作为**唯一字节级原语**（`max+1` 探测 + long 域钳位），`BoundedBodyHandlers.readBounded` 委托之；5 处平行实现（2×`readLimited` / `readLimitedText` / `readCapped` / `readBounded`）全部删除、各自只保留语义层；`sseBody.split(...,-1)` 改 `BufferedReader` 逐行迭代（14 组边界探针等价）；`ModelDiscovery` + `OAuthFlow`×2 三处裸 `ofString` 换装有界出口；`BoundedReadsDisciplineTest` 零豁免扫描防第 7 份复发。**口径更正**：批次 7 附录 B 说的「`readBounded` 生产零调用」不成立 —— 它经 `ofString` 的 mapper 被 `rawPost`/`terminateSession` 调用；真正的问题是「语义不统一」而非「没人用」。**专家复核补注**：「静默截断」两处出口`readDiagnostic`/`readStringAndClose` 必须走 `readPrefix`（不探测第 N+1 字节），见 §2.17 | 批次 1 §2.1 / 批次 3 §3.1 / 批次 7 附录 B / **第 8 批报告 §2 / 专家复核报告 §2.1** |
 | 2.2 | `Timeouts` idle/stdio 超大值（`Long.MAX_VALUE`）无上限 → 看门狗永不触发 | ✅ 已修(第5批) | 加合理上限或让 `Guarded` 在 EOF 自行置 `closed`；后者需连 `wasIdleClosed()` 语义一起回归 | 批次 2 §1.3 F3 |
 | 2.3 | `AgentLoop`（原 `:503`，当前 `:572` 已漂移）无条件 `cancelRequested=false` 吞掉 turn 边界到达的取消 | ✅ 已修(第8批) | 清零从 `while` 循环体内移到 `runOnce` 入口，一次用户消息只清一次；6 层补偿逻辑与两条红线测试（`TurnCancelTest` / `FullscreenLifecycleTest`）原样保留。用 `AgentLoopTurnBoundaryCancelDisciplineTest` 零豁免结构断言钉住（微秒窗口不做概率性压测）。**根因表述更正**：清零位于 while 内、每工具轮一次，窗口是 `:753 检查 → 下一轮 :572` | 批次 2 发现 6 / **第 8 批报告 §3** |
-| 2.4 | 并行批 `Future.get()` 无独立超时、`shutdownBounded` 在 `finally` 保护不到 `.get()` 挂住 | 未修(P3) | **主要属已声明取舍**（挂死工具靠自身超时），R492 有界关闭本身有效；不宜为它推翻设计 | 批次 2 发现 7 |
+| 2.4 | 并行批 `Future.get()` 无独立超时、`shutdownBounded` 在 `finally` 保护不到 `.get()` 挂住 | ✅ 已决策不做（第 23 批，P3 取舍） | **决策依据**：工具自身已有超时（Bash/HTTP/MCP 等），ESC 取消会中断工具相位线程打断 `Future.get()`（`InterruptedException` 分支跳出，`finally` 执行 `shutdownNow`，已有取消回归覆盖）；并行批含 `Task`/`Bash` 合法长任务，强设统一等待上限会误杀正常任务。注释已在 `AgentLoop.executeBatchInner` 的 `futures.get(k).get()` 前标明决策 | 批次 2 发现 7 / 第 23 批 §1.1 |
 | 2.5 | `SseFrameParser` 不剥离行尾 `\r` | ✅ 已修(第5批) | **生产两条喂行路径都先吃掉 `\r`，当前不可达**；补齐后需同步更新 `SseFrameParserTest` 的现状断言 | 批次 2 §4 取舍 #8 |
-| 2.6 | `OAuthFlow` / `ProxySettings` 的系统属性组合、`pollPush` 阻塞等待 | 部分已修（第 19 批：`ProxySettings` 组合按 §3.2 决策② 修；`pollPush` 阻塞等待仍未修 P3） | `ProxySettings` 未配置 scheme 回落 JVM 默认选择器已按 §3.2 决策② 落地（回环/NO_PROXY 先判；`ProxySettingsTest` 假默认选择器 2 例先红后绿，测试 2683→2684）。`pollPush` 阻塞等待仍是 notes/42 D1 明写的开放项（第 8 批已把 `drainPush` 加消费预算，见 §2.1/§2.23 记录）；`OAuthFlow` 两处**响应体无上限**已在第 8 批并入 §2.1 收口、**无界 `HttpClient`** 早已修（`HttpHolder` 共享实例），旧报告口径过期别再重复查 | 批次 1 §2.1 / **第 8 批报告 §4** / **第 19 批** |
+| 2.6 | `OAuthFlow` / `ProxySettings` 的系统属性组合、`pollPush` 阻塞等待 | ✅ 已收口（第 19 批：`ProxySettings` 按 §3.2 决策② 修；第 23 批：`pollPush` 阻塞等待决策不做） | `ProxySettings` 未配置 scheme 回落 JVM 默认选择器已按 §3.2 决策② 落地（回环/NO_PROXY 先判；`ProxySettingsTest` 假默认选择器 2 例先红后绿，测试 2683→2684）。`pollPush` 阻塞等待不提供：唯一消费者 `McpClient.drainPush()` 只在 `callTool`/`readResource`/`getPrompt` 三个同步 RPC 入口前轮询，无独立消费线程，阻塞 API 无调用方且会引入无界等待面（第 8 批已有 256 消费预算与先红后绿回归）；`HttpTransport.pollPush()` Javadoc 已标明第 23 批决策。`OAuthFlow` 两处**响应体无上限**已在第 8 批并入 §2.1 收口、**无界 `HttpClient`** 早已修（`HttpHolder` 共享实例），旧报告口径过期别再重复查 | 批次 1 §2.1 / **第 8 批报告 §4** / **第 19 批** / 第 23 批 §1.2 |
 | 2.7 | `Hooks` 改外层注入（A 批 P2-8） | ✅ 已修(第6批) | 已消除:子代理复用外层实例、跳过 fire;剩余边界见 `2.13` | 四批独立复核 §6 |
-| 2.8 | 输出槽抽象 / 命令分派单一来源 | 未修(结构性) | `变更集复审 §5.3 第 3 步`；REPL `PrintStream` vs TUI `state.notice`，`Cli.runRepl`/命令表合并 | 四批独立复核 / 4A §二 |
+| 2.8 | 输出槽抽象 / 命令分派单一来源 | 已决策保留 v0.8 专项（第 23 批，结构性重构，非缺陷） | 现状：`SlashCommands.ALL` 是命令名规格，TUI `Fullscreen.slashCommands()` 表 + 独立 handler，REPL `Cli.runRepl` if 链，输出分别为 `state.notice` 单行与 `PrintStream` 多行；双端行为漂移已在第 4/5/20 批收口并有 parity/矩阵测试保护。合并两侧 400+ 行分发与 28 个 handler 需 3–5 天专项设计与回归（团队评审 R539 已列为 v0.8 独立立项），第 23 批决策不在 review 批次内机械合并，`SlashCommands` 类 Javadoc 已写明 | 四批独立复核 / 4A §二 / 第 23 批 §1.3 |
 | 2.9 | `docs/notes/41-env清单.md` 自称"完整清单"但只有 12 个变量（现 40+） | ✅ 已修(第5批) | 更新为与源码同步的权威清单，或撤下"完整"字样改为历史快照；让 `README`/`USAGE`/`.env.example` 统一指向它 | 4A D3-4 |
 | 2.10 | README/USAGE 环境变量表缺 `JCC_HTTP_TOKEN` 等 13 个已读变量 | ✅ 已修(第5批) | 与 2.9 一并做（单一来源）；`EnvVarDocDisciplineTest` 可根治反复过期 | 4A D3-2 |
 | 2.11 | `Main.java` 退出码 Javadoc 漏 4 / 5 | ✅ 已修(第5批) | 补 `4`=预算超限、`5`=`--json-schema` 不合规 | 4A D4-4 |
@@ -155,6 +155,7 @@
 | §3.2 代理语义决策②（§2.6 前半） | **第 19 批** | `Selector` 未配置 scheme 回落 `ProxySelector.getDefault()`（回环/NO_PROXY 先判，显式 scheme 优先）；`ProxySettingsTest` 改写 `unconfiguredSchemeFallsBackToJvmDefault`（假默认选择器防假绿）+ 新增 `noProxyRulesOverrideJvmDefaultAndLoopbackStaysDirect`；旧实现 2 失败 → 恢复后全绿；测试 2683→2684；详见 [第 19 批报告](code-review-2026-12-16-批次19-代理语义决策②未配置scheme回落JVM默认.md) |
 | 11-01 复审 §5.5 遗留两项测试基建：`SlashCommandParityTest` 伪断言行为化 + TUI/REPL 逐命令"不崩进程"矩阵 | **第 20 批** | `Fullscreen.slashCommand` 改包内可见 seam（零行为变化）；未知命令源码 grep 断言改行为测试（返回 true + notice 带命令词）；新增 `SlashCommandMatrixTest` 2 例（28+1 全命令 + 畸形参数）与 `CliReplTest` +1 例（REPL 全命令含 `/exit`/`/quit` 两遍，`provider.mainCalls==0`）；M1 兜底 return false 行为测试红、M2 `/todo` handler return false 矩阵红而 parity 仍绿；旧测试均绿；测试 2684→2687；详见 [第 20 批报告](code-review-2026-12-16-批次20-斜杠命令测试基建与逐命令矩阵.md) |
 | §2.1 有界读取 / `split` 二次复制 / 3 处裸 `ofString` | **第 8 批** | 统一到 `net/BoundedReads`；5 处平行实现删除；`sseBody.split` 改逐行迭代并补 7 个真实 HttpServer 边界用例；`BoundedReadsDisciplineTest` 零豁免扫描防复发 |
+| §2.4 / §2.6 `pollPush` / §2.8 剩余挂账决策收口 | **第 23 批** | §2.4 不设独立 `Future.get` 超时（工具自身超时 + ESC 中断 + `shutdownNow`）；§2.6 `pollPush` 不提供阻塞等待（唯一消费者在三个同步 RPC 前轮询，无独立消费线程）；§2.8 输出槽/命令表合并保留 v0.8 结构性专项；三处代码注释落口径，零行为变化；全量 2704 例不变；详见 [第 23 批报告](code-review-2026-12-17-批次23-剩余挂账决策收口.md) |
 | §2.3 轮次边界取消被吞 | **第 8 批** | 清零移到 `runOnce` 入口（1 个生产文件 + 1 条结构纪律测试）；红线测试一行未改、全绿 |
 | `flushGetStreamTail` 满队列挂死 / `drainPush` 无界消费 | **第 8 批** | 两个并发缺陷均为「先红后绿 TimeoutException」；详见第 8 批报告 §4 |
 | 分期分批 Code Review 第 1~8 批 | `299f580` … `git log -1` | 各报告「待启动 / 未修」字样均为当时快照，当前态一律以本文件为准 |

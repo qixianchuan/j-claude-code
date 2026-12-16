@@ -558,8 +558,11 @@ public final class HttpTransport implements Transport {
 
     /**
      * 取一条 server 主动推送(round 34 / notes/35 D2/D6):无则返回 {@code null},不阻塞。
-     * 供上层(McpClient)在轮询间隙消费 server 主动 requests/notifications;
-     * 阻塞式等待记录为开放项,本轮不做。
+     * 供上层(McpClient)在轮询间隙消费 server 主动 requests/notifications。
+     *
+     * <p><b>第 23 批决策</b>:不提供阻塞式等待。唯一消费者 {@code McpClient.drainPush()} 只在
+     * {@code callTool/readResource/getPrompt} 三个同步 RPC 入口前轮询,没有独立消费线程;
+     * 阻塞 API 无调用方,还会引入无界等待面,保留为已声明的取舍。
      *
      * <p>线程安全说明:不加实例锁——生产者(守护线程)与本方法统一依赖
      * {@link java.util.concurrent.ArrayBlockingQueue} 自身的并发控制,

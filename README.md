@@ -768,6 +768,7 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 | [docs/code-review-2026-12-16-批次20-斜杠命令测试基建与逐命令矩阵.md](docs/code-review-2026-12-16-批次20-斜杠命令测试基建与逐命令矩阵.md) | 批次20:§5.5 测试基建——伪断言行为化 + 逐命令矩阵 |
 | [docs/code-review-2026-12-16-批次21-文本前缀有界读取收口.md](docs/code-review-2026-12-16-批次21-文本前缀有界读取收口.md) | 批次21:AtMention / ProjectContext 文本前缀有界读取收口（§2.27） |
 | [docs/code-review-2026-12-16-批次22-resume路径解析与展示健壮性.md](docs/code-review-2026-12-16-批次22-resume路径解析与展示健壮性.md) | 批次22:`--resume` 相对路径 / 跨盘符 / 非法字符健壮性（§2.28） |
+| [docs/code-review-2026-12-17-批次23-剩余挂账决策收口.md](docs/code-review-2026-12-17-批次23-剩余挂账决策收口.md) | 批次23:§2.4 / §2.6 `pollPush` / §2.8 剩余挂账决策收口 |
 | [docs/OPEN-ITEMS.md](docs/OPEN-ITEMS.md) | **当前挂账单一来源**(待修项 / 待拍板决策 / 已收口) |
 
 ---

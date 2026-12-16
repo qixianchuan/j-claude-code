@@ -905,6 +905,9 @@ public final class AgentLoop {
                         break;
                     }
                     try {
+                        // 第 23 批决策(§2.4):不设独立的 future.get 超时。各工具自身有超时,
+                        // ESC 会中断本线程打断 get() 并在 finally 里 shutdownNow;强设统一上限
+                        // 会误杀 Task/Bash 等合法长任务,保留为已声明的 P3 取舍。
                         results[parallelIdx.get(k)] = futures.get(k).get();
                     } catch (java.util.concurrent.ExecutionException e) {
                         results[parallelIdx.get(k)] = ContentBlock.ToolResult.error(
