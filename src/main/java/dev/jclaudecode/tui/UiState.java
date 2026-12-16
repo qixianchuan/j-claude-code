@@ -22,7 +22,10 @@ import java.util.List;
  * 锁 {@code this};主线程渲染在 {@code synchronized(state)}(即同一把锁)下由
  * {@code Layout.compose} 遍历 toolEvents。此前 addToolEvent 锁 toolEvents 实例、
  * 渲染锁 state 实例,两把锁无互斥,并发压测(UiStateConcurrencyTest)复现了
- * {@link java.util.ConcurrentModificationException},已统一锁对象修复并锁定回归。</p>
+ * {@link java.util.ConcurrentModificationException},已统一锁对象修复并锁定回归。
+ * {@link #appendBlock(Block)} 直接改 {@code blocks}(ArrayList)与 {@code scroll},而渲染线程在
+ * {@code synchronized(state)} 下遍历 {@code blocks} —— <b>调用方必须持 {@code state} 锁</b>
+ * (Fullscreen 的各调用点均已 {@code synchronized (state)};第 17 批把该约定写进方法 Javadoc)。</p>
  *
  * <p><b>其它约定</b>:字段全部是 public 可变字段而非 getter/setter,因为这是
  * "渲染快照"式的内部数据结构,细粒度封装会带来大量样板代码却挡不住任何真正的并发问题。
@@ -159,6 +162,16 @@ public final class UiState {
      * 裁掉最旧的块不会造成越界。
      *
      * @param block 待追加的区块;为 {@code null} 会让列表含 null 元素并在渲染时 NPE
+     */
+    /**
+     * 追加一个消息区块(超过 {@link #MAX_BLOCKS} 时从头部丢弃最旧块),并把 {@code scroll} 置底。
+     *
+     * <p><b>调用方必须持有 {@code state} 锁</b>({@code synchronized (state)}):本方法直接改
+     * {@code blocks}(ArrayList)与 {@code scroll},而渲染线程在 {@code synchronized(state)} 下
+     * 由 {@code Layout.compose} 遍历 {@code blocks};不持锁调用会与渲染并发 →
+     * {@link java.util.ConcurrentModificationException} / 滚动位错乱。类注释「锁约定」同口径。
+     *
+     * @param block 待追加的区块(不得为 {@code null})
      */
     public void appendBlock(Block block) {
         blocks.add(block);

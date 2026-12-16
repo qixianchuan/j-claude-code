@@ -41,19 +41,14 @@ import java.util.UUID;
  * 按"跳过+警告"容错,且任何一次全量重写都会清掉 —— 这是 O(1) 追加换来的已知取舍
  * (此前每条消息全量重写是 O(n²) 写放大,长会话不可持续)。
  *
- * <p><b>会话目录命名规则</b>:{@code ~/.jcc/projects/<cwd-safe>/<sessionId>.jsonl},
- * 其中 {@code cwd-safe} 是把当前工作目录的绝对路径做
- * {@code replaceAll("[^A-Za-z0-9_.\\-]", "_")} 后的结果(按项目隔离转写文件,
- * 与官方 {@code ~/.claude/projects/} 的组织方式一致),{@code sessionId} 是随机 UUID。
- *
- * <p><b>已知缺陷(如实记录,未修)</b>:上面的"净化"规则把<u>所有非 ASCII 字符</u>
- * (包括中文、日文、西里尔字母等)一并替换成下划线(逐字符替换,一个字符一个下划线),
- * 因此路径中<u>仅</u>非 ASCII 部分不同的两个目录会<u>碰撞到同一个目录名</u>。
- * 例如 {@code D:/项目/甲} 与 {@code D:/项目/乙} 只有最后一个非 ASCII 字符不同,
- * 净化后却得到完全相同的目录名(差异字符各自变成一个下划线),于是两个项目的会话会混在同一个目录里,
- * {@link #listSessions(Path)} 也会把别项目的会话列出来、{@code --resume <id前缀>}
- * 甚至可能恢复错会话。修法方向:改成对原路径做 URL 安全编码或哈希摘要(如 SHA-256 前 16 位),
- * 而不是逐字符替换。未修的原因是它会改变已有会话文件的落盘位置,属于逻辑+数据迁移改动。
+ * <p><b>会话目录命名规则</b>:{@code ~/.jcc/projects/<cwd-key>/<sessionId>.jsonl},
+ * 其中 {@code cwd-key} 由 {@link #projectKey(Path)} 生成:可读 ASCII 前缀(绝对路径逐字符净化后
+ * 取末尾 40 字符)+ {@code -} + 绝对路径 SHA-256 前 16 位(notes/380 G66)。
+ * 哈希尾缀保证「仅非 ASCII 部分不同」的目录不再碰撞(旧实现逐字符替换会碰撞 —— 那是
+ * {@link #legacyProjectKey(Path)} 的历史键;旧键目录只做兼容读,{@link #listSessions(Path)}
+ * 与 {@code resume} 查找时新键目录在前、旧键目录在后)。{@code sessionId} 是随机 UUID。
+ * (第 17 批 §2.26:删除此前遗留的「已知缺陷(未修):非 ASCII 目录名碰撞」段 —— 该缺陷
+ * 已由 G66 修复,旧注释与实现不符。)
  *
  * <p><b>并发契约</b>:所有会改动 {@code messages} / {@code transcript} / {@code meta} 的
  * 公开方法都加了 {@code synchronized}(锁 {@code this}),因此单次调用是原子的;

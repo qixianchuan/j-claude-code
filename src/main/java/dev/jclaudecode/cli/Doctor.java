@@ -203,7 +203,21 @@ public final class Doctor {
 
     /** hooks 三层事件的规则条数(与实际加载同源;R488:未信任的项目层 hooks 会显式标注)。 */
     public static Item hooksCheck(Path cwd) {
-        SettingsManager.HooksSettings hooks = SettingsManager.loadHooks(cwd);
+        return hooksCheck(cwd, System.getenv());
+    }
+
+    /**
+     * 可注入环境变量表的版本(第 17 批 §2.26,11-01 复审 §5.5):
+     * {@code JCC_TRUST_PROJECT_HOOKS} 从 {@code env} 读(不再直读 {@code System.getenv()}),
+     * 且加载 hooks 与信任裁决用同一份 {@code env} 快照 —— 测试可直接注入 Map 断言信任开关,
+     * 生产路径 {@code Cli.doctorItems} 也传同一份 {@code env}。
+     *
+     * @param cwd 项目目录
+     * @param env 环境变量表;{@code null} 按空表处理
+     */
+    public static Item hooksCheck(Path cwd, Map<String, String> env) {
+        Map<String, String> safeEnv = env == null ? Map.of() : env;
+        SettingsManager.HooksSettings hooks = SettingsManager.loadHooks(cwd, safeEnv);
         int total = hooks.preToolUse().size() + hooks.postToolUse().size() + hooks.stop().size();
         String detail = "PreToolUse=" + hooks.preToolUse().size()
                 + " PostToolUse=" + hooks.postToolUse().size()
@@ -214,7 +228,7 @@ public final class Doctor {
         boolean untrusted = !SettingsManager.projectHooksAllowed(projectFile,
                 dev.jclaudecode.tool.ProjectTrust.trustFile(),
                 dev.jclaudecode.tool.ProjectTrust.parseTrustFlag(
-                        System.getenv("JCC_TRUST_PROJECT_HOOKS")));
+                        safeEnv.get("JCC_TRUST_PROJECT_HOOKS")));
         if (untrusted) {
             return new Item("hooks", Status.WARN, detail
                     + " · 项目层 hooks 未信任已跳过(/trust-hooks 授权)");

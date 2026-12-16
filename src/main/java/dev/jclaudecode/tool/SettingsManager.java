@@ -168,10 +168,23 @@ public final class SettingsManager {
      */
     public static HooksSettings loadHooks(Path cwd) {
         // 审查 round 488:项目层 hooks 随仓库分发,未经确认不得执行(供应链 RCE 面)
+        return loadHooks(cwd, System.getenv());
+    }
+
+    /**
+     * 带注入环境变量表的版本(第 17 批 §5.5):信任逃生口 {@code JCC_TRUST_PROJECT_HOOKS}
+     * 从 {@code env} 读,供 {@code /doctor} 用同一份环境快照完成加载与信任裁决,测试也可
+     * 直接注入 Map 而不改进程环境(此前 Doctor 直读 {@code System.getenv()},破坏可测口径)。
+     *
+     * @param cwd 工作目录
+     * @param env 环境变量表;{@code null} 按"未设置"处理
+     * @return 合并后的 hooks;文件缺失时为空配置(绝不是 null)
+     */
+    public static HooksSettings loadHooks(Path cwd, java.util.Map<String, String> env) {
         return loadHooks(dev.jclaudecode.JccPaths.globalSettingsForRead(),
                 dev.jclaudecode.JccPaths.projectSettingsForRead(cwd),
                 ProjectTrust.trustFile(),
-                ProjectTrust.parseTrustFlag(System.getenv("JCC_TRUST_PROJECT_HOOKS")));
+                ProjectTrust.parseTrustFlag(env == null ? null : env.get("JCC_TRUST_PROJECT_HOOKS")));
     }
 
     /**

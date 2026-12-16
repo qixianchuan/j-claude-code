@@ -123,6 +123,42 @@ class DoctorTest {
     }
 
     @Test
+    void hooksCheckHonorsInjectedTrustEnv() throws Exception {
+        // 第 17 批 §2.26（11-01 复审 §5.5）：Doctor 不再直读 System.getenv("JCC_TRUST_PROJECT_HOOKS")，
+        // 改由注入的 env 表驱动加载与信任裁决 —— 测试无需改进程环境即可断言信任开关。
+        Path projectSettings = JccPaths.projectSettingsFile(dir);
+        Files.createDirectories(projectSettings.getParent());
+        Files.writeString(projectSettings,
+                "{\"hooks\": {\"PreToolUse\": [{\"matcher\": \"Read\", \"command\": \"exit 2\"}]}}");
+        Path fakeHome = dir.resolve("home");
+        Files.createDirectories(fakeHome);
+        String prevHome = System.getProperty("jcc.home");
+        String prevTrust = System.getProperty("jcc.trust.file");
+        System.setProperty("jcc.home", fakeHome.toString());
+        System.setProperty("jcc.trust.file", dir.resolve("trust.json").toString());
+        try {
+            Doctor.Item untrusted = Doctor.hooksCheck(dir, Map.of());
+            assertEquals(Doctor.Status.WARN, untrusted.status(), "未信任的项目层 hooks 应标注 WARN");
+            assertTrue(untrusted.detail().contains("未信任已跳过"), untrusted.detail());
+
+            Doctor.Item trusted = Doctor.hooksCheck(dir, Map.of("JCC_TRUST_PROJECT_HOOKS", "1"));
+            assertEquals(Doctor.Status.OK, trusted.status(), "注入环境变量放行后应合并项目层 hooks");
+            assertTrue(trusted.detail().contains("PreToolUse=1"), trusted.detail());
+        } finally {
+            if (prevHome == null) {
+                System.clearProperty("jcc.home");
+            } else {
+                System.setProperty("jcc.home", prevHome);
+            }
+            if (prevTrust == null) {
+                System.clearProperty("jcc.trust.file");
+            } else {
+                System.setProperty("jcc.trust.file", prevTrust);
+            }
+        }
+    }
+
+    @Test
     void extensionCheckCountsLoadedSkills() throws Exception {
         Doctor.Item empty = Doctor.extensionCheck(dir);
         assertEquals(Doctor.Status.WARN, empty.status(), "一个扩展都没有时给出提示");

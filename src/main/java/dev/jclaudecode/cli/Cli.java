@@ -1915,7 +1915,7 @@ public final class Cli {
         String home = env.get("JCC_HOME");
         items.add(Doctor.layoutCheck(cwd, env, home != null && !home.isBlank()));
         items.add(Doctor.settingsCheck(cwd));
-        items.add(Doctor.hooksCheck(cwd));
+        items.add(Doctor.hooksCheck(cwd, env));
         items.add(Doctor.extensionCheck(cwd));
         items.add(Doctor.mcpCheck(cwd, mcpConnected));
         items.add(Doctor.sessionsCheck(cwd));
