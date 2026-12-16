@@ -76,7 +76,7 @@
 
 | 项 | 结论 |
 |---|---|
-| 编译告警 | `mvn -B test` 全量编译通过，无新增 warning / deprecation / unchecked（与基线日志一致） |
+| 编译告警 | 全量编译通过；fresh worktree 预推送门禁日志里的 9 条 javac 告警（try-with-resources 资源未托管 3：`AnthropicProvider` / `OpenAICompatProvider` / `SessionTest` 各 1；已过时 API 2：`OAuthIntegrationTest`；测试内 `HttpClient` 未关闭 4：`HttpTransportIntegrationTest`）全部位于**本轮未改动**的既有文件；本轮改动与新增的文件 **0 新增告警** |
 | `BoundedBodyHandlers.ofString()` | 仍被 ModelDiscovery、OAuthFlow×2、`HttpTransport.close()` 的 DELETE 使用；`BoundedReadsDisciplineTest` 5 例绿，未触发「第二份实现」 |
 | `WithRetry` 超限短路 | `ResponseBodyTooLargeException` 被直接抛出（不套 `HttpClient` 解包层），`instanceof` 判定仍命中；`WithRetryTest` 绿 |
 | 跳过用例数 | 全量 4 个跳过 = 平台条件（2 例 `@DisabledOnOs(WINDOWS)` + 大小写敏感文件系统 1 例 + 符号链接权限 1 例）。本机首次跑出 5 个跳过是环境差：PATH 无 git 时 `CliGitContextTest` 按设计 `assumeTrue` 跳过；把 git 加入 PATH 后 2/2 通过、回到 4 个跳过 |
