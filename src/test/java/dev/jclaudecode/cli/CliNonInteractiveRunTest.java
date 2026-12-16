@@ -414,6 +414,46 @@ class CliNonInteractiveRunTest {
                 "stderr 应说明模型来源;err=" + resumed.err());
     }
 
+    /**
+     * 第 22 批:USAGE 写明 {@code --resume <会话ID或路径>},相对路径必须可用。
+     * 旧实现把相对路径直接交给 {@code cwd.relativize(relative)},抛
+     * {@code IllegalArgumentException: 'other' is a different type of Path} → 恢复失败。
+     */
+    @Test
+    void resumeByRelativePathRunsHeadlesslyAndAppends() throws IOException {
+        TestProvider provider = new TestProvider(false);
+        inject(provider, new java.util.ArrayList<>());
+
+        Run first = runCli("-p", "第一轮:建立会话");
+        assertEquals(0, first.code(), "err=" + first.err());
+        Path transcript = transcriptOf(first.err()).toAbsolutePath().normalize();
+        Path cwd = Path.of("").toAbsolutePath().normalize();
+        String relative = cwd.relativize(transcript).toString();
+        assertFalse(Path.of(relative).isAbsolute(), "前提:构造的应是相对路径: " + relative);
+
+        Run second = runCli("--resume", relative, "-p", "第二轮:用相对路径续跑");
+
+        assertEquals(0, second.code(), "相对路径恢复应成功;err=" + second.err());
+        assertTrue(second.err().contains("[恢复]"), "err=" + second.err());
+        assertEquals(2, provider.mainCalls, "两轮应各触发一次主调用");
+        Session resumed = Session.resume(transcript);
+        assertEquals(4, resumed.messages().size(),
+                "相对路径续跑应追加到原会话(user+assistant),而不是失败或新建");
+    }
+
+    /** 第 22 批:非法路径字符(所有平台都用 NUL)应报「无效的会话路径」而不是裸异常文案。 */
+    @Test
+    void resumeInvalidPathReturnsOneWithReadableMessage() {
+        inject(new TestProvider(false), new java.util.ArrayList<>());
+
+        Run r = runCli("--resume", "bad\u0000name.jsonl", "-p", "续跑");
+
+        assertEquals(1, r.code(), "err=" + r.err());
+        assertTrue(r.err().contains("无效的会话路径"),
+                "应给出可读的路径错误,实际 err=" + r.err());
+        assertEquals("", r.out().strip(), "失败路径不得产出 stdout JSON");
+    }
+
     /** 未给 {@code -p} 也未给 {@code --resume} 时会走 {@code interactive()};本类不驱动它,只钉住参数错误的边界。 */
     @Test
     void unknownArgumentReturnsTwoWithoutTouchingProvider() {

@@ -1756,6 +1756,61 @@ public final class Cli {
         return printPrompt != null ? ResumeMode.HEADLESS : ResumeMode.INTERACTIVE;
     }
 
+    /**
+     * 解析 {@code --resume} 的转写路径(第 22 批)。
+     *
+     * <p>此前直接 {@code Path.of(sessionIdArg)}:相对路径(如 {@code --resume a/s.jsonl}
+     * 或 {@code --resume s.jsonl})得到相对 Path,随后 {@code cwd(absolute).relativize(relative)}
+     * 抛 {@code IllegalArgumentException: 'other' is a different type of Path} → 用户按
+     * USAGE 写相对路径一定恢复失败。现在相对路径按 cwd 解析并规范化成绝对路径;非法路径字符
+     * (Windows {@code * ? "} / NUL 等)转成可读 IOException,不再把原始异常文案甩给用户。
+     *
+     * <p>不含分隔符且不以 {@code .jsonl} 结尾的参数仍按会话 id 前缀在本项目会话里匹配。
+     *
+     * @param sessionIdArg {@code --resume} 参数(id 前缀或文件路径)
+     * @param cwd          当前工作目录(用于解析相对路径与按 id 查会话)
+     * @return 规范化后的绝对转写文件路径
+     * @throws IOException 非法路径或按 id 未找到匹配会话
+     */
+    static Path resolveSessionTranscript(String sessionIdArg, Path cwd) throws IOException {
+        if (sessionIdArg.contains("/") || sessionIdArg.contains("\\") || sessionIdArg.endsWith(".jsonl")) {
+            try {
+                Path given = Path.of(sessionIdArg);
+                Path base = cwd.toAbsolutePath().normalize();
+                return (given.isAbsolute() ? given : base.resolve(given)).toAbsolutePath().normalize();
+            } catch (java.nio.file.InvalidPathException e) {
+                throw new IOException("无效的会话路径: " + sessionIdArg + " (" + e.getReason() + ")", e);
+            }
+        }
+        List<Path> sessions = Session.listSessions(cwd);
+        return sessions.stream()
+                .filter(p -> p.getFileName().toString().startsWith(sessionIdArg))
+                .findFirst()
+                .map(p -> p.toAbsolutePath().normalize())
+                .orElseThrow(() -> new IOException("未找到匹配的会话: " + sessionIdArg));
+    }
+
+    /**
+     * 恢复会话时 stderr 展示用的路径:尽量相对 cwd,跨盘符/不同根时退回绝对路径(第 22 批)。
+     *
+     * <p>原先直接 {@code cwd.relativize(transcriptFile)}:Windows 下从 C: 恢复 D: 的
+     * 会话文件会抛 {@code IllegalArgumentException: 'other' has different root} → 整个恢复
+     * 失败;展示用路径不该阻断恢复。
+     *
+     * @param cwd            当前工作目录
+     * @param transcriptFile 已解析的转写文件绝对路径
+     * @return 相对 cwd 的路径;无法相对化(跨盘符)时返回规范化的绝对路径
+     */
+    static String displaySessionPath(Path cwd, Path transcriptFile) {
+        Path base = cwd.toAbsolutePath().normalize();
+        Path file = transcriptFile.toAbsolutePath().normalize();
+        try {
+            return base.relativize(file).toString();
+        } catch (IllegalArgumentException e) {
+            return file.toString();
+        }
+    }
+
     /** resume 公共前置的产物:恢复好的会话 + 解析好的 provider。 */
     private record ResumedSession(Session session, ChatProvider provider) {
     }
@@ -1766,18 +1821,9 @@ public final class Cli {
      */
     private static ResumedSession openResumedSession(String sessionIdArg, Path cwd, String modelOverride)
             throws IOException {
-        Path transcriptFile;
-        if (sessionIdArg.contains("/") || sessionIdArg.contains("\\") || sessionIdArg.endsWith(".jsonl")) {
-            transcriptFile = Path.of(sessionIdArg);
-        } else {
-            List<Path> sessions = Session.listSessions(cwd);
-            transcriptFile = sessions.stream()
-                    .filter(p -> p.getFileName().toString().startsWith(sessionIdArg))
-                    .findFirst()
-                    .orElseThrow(() -> new IOException("未找到匹配的会话: " + sessionIdArg));
-        }
-        // 路径可读(notes/75 D1):用 cwd.relativize 转相对路径
-        String displayPath = cwd.relativize(transcriptFile).toString();
+        Path transcriptFile = resolveSessionTranscript(sessionIdArg, cwd);
+        // 路径可读(notes/75 D1):优先转相对路径;跨盘符退回绝对路径,不让展示逻辑阻断恢复
+        String displayPath = displaySessionPath(cwd, transcriptFile);
         Session session = Session.resume(transcriptFile);
         int msgs = session.messages().size();
         int compacts = session.compactions().size();
