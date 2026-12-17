@@ -7,7 +7,7 @@
 用纯 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态**:v0.8 · 0.8.0 · 2710 个测试(2706 通过 / 4 跳过)· 430 份笔记 · 原生 exe 57.4MB(0.5.0 产物,热启 47-70ms)
+> **项目状态**:v0.8 · 0.8.0 · 2713 个测试(2709 通过 / 4 跳过)· 430 份笔记 · 原生 exe 57.4MB(0.5.0 产物,热启 47-70ms)
 > 这是一个**文档先行、学习驱动**的项目:需求见 [SRS](docs/srs.md),设计决策见 [ADR](docs/design/),
 > 输入来源见[学习笔记](docs/notes/),逐轮明细见[工程记录](docs/工程记录-迭代过程.md)。
 
@@ -138,7 +138,7 @@ cd j-claude-code
 # 构建 JAR(约 5.30MB,实测 5,296,585 B)
 ./mvnw -q -DskipTests package
 
-# 运行测试(当前 2710 用例:2706 通过 / 4 跳过;含覆盖率门禁)
+# 运行测试(当前 2713 用例:2709 通过 / 4 跳过;含覆盖率门禁)
 ./mvnw test
 ```
 
@@ -227,6 +227,8 @@ java -jar target/jcc.jar -p "任务描述" --model gpt-4o-mini
 ```
 
 **输出格式**:标准输出为 JSON,包含 messages、tokens、duration 等字段。
+
+`--serve` 模式(本地 HTTP SSE 服务)在收到 SIGINT/SIGTERM 时会停止接收新请求，并给在途 `/run` 最多 10 秒完成并写入会话；超时才强制停止并打印警告。
 
 ### 斜杠命令
 
@@ -331,7 +333,6 @@ java -jar target/jcc.jar --model gpt-4o-mini
 | 权限规则只支持 `Tool` / `Tool(精确串)` / `Tool(前缀 *)` | `bash -lc "…"` 这类 wrapper 里的命令不好写规则 | 不剥 wrapper,规则需按原样写。复合命令(`&&` / `&` / `\|` / `;` / 换行)是**会拆段逐段校验**的,引号内的连接符是参数数据、不拆段;含重定向也会降级 |
 | **路径规则按字面大小写匹配**(工具名与 Bash 命令不敏感) | Windows / macOS 上 `deny=["Read(./.env)"]` **拦不住** `.ENV`、`.Env` —— 同一份文件 | 这是刻意的:Linux 上路径大小写有语义,改成不敏感会**扩大** deny 覆盖面(误伤 `Config.java` vs `config.java`),比规则失效更糟。**在不敏感文件系统上请写前缀形态** `deny=["Read(*.env)"]`,或同时列出大写变体 |
 | **只读 Bash 对含 `$` / `'` / `"` 的命令一律要确认** | `cat $HOME\notes.txt`、`grep "foo" src` 这类合法只读命令也会落到确认 | 引号与变量展开会让「按空白分词后 token 字面 = shell 语义」的前提失真:字面 `$HOME/x` 不以 `~` / `/` / 盘符开头,词法探不到,而真正执行的 shell 会展开它。黑名单天然补不完,故宁可多问一次(R519,notes/428)。反斜杠仅在 POSIX 降级——Windows 上是路径分隔符,`cat .\notes.txt` 仍免确认 |
-| `--serve` 没有优雅停机 | 只能靠进程信号结束 | 全仓没有注册任何 shutdown hook,Ctrl+C 或 `kill` 时不保证把在途会话写盘 |
 | 项目层 `hooks` 需显式信任才生效 | 别人 clone 仓库后 hooks 静默不跑 | 这是有意的:仓库不能分发自动执行的 hook。跑 `/trust-hooks`(两步:先预览,再 confirm)后才生效 |
 | **信任门只管"可执行"内容,不管"提示词"内容** | clone 陌生仓库后,它的 skills / commands / `JCC.md` 会**直接进入上下文** | 见下方展开说明 —— 这是 clone 前最该知道的一条 |
 | `WebFetch` 默认拒绝环回/私网地址 | 抓 `localhost`、`127.0.0.1`、内网地址会被拒 | SSRF 护栏。确需抓取时设 `JCC_WEBFETCH_ALLOW_PRIVATE=1` 或 `jcc.webfetch.allowPrivate=1` |
@@ -341,7 +342,7 @@ java -jar target/jcc.jar --model gpt-4o-mini
 
 ### 覆盖率不等于验证
 
-本轮 2710 个测试用例中，2706 个通过、4 个跳过，JaCoCo 全包覆盖率门禁为 75%。在 2026-10-01 那轮审查中
+本轮 2713 个测试用例中，2709 个通过、4 个跳过，JaCoCo 全包覆盖率门禁为 75%。在 2026-10-01 那轮审查中
 仍发现一个让**所有** Anthropic 流式工具调用拿不到参数的缺陷(`e305787`):
 
 `AnthropicProvider` 把 `content_block_start` 里的 `input:{}`(官方文档明示是**占位符**)
@@ -739,6 +740,7 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 
 | 文档 | 说明 |
 |---|---|
+| [CHANGELOG.md](CHANGELOG.md) | 版本更新日志（按 tag 汇总） |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 架构总览:分层、数据流、并发模型、不变量 |
 | [docs/srs.md](docs/srs.md) | SRS 需求规格说明书(功能需求 + 非功能需求) |
 | [docs/开发指南.md](docs/开发指南.md) | 开发者手册:构建/测试/扩展教程 |
@@ -771,13 +773,14 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 | [docs/code-review-2026-12-17-批次23-剩余挂账决策收口.md](docs/code-review-2026-12-17-批次23-剩余挂账决策收口.md) | 批次23:§2.4 / §2.6 `pollPush` / §2.8 剩余挂账决策收口 |
 | [docs/code-review-2026-12-17-批次24-CLI路径参数非法字符健壮性.md](docs/code-review-2026-12-17-批次24-CLI路径参数非法字符健壮性.md) | 批次24:CLI 路径参数非法字符健壮性——`--system-prompt` / `--json-schema` / `/export`（§2.29） |
 | [docs/code-review-2026-12-17-批次25-diff当前文件超大跳过整读.md](docs/code-review-2026-12-17-批次25-diff当前文件超大跳过整读.md) | 批次25:`/diff` 当前文件超 10MB 跳过整读（§2.30） |
+| [docs/改进记录-2026-12-17-发布后质量收口与serve优雅停机.md](docs/改进记录-2026-12-17-发布后质量收口与serve优雅停机.md) | 第26批:发布后文档/告警收口 + `--serve` 优雅停机 + CHANGELOG/Wrapper 校验 |
 | [docs/OPEN-ITEMS.md](docs/OPEN-ITEMS.md) | **当前挂账单一来源**(待修项 / 待拍板决策 / 已收口) |
 
 ---
 
 ## 路线图
 
-- **v0.8（当前）**: 在 v0.7 全量功能面基础上完成第 1~25 批分期 Code Review（代码技术挂账清零；2710 测试 / 85.8% 指令覆盖率）
+- **v0.8（当前）**: 在 v0.7 全量功能面基础上完成第 1~25 批分期 Code Review（代码技术挂账清零；当前 2713 测试 / 85.8% 指令覆盖率）
 - **v0.7**: ✅ 全屏 TUI ✅ GraalVM 原生构建 ✅ MCP(stdio/HTTP,含动态 tools/list_changed) ✅ plan mode ✅ 并行工具执行 ✅ 错误自动重试 ✅ steer 插话 ✅ /rewind 回退 ✅ /goal 持续执行 ✅ task 子代理(串行/并行/自定义角色) ✅ Skills/自定义命令 ✅ 长期记忆 ✅ 模型发现 ✅ 生命周期 hooks(六事件,项目层需 /trust-hooks) ✅ 文件检查点 /restore ✅ 图片输入 ✅ WebSearch/WebFetch ✅ Todo ✅ Bash 后台任务 ✅ 无头三格式 ✅ OAuth state CSRF ✅ 无头三格式+--continue+--json-schema ✅ --serve HTTP SSE
 - **后续**: native exe 待真实终端重建(`scripts/release.sh native`) / 打包签名 / 候选池(worktree 隔离、statusline/output-styles、MCP server→client 响应、剪贴板图片) / dogfooding 全链路补验
 

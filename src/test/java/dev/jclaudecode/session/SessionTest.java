@@ -50,6 +50,7 @@ class SessionTest {
                 java.nio.file.StandardOpenOption.CREATE,
                 java.nio.file.StandardOpenOption.WRITE);
              var lock = ch.lock()) {
+            assertTrue(lock.isValid(), "应持有排它锁");
             // 锁期间 add:快路径 tryLock(sidecar)必失败 → 退化全量重写
             s.add(Message.userText("m1"));
         }

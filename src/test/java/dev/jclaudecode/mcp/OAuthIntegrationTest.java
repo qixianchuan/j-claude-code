@@ -140,7 +140,8 @@ class OAuthIntegrationTest {
         try {
             String endpoint = "http://127.0.0.1:" + errorServer.getAddress().getPort() + "/token";
             IOException ex = assertThrows(IOException.class,
-                    () -> OAuthFlow.exchangeCode(endpoint, "my-client", "bad-code", "verifier"),
+                    () -> OAuthFlow.exchangeCode(endpoint, "my-client", "bad-code", "verifier",
+                            "http://127.0.0.1/callback"),
                     "HTTP 400 应抛 IOException");
             assertTrue(ex.getMessage().contains("400"),
                     "IOException 应含 HTTP 状态码 400: " + ex.getMessage());
@@ -155,7 +156,8 @@ class OAuthIntegrationTest {
         try {
             String endpoint = "http://127.0.0.1:" + tokenServer.getAddress().getPort() + "/token";
             OAuthTokenManager manager = new OAuthTokenManager(endpoint, "my-client");
-            OAuthFlow.TokenPair initial = OAuthFlow.exchangeCode(endpoint, "my-client", "code", "verifier");
+            OAuthFlow.TokenPair initial = OAuthFlow.exchangeCode(endpoint, "my-client", "code", "verifier",
+                    "http://127.0.0.1/callback");
             manager.startToken(initial);
             String bearer = manager.getBearerToken();
             assertEquals("mgr-access-xyz", bearer, "getBearerToken 应返回 access_token");
@@ -239,7 +241,8 @@ class OAuthIntegrationTest {
     @ResourceLock(Resources.SYSTEM_PROPERTIES)
     void exchangeCodeStalledResponseBodyIsBoundedByIdleWatchdog() throws Exception {
         assertStalledBodyBoundedByIdleWatchdog(endpoint ->
-                OAuthFlow.exchangeCode(endpoint, "my-client", "auth-code", "verifier"));
+                OAuthFlow.exchangeCode(endpoint, "my-client", "auth-code", "verifier",
+                        "http://127.0.0.1/callback"));
     }
 
     @Test

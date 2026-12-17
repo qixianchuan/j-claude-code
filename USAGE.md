@@ -303,4 +303,4 @@ java -jar target/jcc.jar --dangerously-skip-permissions
 - 模型别名表(opus/sonnet/haiku)未实现,直接透传给端点
 - Windows 下 PowerShell 不支持 `-la` 等 POSIX 选项,请用 `ls` 或 `dir`
 - sensenova 等免费端点有 429 限流,大任务可能超时
-- MCP / hooks / plan mode / 多 agent 均已支持(v0.7 范围已落地;用法见 README 与 docs/srs.md)
+- MCP / hooks / plan mode / 多 agent 均已支持(全量功能清单见 README 状态行;用法见 README 与 docs/srs.md)

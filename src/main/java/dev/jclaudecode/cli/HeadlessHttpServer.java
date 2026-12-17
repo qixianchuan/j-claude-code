@@ -11,7 +11,6 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 无头 HTTP SSE 服务(notes/329,学自 soloncode-ref run-headless-mode-http.md 的 /web/run 口径):
@@ -51,8 +50,13 @@ public final class HeadlessHttpServer {
      * "停止服务"变得不可控。两把锁各管一件事:this 管 server/pool 生命周期,execLock 管执行串行。
      */
     private final Object execLock = new Object();
+    private final Object runMonitor = new Object();
     private HttpServer server;
     private ExecutorService pool;
+    /** 停机中为 true：拒绝新的 /run，已有 /run 计入 activeRuns 供 stopGracefully 等待。 */
+    private volatile boolean stopping;
+    /** 已通过校验、尚未完成的 /run 数（由 runMonitor 保护）。 */
+    private int activeRuns;
 
     public HeadlessHttpServer(String token, Executor executor) {
         this.token = token;
@@ -78,6 +82,7 @@ public final class HeadlessHttpServer {
             throw new IllegalStateException("HTTP 服务已在运行(端口 " + server.getAddress().getPort() + "),先 stop() 再 start()");
         }
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
+        stopping = false;
         server.createContext("/health", this::handleHealth);
         server.createContext("/run", this::handleRun);
         // 虚拟线程池:每请求一线程;执行器内部自带串行守卫。
@@ -91,6 +96,7 @@ public final class HeadlessHttpServer {
     }
 
     public synchronized void stop() {
+        stopping = false;
         if (server != null) {
             server.stop(0);
             server = null;
@@ -100,6 +106,63 @@ public final class HeadlessHttpServer {
             // 请求是预期行为;若在此等待,stop 又会被长任务拖住,等于白分离 execLock。
             pool.shutdownNow();
             pool = null;
+        }
+    }
+
+    /**
+     * 优雅停机：先拒绝新的 /run，等待已在校验后开始的在途 /run 完成（最多 {@code graceMillis}），
+     * 再执行 {@link #stop()} 立即收尾。用于 JVM shutdown hook（SIGINT/SIGTERM），让在途
+     * {@code runOnce} 有机会把会话落盘；超时后仍强制中断并返回 {@code false}。
+     *
+     * @param graceMillis 最长等待毫秒数（<=0 表示不等待，等价于 stop）
+     * @return true=所有在途请求都在宽限期内结束；false=超时（已继续强制停止）
+     */
+    public boolean stopGracefully(long graceMillis) {
+        synchronized (this) {
+            if (server == null && pool == null) {
+                return true;
+            }
+            stopping = true;
+        }
+        boolean drained;
+        long deadline = System.nanoTime() + Math.max(0L, graceMillis) * 1_000_000L;
+        synchronized (runMonitor) {
+            while (activeRuns > 0) {
+                long remainingMs = (deadline - System.nanoTime()) / 1_000_000L;
+                if (remainingMs <= 0) {
+                    break;
+                }
+                try {
+                    runMonitor.wait(remainingMs);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+            drained = activeRuns == 0;
+        }
+        stop();
+        return drained;
+    }
+
+    private boolean enterRun() {
+        synchronized (runMonitor) {
+            if (stopping) {
+                return false;
+            }
+            activeRuns++;
+            return true;
+        }
+    }
+
+    private void exitRun() {
+        synchronized (runMonitor) {
+            if (activeRuns > 0) {
+                activeRuns--;
+            }
+            if (activeRuns == 0) {
+                runMonitor.notifyAll();
+            }
         }
     }
 
@@ -122,10 +185,22 @@ public final class HeadlessHttpServer {
             respond(ex, 401, "{\"error\":\"unauthorized\"}");
             return;
         }
+        if (!enterRun()) {
+            respond(ex, 503, "{\"error\":\"server stopping\"}");
+            return;
+        }
+        try {
+            handleRunInner(ex);
+        } finally {
+            exitRun();
+        }
+    }
+
+    private void handleRunInner(HttpExchange ex) throws IOException {
         JsonNode body;
         try {
             // R504:请求体限量读 —— /run 只需要 prompt 与少量配置,1MB 绰绰有余;
-            // 此前 readAllBytes 无上限,失控客户端(或被利用的脚本)可用巨包撑爆堆。
+            // 此前 readAllBytes 无上限,失控客户端或被利用的脚本可用巨包撑爆堆。
             // 第 8 批:字节级有界读取统一走 BoundedReads;本处保留「超限回 413」语义。
             dev.jclaudecode.net.BoundedReads.CappedBytes bounded =
                     dev.jclaudecode.net.BoundedReads.readAtMost(ex.getRequestBody(), MAX_BODY_BYTES);

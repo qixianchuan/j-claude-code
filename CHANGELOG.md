@@ -1,0 +1,25 @@
+# 更新日志
+
+本项目在 `0.x` 阶段按 `v0.x.0` 逐级递增发布；逐批审查报告见 `docs/code-review-*.md`，
+当前挂账以 [docs/OPEN-ITEMS.md](docs/OPEN-ITEMS.md) 为唯一来源。
+
+## [Unreleased]（下一版 0.9.0 候选）
+
+- `--serve` 优雅停机：SIGINT/SIGTERM 时停止接收新 `/run`，给在途请求最多 10 秒完成并写入会话，超时才强制停止（`HeadlessHttpServer.stopGracefully`）。
+- 当前态文档版本一致性守护：`VersionE2eTest` 校验 `pom.xml` / `Cli.VERSION` / README / README.en / USAGE / SRS / OPEN-ITEMS / 工程记录口径一致。
+- 消除 11 条 javac `-Xlint:all` 告警（3 条主源码 + 8 条测试代码），清理 0.8.0 后残留的文档测试数/版本亮点文案。
+- 测试 2713 例（2709 通过 / 4 跳过）；新增 `CHANGELOG.md`、Maven Wrapper SHA-256 校验。
+
+## [0.8.0] — 2026-12-17
+
+- 第 1~25 批分期 Code Review 收口：代码技术挂账清零（取消边界、有界读取、路径健壮性、`/diff` 当前文件大文件保护、CLI 路径参数非法字符等）。
+- 测试 2710 例（2706 通过 / 4 跳过），JaCoCo 指令覆盖率 85.8%。
+- 版本号由 0.7.0 推进至 0.8.0（`pom.xml` = `Cli.VERSION`），发布物由 `scripts/release.sh` 生成到 `dist/jcc-0.8.0/`。
+
+## [0.7.0] — 2026-10-02
+
+- 全屏 TUI、MCP（stdio/HTTP，含动态 tools/list_changed）、生命周期 hooks 六事件、WebSearch/WebFetch、`/goal` `/sessions` `/tasks`、无头三格式 + `--serve` 等能力面落地；完整清单见 README 路线图。
+
+## 更早版本
+
+- `v0.4.0`、`v0.5.0`、`v0.6.0` 见仓库 tags 与 [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md)。

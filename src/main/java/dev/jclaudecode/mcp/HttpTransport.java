@@ -1078,10 +1078,9 @@ private String readSseForResponse(String sseBody) throws IOException {
                 // §2.1/第 13 批(OPEN-ITEMS §2.22):此处响应体被忽略 —— 用 ofInputStream 拿到
                 // 响应头后立即关流,不等对端把 body 发完(旧 ofString 形态若对端发完头后停住
                 // 不发完 body 会把 close() 同步挂起);DELETE 的失败一律由外层 catch 吞掉。
-                try (InputStream ignoredBody = http.send(builder.build(),
-                        java.net.http.HttpResponse.BodyHandlers.ofInputStream()).body()) {
-                    // 只借响应头完成会话终止,响应体无消费价值,立即关流归还连接
-                }
+                // 只借响应头完成会话终止,响应体无消费价值,立即关流归还连接
+                http.send(builder.build(),
+                        java.net.http.HttpResponse.BodyHandlers.ofInputStream()).body().close();
             } catch (Exception ignored) {
                 // 会话终止失败不阻塞退出
             }

@@ -126,6 +126,9 @@ public final class Cli {
     /** 版本号单一来源:与 pom.xml <version> 同步(0.5.0,notes/358 版本推进轮)。 */
     static final String VERSION = "0.8.0";
 
+    /** `--serve` 优雅停机的宽限期：SIGINT/SIGTERM 时等待在途 /run 完成并落盘的上限。 */
+    static final long SERVE_SHUTDOWN_GRACE_MS = 10_000L;
+
     /**
      * 纯函数参数解析(notes/33 D3):无 IO、无 System.err,全部结果放进 {@link CliConfig}。
      * 便于单测全分支;IO 留在 {@link #run} 消费。
@@ -402,8 +405,15 @@ public final class Cli {
                                     }
                                 }
                             }).finalText());
+            Thread shutdownHook = new Thread(() -> {
+                if (!server.stopGracefully(SERVE_SHUTDOWN_GRACE_MS)) {
+                    System.err.println("[警告] HTTP 服务关闭宽限期已到(" + SERVE_SHUTDOWN_GRACE_MS
+                            + "ms),仍有在途请求未完成,已强制停止");
+                }
+            }, "jcc-serve-shutdown");
             try {
                 int port = server.start(0);
+                Runtime.getRuntime().addShutdownHook(shutdownHook);
                 System.err.println("HTTP SSE 服务已启动: http://127.0.0.1:" + port
                         + " (/run POST {\"prompt\":...}, Authorization: Bearer <JCC_HTTP_TOKEN>; /health 探活)");
                 Thread.currentThread().join(); // 服务长驻:主线程挂起,进程由 kill/SIGINT 结束
@@ -417,6 +427,13 @@ public final class Cli {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return 130;
+            } finally {
+                try {
+                    Runtime.getRuntime().removeShutdownHook(shutdownHook);
+                } catch (IllegalStateException ignored) {
+                    // JVM 已在停机流程中：hook 正在/已经执行，无需移除
+                }
+                server.stop();
             }
         }
         return interactive(provider, tools, gate, session, cwd, bypass, planAtStartup,
@@ -2648,7 +2665,7 @@ public final class Cli {
     static void help(PrintStream out) {
         out.println("jClaudeCode " + version() + " —— 终端 AI 编程助手(Java)");
         out.println();
-        out.println("v0.7 亮点:全屏 TUI · MCP 动态工具+信任门 · hooks 六事件 · WebSearch/WebFetch · /goal /sessions /tasks · 无头三协议+--serve");
+        out.println("亮点:全屏 TUI · MCP 动态工具+信任门 · hooks 六事件 · WebSearch/WebFetch · /goal /sessions /tasks · 无头三协议+--serve");
         out.println("           · BashTool 耗时显示 · Session 路径可读 · 空工具调用可用列表提示");
         out.println();
         out.println("用法:");

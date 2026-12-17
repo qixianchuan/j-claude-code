@@ -65,4 +65,37 @@ class VersionE2eTest {
         assertEquals(m.group(1), Cli.VERSION,
                 "Cli.VERSION 应与 pom.xml 版本一致(手工同步守护,notes/198 G24)");
     }
+
+    /** 当前态文档的版本口径必须与 Cli.VERSION 同步，防止发布后残留上一版本文案。 */
+    @Test
+    void currentStatusDocsMatchCliVersion() throws Exception {
+        String version = Cli.VERSION;
+        int lastDot = version.lastIndexOf('.');
+        String minorTag = "v" + (lastDot > 0 ? version.substring(0, lastDot) : version);
+
+        String readmeStatus = lineContaining("README.md", "**项目状态**");
+        assertTrue(readmeStatus.contains(minorTag) && readmeStatus.contains(version),
+                "README 状态行应同步版本 " + minorTag + " / " + version + ": " + readmeStatus);
+        String readmeEnStatus = lineContaining("README.en.md", "**Status**");
+        assertTrue(readmeEnStatus.contains(minorTag) && readmeEnStatus.contains(version),
+                "README.en 状态行应同步版本 " + minorTag + " / " + version + ": " + readmeEnStatus);
+        String usageVersion = lineContaining("USAGE.md", "> 版本:");
+        assertTrue(usageVersion.contains(version), "USAGE 版本行应同步 " + version + ": " + usageVersion);
+        String srsStatus = lineContaining("docs/srs.md", "> 状态:");
+        assertTrue(srsStatus.contains(version), "SRS 状态行应同步 " + version + ": " + srsStatus);
+        String openItemsVersion = lineContaining("docs/OPEN-ITEMS.md", "| 版本 |");
+        assertTrue(openItemsVersion.contains(version), "OPEN-ITEMS 版本行应同步 " + version + ": " + openItemsVersion);
+        String engineering = Files.readString(Path.of("docs/工程记录-迭代过程.md"), StandardCharsets.UTF_8);
+        assertTrue(engineering.contains("版本 **" + version + "**"),
+                "工程记录当前位置应同步版本 **" + version + "**");
+    }
+
+    private static String lineContaining(String relativePath, String marker) throws Exception {
+        Path file = Path.of(relativePath).toAbsolutePath();
+        assertTrue(Files.exists(file), "应存在文档: " + file);
+        return Files.readAllLines(file, StandardCharsets.UTF_8).stream()
+                .filter(line -> line.contains(marker))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("未找到含 " + marker + " 的行: " + relativePath));
+    }
 }

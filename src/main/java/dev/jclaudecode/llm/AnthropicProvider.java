@@ -318,8 +318,8 @@ public final class AnthropicProvider implements ChatProvider {
         try {
             EventStreamGuard.requireEventStream(response);
         } catch (StreamIncompleteException e) {
-            try (InputStream leak = response.body()) {
-                // 仅关闭;不消费(拦截页内容无价值)
+            try {
+                response.body().close(); // 仅关闭;不消费(拦截页内容无价值)
             } catch (IOException ignored) {
                 // 关不上:连接最终由 HttpClient 空闲回收
             }

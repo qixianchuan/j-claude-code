@@ -192,6 +192,7 @@ class HttpTransportIntegrationTest {
         // pollPush 可取到(通知 + 带 id 的请求两条)。
         HttpTransport transport = newTransport();
         try (McpClient client = McpClient.connect(transport, "fake-http")) {
+            assertNotNull(client, "connect 应返回客户端");
             // connect 完成 initialize + tools/list + initialized,已触发 maybeOpenGetStream
             // 服务端 GET 流一次性返回两条推送;守护线程入队需要一点时间,轮询等待
             long deadline = System.currentTimeMillis() + 5_000;
@@ -286,6 +287,7 @@ class HttpTransportIntegrationTest {
             String url = "http://127.0.0.1:" + auth401.getAddress().getPort() + "/mcp";
             HttpTransport transport = new HttpTransport(url, java.util.Map.of());
             try (McpClient client = McpClient.connect(transport, "auth401")) {
+                assertNotNull(client, "401 前不应返回空客户端");
                 fail("401 应抛出 IOException");
             } catch (IOException e) {
                 assertTrue(e.getMessage().contains("OAuth"),
@@ -313,6 +315,7 @@ class HttpTransportIntegrationTest {
             String url = "http://127.0.0.1:" + auth401.getAddress().getPort() + "/mcp";
             HttpTransport transport = new HttpTransport(url, java.util.Map.of());
             try (McpClient client = McpClient.connect(transport, "auth401-nochallenge")) {
+                assertNotNull(client, "401 前不应返回空客户端");
                 fail("401 应抛出 IOException");
             } catch (IOException e) {
                 assertFalse(e.getMessage().contains("OAuth"),
@@ -341,6 +344,7 @@ class HttpTransportIntegrationTest {
             String url = "http://127.0.0.1:" + auth401.getAddress().getPort() + "/mcp";
             HttpTransport transport = new HttpTransport(url, java.util.Map.of());
             try (McpClient client = McpClient.connect(transport, "auth401-malformed")) {
+                assertNotNull(client, "401 前不应返回空客户端");
                 fail("401 应抛出 IOException");
             } catch (IOException e) {
                 assertFalse(e.getMessage().contains("OAuth"),

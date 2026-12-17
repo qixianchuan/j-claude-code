@@ -10,6 +10,11 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -193,6 +198,110 @@ class HeadlessHttpServerTest {
             assertEquals(413, resp.statusCode(), resp.body());
             assertTrue(resp.body().contains("too large"), resp.body());
         } finally {
+            server.stop();
+        }
+    }
+
+    /**
+     * `--serve` 优雅停机：在途 /run 尚未结束时 stopGracefully 必须等待其完成并返回结果，
+     * 而不是像 stop() 那样立刻切断连接（避免 SIGINT/SIGTERM 丢结果、会话不落盘）。
+     */
+    @Test
+    void stopGracefullyWaitsForInFlightRun() throws Exception {
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        HeadlessHttpServer server = new HeadlessHttpServer("tok", (p, d) -> {
+            started.countDown();
+            if (!release.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("test timeout");
+            }
+            d.accept("done");
+            return "final";
+        });
+        int port = server.start(0);
+        ExecutorService clientPool = Executors.newSingleThreadExecutor();
+        try {
+            Future<HttpResponse<String>> response = clientPool.submit(() ->
+                    HttpClient.newHttpClient().send(
+                            HttpRequest.newBuilder()
+                                    .uri(URI.create("http://127.0.0.1:" + port + "/run"))
+                                    .header("Authorization", "Bearer tok")
+                                    .timeout(Duration.ofSeconds(10))
+                                    .POST(HttpRequest.BodyPublishers.ofString("{\"prompt\":\"hi\"}"))
+                                    .build(),
+                            HttpResponse.BodyHandlers.ofString()));
+            assertTrue(started.await(5, TimeUnit.SECONDS), "前置：在途 /run 应已开始执行");
+            Thread releaser = new Thread(() -> {
+                try {
+                    Thread.sleep(150);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                release.countDown();
+            }, "jcc-test-releaser");
+            releaser.start();
+            long startNanos = System.nanoTime();
+            boolean drained = server.stopGracefully(3_000);
+            long waitedMs = (System.nanoTime() - startNanos) / 1_000_000L;
+            assertTrue(drained, "在途请求应在宽限期内结束");
+            assertTrue(waitedMs >= 100,
+                    "stopGracefully 应等待在途请求而不是立即停止(实际等待 " + waitedMs + "ms)");
+            HttpResponse<String> resp = response.get(5, TimeUnit.SECONDS);
+            assertEquals(200, resp.statusCode());
+            assertTrue(resp.body().contains("\"final\""), "在途请求应正常收到 result: " + resp.body());
+            assertTrue(resp.body().contains("\"is_error\":false"));
+        } finally {
+            release.countDown();
+            clientPool.shutdownNow();
+            server.stop();
+        }
+    }
+
+    /** 优雅停机有硬上限：在途 /run 超过宽限期仍未结束时强制停止并返回 false，不无限等待。 */
+    @Test
+    void stopGracefullyIsBoundedWhenRunStuck() throws Exception {
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        HeadlessHttpServer server = new HeadlessHttpServer("tok", (p, d) -> {
+            started.countDown();
+            // 故意吞掉中断，模拟不响应 shutdownNow 的长任务
+            while (true) {
+                try {
+                    if (release.await(5, TimeUnit.SECONDS)) {
+                        break;
+                    }
+                } catch (InterruptedException ignored) {
+                    // 继续等测试收尾
+                }
+            }
+            return "late";
+        });
+        int port = server.start(0);
+        ExecutorService clientPool = Executors.newSingleThreadExecutor();
+        try {
+            clientPool.submit(() -> {
+                try {
+                    return HttpClient.newHttpClient().send(
+                            HttpRequest.newBuilder()
+                                    .uri(URI.create("http://127.0.0.1:" + port + "/run"))
+                                    .header("Authorization", "Bearer tok")
+                                    .timeout(Duration.ofSeconds(10))
+                                    .POST(HttpRequest.BodyPublishers.ofString("{\"prompt\":\"hi\"}"))
+                                    .build(),
+                            HttpResponse.BodyHandlers.ofString());
+                } catch (Exception e) {
+                    return null; // 强制停机切断连接是预期
+                }
+            });
+            assertTrue(started.await(5, TimeUnit.SECONDS), "前置：卡住的 /run 应已开始执行");
+            long startNanos = System.nanoTime();
+            boolean drained = server.stopGracefully(200);
+            long waitedMs = (System.nanoTime() - startNanos) / 1_000_000L;
+            assertFalse(drained, "超过宽限期仍未结束应返回 false");
+            assertTrue(waitedMs < 2_000, "stopGracefully 必须有界返回(实际 " + waitedMs + "ms)");
+        } finally {
+            release.countDown();
+            clientPool.shutdownNow();
             server.stop();
         }
     }
