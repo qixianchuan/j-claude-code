@@ -16,7 +16,7 @@
 |---|---|
 | 版本 | 0.8.0 |
 | 轮次 | R548 + 分期分批 Code Review 第 1~25 批 + 专家复核 + 发布后改进第 26 批 + 第 27 批（斜杠命令路由单一来源）+ 第 28 批（测试覆盖补强）+ 第 29 批（定向变异测试补强）+ 第 30 批（CancellableHttp 直测补齐）+ 第 31 批（OAuth/MCP 资源测试洼地补齐）+ 第 32 批（Providers 环境解析接缝）+ 第 33 批（WebFetch 契约与边界补测）+ 第 34 批（MCP 适配层补测）+ 第 35 批（TUI 状态行与按键边界补测）+ 第 36 批（Glob/Read 契约与边界补测）+ 第 37 批（Doctor 自检契约与边界补测）+ 第 38 批（BashTool 契约与流捕获边界补测）+ 第 39 批（ChangeDiff 契约与边界补测） |
-| 测试 | **2840 例**（2836 通过 / 4 跳过）· JaCoCo 门禁通过（指令覆盖率 88.4%） |
+| 测试 | **2840 例**（2836 通过 / 4 跳过）· JaCoCo 门禁通过（指令覆盖率 88.3%） |
 | 笔记 | 430 篇（编号 00~450） |
 | 主源码 | 114 个 Java 文件 |
 | 工具链 | JDK `D:/software/jdk-21.0.2` · Maven `C:/tools/apache-maven-3.9.9`（旧 `F:/environment/*` 已失效） |
@@ -175,7 +175,7 @@
 | Glob/Read 契约与边界补测 | **第 36 批（2026-12-17）** | `GlobToolTest` 3→7 例：空白 pattern/缺目录拒绝、目录不匹配为文件（符号链接过滤按环境权限尝试）、201 文件截断至 200 并报总数、嵌套相对路径统一 `/` 与排序；`ReadToolContractTest` 新增 12 例：目录清单排序/dir-file 前缀/200 条上限/根目录回退、asker 拒绝与越界目录放行、仅 limit 进入行窗与 limit<=0 视为不限、offset/limit/剩余行数边界、1M 恰等不截断、单行超限与流式预算边界（999799 恰好接受 / 999800 拒绝）、2M 精确阈值非流式、流式首行超限窗口越界、markRead 指纹；`GlobTool` 覆盖率 83.3%→94.3%，定向 PIT 9/18→16/18（89%，无覆盖 0）；`ReadTool` 覆盖率 81.6%→99.3%（分支 95.7%），定向 PIT 32/64→58/64（91%，无覆盖 9→0）；测试 2800→2816，总指令覆盖率 87.5%→87.8%；全三包 PIT 基线仍未刷新；详见 [第 36 批改进记录](改进记录-2026-12-17-批次36-Glob与Read契约边界补测.md) |
 | Doctor 自检契约与边界补测 | **第 37 批（2026-12-17）** | 新增 `DoctorContractTest` 7 例：maskKey 4/5 字符与 strip 边界、空白 key 与 null provider、render 全正常/仅 WARN/仅 FAIL 文案、settingsCheck 双层路径分隔符与全局不存在提示、hooksCheck 公开重载/null env/空配置/未信任 WARN/信任后 PostToolUse+Stop 计数、mcpCheck 未授权 WARN/授权零连接 WARN/全部连接 OK、sessionsCheck 项目键与可恢复数、connectivity 本地空模型表 WARN 与 2 模型 OK（含 anthropicStyle）；`Doctor` 覆盖率 81.6%→93.7%（分支 96.7%），定向 PIT 33/58→54/58（93%，无覆盖 14→2，强度 96%）；测试 2816→2823，总指令覆盖率 87.8%→88.0%；全三包 PIT 基线仍未刷新；详见 [第 37 批改进记录](改进记录-2026-12-17-批次37-Doctor自检契约边界补测.md) |
 | BashTool 契约与流捕获边界补测 | **第 38 批（2026-12-17）** | 新增 `BashToolContractTest` 7 例：空白 command 拒绝与 spec 契约、exitDescription 全部已知码与未知码、outputBudget 下界边界、StreamCapture 恰 30000/超 30001/跨块 3 字节 UTF-8/读错误忽略、超大 timeout 截断提示与 0/负/非整数回落、stdout+stderr 双超大触发总预算分配与 footer 保留；`BashTool` 覆盖率 76.4%→92.0%（分支 61.8%→80.0%）；测试 2823→2830，总指令覆盖率 88.0%→88.2%；定向 PIT 未重跑（Bash 超时/子进程慢测试使全量变异成本过高）；全三包 PIT 基线仍未刷新；详见 [第 38 批改进记录](改进记录-2026-12-17-批次38-BashTool契约与流捕获边界补测.md) |
-| ChangeDiff 契约与边界补测 | **第 39 批（2026-12-17）** | 新增 `ChangeDiffContractTest` 10 例：render/summary 合计、renderFile 选择第二文件与未知目标文案、normalize null/空白/非法路径、diffLines 全等/仅后缀/纯删/纯插/多行 LCS、compress 空/7 行边界/头尾中折叠与精确计数、二进制当前文件跳过、恰 400 行不截断与 402 行截断并显示 note、超 MAX_CELLS 块级对照与恰 4,000,000 单元仍走 LCS；`ChangeDiff` 覆盖率 87.7%→97.1%（分支 98.2%），定向 PIT 74/122→105/122 detected（101 killed+4 timed_out，86%，无覆盖 2→0，强度 86%）；测试 2830→2840，总指令覆盖率 88.2%→88.4%；全三包 PIT 基线仍未刷新；详见 [第 39 批改进记录](改进记录-2026-12-17-批次39-ChangeDiff契约与边界补测.md) |
+| ChangeDiff 契约与边界补测 | **第 39 批（2026-12-17）** | 新增 `ChangeDiffContractTest` 10 例：render/summary 合计、renderFile 选择第二文件与未知目标文案、normalize null/空白/非法路径、diffLines 全等/仅后缀/纯删/纯插/多行 LCS、compress 空/7 行边界/头尾中折叠与精确计数、二进制当前文件跳过、恰 400 行不截断与 402 行截断并显示 note、超 MAX_CELLS 块级对照与恰 4,000,000 单元仍走 LCS；`ChangeDiff` 覆盖率 87.7%→97.1%（分支 98.2%），定向 PIT 74/122→105/122 detected（101 killed+4 timed_out，86%，无覆盖 2→0，强度 86%）；测试 2830→2840，总指令覆盖率 88.2%→88.3%；全三包 PIT 基线仍未刷新；详见 [第 39 批改进记录](改进记录-2026-12-17-批次39-ChangeDiff契约与边界补测.md) |
 | §2.3 轮次边界取消被吞 | **第 8 批** | 清零移到 `runOnce` 入口（1 个生产文件 + 1 条结构纪律测试）；红线测试一行未改、全绿 |
 | `flushGetStreamTail` 满队列挂死 / `drainPush` 无界消费 | **第 8 批** | 两个并发缺陷均为「先红后绿 TimeoutException」；详见第 8 批报告 §4 |
 | 分期分批 Code Review 第 1~8 批 | `299f580` … `git log -1` | 各报告「待启动 / 未修」字样均为当时快照，当前态一律以本文件为准 |

@@ -21,7 +21,7 @@
 - Glob/Read 契约与边界补测（第 36 批）：`GlobToolTest` 补 4 例、新增 `ReadToolContractTest` 12 例覆盖目录清单/权限/行窗与流式预算边界/1M 与 2M 精确边界/markRead 指纹；`GlobTool` 覆盖率 83.3%→94.3%、PIT 16/18（89%），`ReadTool` 覆盖率 81.6%→99.3%、PIT 58/64（91%，无覆盖 0）；测试 2800→2816，总指令覆盖率 87.5%→87.8%。
 - Doctor 自检契约与边界补测（第 37 批）：新增 7 例覆盖密钥/渲染/设置分层/hooks 计数/MCP 信任与连接/sessions/connectivity 空与非空模型表；`Doctor` 覆盖率 81.6%→93.7%，定向 PIT 54/58（93%，无覆盖 14→2）；测试 2816→2823，总指令覆盖率 87.8%→88.0%。
 - Bash 契约与流捕获边界补测（第 38 批）：新增 `BashToolContractTest` 7 例覆盖 spec/退出码描述/预算边界/StreamCapture 截断与跨块多字节/超时截断提示/stdout+stderr 双超预算装配；`BashTool` 覆盖率 76.4%→92.0%（分支 61.8%→80.0%）；测试 2823→2830，总指令覆盖率 88.0%→88.2%。
-- ChangeDiff 契约与边界补测（第 39 批）：新增 10 例覆盖 render/summary 合计、renderFile 选择与未知目标、diffLines 前后缀/空侧/LCS 与 MAX_CELLS 边界、compress 折叠与 2*context+1 边界、400 行截断边界；`ChangeDiff` 覆盖率 87.7%→97.1%、PIT 105/122 detected（86%，无覆盖 0）；测试 2830→2840，总指令覆盖率 88.2%→88.4%。
+- ChangeDiff 契约与边界补测（第 39 批）：新增 10 例覆盖 render/summary 合计、renderFile 选择与未知目标、diffLines 前后缀/空侧/LCS 与 MAX_CELLS 边界、compress 折叠与 2*context+1 边界、400 行截断边界；`ChangeDiff` 覆盖率 87.7%→97.1%、PIT 105/122 detected（86%，无覆盖 0）；测试 2830→2840，总指令覆盖率 88.2%→88.3%。
 
 ## [0.8.0] — 2026-12-17
 
