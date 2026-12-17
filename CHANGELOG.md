@@ -3,7 +3,9 @@
 本项目在 `0.x` 阶段按 `v0.x.0` 逐级递增发布；逐批审查报告见 `docs/code-review-*.md`，
 当前挂账以 [docs/OPEN-ITEMS.md](docs/OPEN-ITEMS.md) 为唯一来源。
 
-## [Unreleased]（下一版 0.9.0 候选）
+## [0.9.0] — 2026-12-17
+
+- 版本推进：`pom.xml` = `Cli.VERSION` = `0.9.0`；`scripts/release.sh` 生成 `dist/jcc-0.9.0/`；tag `v0.9.0`。
 
 - `--serve` 优雅停机：SIGINT/SIGTERM 时停止接收新 `/run`，给在途请求最多 10 秒完成并写入会话，超时才强制停止（`HeadlessHttpServer.stopGracefully`）。
 - 当前态文档版本一致性守护：`VersionE2eTest` 校验 `pom.xml` / `Cli.VERSION` / README / README.en / USAGE / SRS / OPEN-ITEMS / 工程记录口径一致。

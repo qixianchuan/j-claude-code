@@ -123,8 +123,8 @@ public final class Cli {
     static final String FORMAT_JSON = "json";
     static final String FORMAT_STREAM_JSON = "stream-json";
 
-    /** 版本号单一来源:与 pom.xml <version> 同步(0.5.0,notes/358 版本推进轮)。 */
-    static final String VERSION = "0.8.0";
+    /** 版本号单一来源:与 pom.xml <version> 同步(当前 0.9.0,notes/358 版本推进轮)。 */
+    static final String VERSION = "0.9.0";
 
     /** `--serve` 优雅停机的宽限期：SIGINT/SIGTERM 时等待在途 /run 完成并落盘的上限。 */
     static final long SERVE_SHUTDOWN_GRACE_MS = 10_000L;
