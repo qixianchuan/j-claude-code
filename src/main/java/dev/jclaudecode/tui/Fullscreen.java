@@ -715,13 +715,12 @@ public final class Fullscreen implements AutoCloseable {
      * @return {@code true} 表示输入是斜杠命令且已处理,调用方不应再起 worker
      */
     boolean slashCommand(String text) {
-        // R527(阶段 5 后续/TUI 第 1 步):原 419 行 if 链拆成「命令表 + 独立 handler」。
-        // 分支体、匹配条件、**判定顺序**均逐字保留 —— 本次是纯结构搬迁,零行为变化。
-        // 顺序敏感(例如 /models 必须先于 /model);表项顺序即原 if 链顺序,不要重排。
-        for (SlashCommand cmd : slashCommands()) {
-            if (cmd.match().test(text)) {
-                return cmd.handle().test(text);
-            }
+        // 第 27 批:命令匹配/别名/参数边界收口到 SlashCommands.parse（与 REPL 单一来源）；
+        // 本类只保留按主名分派到 handler。handler 仍使用原始 text 解析参数，行为逐字不变。
+        dev.jclaudecode.cli.SlashCommands.Invocation inv =
+                dev.jclaudecode.cli.SlashCommands.parse(text);
+        if (inv != null) {
+            return dispatchSlash(inv, text);
         }
         // 未知命令兜底(审查批次 10 严重 1 修复):slash 开头却没匹配上面任何一条时,
         // 以前直接返回未处理,于是原文被当普通用户消息**发给模型**。后果有三:
@@ -746,58 +745,43 @@ public final class Fullscreen implements AutoCloseable {
     }
 
     /**
-     * 斜杠命令表项:{@code match} 决定是否命中,{@code handle} 返回"是否已处理"。
+     * 按规范化主名分派到 TUI handler（匹配规则见 {@link dev.jclaudecode.cli.SlashCommands#parse}）。
      *
-     * <p>为什么用表而不是 if 链:原 {@code slashCommand} 是 419 行(占本类 27%)的单体 if 链,
-     * 每个分支都无法单独驱动 —— 要验一条命令就得把整个渲染循环跑起来。拆成表之后,
-     * 每个 handler 都是普通实例方法,可以直接调用断言;表本身也能与
-     * {@code SlashCommandParityTest} 的命令名集合对齐。
-     *
-     * <p><b>顺序敏感</b>:{@code List.of} 的次序就是原 if 链的判定次序(如 /models 先于 /model),
-     * 不要为了"看起来整齐"而重排 —— 那会改变匹配结果。
+     * <p>handler 仍接收原始输入行（保留参数提取逐字不变）；{@code /quit} 等别名已在 parse 中
+     * 归一化为 {@code /exit}。
      */
-    private record SlashCommand(String name,
-                                java.util.function.Predicate<String> match,
-                                java.util.function.Predicate<String> handle) {
-    }
-
-    /**
-     * 命令表(顺序即判定顺序,见 {@link SlashCommand} 的说明)。
-     *
-     * <p>每次调用新建:斜杠命令由用户手动触发、频率是"每轮最多一次",28 个短生命周期对象的
-     * 开销可忽略;换成字段会引入初始化顺序与线程安全问题,不值。
-     */
-    private java.util.List<SlashCommand> slashCommands() {
-        return java.util.List.of(
-                new SlashCommand("/exit", t -> t.equals("/exit") || t.equals("/quit"), this::hExit),
-                new SlashCommand("/diff", t -> t.equals("/diff") || t.startsWith("/diff "), this::hDiff),
-                new SlashCommand("/usage", t -> t.equals("/usage"), this::hUsage),
-                new SlashCommand("/history", t -> t.equals("/history"), this::hHistory),
-                new SlashCommand("/mode", t -> t.equals("/mode") || t.startsWith("/mode "), this::hMode),
-                new SlashCommand("/init", t -> t.equals("/init"), this::hInit),
-                new SlashCommand("/doctor", t -> t.equals("/doctor") || t.startsWith("/doctor "), this::hDoctor),
-                new SlashCommand("/help", t -> t.equals("/help"), this::hHelp),
-                new SlashCommand("/compact", t -> t.equals("/compact") || t.startsWith("/compact "), this::hCompact),
-                new SlashCommand("/theme", t -> t.equals("/theme") || t.startsWith("/theme "), this::hTheme),
-                new SlashCommand("/models", t -> t.equals("/models") || t.startsWith("/models "), this::hModels),
-                new SlashCommand("/goal", t -> t.equals("/goal") || t.startsWith("/goal "), this::hGoal),
-                new SlashCommand("/model", t -> t.equals("/model") || t.startsWith("/model "), this::hModel),
-                new SlashCommand("/plan", t -> t.equals("/plan"), this::hPlan),
-                new SlashCommand("/clear", t -> t.equals("/clear"), this::hClear),
-                new SlashCommand("/rewind", t -> t.equals("/rewind") || t.startsWith("/rewind "), this::hRewind),
-                new SlashCommand("/restore", t -> t.equals("/restore") || t.startsWith("/restore "), this::hRestore),
-                new SlashCommand("/todo", t -> t.equals("/todo"), this::hTodo),
-                new SlashCommand("/effort", t -> t.equals("/effort") || t.startsWith("/effort "), this::hEffort),
-                new SlashCommand("/tasks", t -> t.equals("/tasks") || t.startsWith("/tasks "), this::hTasks),
-                new SlashCommand("/trust-hooks", t -> t.equals("/trust-hooks") || t.equals("/trust-hooks confirm"), this::hTrustHooks),
-                new SlashCommand("/trust-mcp", t -> t.equals("/trust-mcp") || t.equals("/trust-mcp confirm"), this::hTrustMcp),
-                new SlashCommand("/sessions", t -> t.equals("/sessions") || t.startsWith("/sessions "), this::hSessions),
-                new SlashCommand("/cleanup", t -> t.equals("/cleanup") || t.startsWith("/cleanup "), this::hCleanup),
-                new SlashCommand("/audit", t -> t.equals("/audit") || t.startsWith("/audit "), this::hAudit),
-                new SlashCommand("/mcp", t -> t.equals("/mcp"), this::hMcp),
-                new SlashCommand("/export", t -> t.equals("/export") || t.startsWith("/export "), this::hExport),
-                new SlashCommand("/status", t -> t.equals("/status"), this::hStatus)
-        );
+    private boolean dispatchSlash(dev.jclaudecode.cli.SlashCommands.Invocation inv, String text) {
+        return switch (inv.name()) {
+            case "/exit" -> hExit(text);
+            case "/diff" -> hDiff(text);
+            case "/usage" -> hUsage(text);
+            case "/history" -> hHistory(text);
+            case "/mode" -> hMode(text);
+            case "/init" -> hInit(text);
+            case "/doctor" -> hDoctor(text);
+            case "/help" -> hHelp(text);
+            case "/compact" -> hCompact(text);
+            case "/theme" -> hTheme(text);
+            case "/models" -> hModels(text);
+            case "/goal" -> hGoal(text);
+            case "/model" -> hModel(text);
+            case "/plan" -> hPlan(text);
+            case "/clear" -> hClear(text);
+            case "/rewind" -> hRewind(text);
+            case "/restore" -> hRestore(text);
+            case "/todo" -> hTodo(text);
+            case "/effort" -> hEffort(text);
+            case "/tasks" -> hTasks(text);
+            case "/trust-hooks" -> hTrustHooks(text);
+            case "/trust-mcp" -> hTrustMcp(text);
+            case "/sessions" -> hSessions(text);
+            case "/cleanup" -> hCleanup(text);
+            case "/audit" -> hAudit(text);
+            case "/mcp" -> hMcp(text);
+            case "/export" -> hExport(text);
+            case "/status" -> hStatus(text);
+            default -> false;
+        };
     }
 
     /**

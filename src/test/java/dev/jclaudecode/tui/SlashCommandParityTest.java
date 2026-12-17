@@ -17,30 +17,34 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 /**
- * REPL 与 TUI 的斜杠命令<b>集合一致性</b>守护(审查批次 10 严重 1;R527 第 3 步改为
- * "实现 vs 规格")。
+ * REPL 与 TUI 的斜杠命令<b>分派覆盖</b>守护(审查批次 10 严重 1;R527 改为"实现 vs 规格";
+ * 第 27 批起路由匹配收口到 {@link dev.jclaudecode.cli.SlashCommands#parse(String)})。
  *
- * <p>规格在 {@link dev.jclaudecode.cli.SlashCommands}:本测试断言两侧源码的命令名集合
- * 与它一致。新增命令忘加规格、或加了规格漏实现,都会红。
+ * <p>规格在 {@link dev.jclaudecode.cli.SlashCommands}:本测试断言 REPL 的
+ * {@code "/xxx".equals(cmd)} 分支与 TUI 的 {@code switch case "/xxx"} 覆盖全部主名；
+ * 别名与参数匹配规则由 {@code SlashCommands.parse} 统一处理并由 {@code SlashCommandsTest} 直测。
  *
  * <p><b>本测试的边界(刻意说明,避免误以为它能守住行为)</b>:
  * <ul>
- *   <li>它只守<b>命令名集合</b>与<b>别名归属</b>。同一命令在两侧的参数解析、副作用、
+ *   <li>它只守<b>主名分派覆盖</b>与<b>别名归属</b>。同一命令在两侧的参数解析、副作用、
  *       输出文案仍可能不同 —— 那类漂移要靠各自的用例守。</li>
- *   <li>源码侧仍按 {@code equals("/xxx")} 字面量抽取:若某处改成常量而非字面量,
- *       本测试会<b>误报</b>缺失。真发生时请同步更新抽取正则,而不是删测试。</li>
- *   <li>{@code /quit} 是 {@code /exit} 的别名,REPL/TUI 两端都接受;其行为等价性由
- *       {@code BranchNoticeIntegrationTest} 直驱验证。</li>
+ *   <li>源码侧按 {@code "/xxx".equals(cmd)}（REPL）与 {@code case "/xxx"}（TUI）字面量抽取：
+ *       若改动分派写法，请同步更新抽取正则，而不是删测试。</li>
+ *   <li>{@code /quit} 是 {@code /exit} 的别名,由 {@code SlashCommands.parse} 归一化;
+ *       其行为等价性由 REPL/TUI 逐命令矩阵测试直驱验证。</li>
  * </ul>
  */
 class SlashCommandParityTest {
 
-    private static final Pattern CMD = Pattern.compile("equals\\(\"(/[a-z0-9-]+)\"");
-    /** 先剥注释,否则源码里任何一句"例如 equals(\"/x\") || startsWith(\"/x kill\")"的举例都会被当成真命令。 */
+    /** REPL 分派分支写法：{@code "/xxx".equals(cmd)}。 */
+    private static final Pattern REPL_CMD = Pattern.compile("\"(/[a-z0-9-]+)\"\\.equals\\(cmd\\)");
+    /** TUI 分派 switch 分支写法：{@code case "/xxx" ->}。 */
+    private static final Pattern TUI_CMD = Pattern.compile("case\\s+\"(/[a-z0-9-]+)\"\\s*->");
+    /** 先剥注释,否则源码里任何一句"例如 equals(\"/x\")"的举例都会被当成真命令。 */
     private static final Pattern LINE_COMMENT = Pattern.compile("//.*$", Pattern.MULTILINE);
     private static final Pattern BLOCK_COMMENT = Pattern.compile("/\\*.*?\\*/", Pattern.DOTALL);
 
-    private static Set<String> commandsIn(String relPath) throws IOException {
+    private static Set<String> commandsIn(String relPath, Pattern pattern) throws IOException {
         Path src = Path.of("src", "main", "java", "dev", "jclaudecode", relPath);
         if (!Files.isRegularFile(src)) {
             fail("找不到源文件(工作目录应为项目根): " + src);
@@ -48,7 +52,7 @@ class SlashCommandParityTest {
         String text = Files.readString(src, StandardCharsets.UTF_8);
         String code = BLOCK_COMMENT.matcher(LINE_COMMENT.matcher(text).replaceAll("")).replaceAll("");
         Set<String> out = new LinkedHashSet<>();
-        Matcher m = CMD.matcher(code);
+        Matcher m = pattern.matcher(code);
         while (m.find()) {
             out.add(m.group(1));
         }
@@ -56,28 +60,24 @@ class SlashCommandParityTest {
     }
 
     @Test
-    void replAndTuiExposeTheSameCommandNames() throws Exception {
-        Set<String> repl = new TreeSet<>(commandsIn(Path.of("cli", "Cli.java").toString()));
-        Set<String> tui = new TreeSet<>(commandsIn(Path.of("tui", "Fullscreen.java").toString()));
+    void replAndTuiDispatchEverySpecPrimaryName() throws Exception {
+        Set<String> repl = new TreeSet<>(commandsIn(Path.of("cli", "Cli.java").toString(), REPL_CMD));
+        Set<String> tui = new TreeSet<>(commandsIn(Path.of("tui", "Fullscreen.java").toString(), TUI_CMD));
 
-        // R527 第 3 步:命令名以 dev.jclaudecode.cli.SlashCommands 为测试期规格。
-        // 本测试从"两侧字面量互相比对"升级为"两侧实现 vs 规格" —— 新增命令若忘了
-        // 加规格、或加了规格却漏实现,都会红。
-        Set<String> spec = new TreeSet<>(dev.jclaudecode.cli.SlashCommands.names());
+        // 命令名以 dev.jclaudecode.cli.SlashCommands 为单一规格；两侧都必须覆盖全部主名、不得出现规格外命令。
         Set<String> primary = new TreeSet<>(dev.jclaudecode.cli.SlashCommands.ALL.stream()
                 .map(dev.jclaudecode.cli.SlashCommands.Entry::name).toList());
 
-        assertEquals(spec, repl,
-                "REPL 必须实现全部主名与别名、且不得出现规格外的命令(差异即漂移)");
-        assertEquals(spec, tui,
-                "TUI 必须实现全部主名与别名、且不得出现规格外的命令");
+        assertEquals(primary, repl,
+                "REPL 必须按 SlashCommands.parse 归一化后的主名分派全部命令、且不得出现规格外命令(差异即漂移)");
+        assertEquals(primary, tui,
+                "TUI 必须按 SlashCommands.parse 归一化后的主名分派全部命令、且不得出现规格外命令");
 
         // 主名不得重复:TreeSet 会掩盖重复,故比较条数。
         assertEquals(primary.size(), dev.jclaudecode.cli.SlashCommands.ALL.size(),
                 "规格中主名不得重复");
 
-        // 别名归属必须显式:当前只有 /exit -> /quit。若将来新增别名,这里会红,
-        // 提醒同步更新 TUI 实现与文档,而不是“名字总数碰巧对上”。
+        // 别名归属必须显式且由 parse 归一化到主名：当前只有 /exit -> /quit。
         var aliases = dev.jclaudecode.cli.SlashCommands.ALL.stream()
                 .filter(e -> !e.aliases().isEmpty())
                 .collect(java.util.stream.Collectors.toMap(
@@ -85,6 +85,13 @@ class SlashCommandParityTest {
                         dev.jclaudecode.cli.SlashCommands.Entry::aliases));
         assertEquals(java.util.Map.of("/exit", java.util.List.of("/quit")), aliases,
                 "别名必须挂在正确的主名下");
+        for (var e : dev.jclaudecode.cli.SlashCommands.ALL) {
+            for (String alias : e.aliases()) {
+                var inv = dev.jclaudecode.cli.SlashCommands.parse(alias);
+                assertTrue(inv != null && e.name().equals(inv.name()),
+                        "别名应归一化到主名: " + alias + " -> " + inv);
+            }
+        }
     }
 
     @Test

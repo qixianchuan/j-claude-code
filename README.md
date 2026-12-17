@@ -7,7 +7,7 @@
 用纯 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态**:v0.8 · 0.8.0 · 2713 个测试(2709 通过 / 4 跳过)· 430 份笔记 · 原生 exe 57.4MB(0.5.0 产物,热启 47-70ms)
+> **项目状态**:v0.8 · 0.8.0 · 2718 个测试(2714 通过 / 4 跳过)· 430 份笔记 · 原生 exe 57.4MB(0.5.0 产物,热启 47-70ms)
 > 这是一个**文档先行、学习驱动**的项目:需求见 [SRS](docs/srs.md),设计决策见 [ADR](docs/design/),
 > 输入来源见[学习笔记](docs/notes/),逐轮明细见[工程记录](docs/工程记录-迭代过程.md)。
 
@@ -138,7 +138,7 @@ cd j-claude-code
 # 构建 JAR(约 5.30MB,实测 5,296,585 B)
 ./mvnw -q -DskipTests package
 
-# 运行测试(当前 2713 用例:2709 通过 / 4 跳过;含覆盖率门禁)
+# 运行测试(当前 2718 用例:2714 通过 / 4 跳过;含覆盖率门禁)
 ./mvnw test
 ```
 
@@ -268,8 +268,8 @@ java -jar target/jcc.jar -p "任务描述" --model gpt-4o-mini
 
 REPL 与全屏 TUI **命令面一致**(notes/380 起拉平,此前 `/usage` `/mode` `/init` `/history` 只有 REPL、
 `/help` `/theme` 只有 TUI):上表命令两端皆可用,差异主要在呈现——REPL 输出多行、TUI 多数压成单行 notice
-(`/help` 已改消息区块)。底层能力尽量复用 `Cli` 的静态函数;命令分派本身仍是两侧各一份实现
-(收敛计划见[变更集复审 §5.3](docs/code-review-2026-10-18-变更集复审.md))。
+(`/help` 已改消息区块)。命令匹配/别名/参数边界已统一到 `SlashCommands.parse`(第 27 批,两侧只按规范化主名分派);
+各命令 handler 的输出格式化与并发语义仍在两侧各自实现(输出槽抽象留待后续,见[变更集复审 §5.3](docs/code-review-2026-10-18-变更集复审.md))。
 
 ### 权限管理
 
@@ -342,7 +342,7 @@ java -jar target/jcc.jar --model gpt-4o-mini
 
 ### 覆盖率不等于验证
 
-本轮 2713 个测试用例中，2709 个通过、4 个跳过，JaCoCo 全包覆盖率门禁为 75%。在 2026-10-01 那轮审查中
+本轮 2718 个测试用例中，2714 个通过、4 个跳过，JaCoCo 全包覆盖率门禁为 75%。在 2026-10-01 那轮审查中
 仍发现一个让**所有** Anthropic 流式工具调用拿不到参数的缺陷(`e305787`):
 
 `AnthropicProvider` 把 `content_block_start` 里的 `input:{}`(官方文档明示是**占位符**)
@@ -774,13 +774,14 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 | [docs/code-review-2026-12-17-批次24-CLI路径参数非法字符健壮性.md](docs/code-review-2026-12-17-批次24-CLI路径参数非法字符健壮性.md) | 批次24:CLI 路径参数非法字符健壮性——`--system-prompt` / `--json-schema` / `/export`（§2.29） |
 | [docs/code-review-2026-12-17-批次25-diff当前文件超大跳过整读.md](docs/code-review-2026-12-17-批次25-diff当前文件超大跳过整读.md) | 批次25:`/diff` 当前文件超 10MB 跳过整读（§2.30） |
 | [docs/改进记录-2026-12-17-发布后质量收口与serve优雅停机.md](docs/改进记录-2026-12-17-发布后质量收口与serve优雅停机.md) | 第26批:发布后文档/告警收口 + `--serve` 优雅停机 + CHANGELOG/Wrapper 校验 |
+| [docs/改进记录-2026-12-17-批次27-斜杠命令路由单一来源.md](docs/改进记录-2026-12-17-批次27-斜杠命令路由单一来源.md) | 第27批:§2.8 第一阶段——斜杠命令路由/别名/参数边界单一来源 |
 | [docs/OPEN-ITEMS.md](docs/OPEN-ITEMS.md) | **当前挂账单一来源**(待修项 / 待拍板决策 / 已收口) |
 
 ---
 
 ## 路线图
 
-- **v0.8（当前）**: 在 v0.7 全量功能面基础上完成第 1~25 批分期 Code Review（代码技术挂账清零；当前 2713 测试 / 85.8% 指令覆盖率）
+- **v0.8（当前）**: 在 v0.7 全量功能面基础上完成第 1~25 批分期 Code Review（代码技术挂账清零；当前 2718 测试 / 85.8% 指令覆盖率）
 - **v0.7**: ✅ 全屏 TUI ✅ GraalVM 原生构建 ✅ MCP(stdio/HTTP,含动态 tools/list_changed) ✅ plan mode ✅ 并行工具执行 ✅ 错误自动重试 ✅ steer 插话 ✅ /rewind 回退 ✅ /goal 持续执行 ✅ task 子代理(串行/并行/自定义角色) ✅ Skills/自定义命令 ✅ 长期记忆 ✅ 模型发现 ✅ 生命周期 hooks(六事件,项目层需 /trust-hooks) ✅ 文件检查点 /restore ✅ 图片输入 ✅ WebSearch/WebFetch ✅ Todo ✅ Bash 后台任务 ✅ 无头三格式 ✅ OAuth state CSRF ✅ 无头三格式+--continue+--json-schema ✅ --serve HTTP SSE
 - **后续**: native exe 待真实终端重建(`scripts/release.sh native`) / 打包签名 / 候选池(worktree 隔离、statusline/output-styles、MCP server→client 响应、剪贴板图片) / dogfooding 全链路补验
 

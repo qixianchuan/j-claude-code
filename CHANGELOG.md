@@ -8,7 +8,8 @@
 - `--serve` 优雅停机：SIGINT/SIGTERM 时停止接收新 `/run`，给在途请求最多 10 秒完成并写入会话，超时才强制停止（`HeadlessHttpServer.stopGracefully`）。
 - 当前态文档版本一致性守护：`VersionE2eTest` 校验 `pom.xml` / `Cli.VERSION` / README / README.en / USAGE / SRS / OPEN-ITEMS / 工程记录口径一致。
 - 消除 11 条 javac `-Xlint:all` 告警（3 条主源码 + 8 条测试代码），清理 0.8.0 后残留的文档测试数/版本亮点文案。
-- 测试 2713 例（2709 通过 / 4 跳过）；新增 `CHANGELOG.md`、Maven Wrapper SHA-256 校验。
+- 测试 2718 例（2714 通过 / 4 跳过）；新增 `CHANGELOG.md`、Maven Wrapper SHA-256 校验。
+- 斜杠命令路由单一来源（§2.8 第一阶段）：`SlashCommands.parse` 统一主名/别名/参数边界，REPL 与 TUI 共用；handler 输出合并留后续。
 
 ## [0.8.0] — 2026-12-17
 

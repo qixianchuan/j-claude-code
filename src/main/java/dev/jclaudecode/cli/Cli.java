@@ -1184,16 +1184,21 @@ public final class Cli {
                     multiline.append('\n').append(cont);
                 }
                 String input = multiline.toString().strip();
+                String cmd = "";
+                SlashCommands.Invocation slash = SlashCommands.parse(input);
+                if (slash != null) {
+                    cmd = slash.name();
+                }
                 if (input.isEmpty()) {
                     out.println("[请输入任务描述,如 \"看看这个仓库结构\"]");
                     continue;
                 }
-                if (input.equals("/help")) {
+                if ("/help".equals(cmd)) {
                     // 命令索引(notes/380,双端拉平):TUI 一直有 /help,REPL 此前只能靠启动 --help
                     help(out);
                     continue;
                 }
-                if (input.equals("/history")) {
+                if ("/history".equals(cmd)) {
                     // 输入历史回看(notes/281 G50,round 344):最近 20 条,时间正序
                     var recent = history.recent(dev.jclaudecode.cli.InputHistory.DEFAULT_RECENT);
                     if (recent.isEmpty()) {
@@ -1206,14 +1211,13 @@ public final class Cli {
                     }
                     continue;
                 }
-                if (input.equals("exit") || input.equals("/exit") || input.equals("quit")
-                        || input.equals("/quit")) {
+                if (input.equals("exit") || input.equals("quit") || "/exit".equals(cmd)) {
                     // /quit 是 TUI 的 /exit 别名;REPL 也接受,避免落到“未知命令”或发给模型
                     break;
                 }
                 // Goal 持续执行(notes/328,轮8):/goal 全部子命令在普通对话前拦截;
                 // goal 活跃时普通输入被拦下(防误发对话打断迭代),只允许 /goal 控制与 exit
-                if (input.equals("/goal") || input.startsWith("/goal ")) {
+                if ("/goal".equals(cmd)) {
                     if (goalRunner.handle(input)) {
                         continue;
                     }
@@ -1223,7 +1227,7 @@ public final class Cli {
                             + "\n可用: /goal status|pause|resume|stop(退出程序请输 exit)");
                     continue;
                 }
-                if (input.equals("/clear")) {
+                if ("/clear".equals(cmd)) {
                     // /clear(notes/304 D2,round 368):清空会话上下文,转写文件重置(meta 行保留)
                     try {
                         session.reset();
@@ -1233,7 +1237,7 @@ public final class Cli {
                     }
                     continue;
                 }
-                if (input.equals("/rewind") || input.startsWith("/rewind ")) {
+                if ("/rewind".equals(cmd)) {
                     // /rewind(notes/322,round 382):回退最近 N 轮用户输入及其全部产物,与 TUI 同口径
                     String arg = input.equals("/rewind") ? "" : input.substring("/rewind ".length()).strip();
                     int turns;
@@ -1256,7 +1260,7 @@ public final class Cli {
                     }
                     continue;
                 }
-                if (input.equals("/restore") || input.startsWith("/restore ")) {
+                if ("/restore".equals(cmd)) {
                     // /restore(notes/367,阶段十 G56):把文件回滚到某次 Edit/Write 之前;
                     // 与 /rewind 正交——/rewind 回会话消息,/restore 回文件内容
                     String arg = input.equals("/restore") ? "" : input.substring("/restore ".length()).strip();
@@ -1279,7 +1283,7 @@ public final class Cli {
                     }
                     continue;
                 }
-                if (input.equals("/diff") || input.startsWith("/diff ")) {
+                if ("/diff".equals(cmd)) {
                     // 会话视角变更预览(notes/384,阶段十一 G72):数据源=检查点基线快照,只读;
                     // 与 git diff 的分工写在 ChangeDiff 类注释里(这里回答"这段会话改了什么")
                     String diffTarget = input.equals("/diff") ? ""
@@ -1298,12 +1302,12 @@ public final class Cli {
                     }
                     continue;
                 }
-                if (input.equals("/todo")) {
+                if ("/todo".equals(cmd)) {
                     // /todo(notes/372,阶段十 G58):查看任务清单(维护由模型经 Todo 工具负责)
                     out.println(new dev.jclaudecode.tool.TodoStore(cwd).render());
                     continue;
                 }
-                if (input.equals("/effort") || input.startsWith("/effort ")) {
+                if ("/effort".equals(cmd)) {
                     // /effort(notes/376,阶段十 G62):会话内调推理强度(OpenAI o 系/gpt-5 的
                     // reasoning_effort;Anthropic thinking 预算留候选池)。无参=查看当前口径
                     String arg = input.equals("/effort") ? "" : input.substring("/effort ".length()).strip();
@@ -1311,7 +1315,7 @@ public final class Cli {
                             provider.info().model()));
                     continue;
                 }
-                if (input.equals("/tasks") || input.startsWith("/tasks ")) {
+                if ("/tasks".equals(cmd)) {
                     // /tasks(notes/374,阶段十 G59):无参=列表(新→旧,含运行状态与日志路径);
                     // R462:kill <n>=终止后台任务(审查清理:此前无参列表在这里重复出现两次,
                     // 第二个 if 里的 equals 分支永不可达)
@@ -1328,32 +1332,32 @@ public final class Cli {
                     out.println(new dev.jclaudecode.tool.BackgroundTasks(cwd).list());
                     continue;
                 }
-                if (input.equals("/trust-hooks") || input.equals("/trust-hooks confirm")) {
+                if ("/trust-hooks".equals(cmd)) {
                     // R488:授权项目层 hooks(审查 P1 修复:两步制——先预览原文不落账,
                     // 确认可信后 /trust-hooks confirm 才写台账)
                     out.println(input.endsWith("confirm")
                             ? handleTrustHooksConfirm(cwd) : handleTrustHooks(cwd));
                     continue;
                 }
-                if (input.equals("/trust-mcp") || input.equals("/trust-mcp confirm")) {
+                if ("/trust-mcp".equals(cmd)) {
                     // R489:与 /trust-hooks 同款两步制
                     out.println(input.endsWith("confirm")
                             ? handleTrustMcpConfirm(cwd) : handleTrustMcp(cwd));
                     continue;
                 }
-                if (input.equals("/sessions") || input.startsWith("/sessions ")) {
+                if ("/sessions".equals(cmd)) {
                     // R460/461:会话管理(列表/rename/rm/find)
                     out.println(handleSessions(cwd,
                             input.equals("/sessions") ? "" : input.substring("/sessions ".length())));
                     continue;
                 }
-                if (input.equals("/cleanup") || input.startsWith("/cleanup ")) {
+                if ("/cleanup".equals(cmd)) {
                     // R493:会话目录垃圾清理(只读报告为主,apply 才真删)
                     out.println(handleCleanup(
                             input.equals("/cleanup") ? "" : input.substring("/cleanup ".length())));
                     continue;
                 }
-                if (input.equals("/export") || input.startsWith("/export ")) {
+                if ("/export".equals(cmd)) {
                     // /export(notes/373,阶段十 G61):会话导出为 Markdown(给归档/复盘,不是给模型)
                     String arg = input.equals("/export") ? "" : input.substring("/export ".length()).strip();
                     try {
@@ -1364,12 +1368,13 @@ public final class Cli {
                     }
                     continue;
                 }
-                if (input.equals("/models") || input.startsWith("/models ")) {
+                if ("/models".equals(cmd)) {
                     // 模型发现(notes/327,轮7,学自 soloncode-ref ModelSpecService"远程拉取+失败不影响主流程"):
                     // 无参=从端点拉可用模型列表;有参=转 /model <id> 复用既有切换链路(meta/loop/task 跟随)
                     String arg = input.equals("/models") ? "" : input.substring("/models ".length()).strip();
                     if (!arg.isEmpty()) {
                         input = "/model " + arg;
+                        cmd = "/model";
                     } else {
                         boolean anthropic = isAnthropicProvider();
                         String base = anthropic ? System.getenv("ANTHROPIC_BASE_URL") : System.getenv("OPENAI_BASE_URL");
@@ -1399,7 +1404,7 @@ public final class Cli {
                         continue;
                     }
                 }
-                if (input.equals("/model") || input.startsWith("/model ")) {
+                if ("/model".equals(cmd)) {
                     ChatProvider switched;
                     try {
                         switched = handleModelInput(provider, input, out);
@@ -1434,7 +1439,7 @@ public final class Cli {
                     }
                     continue;
                 }
-                if (input.equals("/compact") || input.startsWith("/compact ")) {
+                if ("/compact".equals(cmd)) {
                     // 手动全量压缩(FR-31,v0.2);成功后输出前后 token 统计(notes/44 D3)
                     // 自定义指示(notes/383,阶段十一 G71):/compact <要求> 让摘要侧重用户关心的事
                     String compactHint = input.equals("/compact") ? null
@@ -1465,12 +1470,12 @@ public final class Cli {
                     }
                     continue;
                 }
-                if (input.equals("/init")) {
+                if ("/init".equals(cmd)) {
                     // 初始化脚手架(FR-09 / round 35 / notes/36):创建 .jcc/settings.json + .mcp.json 模板
                     handleInitCommand(cwd, out);
                     continue;
                 }
-                if (input.equals("/theme") || input.startsWith("/theme ")) {
+                if ("/theme".equals(cmd)) {
                     // 主题设置(notes/380,双端拉平):TUI 端切配色并即时重绘;REPL(区块模式)端
                     // 没有调色板可换,但同样能读/写项目 settings.json——让用户在哪一端都能设好主题
                     String arg = input.equals("/theme") ? null : input.substring("/theme ".length()).strip();
@@ -1489,29 +1494,29 @@ public final class Cli {
                     }
                     continue;
                 }
-                if (input.equals("/usage")) {
+                if ("/usage".equals(cmd)) {
                     // 用量与成本(notes/337):累计口径见 UsageTracker(实测/估算分列)
                     out.println(loop.usageTracker().summary());
                     continue;
                 }
-                if (input.equals("/audit") || input.startsWith("/audit ")) {
+                if ("/audit".equals(cmd)) {
                     // R506:权限审计查看(默认只读;近 N 条/verdict 过滤)
                     out.println(handleAudit(input.equals("/audit")
                             ? "" : input.substring("/audit ".length()).strip()));
                     continue;
                 }
-                if (input.equals("/mcp")) {
+                if ("/mcp".equals(cmd)) {
                     // R514:MCP 连接面板(本作用域持有 mcpClients,信息全)
                     out.println(handleMcpPanel(tools, mcpClients));
                     continue;
                 }
-                if (input.equals("/mode") || input.startsWith("/mode ")) {
+                if ("/mode".equals(cmd)) {
                     // 权限模式(notes/338):default / acceptEdits / sandbox
                     out.println(applyMode(gate,
                             input.equals("/mode") ? null : input.substring("/mode ".length()).strip()));
                     continue;
                 }
-                if (input.equals("/doctor") || input.startsWith("/doctor ")) {
+                if ("/doctor".equals(cmd)) {
                     // 环境自检(notes/381,阶段十一 G68):静态项不出网;`/doctor net` 才显式
                     // 追加一次模型列表拉取作为连通性验证——是否出网由用户决定,不偷偷联网
                     var items = doctorItems(cwd, provider, connectedMcpServers(tools));
@@ -1527,7 +1532,7 @@ public final class Cli {
                     out.println(Doctor.render(items));
                     continue;
                 }
-                if (input.equals("/status")) {
+                if ("/status".equals(cmd)) {
                     // 状态一览(notes/193 D1,round 251):对齐官方 /status 最小集
                     printStatus(provider, session, gate, planFeatures, out);
                     // goal 进度(notes/354,轮29):目标模式进行中时补一行(与 TUI header 常驻段同源 progressTag)
@@ -1536,7 +1541,7 @@ public final class Cli {
                     }
                     continue;
                 }
-                if (planFeatures && input.equals("/plan")) {
+                if (planFeatures && "/plan".equals(cmd)) {
                     // plan 模式切换(ADR-003 round 25 / notes/25):规划(只读)↔ 执行;
                     // bypass 互斥(ADR-003 D6)。语义收敛到 Fullscreen.planToggle(notes/211 G29,
                     // round 275):与 TUI /plan 单一口径,PlanToggleTest 4 例守护同样覆盖 REPL 路径。
@@ -1545,7 +1550,7 @@ public final class Cli {
                     out.println(notice);
                     continue;
                 }
-                if (!planFeatures && input.equals("/plan")) {
+                if (!planFeatures && "/plan".equals(cmd)) {
                     // resume 路径不启用 plan 切换/轮末审批(planFeatures=false)。
                     // 明确解释,而不是落入“未知命令”或发给模型。
                     out.println("[/plan] resume 模式不支持 plan 切换;请用交互模式启动后再 /plan");
