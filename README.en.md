@@ -9,7 +9,7 @@ it works inside your local repository and autonomously loops over
 "reason → call tools → observe results" to read code, make precise edits,
 and run commands/tests for you.
 
-> **Status**: v0.8 · 0.8.0 · 2846 tests (2842 passing / 4 skipped) · 430 study notes ·
+> **Status**: v0.8 · 0.8.0 · 2848 tests (2844 passing / 4 skipped) · 430 study notes ·
 > native exe 57.4MB (0.5.0 build, hot start 47-70ms)
 >
 > This is a **docs-first, learning-driven** project: requirements in the
@@ -141,7 +141,7 @@ cd j-claude-code
 # Build the JAR (shaded, ~5.30MB; measured 5,296,585 B)
 ./mvnw -q -DskipTests package
 
-# Run tests (2846 cases, 4 skipped)
+# Run tests (2848 cases, 4 skipped)
 ./mvnw test
 ```
 
@@ -445,7 +445,7 @@ Default on real tty:
 
 ### Coverage is not verification
 
-All 2846 tests run green (2842 passing, 4 skipped) and the JaCoCo gate enforces BUNDLE ≥75% (88.4% instruction coverage), yet the
+All 2848 tests run green (2844 passing, 4 skipped) and the JaCoCo gate enforces BUNDLE ≥75% (88.4% instruction coverage), yet the
 2026-10-01 review still found a defect that left **every** Anthropic streaming
 tool call without its arguments (`e305787`).
 
@@ -628,6 +628,7 @@ Layered details, data flow and key invariants: [docs/ARCHITECTURE.md](docs/ARCHI
 
 | Doc | Description |
 |---|---|
+| [docs/README.md](docs/README.md) | Layered docs index (authoritative state / iteration logs / topic notes) |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Architecture: layering, data flow, concurrency model, invariants |
 | [docs/srs.md](docs/srs.md) | SRS (functional + non-functional requirements) |
 | [docs/design/](docs/design/) | ADR design decisions (001-012) |
@@ -638,7 +639,7 @@ Layered details, data flow and key invariants: [docs/ARCHITECTURE.md](docs/ARCHI
 
 ## Roadmap
 
-- **v0.8 (current)**: v0.7 feature surface plus 25 batches of staged code review (all code-review technical items closed; 2846 tests / 88.4% instruction coverage)
+- **v0.8 (current)**: v0.7 feature surface plus 25 batches of staged code review (all code-review technical items closed; 2848 tests / 88.4% instruction coverage)
 - **v0.7**: ✅ fullscreen TUI ✅ GraalVM native build ✅ MCP (stdio/HTTP, dynamic tools/list_changed) ✅ MCP resources/prompts ✅ plan mode ✅ parallel tools ✅ error auto-retry ✅ mid-run steering ✅ /rewind ✅ /goal continuous execution ✅ task sub-agents (serial/parallel/custom roles) ✅ skills & custom commands ✅ long-term memory ✅ lifecycle hooks (six events, project-level requires /trust-hooks) ✅ file checkpoints /restore ✅ image input ✅ WebSearch/WebFetch ✅ Todo ✅ background Bash ✅ model discovery ✅ OAuth state CSRF ✅ headless 3 formats + --continue + --json-schema ✅ --serve HTTP SSE
 - **Next**: TUI polish (model panel, goal progress deepening) / packaging & signing / MCP push consumption (server-initiated requests) / dogfooding pass on restored API account
 
