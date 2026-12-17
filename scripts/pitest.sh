@@ -14,7 +14,7 @@
 #   Providers 34/36 killed(94%,无覆盖 2,强度 100%);WebFetchTool 82/97 killed(85%,无覆盖 1,强度 85%);
 #   McpTool 45/48 killed(94%,无覆盖 0);McpPromptTool 6/7 killed(86%,无覆盖 0);
 #   Tui 18/23 killed(78%,覆盖变异强度 100%,enabled 5 个因 PIT 不采集子进程记无覆盖,行为由子进程测守护);Keys 60/61 killed(98%,无覆盖 0);
-#   GlobTool 16/18 killed(89%,无覆盖 0);ReadTool 58/64 killed(91%,无覆盖 0)。
+#   GlobTool 16/18 killed(89%,无覆盖 0);ReadTool 58/64 killed(91%,无覆盖 0);Doctor 54/58 killed(93%,无覆盖 2,强度 96%)。
 #   定向跑法:
 #   mvn -B -Ppit test-compile org.pitest:pitest-maven:mutationCoverage \
 #       -DtargetClasses=dev.jclaudecode.tool.WebSearchTool \
