@@ -129,6 +129,22 @@ class ChangeDiffTest {
         assertFalse(detail.contains("+"), "不存在的文件不该给出增删行: " + detail);
     }
 
+    /** 第 25 批:当前文件被外部改到 > Checkpoints.MAX_BLOB_BYTES 时不得整读,应明确提示跳过行对照。 */
+    @Test
+    void oversizedCurrentFileIsSkippedInsteadOfReadWholly() throws Exception {
+        Path file = dir.resolve("huge.txt");
+        Files.writeString(file, "old\n");
+        Checkpoints cp = new Checkpoints(dir);
+        cp.record("Edit", List.of(file));
+        Files.write(file, "x".repeat((int) Checkpoints.MAX_BLOB_BYTES + 1)
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        String listing = ChangeDiff.render(dir, cp);
+
+        assertTrue(listing.contains("当前文件超过 10MB,跳过行对照"), "应明确说明跳过原因: " + listing);
+        assertTrue(ChangeDiff.renderFile(dir, cp, "huge.txt").contains("跳过行对照"));
+    }
+
     @Test
     void unchangedContentDropsOutOfTheChangeSet() throws Exception {
         Path file = dir.resolve("same.txt");

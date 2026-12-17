@@ -140,6 +140,15 @@ public final class ChangeDiff {
             String newText;
             try {
                 oldText = Files.readString(b.snapshotFile(), StandardCharsets.UTF_8);
+                if (Files.exists(current) && Files.size(current) > Checkpoints.MAX_BLOB_BYTES) {
+                    // 第 25 批:基线快照受 Checkpoints.MAX_BLOB_BYTES(10MB)约束,但当前文件可能
+                    // 在会话期间被外部程序改大(不受写工具约束);/diff 若整读几 GB 文件会先 OOM
+                    // 再谈对照。与快照同口径拒绝整读,明确告知跳过而不是静默失败。
+                    out.add(new FileChange(b.relativePath(), 0, 0, null,
+                            "(当前文件超过 " + (Checkpoints.MAX_BLOB_BYTES / (1024 * 1024))
+                                    + "MB,跳过行对照)"));
+                    continue;
+                }
                 newText = Files.exists(current)
                         ? Files.readString(current, StandardCharsets.UTF_8)
                         : null;

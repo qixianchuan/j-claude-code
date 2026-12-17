@@ -1,11 +1,11 @@
 # OPEN-ITEMS —— 当前挂账单一来源
 
-> **同步于** 2026-12-17 批次 24，审查基线 `66bae70`。
+> **同步于** 2026-12-17 批次 25，审查基线 `ed1717e`。
 > **权威口径**：本文件是**当前还有哪些没解决**的唯一来源。各审查报告正文的「未修 / 待定 / 挂账」是**当时快照**，一律不作当前态使用；报告只引用本文件，不重述状态。
 > **维护纪律**：每批修完，只改本文件 + 在对应报告头部留一行校准说明；**旧报告正文原样保留不删**。
 > **校准头部「同步于第 N 批」时，必须同步核对 §0 基线的测试数/轮次** —— 第 5、6 批都只改了
 > 挂账状态或头部，把 §0 留在第 4 批的 2560，造成「头部写第 6 批、正文写第 4 批数字」自相矛盾
-> （批次 7 报告 §3.2 定位到失守点；第 7 批 2593 → **第 8 批 2617 → 专家复核 2622 → 2026-11-27 回查 2624 → 第 9 批 2632 → 第 10 批 2634 → 第 11 批 2643 → 第 12 批 2649 → 第 13 批 2654 → 第 14 批 2670 → 第 15 批 2676 → 第 16 批 2679 → 第 17 批 2680 → 第 18 批 2683 → 第 19 批 2684 → 第 20 批 2687 → 第 21 批 2696 → 第 22 批 2704 → 第 23 批 2704 → 第 24 批 2709**）。
+> （批次 7 报告 §3.2 定位到失守点；第 7 批 2593 → **第 8 批 2617 → 专家复核 2622 → 2026-11-27 回查 2624 → 第 9 批 2632 → 第 10 批 2634 → 第 11 批 2643 → 第 12 批 2649 → 第 13 批 2654 → 第 14 批 2670 → 第 15 批 2676 → 第 16 批 2679 → 第 17 批 2680 → 第 18 批 2683 → 第 19 批 2684 → 第 20 批 2687 → 第 21 批 2696 → 第 22 批 2704 → 第 23 批 2704 → 第 24 批 2709 → 第 25 批 2710**）。
 > **为什么需要它**：前 3 批反复踩同一个坑 —— 报告标"未修"的项后来修好了（批次 1 一次性抓到 4 项），照旧报告去"修"轻则白干、重则改坏正确实现（见 `代码审查报告-2026-11-07.md` §6.2 记录的失败模式）。
 
 ---
@@ -15,8 +15,8 @@
 | 指标 | 值 |
 |---|---|
 | 版本 | 0.7.0 |
-| 轮次 | R548 + 分期分批 Code Review 第 1~24 批 + 专家复核 |
-| 测试 | **2709 例**（2705 通过 / 4 跳过）· JaCoCo 门禁通过 |
+| 轮次 | R548 + 分期分批 Code Review 第 1~25 批 + 专家复核 |
+| 测试 | **2710 例**（2706 通过 / 4 跳过）· JaCoCo 门禁通过 |
 | 笔记 | 430 篇（编号 00~450） |
 | 主源码 | 114 个 Java 文件 |
 | 工具链 | JDK `D:/software/jdk-21.0.2` · Maven `C:/tools/apache-maven-3.9.9`（旧 `F:/environment/*` 已失效） |
@@ -107,6 +107,7 @@
 | 2.27 | 两处「只需前 N 字符展示」的预览路径仍 `Files.readString` 整读全文：`AtMention.quoteBlock`（`@file` 引用，上限 2000 字符）、`ProjectContext.readTruncated`（`JCC.md` 约定，上限 4000 字符）；超大文件吃满内存，且前缀之后任意非法 UTF-8 字节会让整个引用/约定被跳过 | ✅ 已修（第 21 批，新发现） | 新增唯一有界前缀出口 `tool/TextFilePrefix`（`InputStreamReader` + UTF-8 `REPORT` 增量解码，最多读 `maxChars+1` 字符：多读 1 字符供 `TruncateService.safeCut` 判断代理对跨界；`truncated()` 标记；前缀内非法 UTF-8 仍抛 `IOException`，前缀之后不再阻断预览）；`AtMention` / `ProjectContext` 接入，输出文案逐字不变；新增 `TextFilePrefixTest` 7 例 + `AtMentionTest` +1 + `ProjectContextTest` +1（旧调用方 2 失败 → 恢复后全绿）；测试 2687→2696；详见 [第 21 批报告](code-review-2026-12-16-批次21-文本前缀有界读取收口.md) | 第 21 批 §0 / §1 / §2 |
 | 2.28 | `--resume` 传相对路径（USAGE 写明支持「会话ID或路径」）必定恢复失败：`openResumedSession` 把相对 `Path` 直接交给 `cwd(绝对).relativize(相对)` 抛 `IllegalArgumentException: 'other' is a different type of Path`；跨盘符绝对路径同样在展示用 `relativize` 处抛异常阻断恢复；非法路径字符（NUL、Windows `* ? "` 等）把 JDK `InvalidPathException` 原始文案直接甩给用户 | ✅ 已修（第 22 批，新发现） | 新增 `Cli.resolveSessionTranscript(String, Path)`：含分隔符或以 `.jsonl` 结尾时 `Path.of` → 相对路径按 cwd 解析 → `toAbsolutePath().normalize()`，`InvalidPathException` 转 `IOException("无效的会话路径: …")`；id 前缀匹配结果同样规范化；新增 `Cli.displaySessionPath(Path, Path)`：同根相对化、跨盘符/不同根退回绝对路径；`openResumedSession` 改调两函数（交互恢复与 `--resume -p` 无头恢复同时修复）；`CliNonInteractiveRunTest` +2 例（相对路径端到端、NUL 路径可读报错）+ 新增 `SessionResumePathTest` 6 例；旧实现 18 例中 2 失败 → 恢复后定向 82/82、全量 2704 例绿；测试 2696→2704；详见 [第 22 批报告](code-review-2026-12-16-批次22-resume路径解析与展示健壮性.md) | 第 22 批 §0 / §1 / §2 |
 | 2.29 | 三处 CLI 路径参数未兜 `InvalidPathException`（NUL / Windows `* ? "` 等）：`--system-prompt` 启动直接崩溃；`--json-schema` 绕过「退出码 2 + 可读报错」；`/export` 非法文件名打断 REPL/TUI（调用方只 catch `IOException`） | ✅ 已修（第 24 批，新发现；第 22 批报告 §4 已点名） | `assembledSystemPrompt` 非法 override 路径 → `[警告] --system-prompt 路径无效` 并退回默认；`JsonSchemaGuard.readSchema` 非法路径 → `IOException("无效的 JSON Schema 路径: …")`（`Cli.run` catch 后退出码 2）；`exportMarkdown` 非法文件名 → `IOException("导出路径无效: …")`（越界/绝对路径拒绝语义文案不变；`PathBoundaryDisciplineTest` `/export` 豁免键同步新行，未放宽规则）；新增测试 5 例（CliHelpersTest +2 / JsonSchemaGuardTest +1 / CliNonInteractiveRunTest +2）；旧实现 66 例中 2 失败 + 3 错误 → 恢复后全量 2709 例绿；测试 2704→2709；详见 [第 24 批报告](code-review-2026-12-17-批次24-CLI路径参数非法字符健壮性.md) | 第 24 批 §0 / §1 / §2 |
+| 2.30 | `ChangeDiff.changes` 对当前文件无大小上界：基线快照受 `Checkpoints.MAX_BLOB_BYTES`(10MB) 约束，但会话期间被外部改到 GB 级的文件在 `/diff` 会被 `Files.readString` 整读进堆 → OOM（TUI `/diff` summary 同样触发） | ✅ 已修（第 25 批，新发现） | 读当前文件前 `Files.size(current) > Checkpoints.MAX_BLOB_BYTES` 检查，超限 `FileChange(path,0,0,null,"(当前文件超过 10MB,跳过行对照)")` 直接跳过整读；`render`/`renderFile` 原样展示提示；`ChangeDiffTest.oversizedCurrentFileIsSkippedInsteadOfReadWholly` +1 例（旧实现 1 失败 → 恢复后全量 2710 例绿）；测试 2709→2710；详见 [第 25 批报告](code-review-2026-12-17-批次25-diff当前文件超大跳过整读.md) | 第 25 批 §0 / §1 / §2 |
 
 ---
 
@@ -158,6 +159,7 @@
 | §2.1 有界读取 / `split` 二次复制 / 3 处裸 `ofString` | **第 8 批** | 统一到 `net/BoundedReads`；5 处平行实现删除；`sseBody.split` 改逐行迭代并补 7 个真实 HttpServer 边界用例；`BoundedReadsDisciplineTest` 零豁免扫描防复发 |
 | §2.4 / §2.6 `pollPush` / §2.8 剩余挂账决策收口 | **第 23 批** | §2.4 不设独立 `Future.get` 超时（工具自身超时 + ESC 中断 + `shutdownNow`）；§2.6 `pollPush` 不提供阻塞等待（唯一消费者在三个同步 RPC 前轮询，无独立消费线程）；§2.8 输出槽/命令表合并保留 v0.8 结构性专项；三处代码注释落口径，零行为变化；全量 2704 例不变；详见 [第 23 批报告](code-review-2026-12-17-批次23-剩余挂账决策收口.md) |
 | §2.29 CLI 路径参数非法字符 | **第 24 批** | `--system-prompt` 非法路径告警退回默认；`--json-schema` 非法路径转 `IOException` → 退出码 2；`/export` 非法文件名转 `IOException` → REPL/TUI「导出失败」；越界语义不变；5 例新测试（旧实现 5 红）→ 全量 2709 例绿 |
+| §2.30 `/diff` 当前文件超大 | **第 25 批** | 当前文件超 `Checkpoints.MAX_BLOB_BYTES`(10MB) 跳过整读并提示「当前文件超过 10MB,跳过行对照」；+1 例测试（旧实现 1 红）→ 全量 2710 例绿 |
 | §2.3 轮次边界取消被吞 | **第 8 批** | 清零移到 `runOnce` 入口（1 个生产文件 + 1 条结构纪律测试）；红线测试一行未改、全绿 |
 | `flushGetStreamTail` 满队列挂死 / `drainPush` 无界消费 | **第 8 批** | 两个并发缺陷均为「先红后绿 TimeoutException」；详见第 8 批报告 §4 |
 | 分期分批 Code Review 第 1~8 批 | `299f580` … `git log -1` | 各报告「待启动 / 未修」字样均为当时快照，当前态一律以本文件为准 |
