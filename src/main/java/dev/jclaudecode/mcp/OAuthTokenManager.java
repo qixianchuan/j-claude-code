@@ -1,6 +1,7 @@
 package dev.jclaudecode.mcp;
 
 import java.io.IOException;
+import java.util.function.LongSupplier;
 
 /**
  * MCP OAuth 令牌缓存+自动刷新(notes/157 D1,round 200):
@@ -15,12 +16,19 @@ final class OAuthTokenManager {
 
     private final String tokenEndpoint;
     private final String clientId;
+    private final LongSupplier clock;
     private volatile OAuthFlow.TokenPair current;
-    private volatile long expiresAt; // System.currentTimeMillis + expires_in - 60s 余量
+    private volatile long expiresAt; // clock.getAsLong() + expires_in - 60s 余量
 
     OAuthTokenManager(String tokenEndpoint, String clientId) {
+        this(tokenEndpoint, clientId, System::currentTimeMillis);
+    }
+
+    /** 测试接缝：注入可控时钟，确定性覆盖过期/刷新窗口。 */
+    OAuthTokenManager(String tokenEndpoint, String clientId, LongSupplier clock) {
         this.tokenEndpoint = tokenEndpoint;
         this.clientId = clientId;
+        this.clock = clock;
     }
 
     /** 注入初始 token(notes/157 D5):授权成功后调用一次。 */
@@ -33,7 +41,7 @@ final class OAuthTokenManager {
      * 有效期内直接返回;过期或缺失→尝试 refresh→成功返回新 token/失败抛 IOException。
      */
     synchronized String getBearerToken() throws IOException {
-        if (current != null && System.currentTimeMillis() < expiresAt) {
+        if (current != null && clock.getAsLong() < expiresAt) {
             return current.accessToken();
         }
         // 过期或首次→尝试 refresh
@@ -71,7 +79,7 @@ final class OAuthTokenManager {
             expiresAt = Long.MAX_VALUE;
         } else {
             long margin = Math.min(60L, token.expiresInSeconds() / 2L);
-            expiresAt = System.currentTimeMillis() + (token.expiresInSeconds() - margin) * 1000L;
+            expiresAt = clock.getAsLong() + (token.expiresInSeconds() - margin) * 1000L;
         }
     }
 }

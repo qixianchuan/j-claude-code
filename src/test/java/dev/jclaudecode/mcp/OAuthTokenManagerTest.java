@@ -9,6 +9,9 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -131,5 +134,104 @@ class OAuthTokenManagerTest {
         manager.invalidate();
         IOException ex = assertThrows(IOException.class, manager::getBearerToken);
         assertTrue(ex.getMessage().contains("重新授权"), "过期/失效应提示重新授权: " + ex.getMessage());
+    }
+
+    // ---- 第 31 批：可控时钟下的刷新成功/失败/边界窗口（此前 50% 变异存活） ----
+
+    private HttpServer startRefreshServer(int status, String bodyText,
+                                          AtomicInteger calls, AtomicReference<String> lastBody) throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/token", exchange -> {
+            calls.incrementAndGet();
+            lastBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            byte[] body = bodyText.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(status, body.length);
+            try (var os = exchange.getResponseBody()) {
+                os.write(body);
+            }
+            exchange.close();
+        });
+        server.start();
+        return server;
+    }
+
+    @Test
+    void expiredTokenRefreshesSuccessfullyAndHonorsExpiryWindow() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        AtomicReference<String> lastBody = new AtomicReference<>();
+        HttpServer server = startRefreshServer(200,
+                "{\"access_token\":\"new-access\",\"refresh_token\":\"new-refresh\","
+                        + "\"expires_in\":120,\"token_type\":\"Bearer\"}", calls, lastBody);
+        try {
+            String endpoint = "http://127.0.0.1:" + server.getAddress().getPort() + "/token";
+            AtomicLong now = new AtomicLong(1_000L);
+            OAuthTokenManager manager = new OAuthTokenManager(endpoint, "my-client", now::get);
+            manager.startToken(new OAuthFlow.TokenPair("old-access", "old-refresh", 10));
+            // expires_in=10 → 余量 min(60, 5)=5 → expiresAt=1000+5000=6000
+            now.set(5_999L);
+            assertEquals("old-access", manager.getBearerToken(), "到期前应直接返回缓存");
+            assertEquals(0, calls.get(), "到期前不得触发刷新");
+
+            now.set(6_000L);
+            assertEquals("new-access", manager.getBearerToken(), "到期瞬间应刷新并返回新 token");
+            assertEquals(1, calls.get(), "应恰好刷新一次");
+            String body = lastBody.get();
+            assertTrue(body.contains("grant_type=refresh_token"), body);
+            assertTrue(body.contains("refresh_token=old-refresh"), body);
+            assertTrue(body.contains("client_id=my-client"), body);
+
+            // 新 expires_in=120 → 余量 min(60,60)=60 → expiresAt=6000+60000=66000
+            now.set(65_999L);
+            assertEquals("new-access", manager.getBearerToken(), "新 token 有效窗口内应复用");
+            assertEquals(1, calls.get(), "有效窗口内不得重复刷新");
+            now.set(66_000L);
+            assertEquals("new-access", manager.getBearerToken(), "大 expires_in 的 60s 余量边界应生效");
+            assertEquals(2, calls.get(), "到达余量边界应再次刷新");
+            assertTrue(lastBody.get().contains("refresh_token=new-refresh"),
+                    "再次刷新应携带轮换后的 refresh_token: " + lastBody.get());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void refreshFailureClearsCacheAndWrapsError() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        AtomicReference<String> lastBody = new AtomicReference<>();
+        HttpServer server = startRefreshServer(400, "{\"error\":\"invalid_grant\"}", calls, lastBody);
+        try {
+            String endpoint = "http://127.0.0.1:" + server.getAddress().getPort() + "/token";
+            AtomicLong now = new AtomicLong(0L);
+            OAuthTokenManager manager = new OAuthTokenManager(endpoint, "client", now::get);
+            manager.startToken(new OAuthFlow.TokenPair("old-access", "bad-refresh", 10));
+            now.set(5_000L);
+
+            IOException ex = assertThrows(IOException.class, manager::getBearerToken);
+            assertTrue(ex.getMessage().contains("OAuth refresh 失败,请重新授权"), ex.getMessage());
+            assertTrue(ex.getMessage().contains("HTTP 400"), "应带刷新失败原因: " + ex.getMessage());
+            assertEquals(1, calls.get());
+
+            IOException again = assertThrows(IOException.class, manager::getBearerToken);
+            assertTrue(again.getMessage().contains("无有效 token 且无 refresh_token"),
+                    "失败后缓存应清空并提示重新授权: " + again.getMessage());
+            assertEquals(1, calls.get(), "清空缓存后不应再发刷新请求");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void expiredTokenWithoutRefreshTokenInvalidatesAndRequiresReauth() {
+        AtomicLong now = new AtomicLong(0L);
+        OAuthTokenManager manager = new OAuthTokenManager(
+                "http://127.0.0.1:1/token", "client", now::get);
+        manager.startToken(new OAuthFlow.TokenPair("old-access", null, 10));
+        now.set(5_000L);
+
+        IOException first = assertThrows(IOException.class, manager::getBearerToken);
+        assertTrue(first.getMessage().contains("无有效 token 且无 refresh_token"), first.getMessage());
+        IOException second = assertThrows(IOException.class, manager::getBearerToken);
+        assertTrue(second.getMessage().contains("无有效 token 且无 refresh_token"), second.getMessage());
     }
 }

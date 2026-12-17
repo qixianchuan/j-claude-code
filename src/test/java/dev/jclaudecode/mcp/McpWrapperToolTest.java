@@ -127,6 +127,53 @@ class McpWrapperToolTest {
                 "非文本块应标注跳过: " + r.content());
     }
 
+    /** 第 31 批：资源/模板清单非空时的 description 生成（含空描述省略括号、模板项）。 */
+    private static McpClient connectedClientWithResources(ScriptedTransport transport) throws IOException {
+        transport.responses.add("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-03-26\","
+                + "\"capabilities\":{\"tools\":{},\"resources\":{},\"prompts\":{}},"
+                + "\"serverInfo\":{\"name\":\"srv\",\"version\":\"1.0\"}}}");
+        transport.responses.add("{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[]}}");
+        transport.responses.add("{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"resources\":["
+                + "{\"uri\":\"docs://a\",\"name\":\"Doc A\",\"description\":\"desc A\",\"mimeType\":\"text/plain\"},"
+                + "{\"uri\":\"docs://b\",\"name\":\"Doc B\"}]}}");
+        transport.responses.add("{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"resourceTemplates\":["
+                + "{\"uriTemplate\":\"docs://{id}\",\"name\":\"ById\",\"description\":\"template desc\"},"
+                + "{\"uriTemplate\":\"docs://raw/{id}\",\"name\":\"Raw\"}]}}");
+        transport.responses.add("{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{\"prompts\":[]}}");
+        return McpClient.connect(transport, "srv");
+    }
+
+    @Test
+    void mcpResourceToolDescriptionListsResourcesAndTemplates() throws IOException {
+        McpClient client = connectedClientWithResources(new ScriptedTransport());
+        McpResourceTool tool = new McpResourceTool(client);
+
+        assertEquals("srv_read_resource", tool.spec().name());
+        assertEquals("srv", tool.mcpServerName());
+        String desc = tool.spec().description();
+        assertTrue(desc.contains("docs://a — Doc A (desc A)"), desc);
+        assertTrue(desc.contains("docs://b — Doc B\n"), "空描述不应生成空括号: " + desc);
+        assertTrue(desc.contains("docs://{id} — ById (template desc)"), desc);
+        assertTrue(desc.contains("docs://raw/{id} — Raw\n"), "空模板描述不应生成空括号: " + desc);
+        assertFalse(desc.contains("(server 未暴露任何资源)"), desc);
+    }
+
+    @Test
+    void mcpResourceToolWrapsProtocolErrorAndRejectsBlankUri() throws Exception {
+        ScriptedTransport transport = new ScriptedTransport();
+        McpClient client = connectedClientWithResources(transport);
+        McpResourceTool tool = new McpResourceTool(client);
+
+        ToolException blank = assertThrows(ToolException.class,
+                () -> tool.invoke(ctx(), JsonNodeFactory.instance.objectNode().put("uri", "   ")));
+        assertEquals("参数 uri 必填", blank.getMessage());
+
+        transport.responses.add("{\"jsonrpc\":\"2.0\",\"id\":6,\"error\":{\"code\":-32002,\"message\":\"resource not found\"}}");
+        ToolException err = assertThrows(ToolException.class,
+                () -> tool.invoke(ctx(), JsonNodeFactory.instance.objectNode().put("uri", "docs://missing")));
+        assertTrue(err.getMessage().contains("resource not found"), err.getMessage());
+    }
+
     // ---------- McpPromptTool ----------
 
     @Test
