@@ -37,6 +37,8 @@ public final class WebSearchTool implements Tool {
     /** 最多返回的结果条数。 */
     public static final int MAX_RESULTS = 8;
 
+    private static final String DEFAULT_ENDPOINT = "https://html.duckduckgo.com/html/?q=";
+
     private static final Pattern RESULT_LINK = Pattern.compile(
             "(?is)<a[^>]*class=\"[^\"]*result__a[^\"]*\"[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>");
     private static final Pattern SNIPPET = Pattern.compile(
@@ -94,9 +96,12 @@ public final class WebSearchTool implements Tool {
 
     /** 搜索端点;JCC_WEBSEARCH_BASE_URL 可覆盖(自建 SearXNG 等)。 */
     static String endpoint() {
-        String env = System.getenv("JCC_WEBSEARCH_BASE_URL");
-        return env == null || env.isBlank()
-                ? "https://html.duckduckgo.com/html/?q=" : env;
+        return endpoint(System.getenv("JCC_WEBSEARCH_BASE_URL"));
+    }
+
+    /** 端点选择纯函数(包内可测):env 缺省/空白回落默认端点,否则用 env 原值。 */
+    static String endpoint(String env) {
+        return env == null || env.isBlank() ? DEFAULT_ENDPOINT : env;
     }
 
     @Override

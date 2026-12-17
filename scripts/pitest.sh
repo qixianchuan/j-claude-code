@@ -6,8 +6,13 @@
 #   JCC_MVN_CMD="mvn -o" scripts/pitest.sh
 #
 # 说明:
-# - 产出 target/pit-reports/(HTML + XML);基线(2026-09-17):1922 变异 / 杀死 57% /
+# - 产出 target/pit-reports/(HTML + XML);全三包基线(2026-09-17):1922 变异 / 杀死 57% /
 #   测试强度 66%,记录于 docs/notes/422。提升杀mutant率请对着 HTML 报告的存活点补断言。
+# - 定向复核(2026-12-17 第 29 批,不改全三包基线):WebSearchTool 31/38 killed(82%,强度 82%);
+#   OpenAICompatProvider 106/122 killed(87%,强度 89%)。定向跑法:
+#   mvn -B -Ppit test-compile org.pitest:pitest-maven:mutationCoverage \
+#       -DtargetClasses=dev.jclaudecode.tool.WebSearchTool \
+#       -DtargetTests=dev.jclaudecode.tool.WebSearchToolTest
 # - 刻意不挂进 pre-push 门禁(分钟级 × 每次推送不可接受);常态化 = 一条命令随时可跑。
 # - PiTest 的 minion 不继承 surefire 系统属性,pom 里已用 jvmArgs 同源传递 jcc.home。
 set -uo pipefail

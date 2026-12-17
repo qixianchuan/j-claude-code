@@ -7,6 +7,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.api.parallel.Resources;
 
+import java.io.IOException;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -87,6 +88,57 @@ class WebSearchToolTest {
         String endpoint = WebSearchTool.endpoint();
         assertTrue(endpoint.startsWith("http"), "端点应为 http(s) URL: " + endpoint);
         assertTrue(endpoint.contains("="), "默认端点应带 query 参数占位: " + endpoint);
+    }
+
+    @Test
+    void endpointSelectionFallsBackOnNullOrBlankAndHonorsOverride() {
+        String fallback = WebSearchTool.endpoint(null);
+        assertEquals(fallback, WebSearchTool.endpoint(""));
+        assertEquals(fallback, WebSearchTool.endpoint("   "));
+        assertTrue(fallback.contains("duckduckgo"), fallback);
+        assertEquals("https://search.example/s?q=", WebSearchTool.endpoint("https://search.example/s?q="),
+                "非空 env 应原样作为端点");
+    }
+
+    @Test
+    void specExposesRequiredQueryParameter() {
+        ToolSpec spec = new WebSearchTool(client(), "http://127.0.0.1:1/q=").spec();
+        assertEquals(WebSearchTool.NAME, spec.name());
+        assertEquals("object", spec.parameters().path("type").asText());
+        assertEquals("query", spec.parameters().path("required").get(0).asText());
+        assertEquals("string", spec.parameters().path("properties").path("query").path("type").asText());
+        assertTrue(spec.description().contains("JCC_WEBSEARCH_BASE_URL"), spec.description());
+    }
+
+    @Test
+    void parseResultsCapsAtMaxResultsAndKeepsOrder() {
+        StringBuilder html = new StringBuilder();
+        for (int i = 1; i <= WebSearchTool.MAX_RESULTS + 3; i++) {
+            html.append("<a class=\"result__a\" href=\"https://example.com/").append(i)
+                    .append("\">T").append(i).append("</a>")
+                    .append("<a class=\"result__snippet\">S").append(i).append("</a>");
+        }
+        List<String[]> results = WebSearchTool.parseResults(html.toString());
+
+        assertEquals(WebSearchTool.MAX_RESULTS, results.size(), "结果条数应封顶 MAX_RESULTS");
+        assertEquals("T1", results.get(0)[0]);
+        assertEquals("S1", results.get(0)[2]);
+        int last = WebSearchTool.MAX_RESULTS - 1;
+        assertEquals("T" + WebSearchTool.MAX_RESULTS, results.get(last)[0]);
+        assertEquals("S" + WebSearchTool.MAX_RESULTS, results.get(last)[2]);
+    }
+
+    @Test
+    void interruptedSendRestoresFlagAndWrapsAsIOException() {
+        Thread.currentThread().interrupt();
+        try {
+            IOException ex = assertThrows(IOException.class,
+                    () -> search(new WebSearchTool(client(), "http://127.0.0.1:1/never?q="), "x"));
+            assertTrue(ex.getMessage().contains("搜索被中断"), ex.getMessage());
+            assertTrue(Thread.currentThread().isInterrupted(), "应恢复中断标记");
+        } finally {
+            Thread.interrupted();
+        }
     }
 
     @Test

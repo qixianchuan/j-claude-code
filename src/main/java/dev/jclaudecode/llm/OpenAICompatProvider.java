@@ -121,15 +121,28 @@ public final class OpenAICompatProvider implements ChatProvider {
      * @throws IllegalStateException OPENAI_API_KEY 未设置
      */
     public static OpenAICompatProvider fromEnv(String modelOverride) {
-        String key = System.getenv("OPENAI_API_KEY");
+        return fromEnvValues(System.getenv("OPENAI_API_KEY"), System.getenv("OPENAI_BASE_URL"),
+                System.getenv("OPENAI_MODEL"), modelOverride);
+    }
+
+    /**
+     * 环境变量装配纯函数(包内可测):缺 key 抛可读错误;modelOverride 非空覆盖 env 的模型。
+     *
+     * @param key           OPENAI_API_KEY 值
+     * @param baseUrl       OPENAI_BASE_URL 值(空白时由构造器回退默认)
+     * @param model         OPENAI_MODEL 值
+     * @param modelOverride CLI --model 覆盖值;null/空白不覆盖
+     * @return 新的 Provider 实例
+     */
+    static OpenAICompatProvider fromEnvValues(String key, String baseUrl, String model,
+                                              String modelOverride) {
         if (key == null || key.isBlank()) {
             throw new IllegalStateException(
                     "OPENAI_API_KEY 未设置(或打算接本地 Ollama 时请设 OPENAI_BASE_URL + 任意 key)。");
         }
-        String model = (modelOverride == null || modelOverride.isBlank())
-                ? System.getenv("OPENAI_MODEL")
-                : modelOverride;
-        return new OpenAICompatProvider(key, System.getenv("OPENAI_BASE_URL"), model);
+        String effectiveModel = (modelOverride == null || modelOverride.isBlank())
+                ? model : modelOverride;
+        return new OpenAICompatProvider(key, baseUrl, effectiveModel);
     }
 
     /**
@@ -371,7 +384,18 @@ public final class OpenAICompatProvider implements ChatProvider {
      * @return true = 在请求体里带 {@code stream_options.include_usage}
      */
     boolean includeUsage() {
-        String env = System.getenv("JCC_OPENAI_INCLUDE_USAGE");
+        return includeUsageFor(System.getenv("JCC_OPENAI_INCLUDE_USAGE"), baseUrl);
+    }
+
+    /**
+     * usage 请求判定纯函数(包内可测):env 非空优先且 strip 后仅 "0"/"false" 关闭;
+     * 否则仅官方端点默认开启。
+     *
+     * @param env     JCC_OPENAI_INCLUDE_USAGE 值
+     * @param baseUrl 解析后的 baseUrl
+     * @return true = 在请求体里带 {@code stream_options.include_usage}
+     */
+    static boolean includeUsageFor(String env, String baseUrl) {
         if (env != null && !env.isBlank()) {
             return !"0".equals(env.strip()) && !"false".equalsIgnoreCase(env.strip());
         }
