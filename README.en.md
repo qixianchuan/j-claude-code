@@ -9,7 +9,7 @@ it works inside your local repository and autonomously loops over
 "reason → call tools → observe results" to read code, make precise edits,
 and run commands/tests for you.
 
-> **Status**: v0.8 · 0.8.0 · 2767 tests (2763 passing / 4 skipped) · 430 study notes ·
+> **Status**: v0.8 · 0.8.0 · 2772 tests (2768 passing / 4 skipped) · 430 study notes ·
 > native exe 57.4MB (0.5.0 build, hot start 47-70ms)
 >
 > This is a **docs-first, learning-driven** project: requirements in the
@@ -141,7 +141,7 @@ cd j-claude-code
 # Build the JAR (shaded, ~5.30MB; measured 5,296,585 B)
 ./mvnw -q -DskipTests package
 
-# Run tests (2767 cases, 4 skipped)
+# Run tests (2772 cases, 4 skipped)
 ./mvnw test
 ```
 
@@ -445,7 +445,7 @@ Default on real tty:
 
 ### Coverage is not verification
 
-All 2767 tests run green (2763 passing, 4 skipped) and the JaCoCo gate enforces BUNDLE ≥75% (87.0% instruction coverage), yet the
+All 2772 tests run green (2768 passing, 4 skipped) and the JaCoCo gate enforces BUNDLE ≥75% (87.1% instruction coverage), yet the
 2026-10-01 review still found a defect that left **every** Anthropic streaming
 tool call without its arguments (`e305787`).
 
@@ -638,7 +638,7 @@ Layered details, data flow and key invariants: [docs/ARCHITECTURE.md](docs/ARCHI
 
 ## Roadmap
 
-- **v0.8 (current)**: v0.7 feature surface plus 25 batches of staged code review (all code-review technical items closed; 2767 tests / 87.0% instruction coverage)
+- **v0.8 (current)**: v0.7 feature surface plus 25 batches of staged code review (all code-review technical items closed; 2772 tests / 87.1% instruction coverage)
 - **v0.7**: ✅ fullscreen TUI ✅ GraalVM native build ✅ MCP (stdio/HTTP, dynamic tools/list_changed) ✅ MCP resources/prompts ✅ plan mode ✅ parallel tools ✅ error auto-retry ✅ mid-run steering ✅ /rewind ✅ /goal continuous execution ✅ task sub-agents (serial/parallel/custom roles) ✅ skills & custom commands ✅ long-term memory ✅ lifecycle hooks (six events, project-level requires /trust-hooks) ✅ file checkpoints /restore ✅ image input ✅ WebSearch/WebFetch ✅ Todo ✅ background Bash ✅ model discovery ✅ OAuth state CSRF ✅ headless 3 formats + --continue + --json-schema ✅ --serve HTTP SSE
 - **Next**: TUI polish (model panel, goal progress deepening) / packaging & signing / MCP push consumption (server-initiated requests) / dogfooding pass on restored API account
 

@@ -38,19 +38,53 @@ public final class Providers {
      *                               或 JCC_PROVIDER 是不支持的值
      */
     public static ChatProvider fromEnv(String modelOverride) {
-        String which = System.getenv("JCC_PROVIDER");
+        Selection selection = resolve(System.getenv(), modelOverride);
+        return switch (selection.provider()) {
+            case "anthropic", "claude" -> AnthropicProvider.fromEnv(selection.model());
+            case "openai", "openai-compatible" -> OpenAICompatProvider.fromEnv(selection.model());
+            default -> throw unknownProvider(selection.provider());
+        };
+    }
+
+    /** 环境解析结果：规范化 provider 名 + 生效模型名（null 表示交给各家 *_MODEL/默认）。 */
+    record Selection(String provider, String model) {
+    }
+
+    /**
+     * 从注入的环境表解析 provider 选择与模型优先级（包内可测，生产传 {@code System.getenv()}）。
+     *
+     * <p>顺序与原 fromEnv 完全一致：JCC_PROVIDER 缺省/空白回落 anthropic → trim+lower →
+     * 未知 provider 报错 → 预检对应 *_API_KEY → 解析 CLI/JCC_MODEL 优先级。
+     *
+     * @param env           环境变量表
+     * @param modelOverride CLI --model 覆盖值；null/空白不覆盖
+     * @return 规范化后的选择结果
+     */
+    static Selection resolve(Map<String, String> env, String modelOverride) {
+        String which = env.get("JCC_PROVIDER");
         if (which == null || which.isBlank()) {
             which = DEFAULT_PROVIDER;
         }
         String provider = which.trim().toLowerCase(Locale.ROOT);
-        // 启动时预检:验证 provider 对应的 API key 是否存在(notes/40 D1/D2/D3)
-        validateKeyExists(provider);
-        String effectiveModel = resolveModel(modelOverride, System.getenv("JCC_MODEL"));
+        String requiredKey = requiredKeyFor(provider);
+        if (requiredKey == null) {
+            throw unknownProvider(provider);
+        }
+        validateKey(provider, requiredKey, env.get(requiredKey), env);
+        String effectiveModel = resolveModel(modelOverride, env.get("JCC_MODEL"));
+        return new Selection(provider, effectiveModel);
+    }
+
+    private static String requiredKeyFor(String provider) {
         return switch (provider) {
-            case "anthropic", "claude" -> AnthropicProvider.fromEnv(effectiveModel);
-            case "openai", "openai-compatible" -> OpenAICompatProvider.fromEnv(effectiveModel);
-            default -> throw new IllegalStateException("未知 provider: " + provider + "(支持: anthropic | openai)");
+            case "anthropic", "claude" -> "ANTHROPIC_API_KEY";
+            case "openai", "openai-compatible" -> "OPENAI_API_KEY";
+            default -> null;
         };
+    }
+
+    private static IllegalStateException unknownProvider(String provider) {
+        return new IllegalStateException("未知 provider: " + provider + "(支持: anthropic | openai)");
     }
 
     /**
@@ -94,28 +128,18 @@ public final class Providers {
     }
 
     /**
-     * 预检 API key(notes/40 D1~D3):在创建 Provider 前验证对应 key 已设置,
-     * 不匹配时抛带上下文的 IllegalStateException,帮助用户快速定位问题。
-     */
-    private static void validateKeyExists(String provider) {
-        String requiredKey = switch (provider) {
-            case "anthropic", "claude" -> "ANTHROPIC_API_KEY";
-            case "openai", "openai-compatible" -> "OPENAI_API_KEY";
-            default -> null; // 未知 provider 在 switch 里已处理
-        };
-        if (requiredKey == null) return;
-        String value = System.getenv(requiredKey);
-        validateKey(provider, requiredKey, value);
-    }
-
-    /**
      * 核心校验逻辑(包私有,便于测试):provider 名 + 所需 key 名 + key 当前值。
      * 不存在时收集已有 *_API_KEY 辅助排查(notes/40 D3)。
+     *
+     * @param provider    规范化 provider 名
+     * @param requiredKey 所需 key 名
+     * @param value       当前值
+     * @param env         环境变量表(生产为 System.getenv())
      */
-    static void validateKey(String provider, String requiredKey, String value) {
+    static void validateKey(String provider, String requiredKey, String value, Map<String, String> env) {
         if (value != null && !value.isBlank()) return;
         StringBuilder found = new StringBuilder();
-        for (Map.Entry<String, String> e : System.getenv().entrySet()) {
+        for (Map.Entry<String, String> e : env.entrySet()) {
             if (e.getKey().endsWith("_API_KEY") && e.getValue() != null && !e.getValue().isBlank()) {
                 found.append(e.getKey()).append(", ");
             }
@@ -125,5 +149,16 @@ public final class Providers {
                 : "(未检测到任何 *_API_KEY)";
         throw new IllegalStateException(
                 "JCC_PROVIDER=" + provider + " 需要 " + requiredKey + " 但未设置 " + hint);
+    }
+
+    /**
+     * 兼容旧测试入口：以当前进程环境变量作为辅助排查来源。
+     *
+     * @param provider    规范化 provider 名
+     * @param requiredKey 所需 key 名
+     * @param value       当前值
+     */
+    static void validateKey(String provider, String requiredKey, String value) {
+        validateKey(provider, requiredKey, value, System.getenv());
     }
 }

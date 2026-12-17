@@ -8,12 +8,13 @@
 - `--serve` 优雅停机：SIGINT/SIGTERM 时停止接收新 `/run`，给在途请求最多 10 秒完成并写入会话，超时才强制停止（`HeadlessHttpServer.stopGracefully`）。
 - 当前态文档版本一致性守护：`VersionE2eTest` 校验 `pom.xml` / `Cli.VERSION` / README / README.en / USAGE / SRS / OPEN-ITEMS / 工程记录口径一致。
 - 消除 11 条 javac `-Xlint:all` 告警（3 条主源码 + 8 条测试代码），清理 0.8.0 后残留的文档测试数/版本亮点文案。
-- 测试 2767 例（2763 通过 / 4 跳过）；新增 `CHANGELOG.md`、Maven Wrapper SHA-256 校验。
+- 测试 2772 例（2768 通过 / 4 跳过）；新增 `CHANGELOG.md`、Maven Wrapper SHA-256 校验。
 - 斜杠命令路由单一来源（§2.8 第一阶段）：`SlashCommands.parse` 统一主名/别名/参数边界，REPL 与 TUI 共用；handler 输出合并留后续。
 - 测试覆盖补强（第 28 批）：`WebSearchTool` 增加可注入端点接缝并补齐 9 例本地 HTTP 测试（54.2%→91.8%）；新增 `OpenAICompatContractTest` 11 例覆盖请求体映射与 SSE 边界（73.1%→93.3%）；总指令覆盖率 85.6%→86.5%。
 - 定向变异测试与存活点补强（第 29 批）：两类定向 PIT 分别达 `WebSearchTool` 31/38 killed（强度 82%）、`OpenAICompatProvider` 106/122 killed（强度 89%）；补齐环境纯函数接缝与 16 例测试，总指令覆盖率 86.5%→86.6%。
 - `CancellableHttp` 直测补齐与变异验证（第 30 批）：新增 11 例覆盖成功/轮询/超时/连接失败/取消/中断/迟到响应关闭，覆盖率 42.0%→98.9%，定向 PIT 11/11 detected（9 KILLED + 2 TIMED_OUT，SURVIVED 0）；总指令覆盖率 86.6%→86.8%。
 - OAuth 刷新与 MCP 资源工具洼地补齐（第 31 批）：`OAuthTokenManager` 增加可控时钟接缝并补 3 例（覆盖率 68.6%→100%，定向 PIT 17/18、强度 94%）；`McpResourceTool` description/错误包装补 2 例（覆盖率 65.2%→100%，定向 PIT 8/8）；总指令覆盖率 86.8%→87.0%。
+- Providers 环境解析接缝与测试补强（第 32 批）：新增 `resolve(Map, ...)` 纯函数接缝与 5 例测试，覆盖率 62.3%→86.9%，定向 PIT 34/36（94%，强度 100%）；总指令覆盖率 87.0%→87.1%。
 
 ## [0.8.0] — 2026-12-17
 
