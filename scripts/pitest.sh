@@ -8,8 +8,9 @@
 # 说明:
 # - 产出 target/pit-reports/(HTML + XML);全三包基线(2026-09-17):1922 变异 / 杀死 57% /
 #   测试强度 66%,记录于 docs/notes/422。提升杀mutant率请对着 HTML 报告的存活点补断言。
-# - 定向复核(2026-12-17 第 29 批,不改全三包基线):WebSearchTool 31/38 killed(82%,强度 82%);
-#   OpenAICompatProvider 106/122 killed(87%,强度 89%)。定向跑法:
+# - 定向复核(2026-12-17 第 29/30 批,不改全三包基线):WebSearchTool 31/38 killed(82%,强度 82%);
+#   OpenAICompatProvider 106/122 killed(87%,强度 89%);CancellableHttp 11/11 detected(9 killed+2 timed_out,SURVIVED 0)。
+#   定向跑法:
 #   mvn -B -Ppit test-compile org.pitest:pitest-maven:mutationCoverage \
 #       -DtargetClasses=dev.jclaudecode.tool.WebSearchTool \
 #       -DtargetTests=dev.jclaudecode.tool.WebSearchToolTest
