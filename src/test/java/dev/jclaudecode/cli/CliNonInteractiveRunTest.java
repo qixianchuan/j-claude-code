@@ -454,6 +454,31 @@ class CliNonInteractiveRunTest {
         assertEquals("", r.out().strip(), "失败路径不得产出 stdout JSON");
     }
 
+    /** 第 24 批:非法 --system-prompt 路径不得打断启动,应告警并退回默认继续跑。 */
+    @Test
+    void invalidSystemPromptPathWarnsAndContinues() {
+        TestProvider provider = new TestProvider(false);
+        inject(provider, new java.util.ArrayList<>());
+
+        Run r = runCli("--system-prompt", "bad\u0000override.txt", "-p", "你好");
+
+        assertEquals(0, r.code(), "非法路径应告警退回默认而不是崩溃;err=" + r.err());
+        assertTrue(r.err().contains("--system-prompt 路径无效"), "err=" + r.err());
+        assertEquals(1, provider.mainCalls, "应继续完成本轮主调用");
+    }
+
+    /** 第 24 批:非法 --json-schema 路径应按参数错误返回 2 + 可读文案,不得抛裸异常。 */
+    @Test
+    void invalidJsonSchemaPathReturnsTwoWithReadableMessage() {
+        inject(new TestProvider(false), new java.util.ArrayList<>());
+
+        Run r = runCli("--json-schema", "bad\u0000schema.json", "-p", "你好");
+
+        assertEquals(2, r.code(), "err=" + r.err());
+        assertTrue(r.err().contains("无效的 JSON Schema 路径"), "err=" + r.err());
+        assertEquals("", r.out().strip(), "参数错误不得产出 stdout JSON");
+    }
+
     /** 未给 {@code -p} 也未给 {@code --resume} 时会走 {@code interactive()};本类不驱动它,只钉住参数错误的边界。 */
     @Test
     void unknownArgumentReturnsTwoWithoutTouchingProvider() {

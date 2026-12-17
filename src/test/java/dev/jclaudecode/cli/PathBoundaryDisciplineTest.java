@@ -69,7 +69,7 @@ class PathBoundaryDisciplineTest {
             // @ 展开不同。保留词法判定以维持"用户写的相对路径按字面理解"的直觉。
             // 若将来 /export 支持模型构造路径，必须改回 isInside —— 该「§6 待定项」已由批次1 §4 判定收口
             // (有意识取舍、代码不动)，当前状态见 docs/OPEN-ITEMS.md §3.4。
-            "cli/Cli.java|if (Path.of(name).isAbsolute() || !target.startsWith(cwdAbs)) {");
+            "cli/Cli.java|if (!target.startsWith(cwdAbs)) {");
 
     private static List<Path> sources;
 

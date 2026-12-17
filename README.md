@@ -7,7 +7,7 @@
 用纯 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态**:v0.7 · 0.7.0 · 2704 个测试(2700 通过 / 4 跳过)· 430 份笔记 · 原生 exe 57.4MB(0.5.0 产物,热启 47-70ms)
+> **项目状态**:v0.7 · 0.7.0 · 2709 个测试(2705 通过 / 4 跳过)· 430 份笔记 · 原生 exe 57.4MB(0.5.0 产物,热启 47-70ms)
 > 这是一个**文档先行、学习驱动**的项目:需求见 [SRS](docs/srs.md),设计决策见 [ADR](docs/design/),
 > 输入来源见[学习笔记](docs/notes/),逐轮明细见[工程记录](docs/工程记录-迭代过程.md)。
 
@@ -138,7 +138,7 @@ cd j-claude-code
 # 构建 JAR(约 5.30MB,实测 5,296,585 B)
 ./mvnw -q -DskipTests package
 
-# 运行测试(当前 2704 用例:2700 通过 / 4 跳过;含覆盖率门禁)
+# 运行测试(当前 2709 用例:2705 通过 / 4 跳过;含覆盖率门禁)
 ./mvnw test
 ```
 
@@ -341,7 +341,7 @@ java -jar target/jcc.jar --model gpt-4o-mini
 
 ### 覆盖率不等于验证
 
-本轮 2704 个测试用例中，2700 个通过、4 个跳过，JaCoCo 全包覆盖率门禁为 75%。在 2026-10-01 那轮审查中
+本轮 2709 个测试用例中，2705 个通过、4 个跳过，JaCoCo 全包覆盖率门禁为 75%。在 2026-10-01 那轮审查中
 仍发现一个让**所有** Anthropic 流式工具调用拿不到参数的缺陷(`e305787`):
 
 `AnthropicProvider` 把 `content_block_start` 里的 `input:{}`(官方文档明示是**占位符**)
@@ -769,6 +769,7 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 | [docs/code-review-2026-12-16-批次21-文本前缀有界读取收口.md](docs/code-review-2026-12-16-批次21-文本前缀有界读取收口.md) | 批次21:AtMention / ProjectContext 文本前缀有界读取收口（§2.27） |
 | [docs/code-review-2026-12-16-批次22-resume路径解析与展示健壮性.md](docs/code-review-2026-12-16-批次22-resume路径解析与展示健壮性.md) | 批次22:`--resume` 相对路径 / 跨盘符 / 非法字符健壮性（§2.28） |
 | [docs/code-review-2026-12-17-批次23-剩余挂账决策收口.md](docs/code-review-2026-12-17-批次23-剩余挂账决策收口.md) | 批次23:§2.4 / §2.6 `pollPush` / §2.8 剩余挂账决策收口 |
+| [docs/code-review-2026-12-17-批次24-CLI路径参数非法字符健壮性.md](docs/code-review-2026-12-17-批次24-CLI路径参数非法字符健壮性.md) | 批次24:CLI 路径参数非法字符健壮性——`--system-prompt` / `--json-schema` / `/export`（§2.29） |
 | [docs/OPEN-ITEMS.md](docs/OPEN-ITEMS.md) | **当前挂账单一来源**(待修项 / 待拍板决策 / 已收口) |
 
 ---

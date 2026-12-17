@@ -536,15 +536,23 @@ public final class Cli {
     static String assembledSystemPrompt(Path cwd, String overrideFile) {
         String override = null;
         if (overrideFile != null) {
-            Path file = Path.of(overrideFile);
-            if (file.isAbsolute() || java.nio.file.Files.exists(file)) {
+            Path file = null;
+            try {
+                file = Path.of(overrideFile);
+            } catch (java.nio.file.InvalidPathException e) {
+                // 第 24 批:非法路径字符(Windows * ? " / NUL 等)曾直接把 InvalidPathException
+                // 抛到 run() 外层导致启动崩溃;与"文件缺失/读取失败"同口径告警并退回默认。
+                System.err.println("[警告] --system-prompt 路径无效,退回默认系统提示词: "
+                        + overrideFile + " (" + e.getReason() + ")");
+            }
+            if (file != null && (file.isAbsolute() || java.nio.file.Files.exists(file))) {
                 try {
                     override = java.nio.file.Files.readString(file, StandardCharsets.UTF_8);
                 } catch (IOException e) {
                     System.err.println("[警告] --system-prompt 文件读取失败,退回默认系统提示词: "
                             + overrideFile + " (" + e.getMessage() + ")");
                 }
-            } else {
+            } else if (file != null) {
                 System.err.println("[警告] --system-prompt 文件不存在,退回默认系统提示词: " + overrideFile);
             }
         }
@@ -688,9 +696,20 @@ public final class Cli {
                 ? "jcc-export-" + session.sessionId() + ".md" : fileName;
         // 越界防护(审查):resolve 不拦 ../ 与绝对路径,`/export ../../x` 能把 Markdown
         // 写到项目目录之外 —— /export 是 REPL 归档动作,不该成为任意路径写入口。
+        // 第 24 批:非法路径字符(NUL / Windows * ? " 等)的 InvalidPathException 统一转
+        // IOException,与越界拒绝同口径由 REPL/TUI 展示「导出失败: ...」,不再冒泡打断交互。
         Path cwdAbs = cwd.toAbsolutePath().normalize();
-        Path target = cwdAbs.resolve(name).normalize();
-        if (Path.of(name).isAbsolute() || !target.startsWith(cwdAbs)) {
+        Path target;
+        try {
+            Path requested = Path.of(name);
+            if (requested.isAbsolute()) {
+                throw new IOException("导出路径必须位于项目目录内,拒绝越界: " + name);
+            }
+            target = cwdAbs.resolve(requested).normalize();
+        } catch (java.nio.file.InvalidPathException e) {
+            throw new IOException("导出路径无效: " + name + " (" + e.getReason() + ")", e);
+        }
+        if (!target.startsWith(cwdAbs)) {
             throw new IOException("导出路径必须位于项目目录内,拒绝越界: " + name);
         }
         Files.createDirectories(target.getParent());

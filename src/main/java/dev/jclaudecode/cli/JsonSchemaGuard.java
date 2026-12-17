@@ -44,7 +44,14 @@ public final class JsonSchemaGuard {
         if (s.startsWith("{")) {
             return s;
         }
-        Path p = Path.of(s);
+        Path p;
+        try {
+            p = Path.of(s);
+        } catch (java.nio.file.InvalidPathException e) {
+            // 第 24 批:非法路径字符曾抛未检查的 InvalidPathException,绕过调用方
+            // catch(IOException) 的「退出码 2 + 可读报错」口径;统一转 IOException。
+            throw new IOException("无效的 JSON Schema 路径: " + s + " (" + e.getReason() + ")", e);
+        }
         if (!Files.isRegularFile(p)) {
             throw new IOException("JSON Schema 文件不存在: " + s);
         }

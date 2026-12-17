@@ -44,6 +44,14 @@ class JsonSchemaGuardTest {
         assertThrows(IOException.class, () -> JsonSchemaGuard.readSchema(null));
     }
 
+    /** 第 24 批:非法路径字符应转 IOException(调用方据此退出码 2),不能抛未检查异常。 */
+    @Test
+    void invalidSchemaPathFailsAsReadableIOException() {
+        IOException e = assertThrows(IOException.class,
+                () -> JsonSchemaGuard.readSchema("bad\u0000schema.json"));
+        assertTrue(e.getMessage().contains("无效的 JSON Schema 路径"), "message=" + e.getMessage());
+    }
+
     @Test
     void instructionEmbedsSchema() {
         String ins = JsonSchemaGuard.instruction(OBJ_SCHEMA);

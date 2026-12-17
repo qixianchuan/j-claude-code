@@ -112,6 +112,17 @@ class CliHelpersTest {
         assertTrue(ok.startsWith(cwd.toAbsolutePath().normalize()));
     }
 
+    /** 第 24 批:非法文件名(NUL)应抛可读 IOException,而不是未检查的 InvalidPathException。 */
+    @Test
+    void exportInvalidFileNameThrowsReadableIOException() throws Exception {
+        Path cwd = Files.createTempDirectory("jcc-export-invalid");
+        Session session = Session.create(cwd);
+        IOException e = assertThrows(IOException.class,
+                () -> Cli.exportMarkdown(session, cwd, "bad\u0000name.md"));
+        assertTrue(e.getMessage().contains("导出路径无效"), "message=" + e.getMessage());
+        assertTrue(e.getMessage().contains("bad"), "错误文案应带原始入参便于定位: " + e.getMessage());
+    }
+
     @Test
     void helpPrintsUsage() {
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
@@ -173,6 +184,15 @@ class CliHelpersTest {
         String prompt = Cli.assembledSystemPrompt(cwd, "no-such-file.txt");
         assertNotNull(prompt);
         assertFalse(prompt.isEmpty());
+    }
+
+    /** 第 24 批:非法 override 路径(NUL)应告警退回默认,而不是抛 InvalidPathException 打断启动。 */
+    @Test
+    void assembledSystemPromptFallsBackOnInvalidOverridePath() throws Exception {
+        Path cwd = Files.createTempDirectory("jcc-helpers-invalid");
+        String expected = Cli.assembledSystemPrompt(cwd, null);
+        String actual = Cli.assembledSystemPrompt(cwd, "bad\u0000override.txt");
+        assertEquals(expected, actual, "非法路径应与未传 override 同口径退回默认系统提示词");
     }
 
     @Test
