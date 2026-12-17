@@ -124,7 +124,7 @@ public final class Cli {
     static final String FORMAT_STREAM_JSON = "stream-json";
 
     /** 版本号单一来源:与 pom.xml <version> 同步(0.5.0,notes/358 版本推进轮)。 */
-    static final String VERSION = "0.7.0";
+    static final String VERSION = "0.8.0";
 
     /**
      * 纯函数参数解析(notes/33 D3):无 IO、无 System.err,全部结果放进 {@link CliConfig}。
@@ -2802,6 +2802,6 @@ public final class Cli {
      */
     static String version() {
         String v = Cli.class.getPackage().getImplementationVersion();
-        return (v == null || v.isBlank()) ? "0.7.0-dev" : v;
+        return (v == null || v.isBlank()) ? "0.8.0-dev" : v;
     }
 }
