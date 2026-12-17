@@ -70,6 +70,7 @@ public final class WebSearchTool implements Tool {
     }
 
     private final HttpClient http;
+    private final String baseUrl;
 
     /** 生产:代理/超时复用既有基建。 */
     public WebSearchTool() {
@@ -77,12 +78,18 @@ public final class WebSearchTool implements Tool {
                 .connectTimeout(Duration.ofMillis(dev.jclaudecode.net.Timeouts.connectMillis()))
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 .proxy(dev.jclaudecode.net.ProxySettings.fromEnv())
-                .build());
+                .build(), endpoint());
     }
 
-    /** 测试接缝:注入 HttpClient(指向本地 HttpServer)。 */
+    /** 测试接缝:注入 HttpClient(指向本地 HttpServer),端点默认读 env。 */
     WebSearchTool(HttpClient http) {
+        this(http, endpoint());
+    }
+
+    /** 测试接缝:同时注入 HttpClient 与搜索端点(避免测试改 JVM 环境变量)。 */
+    WebSearchTool(HttpClient http, String baseUrl) {
         this.http = http;
+        this.baseUrl = baseUrl;
     }
 
     /** 搜索端点;JCC_WEBSEARCH_BASE_URL 可覆盖(自建 SearXNG 等)。 */
@@ -115,7 +122,7 @@ public final class WebSearchTool implements Tool {
         if (query.isEmpty()) {
             throw new ToolException("query 不能为空。");
         }
-        URI uri = URI.create(endpoint() + java.net.URLEncoder.encode(query, StandardCharsets.UTF_8));
+        URI uri = URI.create(baseUrl + java.net.URLEncoder.encode(query, StandardCharsets.UTF_8));
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(uri)
                 .timeout(Duration.ofMillis(dev.jclaudecode.net.Timeouts.responseMillis()))
@@ -132,7 +139,7 @@ public final class WebSearchTool implements Tool {
         if (response.statusCode() != 200) {
             closeQuietly(response.body());
             throw new ToolException("搜索端点返回 HTTP " + response.statusCode()
-                    + "(端点: " + endpoint() + ")。可用 JCC_WEBSEARCH_BASE_URL 更换端点。");
+                    + "(端点: " + baseUrl + ")。可用 JCC_WEBSEARCH_BASE_URL 更换端点。");
         }
         // 审查批次 2 严重 1:响应体改为流式读取并设 4 MiB 上限,顺带补空闲看门狗。
         // 上限只封顶**体积**不封顶**时间** —— .timeout() 在 ofInputStream() 收到响应头

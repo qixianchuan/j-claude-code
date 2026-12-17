@@ -1,15 +1,29 @@
 package dev.jclaudecode.tool;
 
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import dev.jclaudecode.testing.TestHttpServer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
+import java.net.http.HttpClient;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * R467-468:WebSearch 解析逻辑单测(固定 HTML 样本,不联网)。
- * 真网端到端留给用户验证(端点可配,默认 DuckDuckGo HTML 版)。
+ * R467-468:WebSearch 解析逻辑与 HTTP 调用测试（本地 HttpServer，不联网）。
+ * 真网端到端留给用户验证(端点可配,默认 DuckDuckGo HTML 版);第 28 批补覆盖
+ * query 校验 / 非 200 / 空结果 / 正常结果格式化 / 空闲超时 / 畸形跳转兜底。
  */
 class WebSearchToolTest {
 
@@ -23,6 +37,18 @@ class WebSearchToolTest {
             <a class="result__snippet" href="#">Second snippet</a>
             </div>
             """;
+
+    @TempDir
+    Path dir;
+
+    private static HttpClient client() {
+        return HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+    }
+
+    private ToolResult search(WebSearchTool tool, String query) throws Exception {
+        return tool.invoke(new ToolContext(dir),
+                JsonNodeFactory.instance.objectNode().put("query", query));
+    }
 
     @Test
     void parsesTitlesUrlsAndSnippets() {
@@ -45,10 +71,117 @@ class WebSearchToolTest {
     }
 
     @Test
+    void malformedRedirectAndMissingSnippetFallBack() {
+        List<String[]> results = WebSearchTool.parseResults(
+                "<a class=\"result__a\" href=\"//duckduckgo.com/l/?uddg=%E0%A4%A\">Bad</a>");
+
+        assertEquals(1, results.size());
+        assertEquals("//duckduckgo.com/l/?uddg=%E0%A4%A", results.get(0)[1],
+                "uddg 解码失败应原样返回 href");
+        assertEquals("", results.get(0)[2], "缺摘要时补空串而不是错位");
+    }
+
+    @Test
     void endpointIsConfigurable() {
         // 默认端点(未设 env 时);env 分支不可注入(JVM 只读),语义由 endpoint() 实现保证
         String endpoint = WebSearchTool.endpoint();
         assertTrue(endpoint.startsWith("http"), "端点应为 http(s) URL: " + endpoint);
         assertTrue(endpoint.contains("="), "默认端点应带 query 参数占位: " + endpoint);
+    }
+
+    @Test
+    void successfulSearchBuildsOutputAndSendsEncodedQuery() throws Exception {
+        AtomicReference<String> rawQuery = new AtomicReference<>();
+        AtomicReference<String> userAgent = new AtomicReference<>();
+        try (TestHttpServer server = TestHttpServer.start()) {
+            server.context("/search", ex -> {
+                rawQuery.set(ex.getRequestURI().getRawQuery());
+                userAgent.set(ex.getRequestHeaders().getFirst("User-Agent"));
+                byte[] body = SAMPLE.getBytes(StandardCharsets.UTF_8);
+                ex.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
+                ex.sendResponseHeaders(200, body.length);
+                try (var os = ex.getResponseBody()) {
+                    os.write(body);
+                }
+            });
+
+            ToolResult result = search(new WebSearchTool(client(), server.url("/search?q=")), "java 21");
+            String out = result.content();
+
+            assertTrue(out.startsWith("搜索 \"java 21\" 的结果(前 2 条):"), out);
+            assertTrue(out.contains("1. Example & Title\n   https://example.com/a\n   First snippet text"), out);
+            assertTrue(out.contains("2. Direct Link\n   https://direct.example.com/b\n   Second snippet"), out);
+            assertEquals("q=java+21", rawQuery.get(), "query 应 URL 编码后拼到端点");
+            assertEquals("jcc-websearch/0.7", userAgent.get(), "应带 WebSearch UA");
+        }
+    }
+
+    @Test
+    void emptyQueryRejectedBeforeNetwork() {
+        ToolException ex = assertThrows(ToolException.class,
+                () -> search(new WebSearchTool(client(), "http://127.0.0.1:1/never?q="), "   "));
+        assertTrue(ex.getMessage().contains("query 不能为空"), ex.getMessage());
+    }
+
+    @Test
+    void non200ReportsStatusAndConfiguredEndpoint() throws Exception {
+        try (TestHttpServer server = TestHttpServer.start()) {
+            server.text("/fail", 503, "service unavailable");
+            String base = server.url("/fail?q=");
+            ToolException ex = assertThrows(ToolException.class,
+                    () -> search(new WebSearchTool(client(), base), "x"));
+            assertTrue(ex.getMessage().contains("HTTP 503"), ex.getMessage());
+            assertTrue(ex.getMessage().contains(base), "错误应带实际端点: " + ex.getMessage());
+            assertTrue(ex.getMessage().contains("JCC_WEBSEARCH_BASE_URL"), ex.getMessage());
+        }
+    }
+
+    @Test
+    void unparseablePageReportsNoStructuredResults() throws Exception {
+        try (TestHttpServer server = TestHttpServer.start()) {
+            server.text("/empty", 200, "text/html; charset=utf-8",
+                    "<html><body>nothing useful here</body></html>");
+            ToolResult result = search(new WebSearchTool(client(), server.url("/empty?q=")), "x");
+            assertTrue(result.content().contains("无结构化搜索结果"), result.content());
+        }
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    void stalledResponseBodyHitsIdleWatchdogWithReadableError() throws Exception {
+        String key = "jcc.api.idle.timeout.ms";
+        String previous = System.getProperty(key);
+        CountDownLatch release = new CountDownLatch(1);
+        TestHttpServer server = TestHttpServer.start();
+        try {
+            server.context("/stall", ex -> {
+                ex.getResponseHeaders().set("Content-Type", "text/html");
+                ex.sendResponseHeaders(200, 0);
+                ex.getResponseBody().write("<html>partial".getBytes(StandardCharsets.UTF_8));
+                ex.getResponseBody().flush();
+                try {
+                    release.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                ex.close();
+            });
+            System.setProperty(key, "250");
+            long start = System.nanoTime();
+            ToolException ex = assertThrows(ToolException.class,
+                    () -> search(new WebSearchTool(client(), server.url("/stall?q=")), "x"));
+            long elapsedMs = (System.nanoTime() - start) / 1_000_000L;
+            assertTrue(ex.getMessage().contains("搜索响应中断"), ex.getMessage());
+            assertTrue(ex.getMessage().contains("250ms"), ex.getMessage());
+            assertTrue(elapsedMs < 3_000, "空闲看门狗应有界返回，实际 " + elapsedMs + "ms");
+        } finally {
+            if (previous == null) {
+                System.clearProperty(key);
+            } else {
+                System.setProperty(key, previous);
+            }
+            release.countDown();
+            server.close();
+        }
     }
 }
