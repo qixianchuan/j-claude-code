@@ -43,6 +43,29 @@ class TuiTest {
     }
 
     @Test
+    void footerOmitsBlankSegmentsAndSupportsColor() {
+        assertEquals("模型: m | s | /exit 退出 /compact 压缩 /model 切模型",
+                Tui.footer(false, "m", null, "s"), "tokenStatus 为空应整段省略");
+        assertEquals("模型: m | t | /exit 退出 /compact 压缩 /model 切模型",
+                Tui.footer(false, "m", "t", null), "sessionLabel 为空应整段省略");
+        assertEquals("模型: ? | t | s | /exit 退出 /compact 压缩 /model 切模型",
+                Tui.footer(false, "   ", "t", "s"), "空白模型退化为 ?");
+        assertEquals("模型: ? | /exit 退出 /compact 压缩 /model 切模型",
+                Tui.footer(false, " ", "  ", " "), "全部空白时不留空分隔符");
+
+        String colored = Tui.footer(true, "m", "t", "s");
+        assertTrue(colored.startsWith(Tui.DIM), colored);
+        assertTrue(colored.endsWith(Tui.RESET), colored);
+    }
+
+    @Test
+    void stripAnsiNullAndUnknownOscKept() {
+        assertEquals("", Tui.stripAnsi(null));
+        assertEquals("a\u001B]0;title\u0007b", Tui.stripAnsi("a\u001B]0;title\u0007b"),
+                "stripAnsi 只清 CSI，不碰 OSC");
+    }
+
+    @Test
     void toolLineWrapsInColor() {
         assertTrue(Tui.toolLine(true, "⚙ Bash").startsWith("\u001B[32m"));
         assertEquals("⚙ Bash", Tui.toolLine(false, "⚙ Bash"));

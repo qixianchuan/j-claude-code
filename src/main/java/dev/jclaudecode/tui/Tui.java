@@ -110,7 +110,7 @@ public final class Tui {
     public static String footer(boolean color, String model, String tokenStatus, String sessionLabel) {
         String text = "模型: " + (model == null || model.isBlank() ? "?" : model)
                 + (tokenStatus == null || tokenStatus.isBlank() ? "" : " | " + tokenStatus)
-                + " | " + (sessionLabel == null || sessionLabel.isBlank() ? "" : sessionLabel)
+                + (sessionLabel == null || sessionLabel.isBlank() ? "" : " | " + sessionLabel)
                 + " | /exit 退出 /compact 压缩 /model 切模型";
         return color ? DIM + text + RESET : text;
     }
