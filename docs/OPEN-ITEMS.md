@@ -16,7 +16,7 @@
 |---|---|
 | 版本 | 0.8.0 |
 | 轮次 | R548 + 分期分批 Code Review 第 1~25 批 + 专家复核 + 发布后改进第 26 批 + 第 27 批（斜杠命令路由单一来源）+ 第 28 批（测试覆盖补强）+ 第 29 批（定向变异测试补强） |
-| 测试 | **2751 例**（2747 通过 / 4 跳过）· JaCoCo 门禁通过（指令覆盖率 86.7%） |
+| 测试 | **2751 例**（2747 通过 / 4 跳过）· JaCoCo 门禁通过（指令覆盖率 86.6%） |
 | 笔记 | 430 篇（编号 00~450） |
 | 主源码 | 114 个 Java 文件 |
 | 工具链 | JDK `D:/software/jdk-21.0.2` · Maven `C:/tools/apache-maven-3.9.9`（旧 `F:/environment/*` 已失效） |
@@ -165,7 +165,7 @@
 | 第 26 批发布后质量收口 | **第 26 批（2026-12-17）** | CLI help 去死版本号；README.en / 开发指南 2514→2713；`VersionE2eTest` +1 当前态文档版本一致性守护；清 11 条 javac 告警（主 3 + 测 8）；`--serve` 优雅停机（§2.31）；CHANGELOG + Wrapper SHA-256；测试 2710→2713；详见 [改进记录](改进记录-2026-12-17-发布后质量收口与serve优雅停机.md) |
 | 斜杠命令路由单一来源（§2.8 第一阶段） | **第 27 批（2026-12-17）** | `SlashCommands.parse` 统一主名/别名/参数边界；TUI 改 `dispatchSlash` switch；REPL 统一 `cmd` 主名分支；`SlashCommandsTest` +5、`SlashCommandParityTest` 改为分派覆盖守护；测试 2713→2718；详见 [第 27 批改进记录](改进记录-2026-12-17-批次27-斜杠命令路由单一来源.md) |
 | 测试覆盖补强：WebSearch 与 OpenAI 协议契约 | **第 28 批（2026-12-17）** | `WebSearchTool` 增加包内可注入端点构造接缝（生产语义不变）；`WebSearchToolTest` 扩至 9 例（正常/空 query/非 200/空结果/畸形跳转/空闲超时），指令覆盖率 54.2%→91.8%；新增 `OpenAICompatContractTest` 11 例（请求体映射/system/工具结果/tools 空描述/usage/SSE error/缺 [DONE]/坏入参/停因/缺 id），`OpenAICompatProvider` 73.1%→93.3%；测试 2718→2735，总指令覆盖率 85.6%→86.5%；详见 [第 28 批改进记录](改进记录-2026-12-17-批次28-测试覆盖补强WebSearch与OpenAI协议契约.md) |
-| 定向变异测试与存活点补强 | **第 29 批（2026-12-17）** | 对第 28 批补强的两类跑定向 PIT（`-DtargetClasses=...`）：`WebSearchTool` 31/38 killed（82%，强度 82%，比补测前 25/37、强度 74% 提升）；`OpenAICompatProvider` 106/122 killed（87%，强度 89%，比补测前 81/119、强度 76% 提升）。新增 `endpoint(String)` / `fromEnvValues` / `includeUsageFor` 纯函数接缝与 16 例测试（空 query 外新增 spec/MAX_RESULTS 封顶/中断恢复/300 边界/取消监听器/[DONE] 后尾随 usage/乱序 index/SSE 空闲看门狗等）；测试 2735→2751，总指令覆盖率 86.5%→86.7%；全三包 PIT 基线仍未刷新；详见 [第 29 批改进记录](改进记录-2026-12-17-批次29-定向变异测试与存活点补强.md) |
+| 定向变异测试与存活点补强 | **第 29 批（2026-12-17）** | 对第 28 批补强的两类跑定向 PIT（`-DtargetClasses=...`）：`WebSearchTool` 31/38 killed（82%，强度 82%，比补测前 25/37、强度 74% 提升）；`OpenAICompatProvider` 106/122 killed（87%，强度 89%，比补测前 81/119、强度 76% 提升）。新增 `endpoint(String)` / `fromEnvValues` / `includeUsageFor` 纯函数接缝与 16 例测试（空 query 外新增 spec/MAX_RESULTS 封顶/中断恢复/300 边界/取消监听器/[DONE] 后尾随 usage/乱序 index/SSE 空闲看门狗等）；测试 2735→2751，总指令覆盖率 86.5%→86.6%；全三包 PIT 基线仍未刷新；详见 [第 29 批改进记录](改进记录-2026-12-17-批次29-定向变异测试与存活点补强.md) |
 | §2.3 轮次边界取消被吞 | **第 8 批** | 清零移到 `runOnce` 入口（1 个生产文件 + 1 条结构纪律测试）；红线测试一行未改、全绿 |
 | `flushGetStreamTail` 满队列挂死 / `drainPush` 无界消费 | **第 8 批** | 两个并发缺陷均为「先红后绿 TimeoutException」；详见第 8 批报告 §4 |
 | 分期分批 Code Review 第 1~8 批 | `299f580` … `git log -1` | 各报告「待启动 / 未修」字样均为当时快照，当前态一律以本文件为准 |

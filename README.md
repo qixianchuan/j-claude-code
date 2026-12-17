@@ -342,7 +342,7 @@ java -jar target/jcc.jar --model gpt-4o-mini
 
 ### 覆盖率不等于验证
 
-本轮 2751 个测试用例中，2747 个通过、4 个跳过，JaCoCo 全包覆盖率门禁为 75%（指令覆盖率 86.7%）。在 2026-10-01 那轮审查中
+本轮 2751 个测试用例中，2747 个通过、4 个跳过，JaCoCo 全包覆盖率门禁为 75%（指令覆盖率 86.6%）。在 2026-10-01 那轮审查中
 仍发现一个让**所有** Anthropic 流式工具调用拿不到参数的缺陷(`e305787`):
 
 `AnthropicProvider` 把 `content_block_start` 里的 `input:{}`(官方文档明示是**占位符**)
@@ -783,7 +783,7 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 
 ## 路线图
 
-- **v0.8（当前）**: 在 v0.7 全量功能面基础上完成第 1~25 批分期 Code Review（代码技术挂账清零；当前 2751 测试 / 86.7% 指令覆盖率）
+- **v0.8（当前）**: 在 v0.7 全量功能面基础上完成第 1~25 批分期 Code Review（代码技术挂账清零；当前 2751 测试 / 86.6% 指令覆盖率）
 - **v0.7**: ✅ 全屏 TUI ✅ GraalVM 原生构建 ✅ MCP(stdio/HTTP,含动态 tools/list_changed) ✅ plan mode ✅ 并行工具执行 ✅ 错误自动重试 ✅ steer 插话 ✅ /rewind 回退 ✅ /goal 持续执行 ✅ task 子代理(串行/并行/自定义角色) ✅ Skills/自定义命令 ✅ 长期记忆 ✅ 模型发现 ✅ 生命周期 hooks(六事件,项目层需 /trust-hooks) ✅ 文件检查点 /restore ✅ 图片输入 ✅ WebSearch/WebFetch ✅ Todo ✅ Bash 后台任务 ✅ 无头三格式 ✅ OAuth state CSRF ✅ 无头三格式+--continue+--json-schema ✅ --serve HTTP SSE
 - **后续**: native exe 待真实终端重建(`scripts/release.sh native`) / 打包签名 / 候选池(worktree 隔离、statusline/output-styles、MCP server→client 响应、剪贴板图片) / dogfooding 全链路补验
 

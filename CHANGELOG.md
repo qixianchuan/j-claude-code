@@ -11,7 +11,7 @@
 - 测试 2751 例（2747 通过 / 4 跳过）；新增 `CHANGELOG.md`、Maven Wrapper SHA-256 校验。
 - 斜杠命令路由单一来源（§2.8 第一阶段）：`SlashCommands.parse` 统一主名/别名/参数边界，REPL 与 TUI 共用；handler 输出合并留后续。
 - 测试覆盖补强（第 28 批）：`WebSearchTool` 增加可注入端点接缝并补齐 9 例本地 HTTP 测试（54.2%→91.8%）；新增 `OpenAICompatContractTest` 11 例覆盖请求体映射与 SSE 边界（73.1%→93.3%）；总指令覆盖率 85.6%→86.5%。
-- 定向变异测试与存活点补强（第 29 批）：两类定向 PIT 分别达 `WebSearchTool` 31/38 killed（强度 82%）、`OpenAICompatProvider` 106/122 killed（强度 89%）；补齐环境纯函数接缝与 16 例测试，总指令覆盖率 86.5%→86.7%。
+- 定向变异测试与存活点补强（第 29 批）：两类定向 PIT 分别达 `WebSearchTool` 31/38 killed（强度 82%）、`OpenAICompatProvider` 106/122 killed（强度 89%）；补齐环境纯函数接缝与 16 例测试，总指令覆盖率 86.5%→86.6%。
 
 ## [0.8.0] — 2026-12-17
 
