@@ -38,6 +38,7 @@
 - `/goal` 校验器与控制命令分类收口（第 52 批，§2.8 第三阶段）：`GoalRunner.validatorFor` 统一 `JCC_GOAL_VALIDATE_CMD` 验证器构造，`isControlCommand`/`isControlArg` 统一 busy 放行白名单；`GoalRunnerTest` 扩至 10 例，测试 2871→2873，指令覆盖率 89.4%（本地 CSV）。
 - `/help` 命令索引生成收口（第 53 批，§2.8 第三阶段）：TUI 索引生成迁至 `SlashHandlers.helpIndex`，`Fullscreen.helpText()` 保留委托，REPL 完整帮助不变；`SlashOutputTest` 扩至 22 例，测试 2873→2874，指令覆盖率 89.4%（本地 CSV）。
 - `Cli` 拆分第一步（第 54 批，§2.8 收尾起步）：完整帮助文本抽到 `cli/CliHelp`，`Cli.help` 保留同签名委托，`--help` 与 REPL `/help` 输出逐字不变；`Cli.java` 2694→2592 行，测试维持 2874 例，指令覆盖率 89.4%（本地 CSV）。
+- `Cli` 拆分第二步（第 55 批）：`--serve` 装配与优雅停机抽到 `cli/ServeMode`，`Cli.run` 一行委托；鉴权拒绝/退出码/hook 语义不变；`Cli.java` 2592→2543 行，测试维持 2874 例，指令覆盖率 89.4%（本地 CSV）。
 
 ## [0.8.0] — 2026-12-17
 
