@@ -117,6 +117,38 @@ class GoalRunnerTest {
     }
 
     @Test
+    void controlCommandAndArgClassificationMatchBusyWhitelist() {
+        assertTrue(GoalRunner.isControlCommand("/goal"));
+        assertTrue(GoalRunner.isControlCommand("/goal status"));
+        assertTrue(GoalRunner.isControlCommand("/goal pause"));
+        assertTrue(GoalRunner.isControlCommand("/goal stop"));
+        assertFalse(GoalRunner.isControlCommand("/goal 修复 bug"));
+        assertFalse(GoalRunner.isControlCommand("/goal status "), "精确等值，不做 strip 放宽");
+        assertFalse(GoalRunner.isControlCommand("/goal resume"));
+        assertFalse(GoalRunner.isControlCommand("/goalie"));
+
+        assertTrue(GoalRunner.isControlArg("status"));
+        assertTrue(GoalRunner.isControlArg("pause"));
+        assertTrue(GoalRunner.isControlArg("stop"));
+        assertFalse(GoalRunner.isControlArg(""));
+        assertFalse(GoalRunner.isControlArg("resume"));
+        assertFalse(GoalRunner.isControlArg("stop now"));
+    }
+
+    @Test
+    void validatorForUsesTestsPassOnlyWhenEnvConfigured(@TempDir Path dir) {
+        assertFalse(GoalRunner.validatorFor(dir, null) instanceof dev.jclaudecode.tool.TestsPassValidator);
+        assertFalse(GoalRunner.validatorFor(dir, "   ") instanceof dev.jclaudecode.tool.TestsPassValidator);
+        assertTrue(GoalRunner.validatorFor(dir, "mvn test")
+                instanceof dev.jclaudecode.tool.TestsPassValidator);
+        var fromEnv = GoalRunner.validatorFor(dir);
+        if (System.getenv("JCC_GOAL_VALIDATE_CMD") == null
+                || System.getenv("JCC_GOAL_VALIDATE_CMD").isBlank()) {
+            assertTrue(fromEnv.validate("x").passed(), "环境未配置时默认 noop 恒通过");
+        }
+    }
+
+    @Test
     void maxIterationsIsFlooredAtOne(@TempDir Path dir) {
         // 构造器 Math.max(1, maxIterations):传 0 / 负数不得让 while 循环一次都不跑
         GoalRunner zero = new GoalRunner(loop(dir), new ToolRegistry(), PASS, out::add, 0);

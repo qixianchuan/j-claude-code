@@ -1142,10 +1142,7 @@ public final class Cli {
         // 批次 7 起直接用 sessionHooks,不再 Hooks.load(cwd)(此前每次 runRepl 都多读一遍配置)
         // Goal 持续执行(notes/328,轮8):验证命令来自 JCC_GOAL_VALIDATE_CMD(用户显式配置,
         // 模型不可注入);未配置时用 noop 验证器(模型自证完成)
-        String validateCmd = System.getenv("JCC_GOAL_VALIDATE_CMD");
-        dev.jclaudecode.tool.GoalValidator goalValidator = validateCmd != null && !validateCmd.isBlank()
-                ? new dev.jclaudecode.tool.TestsPassValidator(validateCmd, cwd)
-                : dev.jclaudecode.tool.GoalValidator.noop();
+        dev.jclaudecode.tool.GoalValidator goalValidator = GoalRunner.validatorFor(cwd);
         GoalRunner goalRunner = new GoalRunner(loop, tools, goalValidator, out::println);
         // 输入历史(notes/281 G50,round 344):默认持久化 ~/.jcc/history;12 参旧签名(测试
         // headless 路径)经 disabled() 零操作——测试面(CliReplTest StringReader 注入)不变

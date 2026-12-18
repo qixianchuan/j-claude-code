@@ -969,13 +969,7 @@ public final class Fullscreen implements AutoCloseable {
      * @return true 表示是控制/用法命令
      */
     static boolean isGoalControlCommand(String text) {
-        return text.equals("/goal") || text.equals("/goal status")
-                || text.equals("/goal pause") || text.equals("/goal stop");
-    }
-
-    /** goal 子命令中只读写状态、不跑 runLoop 的那些(空串=用法查询)。 */
-    private static boolean isGoalControlArg(String arg) {
-        return arg.equals("status") || arg.equals("pause") || arg.equals("stop");
+        return dev.jclaudecode.cli.GoalRunner.isControlCommand(text);
     }
 
     /**
@@ -991,7 +985,7 @@ public final class Fullscreen implements AutoCloseable {
         String arg = text.equals("/goal") ? "" : text.substring("/goal ".length()).strip();
         // 只有真正会跑 runLoop 的输入才后台化:新目标 / 有目标时的 resume。
         // 空参是用法查询;status/pause/stop 是同步快路径;无目标 resume 只输出“无可恢复”。
-        boolean controlOnly = arg.isEmpty() || isGoalControlArg(arg);
+        boolean controlOnly = arg.isEmpty() || dev.jclaudecode.cli.GoalRunner.isControlArg(arg);
         if (state.busy && !controlOnly) {
             state.notice = "(任务运行中,仅 /goal status|pause|stop 可用;结束后再开新目标)";
             dirty.set(true);
@@ -1281,15 +1275,12 @@ public final class Fullscreen implements AutoCloseable {
      */
     private dev.jclaudecode.cli.GoalRunner ensureGoalRunner() {
         if (goalRunner == null) {
-            String validateCmd = System.getenv("JCC_GOAL_VALIDATE_CMD");
             AgentLoop goalLoop = loop != null ? loop : newLoop(provider);
             // 首个任务前直接 /goal 时,把 goal 专用 loop 发布到字段,
             // 否则 busy 期间的 steer 分支拿不到 AgentLoop,插话会静默失败。
             loop = goalLoop;
             goalRunner = new dev.jclaudecode.cli.GoalRunner(goalLoop, tools,
-                    validateCmd != null && !validateCmd.isBlank()
-                            ? new dev.jclaudecode.tool.TestsPassValidator(validateCmd, cwd)
-                            : dev.jclaudecode.tool.GoalValidator.noop(),
+                    dev.jclaudecode.cli.GoalRunner.validatorFor(cwd),
                     this::appendGoalLine);
         }
         return goalRunner;

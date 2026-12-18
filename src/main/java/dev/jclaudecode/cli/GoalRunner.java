@@ -4,9 +4,11 @@ import dev.jclaudecode.loop.AgentLoop;
 import dev.jclaudecode.tool.GoalState;
 import dev.jclaudecode.tool.GoalTool;
 import dev.jclaudecode.tool.GoalValidator;
+import dev.jclaudecode.tool.TestsPassValidator;
 import dev.jclaudecode.tool.ToolRegistry;
 
 import java.io.IOException;
+import java.nio.file.Path;
 
 /**
  * Goal 持续执行驱动(notes/328,学自 soloncode-ref LoopScheduler 的循环口径,同步简化版):
@@ -50,6 +52,29 @@ public final class GoalRunner {
     }
 
     private final int maxIterations;
+
+    /** 验证器构造：JCC_GOAL_VALIDATE_CMD 显式配置时用 TestsPassValidator，否则 noop。 */
+    public static GoalValidator validatorFor(Path cwd) {
+        return validatorFor(cwd, System.getenv("JCC_GOAL_VALIDATE_CMD"));
+    }
+
+    /** 可测接缝：按显式传入的环境值构造验证器（空白视为未配置）。 */
+    static GoalValidator validatorFor(Path cwd, String validateCmd) {
+        return validateCmd != null && !validateCmd.isBlank()
+                ? new TestsPassValidator(validateCmd, cwd)
+                : GoalValidator.noop();
+    }
+
+    /** TUI busy 期间可放行的精确控制命令（无参用法查询也放行）。 */
+    public static boolean isControlCommand(String text) {
+        return text != null && (text.equals("/goal") || text.equals("/goal status")
+                || text.equals("/goal pause") || text.equals("/goal stop"));
+    }
+
+    /** goal 子命令中只读写状态、不跑 runLoop 的那些。 */
+    public static boolean isControlArg(String arg) {
+        return arg != null && (arg.equals("status") || arg.equals("pause") || arg.equals("stop"));
+    }
 
     /** 是否有目标在推进(PURSUING/PAUSED/BLOCKED)。 */
     public boolean active() {
