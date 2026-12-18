@@ -2699,10 +2699,10 @@ public final class Cli {
 
     /**
      * 运行时版本:优先读 jar Manifest 的 Implementation-Version(shade 写入,pom 单一来源);
-     * 非打包环境(IDE/测试)回退到 pom 属性一致的常量。
+     * 非打包环境(IDE/测试)回退到与 pom 同步的 {@link #VERSION} 常量。
      */
     static String version() {
         String v = Cli.class.getPackage().getImplementationVersion();
-        return (v == null || v.isBlank()) ? "0.8.0-dev" : v;
+        return (v == null || v.isBlank()) ? VERSION : v;
     }
 }

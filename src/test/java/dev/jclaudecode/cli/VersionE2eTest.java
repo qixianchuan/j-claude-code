@@ -53,6 +53,22 @@ class VersionE2eTest {
         }
     }
 
+    /** 非打包/IDE 环境回退到单一来源 VERSION（防过期硬编码），help 首行同源。 */
+    @Test
+    void runtimeVersionFallsBackToSingleSourceConstant() {
+        String manifest = Cli.class.getPackage().getImplementationVersion();
+        String expected = (manifest == null || manifest.isBlank()) ? Cli.VERSION : manifest;
+        assertEquals(expected, Cli.version());
+        if (manifest == null || manifest.isBlank()) {
+            assertEquals(Cli.VERSION, Cli.version(), "非打包环境不得回退到过期版本常量");
+        }
+        ByteArrayOutputStream help = new ByteArrayOutputStream();
+        Cli.help(new PrintStream(help, true, StandardCharsets.UTF_8));
+        assertTrue(help.toString(StandardCharsets.UTF_8)
+                        .startsWith("jClaudeCode " + Cli.version() + " ——"),
+                "help 首行应使用运行时版本: " + help);
+    }
+
     /** G24:Cli.VERSION 与 pom.xml <version> 一致(手工同步的守护测试,notes/198 G24)。 */
     @Test
     void cliVersionMatchesPom() throws Exception {
