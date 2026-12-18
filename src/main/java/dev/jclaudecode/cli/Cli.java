@@ -1237,22 +1237,10 @@ public final class Cli {
                     continue;
                 }
                 if ("/diff".equals(cmd)) {
-                    // 会话视角变更预览(notes/384,阶段十一 G72):数据源=检查点基线快照,只读;
-                    // 与 git diff 的分工写在 ChangeDiff 类注释里(这里回答"这段会话改了什么")
+                    // §2.8 第三阶段：diff 渲染/异常包装统一在 SlashHandlers.diff（REPL 取 full 槽）
                     String diffTarget = input.equals("/diff") ? ""
                             : input.substring("/diff ".length()).strip();
-                    // R542(P1-1)：补 catch，与同文件 /restore(:1174-1179) 同口径。
-                    // 此前 /diff 的异常一路无人接（runRepl 只有 finally），一条普通输入
-                    // 就能把交互进程敲崩；ChangeDiff.normalize 现已不抛，这层是纵深防御。
-                    try {
-                        out.println(diffTarget.isEmpty()
-                                ? dev.jclaudecode.tool.ChangeDiff.render(cwd, loop.checkpoints())
-                                : dev.jclaudecode.tool.ChangeDiff.renderFile(cwd, loop.checkpoints(), diffTarget));
-                    } catch (RuntimeException e) {
-                        // ChangeDiff 不声明 IOException（内部已把 IO 失败降级成可读文本），
-                        // 这里只接未检查异常；与 /restore 的口径一致
-                        out.println("[diff 失败] " + e.getMessage());
-                    }
+                    SlashHandlers.diff(cwd, loop.checkpoints(), diffTarget, true).printFull(out);
                     continue;
                 }
                 if ("/todo".equals(cmd)) {

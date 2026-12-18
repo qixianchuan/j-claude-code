@@ -6,6 +6,7 @@ import dev.jclaudecode.loop.AgentLoop;
 import dev.jclaudecode.mcp.McpClient;
 import dev.jclaudecode.session.Session;
 import dev.jclaudecode.tool.BackgroundTasks;
+import dev.jclaudecode.tool.ChangeDiff;
 import dev.jclaudecode.tool.Checkpoints;
 import dev.jclaudecode.tool.PermissionGate;
 import dev.jclaudecode.tool.TodoStore;
@@ -40,7 +41,7 @@ public final class SlashHandlers {
     /** /tasks：无参或非 kill 参数=后台任务列表；{@code kill <编号>}=终止任务。 */
     public static SlashOutput tasks(Path cwd, String arg) {
         String a = arg == null ? "" : arg.strip();
-        if (a.startsWith("kill")) {
+        if (a.equals("kill") || a.startsWith("kill ")) {
             String num = a.substring("kill".length()).strip();
             try {
                 return SlashOutput.same(new BackgroundTasks(cwd).kill(Integer.parseInt(num)));
@@ -382,6 +383,43 @@ public final class SlashHandlers {
                 ? "[/init] 无输出"
                 : "[" + all.replace("\n", "; ") + "]";
         return SlashOutput.of(all, notice);
+    }
+
+    /**
+     * /diff：REPL 取 full 槽（会话总览或单文件详情），TUI 取 notice 槽（总览摘要）。
+     * {@code includeFull=false} 时不为 TUI 会丢弃的全文做 renderFile 计算。
+     */
+    public static SlashOutput diff(Path cwd, Checkpoints checkpoints, String arg,
+            boolean includeFull) {
+        String a = arg == null ? "" : arg.strip();
+        String notice;
+        if (!a.isEmpty()) {
+            notice = "(TUI 仅支持 /diff 会话总览;单文件明细请在 REPL 执行 /diff " + a + ")";
+        } else if (checkpoints == null) {
+            notice = "(尚无检查点 —— 先运行一个任务)";
+        } else {
+            try {
+                notice = ChangeDiff.summary(cwd, checkpoints);
+            } catch (RuntimeException e) {
+                notice = "(diff 失败: " + e.getMessage() + ")";
+            }
+        }
+        if (!includeFull) {
+            return SlashOutput.of(notice, notice);
+        }
+        String full;
+        if (checkpoints == null) {
+            full = "(尚无检查点 —— 先运行一个任务)";
+        } else {
+            try {
+                full = a.isEmpty()
+                        ? ChangeDiff.render(cwd, checkpoints)
+                        : ChangeDiff.renderFile(cwd, checkpoints, a);
+            } catch (RuntimeException e) {
+                full = "[diff 失败] " + e.getMessage();
+            }
+        }
+        return SlashOutput.of(full, notice);
     }
 
     private static SlashOutput summarizeFirstLine(String result, String suffix) {

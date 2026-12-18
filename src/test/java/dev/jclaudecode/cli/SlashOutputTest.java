@@ -129,6 +129,10 @@ class SlashOutputTest {
 
         SlashOutput noNumber = SlashHandlers.tasks(dir, "kill");
         assertEquals("[/tasks] 用法: /tasks kill <编号>", noNumber.full());
+
+        SlashOutput killer = SlashHandlers.tasks(dir, "killer");
+        assertTrue(killer.notice().contains("暂无后台任务"),
+                "非 kill 词应按列表处理: " + killer.notice());
     }
 
     @Test
@@ -332,5 +336,29 @@ class SlashOutputTest {
 
         SlashOutput second = SlashHandlers.init(dir);
         assertTrue(second.full().contains("已存在,跳过"), second.full());
+    }
+
+    @Test
+    void diffSharesSlotsAndAvoidsFullWorkForTui() {
+        SlashOutput none = SlashHandlers.diff(dir, null, "", true);
+        assertEquals("(尚无检查点 —— 先运行一个任务)", none.full());
+        assertEquals("(尚无检查点 —— 先运行一个任务)", none.notice());
+
+        Checkpoints cp = new Checkpoints(dir);
+        SlashOutput repl = SlashHandlers.diff(dir, cp, "", true);
+        assertTrue(repl.full().contains("本会话还没有可对照的文件变更"), repl.full());
+        assertEquals("本会话无文件变更", repl.notice());
+
+        SlashOutput tui = SlashHandlers.diff(dir, cp, "", false);
+        assertEquals(tui.notice(), tui.full(), "TUI 模式不计算全文时 full 回落为 notice");
+
+        SlashOutput target = SlashHandlers.diff(dir, cp, "a.txt", true);
+        assertTrue(target.full().contains("本会话没有改过"), target.full());
+        assertTrue(target.notice().contains("TUI 仅支持 /diff 会话总览"), target.notice());
+        assertTrue(target.notice().contains("/diff a.txt"), target.notice());
+
+        SlashOutput tuiTarget = SlashHandlers.diff(dir, cp, "a.txt", false);
+        assertTrue(tuiTarget.notice().contains("TUI 仅支持 /diff 会话总览"), tuiTarget.notice());
+        assertEquals(tuiTarget.notice(), tuiTarget.full());
     }
 }

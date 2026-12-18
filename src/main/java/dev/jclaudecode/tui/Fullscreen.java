@@ -796,18 +796,10 @@ public final class Fullscreen implements AutoCloseable {
      * 斜杠命令分支:if (text.equals("/diff") || text.startsWith("/diff ")) {
      */
     private boolean hDiff(String text) {
-        // 会话变更预览(notes/384,阶段十一 G72):与 REPL 同一 ChangeDiff;
-        // notice 是单行通道,故只给计数摘要(明细到 REPL /diff 看)
-        // R517(整体审查):loop 在首个任务前为 null,此前直接 NPE 崩掉整个 TUI
+        // §2.8 第三阶段：diff 总览/参数提示统一在 cli.SlashHandlers.diff（TUI 只取 notice 槽）
         String arg = text.equals("/diff") ? "" : text.substring("/diff ".length()).strip();
-        if (!arg.isEmpty()) {
-            // TUI 没有多行 diff 面板;明确指路,避免“以为在看单文件 diff,实际只有总览”。
-            state.notice = "(TUI 仅支持 /diff 会话总览;单文件明细请在 REPL 执行 /diff " + arg + ")";
-        } else if (loop == null) {
-            state.notice = "(尚无检查点 —— 先运行一个任务)";
-        } else {
-            state.notice = dev.jclaudecode.tool.ChangeDiff.summary(cwd, loop.checkpoints());
-        }
+        state.notice = dev.jclaudecode.cli.SlashHandlers.diff(
+                cwd, loop == null ? null : loop.checkpoints(), arg, false).notice();
         dirty.set(true);
         return true;
     }
