@@ -1420,19 +1420,10 @@ public final class Cli {
                             goalRunner.active() ? goalRunner.statusLine() : null).printFull(out);
                     continue;
                 }
-                if (planFeatures && "/plan".equals(cmd)) {
-                    // plan 模式切换(ADR-003 round 25 / notes/25):规划(只读)↔ 执行;
-                    // bypass 互斥(ADR-003 D6)。语义收敛到 Fullscreen.planToggle(notes/211 G29,
-                    // round 275):与 TUI /plan 单一口径,PlanToggleTest 4 例守护同样覆盖 REPL 路径。
-                    boolean now = !gate.isPlanMode();
-                    String notice = dev.jclaudecode.tui.Fullscreen.planToggle(gate, now);
-                    out.println(notice);
-                    continue;
-                }
-                if (!planFeatures && "/plan".equals(cmd)) {
-                    // resume 路径不启用 plan 切换/轮末审批(planFeatures=false)。
-                    // 明确解释,而不是落入“未知命令”或发给模型。
-                    out.println("[/plan] resume 模式不支持 plan 切换;请用交互模式启动后再 /plan");
+                if ("/plan".equals(cmd)) {
+                    // §2.8 第三阶段：plan 切换与 resume 提示统一在 SlashHandlers.plan；
+                    // 保留字面量比较供 SlashCommandParityTest 源码抽取命令名。
+                    SlashHandlers.plan(gate, planFeatures).printFull(out);
                     continue;
                 }
                 // 自定义命令展开(notes/325,轮5):内置命令全部未命中后,查 commands/<name>.md;

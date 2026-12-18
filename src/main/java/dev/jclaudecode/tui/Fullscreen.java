@@ -1091,10 +1091,8 @@ public final class Fullscreen implements AutoCloseable {
      * 斜杠命令分支:if (text.equals("/plan")) {
      */
     private boolean hPlan(String text) {
-        // plan 模式切换(round 267):单一来源 planToggle——REPL /plan(round 275 起)也委托本方法;
-        // ADR-003 D6 bypass 互斥(拒绝时不动 gate)
-        boolean now = !gate.isPlanMode();
-        state.notice = planToggle(gate, now);
+        // §2.8 第三阶段：plan 切换与双端文案统一在 cli.SlashHandlers.plan
+        state.notice = dev.jclaudecode.cli.SlashHandlers.plan(gate, true).notice();
         dirty.set(true);
         return true;
     }
@@ -1411,12 +1409,7 @@ public final class Fullscreen implements AutoCloseable {
      * @return notice 文案(永不为 null);拒绝时返回提示且不切 gate
      */
     public static String planToggle(dev.jclaudecode.tool.PermissionGate gate, boolean now) {
-        if (now && gate.isBypassAll()) {
-            return "[--dangerously-skip-permissions 下不可用 plan 模式]";
-        }
-        gate.setPlanMode(now);
-        return now ? "[plan 模式开:只读探索,不会修改文件]"
-                : "[plan 模式关:可正常执行写操作]";
+        return dev.jclaudecode.cli.SlashHandlers.planToggle(gate, now);
     }
 
     /**

@@ -460,6 +460,7 @@ public final class SlashHandlers {
     /** /doctor：静态自检项与参数校验双端共用；net 探测由各前端决定同步执行或后台线程。 */
     public record DoctorResult(java.util.List<Doctor.Item> items, boolean net, boolean argError,
             SlashOutput output) {
+        /** items 为可变副本，供调用方按需追加连通性项后再渲染。 */
     }
 
     public static DoctorResult doctor(Path cwd, ChatProvider provider, ToolRegistry tools, String arg) {
@@ -473,6 +474,24 @@ public final class SlashHandlers {
         }
         return new DoctorResult(items, sub.equals("net"), false,
                 SlashOutput.of(Doctor.render(items), Cli.doctorNotice(items)));
+    }
+
+    /** /plan 切换 core：与 TUI 共用，bypass 互斥拒绝时不动 gate。 */
+    public static String planToggle(PermissionGate gate, boolean now) {
+        if (now && gate.isBypassAll()) {
+            return "[--dangerously-skip-permissions 下不可用 plan 模式]";
+        }
+        gate.setPlanMode(now);
+        return now ? "[plan 模式开:只读探索,不会修改文件]"
+                : "[plan 模式关:可正常执行写操作]";
+    }
+
+    /** /plan：REPL/TUI 共用切换与 resume 模式提示（TUI 无 resume 禁用概念，传 true）。 */
+    public static SlashOutput plan(PermissionGate gate, boolean planFeatures) {
+        if (!planFeatures) {
+            return SlashOutput.same("[/plan] resume 模式不支持 plan 切换;请用交互模式启动后再 /plan");
+        }
+        return SlashOutput.same(planToggle(gate, !gate.isPlanMode()));
     }
 
     /** /models 结果格式化：REPL 多行清单，TUI 单行逗号清单；空结果两端同文案。 */

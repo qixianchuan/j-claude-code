@@ -33,6 +33,7 @@
 - 主题与模型列表共享 handler（第 47 批，§2.8 第三阶段）：`/theme` 解析/持久化/双端文案合并为 `SlashHandlers.theme`，TUI 按返回主题名切换调色板；`/models` 多行清单与单行摘要合并为 `SlashHandlers.models`；`SlashOutputTest` 扩至 18 例，测试 2866→2867，指令覆盖率 89.1%→89.3%（本地 CSV）。
 - 非打包环境版本回退修复（第 48 批）：`Cli.version()` 的非打包回退由过期硬编码 `"0.8.0-dev"` 改为单一来源常量 `VERSION`；`--help` 首行在 IDE/测试环境恢复显示当前版本；`VersionE2eTest` 新增 `runtimeVersionFallsBackToSingleSourceConstant`，测试 2867→2868，覆盖率保持 89.3%（本地 CSV）。
 - `/doctor` 共享 handler（第 49 批，§2.8 第三阶段）：静态项收集、子命令解析与双端用法文案合并为 `SlashHandlers.doctor`，REPL 同步 / TUI 后台探测行为保持；`SlashOutputTest` 扩至 19 例，测试 2868→2869，指令覆盖率 89.3%（本地 CSV）。
+- `/plan` 共享 handler（第 50 批，§2.8 第三阶段）：切换/文案/resume 提示合并为 `SlashHandlers.plan` 与 `planToggle`，`Fullscreen.planToggle` 保留委托；同步校准 `SlashCommands` 过时注释；`SlashOutputTest` 扩至 20 例，测试 2869→2870，指令覆盖率 89.3%（本地 CSV）。
 
 ## [0.8.0] — 2026-12-17
 

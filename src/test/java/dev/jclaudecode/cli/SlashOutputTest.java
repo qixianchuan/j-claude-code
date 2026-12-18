@@ -363,6 +363,23 @@ class SlashOutputTest {
     }
 
     @Test
+    void planSharesToggleTextAndResumeHint() {
+        PermissionGate gate = PermissionGate.defaults();
+        SlashOutput resume = SlashHandlers.plan(gate, false);
+        assertEquals("[/plan] resume 模式不支持 plan 切换;请用交互模式启动后再 /plan", resume.full());
+        assertEquals(resume.full(), resume.notice());
+        assertFalse(gate.isPlanMode(), "resume 模式不切换 gate");
+
+        SlashOutput on = SlashHandlers.plan(gate, true);
+        assertEquals("[plan 模式开:只读探索,不会修改文件]", on.full());
+        assertTrue(gate.isPlanMode());
+        SlashOutput off = SlashHandlers.plan(gate, true);
+        assertEquals("[plan 模式关:可正常执行写操作]", off.full());
+        assertFalse(gate.isPlanMode());
+        assertEquals(off.full(), off.notice());
+    }
+
+    @Test
     void doctorSharesStaticItemsAndUsageSlots() {
         var provider = new TestProvider(false);
         var tools = Cli.defaultTools();

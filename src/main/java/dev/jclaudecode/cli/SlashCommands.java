@@ -11,10 +11,9 @@ import java.util.Set;
  * {@link #parse(String)} 得到规范化命令名与参数，再按主名分派；命令名集合、别名归属、
  * 参数形态（仅确认参数 / 接受任意参数 / 仅无参）只在本类维护，两侧不再各写一套匹配条件。
  *
- * <p><b>仍未合并的部分</b>：命令 handler 的实现与输出格式化仍在两侧各自完成 —— REPL 直接写
- * {@code PrintStream}（多行），TUI 写 {@code state.notice}（单行）或消息区块，且部分命令
- * （{@code /models}、{@code /doctor net}、{@code /goal}）在 TUI 侧有异步/并发语义。
- * 这一步先收口"分派路由单一来源"，输出槽抽象与 handler 合并保留为后续结构专项。
+ * <p><b>输出与 handler</b>：多数无异步副作用的命令已收口到 {@link SlashHandlers} 的
+ * {@link SlashOutput} 双槽实现（第 43~50 批覆盖 24 条命令）；仍保留在两侧的仅剩状态/异步
+ * 语义命令（如 {@code /model} 的会话重建、{@code /goal} 的后台线程执行）。
  *
  * <p><b>校验边界</b>：
  * <ul>
