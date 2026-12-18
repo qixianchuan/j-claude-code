@@ -494,6 +494,20 @@ public final class SlashHandlers {
         return SlashOutput.same(planToggle(gate, !gate.isPlanMode()));
     }
 
+    /** /help 命令索引（TUI 消息区块形态）：命令名与别名由 {@link SlashCommands#ALL} 生成。 */
+    public static String helpIndex() {
+        StringBuilder sb = new StringBuilder("命令索引(详情见 README 命令表):");
+        for (SlashCommands.Entry e : SlashCommands.ALL) {
+            sb.append("\n  ").append(e.name());
+            if (!e.aliases().isEmpty()) {
+                sb.append(" (别名: ").append(String.join(", ", e.aliases())).append(")");
+            }
+        }
+        sb.append("\nESC: 运行中取消当前轮;运行中直接输入文本即插话");
+        sb.append("\n运行中仍可用: /goal status|pause|stop");
+        return sb.toString();
+    }
+
     /** /model：无参查询文案与目标模型名解析双端共用；状态重建仍由各前端编排。 */
     public record ModelResult(String target, SlashOutput output) {
     }

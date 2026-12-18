@@ -1352,16 +1352,8 @@ public final class Fullscreen implements AutoCloseable {
      * @return 含全部命令名(含别名)与操作提示的多行文本
      */
     static String helpText() {
-        StringBuilder sb = new StringBuilder("命令索引(详情见 README 命令表):");
-        for (dev.jclaudecode.cli.SlashCommands.Entry e : dev.jclaudecode.cli.SlashCommands.ALL) {
-            sb.append("\n  ").append(e.name());
-            if (!e.aliases().isEmpty()) {
-                sb.append(" (别名: ").append(String.join(", ", e.aliases())).append(")");
-            }
-        }
-        sb.append("\nESC: 运行中取消当前轮;运行中直接输入文本即插话");
-        sb.append("\n运行中仍可用: /goal status|pause|stop");
-        return sb.toString();
+        // §2.8 第三阶段：索引生成统一在 cli.SlashHandlers.helpIndex（保留本入口供测试/调用）
+        return dev.jclaudecode.cli.SlashHandlers.helpIndex();
     }
 
     /**

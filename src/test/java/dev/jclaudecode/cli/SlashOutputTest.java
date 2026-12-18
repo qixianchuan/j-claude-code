@@ -363,6 +363,21 @@ class SlashOutputTest {
     }
 
     @Test
+    void helpIndexListsEveryCommandAndAliasWithoutToolSearch() {
+        String index = SlashHandlers.helpIndex();
+        assertTrue(index.startsWith("命令索引(详情见 README 命令表):"));
+        for (SlashCommands.Entry e : SlashCommands.ALL) {
+            assertTrue(index.contains("\n  " + e.name()), "缺命令: " + e.name());
+            for (String alias : e.aliases()) {
+                assertTrue(index.contains(alias), "缺别名: " + alias);
+            }
+        }
+        assertTrue(index.contains("运行中仍可用: /goal status|pause|stop"));
+        assertTrue(index.contains("ESC: 运行中取消当前轮"));
+        assertFalse(index.contains("ToolSearch"), "TUI 帮助不应出现 ToolSearch");
+    }
+
+    @Test
     void modelSharesUsageAndBlankParsingAcrossFrontends() {
         var p = new TestProvider(false);
         String display = p.info().displayName();
