@@ -24,7 +24,9 @@
 - Doctor 自检契约与边界补测（第 37 批）：新增 7 例覆盖密钥/渲染/设置分层/hooks 计数/MCP 信任与连接/sessions/connectivity 空与非空模型表；`Doctor` 覆盖率 81.6%→93.7%，定向 PIT 54/58（93%，无覆盖 14→2）；测试 2816→2823，总指令覆盖率 87.8%→88.0%。
 - Bash 契约与流捕获边界补测（第 38 批）：新增 `BashToolContractTest` 7 例覆盖 spec/退出码描述/预算边界/StreamCapture 截断与跨块多字节/超时截断提示/stdout+stderr 双超预算装配；`BashTool` 覆盖率 76.4%→92.0%（分支 61.8%→80.0%）；测试 2823→2830，总指令覆盖率 88.0%→88.2%。
 - ChangeDiff 契约与边界补测（第 39 批）：新增 10 例覆盖 render/summary 合计、renderFile 选择与未知目标、diffLines 前后缀/空侧/LCS 与 MAX_CELLS 边界、compress 折叠与 2*context+1 边界、400 行截断边界；`ChangeDiff` 覆盖率 87.7%→97.1%、PIT 105/122 detected（86%，无覆盖 0）；测试 2830→2840，总指令覆盖率 88.2%→88.3%。
-- OAuthFlow 契约与边界补测（第 40 批）：新增 6 例覆盖 challenge 解析边界、authorizeUrl/urlEncode 字符族、废弃 4 参 exchangeCode、缺/空白 token 与中断恢复；`OAuthFlow` 覆盖率 86.8%→93.9%、PIT 50/57（88%，无覆盖 0）；测试 2840→2846，总指令覆盖率 88.3%→88.4%。`n- 文档分层治理与索引（第 41 批）：新增 `docs/README.md` 四层入口与维护规则、`DocsIndexDisciplineTest` 2 例（相对链接存在性 + 根 README 可达性）；测试 2846→2848，总指令覆盖率保持 88.4%。
+- OAuthFlow 契约与边界补测（第 40 批）：新增 6 例覆盖 challenge 解析边界、authorizeUrl/urlEncode 字符族、废弃 4 参 exchangeCode、缺/空白 token 与中断恢复；`OAuthFlow` 覆盖率 86.8%→93.9%、PIT 50/57（88%，无覆盖 0）；测试 2840→2846，总指令覆盖率 88.3%→88.4%。
+- 文档分层治理与索引（第 41 批）：新增 `docs/README.md` 四层入口与维护规则、`DocsIndexDisciplineTest` 2 例（相对链接存在性 + 根 README 可达性）；测试 2846→2848，总指令覆盖率保持 88.4%。
+- 斜杠命令输出槽与共享 handler（第 43 批，§2.8 第二阶段）：新增 `SlashOutput`（full/notice 双槽）与 `SlashHandlers`，迁移 `/tasks`、`/sessions`、`/cleanup`、`/export`、`/audit`、`/mcp` 6 条命令，REPL 取 full、TUI 取 notice；新增 `SlashOutputTest` 7 例，测试 2848→2855，总指令覆盖率 88.4%→88.6%。
 
 ## [0.8.0] — 2026-12-17
 

@@ -1252,24 +1252,9 @@ public final class Fullscreen implements AutoCloseable {
      * 斜杠命令分支:if (text.equals("/tasks") || text.startsWith("/tasks kill")) {
      */
     private boolean hTasks(String text) {
-        // R462:kill <n> 终止后台任务;无参=列表(既有)
-        if (text.startsWith("/tasks kill")) {
-            String num = text.substring("/tasks kill".length()).strip();
-            try {
-                state.notice = new dev.jclaudecode.tool.BackgroundTasks(cwd)
-                        .kill(Integer.parseInt(num));
-            } catch (NumberFormatException e) {
-                state.notice = "[/tasks] 用法: /tasks kill <编号>";
-            }
-            dirty.set(true);
-            return true;
-        }
-        // /tasks(notes/374,阶段十 G59):后台任务首行 + 运行中数量
-        String listing = new dev.jclaudecode.tool.BackgroundTasks(cwd).list();
-        String[] lines = listing.split("\n");
-        long running = java.util.Arrays.stream(lines).filter(l -> l.contains("[运行中]")).count();
-        state.notice = lines.length == 1 ? listing
-                : lines[0] + "(运行中 " + running + ";详情: Read 任务日志,终止: /tasks kill <编号>)";
+        // §2.8 第二阶段：参数解析/副作用/摘要统一在 cli.SlashHandlers.tasks，双端只选输出槽
+        String arg = text.equals("/tasks") ? "" : text.substring("/tasks ".length());
+        state.notice = dev.jclaudecode.cli.SlashHandlers.tasks(cwd, arg).notice();
         dirty.set(true);
         return true;
     }
@@ -1317,17 +1302,9 @@ public final class Fullscreen implements AutoCloseable {
      * 斜杠命令分支:if (text.equals("/sessions") || text.startsWith("/sessions ")) {
      */
     private boolean hSessions(String text) {
-        // R460/461:会话管理;notice 是单行通道,多行结果压成首行+条数(rename/rm/find 是单行反馈,完整显示)
-        String result = dev.jclaudecode.cli.Cli.handleSessions(cwd,
-                text.equals("/sessions") ? "" : text.substring("/sessions ".length()));
-        String[] lines = result.split("\n");
-        if (lines.length <= 1) {
-            state.notice = result;
-        } else {
-            // 展示首条会话摘要(含 id 前缀),否则 TUI 用户看不到 id,rename/rm 无法操作。
-            state.notice = lines[0].strip() + " 首条: " + shortText(lines[1].strip())
-                    + "(完整列表见 REPL /sessions)";
-        }
+        // §2.8 第二阶段：会话命令与单行摘要统一在 cli.SlashHandlers.sessions
+        String arg = text.equals("/sessions") ? "" : text.substring("/sessions ".length());
+        state.notice = dev.jclaudecode.cli.SlashHandlers.sessions(cwd, arg).notice();
         dirty.set(true);
         return true;
     }
@@ -1336,19 +1313,9 @@ public final class Fullscreen implements AutoCloseable {
      * 斜杠命令分支:if (text.equals("/cleanup") || text.startsWith("/cleanup ")) {
      */
     private boolean hCleanup(String text) {
-        // R493:会话目录垃圾清理;多行报告压成首行(apply 的单行结论也会完整显示)
-        String result = dev.jclaudecode.cli.Cli.handleCleanup(
-                text.equals("/cleanup") ? "" : text.substring("/cleanup ".length()));
-        String[] lines = result.split("\n");
-        if (lines.length <= 1) {
-            state.notice = result;
-        } else {
-            String first = lines[0].strip();
-            String next = lines[1].strip();
-            // 只有“只读报告且有可清理项”才提示 apply;无需清理/apply 成功后不再自指。
-            String hint = next.startsWith("(只读报告") ? "(确认后执行 /cleanup apply)" : "";
-            state.notice = first + hint;
-        }
+        // §2.8 第二阶段：清理报告与 TUI 摘要统一在 cli.SlashHandlers.cleanup
+        String arg = text.equals("/cleanup") ? "" : text.substring("/cleanup ".length());
+        state.notice = dev.jclaudecode.cli.SlashHandlers.cleanup(arg).notice();
         dirty.set(true);
         return true;
     }
@@ -1357,11 +1324,9 @@ public final class Fullscreen implements AutoCloseable {
      * 斜杠命令分支:if (text.equals("/audit") || text.startsWith("/audit ")) {
      */
     private boolean hAudit(String text) {
-        // R506:权限审计查看;多行结果压成首行(计数行),全文见 REPL 的 /audit
-        String result = dev.jclaudecode.cli.Cli.handleAudit(
-                text.equals("/audit") ? "" : text.substring("/audit ".length()));
-        String[] lines = result.split("\n");
-        state.notice = lines.length <= 1 ? result : lines[0].strip() + "(全文见 REPL /audit)";
+        // §2.8 第二阶段：审计读取与摘要收口统一在 cli.SlashHandlers.audit
+        String arg = text.equals("/audit") ? "" : text.substring("/audit ".length());
+        state.notice = dev.jclaudecode.cli.SlashHandlers.audit(arg).notice();
         dirty.set(true);
         return true;
     }
@@ -1370,14 +1335,9 @@ public final class Fullscreen implements AutoCloseable {
      * 斜杠命令分支:if (text.equals("/mcp")) {
      */
     private boolean hMcp(String text) {
-        // R514:MCP 连接面板 —— TUI 不持有连接句柄,降级为注册表归组
-        // (连接状态/延迟/最近错误见 REPL 的 /mcp)。
-        // R517(整体审查):loop 首个任务前为 null,此前直接 NPE 崩掉整个 TUI
-        String result = loop == null
-                ? "[/mcp] 未连接任何 MCP server(尚无注册表 —— 先运行一个任务)。"
-                : dev.jclaudecode.cli.Cli.handleMcpPanel(loop.registry(), null);
-        String[] lines = result.split("\n");
-        state.notice = lines.length <= 1 ? result : lines[0].strip() + "(详情见 REPL /mcp)";
+        // §2.8 第二阶段：MCP 面板与 TUI 降级摘要统一在 cli.SlashHandlers.mcp
+        state.notice = dev.jclaudecode.cli.SlashHandlers.mcp(
+                loop == null ? null : loop.registry(), null).notice();
         dirty.set(true);
         return true;
     }
@@ -1386,15 +1346,9 @@ public final class Fullscreen implements AutoCloseable {
      * 斜杠命令分支:if (text.equals("/export") || text.startsWith("/export ")) {
      */
     private boolean hExport(String text) {
-        // /export(notes/373,阶段十 G61):默认名导出,notice 报路径
+        // §2.8 第二阶段：导出与错误包装统一在 cli.SlashHandlers.export
         String arg = text.equals("/export") ? "" : text.substring("/export ".length()).strip();
-        try {
-            Path exported = dev.jclaudecode.cli.Cli.exportMarkdown(
-                    session, cwd, arg.isEmpty() ? null : arg);
-            state.notice = "已导出: " + exported;
-        } catch (java.io.IOException e) {
-            state.notice = "导出失败: " + e.getMessage();
-        }
+        state.notice = dev.jclaudecode.cli.SlashHandlers.export(session, cwd, arg).notice();
         dirty.set(true);
         return true;
     }

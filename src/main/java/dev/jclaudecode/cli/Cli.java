@@ -1316,20 +1316,9 @@ public final class Cli {
                     continue;
                 }
                 if ("/tasks".equals(cmd)) {
-                    // /tasks(notes/374,阶段十 G59):无参=列表(新→旧,含运行状态与日志路径);
-                    // R462:kill <n>=终止后台任务(审查清理:此前无参列表在这里重复出现两次,
-                    // 第二个 if 里的 equals 分支永不可达)
+                    // §2.8 第二阶段：REPL/TUI 共用 SlashHandlers.tasks，REPL 取 full 槽
                     String tasksArg = input.equals("/tasks") ? "" : input.substring("/tasks ".length()).strip();
-                    if (tasksArg.startsWith("kill")) {
-                        String num = tasksArg.substring("kill".length()).strip();
-                        try {
-                            out.println(new dev.jclaudecode.tool.BackgroundTasks(cwd).kill(Integer.parseInt(num)));
-                        } catch (NumberFormatException e) {
-                            out.println("[/tasks] 用法: /tasks kill <编号>");
-                        }
-                        continue;
-                    }
-                    out.println(new dev.jclaudecode.tool.BackgroundTasks(cwd).list());
+                    SlashHandlers.tasks(cwd, tasksArg).printFull(out);
                     continue;
                 }
                 if ("/trust-hooks".equals(cmd)) {
@@ -1346,26 +1335,23 @@ public final class Cli {
                     continue;
                 }
                 if ("/sessions".equals(cmd)) {
-                    // R460/461:会话管理(列表/rename/rm/find)
-                    out.println(handleSessions(cwd,
-                            input.equals("/sessions") ? "" : input.substring("/sessions ".length())));
+                    // §2.8 第二阶段：REPL/TUI 共用 SlashHandlers.sessions，REPL 取 full 槽
+                    SlashHandlers.sessions(cwd,
+                            input.equals("/sessions") ? "" : input.substring("/sessions ".length()))
+                            .printFull(out);
                     continue;
                 }
                 if ("/cleanup".equals(cmd)) {
-                    // R493:会话目录垃圾清理(只读报告为主,apply 才真删)
-                    out.println(handleCleanup(
-                            input.equals("/cleanup") ? "" : input.substring("/cleanup ".length())));
+                    // §2.8 第二阶段：REPL/TUI 共用 SlashHandlers.cleanup
+                    SlashHandlers.cleanup(
+                            input.equals("/cleanup") ? "" : input.substring("/cleanup ".length()))
+                            .printFull(out);
                     continue;
                 }
                 if ("/export".equals(cmd)) {
-                    // /export(notes/373,阶段十 G61):会话导出为 Markdown(给归档/复盘,不是给模型)
+                    // §2.8 第二阶段：REPL/TUI 共用 SlashHandlers.export
                     String arg = input.equals("/export") ? "" : input.substring("/export ".length()).strip();
-                    try {
-                        Path exported = exportMarkdown(session, cwd, arg.isEmpty() ? null : arg);
-                        out.println("已导出: " + exported + "(" + Files.size(exported) + " 字节)");
-                    } catch (IOException e) {
-                        out.println("[导出失败] " + e.getMessage());
-                    }
+                    SlashHandlers.export(session, cwd, arg).printFull(out);
                     continue;
                 }
                 if ("/models".equals(cmd)) {
@@ -1500,14 +1486,14 @@ public final class Cli {
                     continue;
                 }
                 if ("/audit".equals(cmd)) {
-                    // R506:权限审计查看(默认只读;近 N 条/verdict 过滤)
-                    out.println(handleAudit(input.equals("/audit")
-                            ? "" : input.substring("/audit ".length()).strip()));
+                    // §2.8 第二阶段：REPL/TUI 共用 SlashHandlers.audit
+                    SlashHandlers.audit(input.equals("/audit")
+                            ? "" : input.substring("/audit ".length()).strip()).printFull(out);
                     continue;
                 }
                 if ("/mcp".equals(cmd)) {
-                    // R514:MCP 连接面板(本作用域持有 mcpClients,信息全)
-                    out.println(handleMcpPanel(tools, mcpClients));
+                    // §2.8 第二阶段：REPL/TUI 共用 SlashHandlers.mcp（REPL 传入真实连接列表）
+                    SlashHandlers.mcp(tools, mcpClients).printFull(out);
                     continue;
                 }
                 if ("/mode".equals(cmd)) {
