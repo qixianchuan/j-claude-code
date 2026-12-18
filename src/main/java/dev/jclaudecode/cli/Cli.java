@@ -1374,39 +1374,15 @@ public final class Cli {
                     continue;
                 }
                 if ("/compact".equals(cmd)) {
-                    // 手动全量压缩(FR-31,v0.2);成功后输出前后 token 统计(notes/44 D3)
-                    // 自定义指示(notes/383,阶段十一 G71):/compact <要求> 让摘要侧重用户关心的事
+                    // §2.8 第三阶段：压缩与双槽文案统一在 SlashHandlers.compact
                     String compactHint = input.equals("/compact") ? null
                             : input.substring("/compact ".length()).strip();
-                    // R544(P1-2)：补 catch。同一个 fullCompactNow 调用，TUI 侧接两层
-                    // （InterruptedException + RuntimeException，Fullscreen:906/909），REPL 侧一个都没接；
-                    // 而 Main 明确不做顶层兜底、interactive() 只接 InterruptedException/IOException ——
-                    // 用户按一次 /compact 就可能丢掉整个交互会话（与同文件 /restore、/diff 同纪律）。
-                    try {
-                        var stats = loop.fullCompactNow(compactHint);
-                        if (stats == null) {
-                            out.println("[无需压缩或压缩失败,继续对话]");
-                        } else {
-                            out.println("[已压缩] " + stats.beforeTokens() + " → " + stats.afterTokens()
-                                    + " token(省 " + stats.savedPct() + "%)");
-                            if (stats.beforeSummary() != null && !stats.beforeSummary().isBlank()) {
-                                out.println("  前: " + stats.beforeSummary());
-                            }
-                            if (stats.summary() != null && !stats.summary().isBlank()) {
-                                out.println("  后: " + stats.summary());
-                            }
-                        }
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        out.println("[压缩已中断,继续对话]");
-                    } catch (RuntimeException e) {
-                        out.println("[压缩出错] " + e.getClass().getSimpleName() + ": " + e.getMessage());
-                    }
+                    SlashHandlers.compact(loop, compactHint).printFull(out);
                     continue;
                 }
                 if ("/init".equals(cmd)) {
-                    // 初始化脚手架(FR-09 / round 35 / notes/36):创建 .jcc/settings.json + .mcp.json 模板
-                    handleInitCommand(cwd, out);
+                    // §2.8 第三阶段：脚手架输出与摘要统一在 SlashHandlers.init
+                    SlashHandlers.init(cwd).printFull(out);
                     continue;
                 }
                 if ("/theme".equals(cmd)) {
@@ -1467,12 +1443,10 @@ public final class Cli {
                     continue;
                 }
                 if ("/status".equals(cmd)) {
-                    // 状态一览(notes/193 D1,round 251):对齐官方 /status 最小集
-                    printStatus(provider, session, gate, planFeatures, out);
-                    // goal 进度(notes/354,轮29):目标模式进行中时补一行(与 TUI header 常驻段同源 progressTag)
-                    if (goalRunner.active()) {
-                        out.println("  goal: " + goalRunner.statusLine());
-                    }
+                    // §2.8 第三阶段：状态页与 goal 行统一在 SlashHandlers.status
+                    SlashHandlers.status(provider, session, gate, planFeatures,
+                            System.getenv().getOrDefault("JCC_THEME", "default"),
+                            goalRunner.active() ? goalRunner.statusLine() : null).printFull(out);
                     continue;
                 }
                 if (planFeatures && "/plan".equals(cmd)) {
@@ -2564,11 +2538,8 @@ public final class Cli {
 
     static void printStatus(ChatProvider provider, Session session,
                             PermissionGate gate, boolean planFeatures, java.io.PrintStream out) {
-        out.println("[status]");
-        for (String line : statusLines(provider, session, gate, planFeatures,
-                System.getenv().getOrDefault("JCC_THEME", "default"))) {
-            out.println("  " + line);
-        }
+        SlashHandlers.status(provider, session, gate, planFeatures,
+                System.getenv().getOrDefault("JCC_THEME", "default"), null).printFull(out);
     }
 
     /**

@@ -1,6 +1,8 @@
 package dev.jclaudecode.cli;
 
+import dev.jclaudecode.llm.ChatProvider;
 import dev.jclaudecode.llm.UsageTracker;
+import dev.jclaudecode.loop.AgentLoop;
 import dev.jclaudecode.mcp.McpClient;
 import dev.jclaudecode.session.Session;
 import dev.jclaudecode.tool.BackgroundTasks;
@@ -10,7 +12,10 @@ import dev.jclaudecode.tool.TodoStore;
 import dev.jclaudecode.tool.ToolException;
 import dev.jclaudecode.tool.ToolRegistry;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -24,7 +29,8 @@ import java.util.List;
  * <p>第 43 批先收口 6 条已有公共纯函数的命令：{@code /tasks}、{@code /sessions}、
  * {@code /cleanup}、{@code /export}、{@code /audit}、{@code /mcp}；第 44 批继续合并
  * {@code /history}、{@code /usage}、{@code /mode}、{@code /todo}、{@code /effort}、
- * {@code /trust-hooks}、{@code /trust-mcp}、{@code /restore}、{@code /clear}、{@code /rewind}。
+ * {@code /trust-hooks}、{@code /trust-mcp}、{@code /restore}、{@code /clear}、{@code /rewind}；
+ * 第 45 批继续合并 {@code /compact}、{@code /status}、{@code /init}。
  */
 public final class SlashHandlers {
 
@@ -321,6 +327,61 @@ public final class SlashHandlers {
         } catch (IOException e) {
             return SlashOutput.of("[回退失败] " + e.getMessage(), "回退失败: " + e.getMessage());
         }
+    }
+
+    /** /compact：手动全量压缩；无 loop 时给既有降级提示，REPL/TUI 各取一槽。 */
+    public static SlashOutput compact(AgentLoop loop, String hint) {
+        if (loop == null) {
+            return SlashOutput.same("(尚无上下文可压缩 —— 先运行一个任务)");
+        }
+        try {
+            var stats = loop.fullCompactNow(hint);
+            if (stats == null) {
+                return SlashOutput.of("[无需压缩或压缩失败,继续对话]", "(无需压缩或压缩失败)");
+            }
+            StringBuilder full = new StringBuilder("[已压缩] ")
+                    .append(stats.beforeTokens()).append(" → ").append(stats.afterTokens())
+                    .append(" token(省 ").append(stats.savedPct()).append("%)");
+            if (stats.beforeSummary() != null && !stats.beforeSummary().isBlank()) {
+                full.append("\n  前: ").append(stats.beforeSummary());
+            }
+            if (stats.summary() != null && !stats.summary().isBlank()) {
+                full.append("\n  后: ").append(stats.summary());
+            }
+            return SlashOutput.of(full.toString(),
+                    "(已压缩: " + stats.beforeTokens() + "→" + stats.afterTokens() + " token)");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return SlashOutput.of("[压缩已中断,继续对话]", "(压缩已中断)");
+        } catch (RuntimeException e) {
+            String detail = e.getClass().getSimpleName() + ": " + e.getMessage();
+            return SlashOutput.of("[压缩出错] " + detail, "(压缩出错 " + detail + ")");
+        }
+    }
+
+    /** /status：REPL 多行状态页，TUI 单行摘要；goal 行仅 REPL 槽追加。 */
+    public static SlashOutput status(ChatProvider provider, Session session, PermissionGate gate,
+            boolean planFeatures, String theme, String goalLine) {
+        List<String> lines = Cli.statusLines(provider, session, gate, planFeatures, theme);
+        StringBuilder full = new StringBuilder("[status]");
+        for (String line : lines) {
+            full.append("\n  ").append(line);
+        }
+        if (goalLine != null && !goalLine.isBlank()) {
+            full.append("\n  goal: ").append(goalLine);
+        }
+        return SlashOutput.of(full.toString(), String.join("  ;  ", lines));
+    }
+
+    /** /init：收集脚手架输出为多行 full 与单行方括号 notice。 */
+    public static SlashOutput init(Path cwd) {
+        ByteArrayOutputStream buf = new ByteArrayOutputStream();
+        Cli.handleInitCommand(cwd, new PrintStream(buf, true, StandardCharsets.UTF_8));
+        String all = buf.toString(StandardCharsets.UTF_8).strip();
+        String notice = all.isEmpty()
+                ? "[/init] 无输出"
+                : "[" + all.replace("\n", "; ") + "]";
+        return SlashOutput.of(all, notice);
     }
 
     private static SlashOutput summarizeFirstLine(String result, String suffix) {

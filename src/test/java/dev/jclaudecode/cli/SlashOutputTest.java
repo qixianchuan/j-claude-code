@@ -1,5 +1,6 @@
 package dev.jclaudecode.cli;
 
+import dev.jclaudecode.TestProvider;
 import dev.jclaudecode.llm.UsageTracker;
 import dev.jclaudecode.model.Message;
 import dev.jclaudecode.session.Session;
@@ -289,5 +290,47 @@ class SlashOutputTest {
         assertTrue(clear.notice().contains("会话已清空"), clear.notice());
         assertFalse(clear.notice().contains("历史压缩点"), "TUI 文案保持简短");
         assertEquals(0, session.messages().size());
+    }
+
+    @Test
+    void compactWithoutLoopGivesDegradedNotice() {
+        SlashOutput none = SlashHandlers.compact(null, null);
+        assertEquals("(尚无上下文可压缩 —— 先运行一个任务)", none.notice());
+        assertEquals(none.full(), none.notice());
+    }
+
+    @Test
+    void statusProvidesReplFullAndTuiNotice() throws Exception {
+        Session session = Session.open(dir.resolve("status.jsonl"));
+        SlashOutput st = SlashHandlers.status(new TestProvider(false), session,
+                PermissionGate.defaults(), true, "default", "目标进行中");
+        assertTrue(st.full().startsWith("[status]\n  provider/model: "), st.full());
+        assertTrue(st.full().contains("\n  permission mode: "), st.full());
+        assertTrue(st.full().contains("\n  goal: 目标进行中"), st.full());
+        assertTrue(st.notice().contains("provider/model: "), st.notice());
+        assertTrue(st.notice().contains("  ;  "), st.notice());
+        assertFalse(st.notice().contains("\n"), "status notice 必须单行");
+
+        SlashOutput noGoal = SlashHandlers.status(new TestProvider(false), session,
+                PermissionGate.defaults(), false, "plain", null);
+        assertFalse(noGoal.full().contains("\n  goal: "), noGoal.full());
+        assertTrue(noGoal.full().contains("plan 特性未启用"), noGoal.full());
+        assertTrue(noGoal.notice().contains("theme: plain"), noGoal.notice());
+    }
+
+    @Test
+    void initCapturesOutputIntoFullAndBracketedNotice() {
+        SlashOutput first = SlashHandlers.init(dir);
+        assertTrue(first.full().startsWith("[/init] 已就绪 "), first.full());
+        assertTrue(first.full().contains("已创建"), first.full());
+        assertTrue(Files.exists(dir.resolve(".jclaudecode").resolve("settings.json")),
+                "/init 应创建 settings.json");
+        assertTrue(first.notice().startsWith("[") && first.notice().endsWith("]"),
+                first.notice());
+        assertTrue(first.notice().contains("; "), "多行输出应压成单行: " + first.notice());
+        assertFalse(first.notice().contains("\n"), "init notice 必须单行");
+
+        SlashOutput second = SlashHandlers.init(dir);
+        assertTrue(second.full().contains("已存在,跳过"), second.full());
     }
 }

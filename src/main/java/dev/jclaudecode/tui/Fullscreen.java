@@ -848,14 +848,8 @@ public final class Fullscreen implements AutoCloseable {
      * 斜杠命令分支:if (text.equals("/init")) {
      */
     private boolean hInit(String text) {
-        // 初始化脚手架(notes/380 双端拉平):复用 REPL 同一实现,输出收集成单行 notice
-        java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
-        dev.jclaudecode.cli.Cli.handleInitCommand(cwd,
-                new java.io.PrintStream(buf, true, java.nio.charset.StandardCharsets.UTF_8));
-        String all = buf.toString(java.nio.charset.StandardCharsets.UTF_8).strip();
-        state.notice = all.isEmpty()
-                ? "[/init] 无输出"
-                : "[" + all.replace("\n", "; ") + "]";
+        // §2.8 第三阶段：脚手架输出与摘要统一在 cli.SlashHandlers.init
+        state.notice = dev.jclaudecode.cli.SlashHandlers.init(cwd).notice();
         dirty.set(true);
         return true;
     }
@@ -911,27 +905,13 @@ public final class Fullscreen implements AutoCloseable {
      * 斜杠命令分支:if (text.equals("/compact") || text.startsWith("/compact ")) {
      */
     private boolean hCompact(String text) {
-        if (loop == null) {
-            state.notice = "(尚无上下文可压缩 —— 先运行一个任务)";
-            dirty.set(true);
-            return true;
+        // §2.8 第三阶段：压缩与双槽文案统一在 cli.SlashHandlers.compact
+        String compactHint = text.equals("/compact") ? null
+                : text.substring("/compact ".length()).strip();
+        state.notice = dev.jclaudecode.cli.SlashHandlers.compact(loop, compactHint).notice();
+        if (loop != null) {
+            refreshSessionStats();
         }
-        try {
-            // 自定义指示(notes/383,阶段十一 G71):TUI 此前收了参数却丢弃,现与 REPL 同口径透传
-            String compactHint = text.equals("/compact") ? null
-                    : text.substring("/compact ".length()).strip();
-            var stats = loop.fullCompactNow(compactHint);
-            state.notice = stats == null ? "(无需压缩或压缩失败)"
-                    : "(已压缩: " + stats.beforeTokens() + "→" + stats.afterTokens() + " token)";
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            state.notice = "(压缩已中断)";
-        } catch (RuntimeException e) {
-            // 收窄兜底范围:原本的 catch (Exception) 会掩盖 NPE 这类编程错误
-            // (字段 loop 未赋值时 /compact 必 NPE,却只提示 "(压缩出错 null)")。
-            state.notice = "(压缩出错 " + e.getClass().getSimpleName() + ": " + e.getMessage() + ")";
-        }
-        refreshSessionStats(); // 压缩后消息/压缩计数/token 即时刷新
         dirty.set(true);
         return true;
     }
@@ -1391,8 +1371,8 @@ public final class Fullscreen implements AutoCloseable {
      */
     static String statusNotice(ChatProvider provider, Session session,
                                dev.jclaudecode.tool.PermissionGate gate, Palette palette) {
-        return String.join("  ;  ",
-                dev.jclaudecode.cli.Cli.statusLines(provider, session, gate, true, themeName(palette)));
+        return dev.jclaudecode.cli.SlashHandlers.status(provider, session, gate, true,
+                themeName(palette), null).notice();
     }
 
     /**
