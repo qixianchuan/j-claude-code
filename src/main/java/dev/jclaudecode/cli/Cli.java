@@ -1399,17 +1399,18 @@ public final class Cli {
                 if ("/doctor".equals(cmd)) {
                     // 环境自检(notes/381,阶段十一 G68):静态项不出网;`/doctor net` 才显式
                     // 追加一次模型列表拉取作为连通性验证——是否出网由用户决定,不偷偷联网
-                    var items = doctorItems(cwd, provider, connectedMcpServers(tools));
                     String sub = input.length() > "/doctor".length()
                             ? input.substring("/doctor".length()).strip() : "";
-                    if (sub.equals("net")) {
-                        items.add(Doctor.connectivity(baseUrlForProvider(), apiKeyForProvider(),
-                                isAnthropicProvider()));
-                    } else if (!sub.isEmpty()) {
-                        out.println("用法: /doctor(静态自检)/doctor net(追加端点连通性检查)");
+                    SlashHandlers.DoctorResult dr = SlashHandlers.doctor(cwd, provider, tools, sub);
+                    if (dr.argError()) {
+                        dr.output().printFull(out);
                         continue;
                     }
-                    out.println(Doctor.render(items));
+                    if (dr.net()) {
+                        dr.items().add(Doctor.connectivity(baseUrlForProvider(), apiKeyForProvider(),
+                                isAnthropicProvider()));
+                    }
+                    out.println(Doctor.render(dr.items()));
                     continue;
                 }
                 if ("/status".equals(cmd)) {

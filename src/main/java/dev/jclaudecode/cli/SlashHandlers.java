@@ -19,6 +19,7 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -454,6 +455,24 @@ public final class SlashHandlers {
                 ? "未知主题: " + a + "(支持: plain | default)"
                 : "[未知主题] " + a + "(支持: plain | default)";
         return new ThemeResult(null, SlashOutput.same(msg));
+    }
+
+    /** /doctor：静态自检项与参数校验双端共用；net 探测由各前端决定同步执行或后台线程。 */
+    public record DoctorResult(java.util.List<Doctor.Item> items, boolean net, boolean argError,
+            SlashOutput output) {
+    }
+
+    public static DoctorResult doctor(Path cwd, ChatProvider provider, ToolRegistry tools, String arg) {
+        String sub = arg == null ? "" : arg.strip();
+        java.util.List<Doctor.Item> items = new ArrayList<>(
+                Cli.doctorItems(cwd, provider, Cli.connectedMcpServers(tools)));
+        if (!sub.isEmpty() && !sub.equals("net")) {
+            return new DoctorResult(items, false, true, SlashOutput.of(
+                    "用法: /doctor(静态自检)/doctor net(追加端点连通性检查)",
+                    "用法: /doctor(静态自检)/doctor net(追加端点连通性)"));
+        }
+        return new DoctorResult(items, sub.equals("net"), false,
+                SlashOutput.of(Doctor.render(items), Cli.doctorNotice(items)));
     }
 
     /** /models 结果格式化：REPL 多行清单，TUI 单行逗号清单；空结果两端同文案。 */

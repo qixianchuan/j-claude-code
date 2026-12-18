@@ -363,6 +363,28 @@ class SlashOutputTest {
     }
 
     @Test
+    void doctorSharesStaticItemsAndUsageSlots() {
+        var provider = new TestProvider(false);
+        var tools = Cli.defaultTools();
+        SlashHandlers.DoctorResult plain = SlashHandlers.doctor(dir, provider, tools, "");
+        assertFalse(plain.net());
+        assertFalse(plain.argError());
+        assertFalse(plain.items().isEmpty(), "静态自检应返回项目");
+        assertEquals(Doctor.render(plain.items()), plain.output().full());
+        assertEquals(Cli.doctorNotice(plain.items()), plain.output().notice());
+
+        SlashHandlers.DoctorResult net = SlashHandlers.doctor(dir, provider, tools, "net");
+        assertTrue(net.net());
+        assertFalse(net.argError());
+
+        SlashHandlers.DoctorResult bad = SlashHandlers.doctor(dir, provider, tools, "bogus");
+        assertTrue(bad.argError());
+        assertFalse(bad.net());
+        assertEquals("用法: /doctor(静态自检)/doctor net(追加端点连通性检查)", bad.output().full());
+        assertEquals("用法: /doctor(静态自检)/doctor net(追加端点连通性)", bad.output().notice());
+    }
+
+    @Test
     void themeAndModelsShareFormattingAcrossFrontends() {
         SlashHandlers.ThemeResult tui = SlashHandlers.theme(dir, "plain", "default", true);
         assertEquals("plain", tui.theme());

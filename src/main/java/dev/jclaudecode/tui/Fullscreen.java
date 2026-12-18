@@ -854,14 +854,14 @@ public final class Fullscreen implements AutoCloseable {
         // 起后台线程(与 /models 同款),不阻塞渲染循环
         String sub = text.length() > "/doctor".length()
                 ? text.substring("/doctor".length()).strip() : "";
-        java.util.List<dev.jclaudecode.cli.Doctor.Item> items = dev.jclaudecode.cli.Cli.doctorItems(
-                cwd, provider, dev.jclaudecode.cli.Cli.connectedMcpServers(tools));
-        state.notice = dev.jclaudecode.cli.Cli.doctorNotice(items);
+        dev.jclaudecode.cli.SlashHandlers.DoctorResult dr =
+                dev.jclaudecode.cli.SlashHandlers.doctor(cwd, provider, tools, sub);
+        state.notice = dr.output().notice();
         dirty.set(true);
-        if (sub.equals("net")) {
+        if (dr.net()) {
             Thread probe = new Thread(() -> {
                 java.util.List<dev.jclaudecode.cli.Doctor.Item> all =
-                        new java.util.ArrayList<>(items);
+                        new java.util.ArrayList<>(dr.items());
                 all.add(dev.jclaudecode.cli.Doctor.connectivity(
                         dev.jclaudecode.cli.Cli.baseUrlForProvider(),
                         dev.jclaudecode.cli.Cli.apiKeyForProvider(),
@@ -873,8 +873,6 @@ public final class Fullscreen implements AutoCloseable {
             }, "jcc-tui-doctor");
             probe.setDaemon(true);
             probe.start();
-        } else if (!sub.isEmpty()) {
-            state.notice = "用法: /doctor(静态自检)/doctor net(追加端点连通性)";
         }
         return true;
     }
