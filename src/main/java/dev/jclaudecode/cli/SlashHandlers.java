@@ -1,8 +1,13 @@
 package dev.jclaudecode.cli;
 
+import dev.jclaudecode.llm.UsageTracker;
 import dev.jclaudecode.mcp.McpClient;
 import dev.jclaudecode.session.Session;
 import dev.jclaudecode.tool.BackgroundTasks;
+import dev.jclaudecode.tool.Checkpoints;
+import dev.jclaudecode.tool.PermissionGate;
+import dev.jclaudecode.tool.TodoStore;
+import dev.jclaudecode.tool.ToolException;
 import dev.jclaudecode.tool.ToolRegistry;
 
 import java.io.IOException;
@@ -16,8 +21,10 @@ import java.util.List;
  * {@code Fullscreen.hXxx} 里的参数解析、副作用和单行摘要合并为同一实现，返回
  * {@link SlashOutput}，两端只选自己的输出槽渲染。
  *
- * <p>本批先收口 6 条已有公共纯函数的命令：{@code /tasks}、{@code /sessions}、
- * {@code /cleanup}、{@code /export}、{@code /audit}、{@code /mcp}。
+ * <p>第 43 批先收口 6 条已有公共纯函数的命令：{@code /tasks}、{@code /sessions}、
+ * {@code /cleanup}、{@code /export}、{@code /audit}、{@code /mcp}；第 44 批继续合并
+ * {@code /history}、{@code /usage}、{@code /mode}、{@code /todo}、{@code /effort}、
+ * {@code /trust-hooks}、{@code /trust-mcp}、{@code /restore}、{@code /clear}、{@code /rewind}。
  */
 public final class SlashHandlers {
 
@@ -114,6 +121,206 @@ public final class SlashHandlers {
     /** 测试接缝：/mcp 多行结果压成输出槽。 */
     static SlashOutput mcpFromResult(String result) {
         return summarizeFirstLine(result, "(详情见 REPL /mcp)");
+    }
+
+    /** /history：REPL 多行回看，TUI 单行摘要（最近 5 条）。 */
+    public static SlashOutput history(InputHistory history) {
+        var recent = history.recent(InputHistory.DEFAULT_RECENT);
+        String full;
+        if (recent.isEmpty()) {
+            full = "[暂无历史记录]";
+        } else {
+            StringBuilder sb = new StringBuilder("最近 " + recent.size() + " 条输入(时间正序):");
+            for (int i = 0; i < recent.size(); i++) {
+                sb.append("\n  ").append(i + 1).append(". ").append(recent.get(i));
+            }
+            full = sb.toString();
+        }
+        return SlashOutput.of(full, Cli.historyNotice(recent));
+    }
+
+    /** /usage：REPL 多行用量明细，TUI 单行摘要；无 tracker 时给既有降级提示。 */
+    public static SlashOutput usage(UsageTracker tracker) {
+        if (tracker == null) {
+            return SlashOutput.same("(尚无用量 —— 先运行一个任务)");
+        }
+        return SlashOutput.of(tracker.summary(), Cli.usageNotice(tracker));
+    }
+
+    /** /mode：权限模式查询/切换（双端同一单行文案）。 */
+    public static SlashOutput mode(PermissionGate gate, String arg) {
+        String a = arg == null ? null : arg.strip();
+        return SlashOutput.same(Cli.applyMode(gate, a == null || a.isEmpty() ? null : a));
+    }
+
+    /** /todo：REPL 多行清单，TUI 单行摘要（≤3 条全显，更多给计数）。 */
+    public static SlashOutput todo(Path cwd) {
+        TodoStore store = new TodoStore(cwd);
+        String full;
+        try {
+            full = store.render();
+        } catch (IOException e) {
+            return SlashOutput.same("任务清单读取失败: " + e.getMessage());
+        }
+        return SlashOutput.of(full, todoNotice(store));
+    }
+
+    private static String todoNotice(TodoStore store) {
+        List<TodoStore.Todo> todos;
+        try {
+            todos = store.list();
+        } catch (IOException e) {
+            return "任务清单读取失败: " + e.getMessage();
+        }
+        if (todos.isEmpty()) {
+            return "(任务清单为空;模型可用 Todo 工具拆条目)";
+        }
+        StringBuilder sb = new StringBuilder();
+        int shown = 0;
+        for (TodoStore.Todo t : todos) {
+            if (shown == 3) {
+                sb.append(" …(共 ").append(todos.size()).append(" 项)");
+                break;
+            }
+            if (shown > 0) {
+                sb.append("; ");
+            }
+            sb.append("#").append(t.id());
+            sb.append(switch (t.status()) {
+                case PENDING -> "[ ] ";
+                case IN_PROGRESS -> "[~] ";
+                case COMPLETED -> "[x] ";
+            }).append(SlashOutput.shortText(t.text(), 40));
+            shown++;
+        }
+        if (todos.size() <= 3) {
+            long done = todos.stream()
+                    .filter(t -> t.status() == TodoStore.Status.COMPLETED).count();
+            sb.append(" (").append(done).append('/').append(todos.size()).append(" 完成)");
+        }
+        return sb.toString();
+    }
+
+    /** /effort：会话内推理强度查询/切换（双端同一单行文案）。 */
+    public static SlashOutput effort(String arg, String model) {
+        String a = arg == null ? "" : arg.strip();
+        return SlashOutput.same(Cli.effortLine(a, Cli::modelSupportsEffort, model));
+    }
+
+    /** /trust-hooks：REPL 允许 confirm；TUI 拒绝盲 confirm，多行预览压成单行摘要。 */
+    public static SlashOutput trustHooks(Path cwd, String text, boolean allowConfirm) {
+        boolean confirm = text != null && text.endsWith("confirm");
+        if (confirm && !allowConfirm) {
+            return trustRefusal("/trust-hooks");
+        }
+        return summarizeFirstLine(
+                confirm ? Cli.handleTrustHooksConfirm(cwd) : Cli.handleTrustHooks(cwd),
+                "(hooks 原文见 REPL 的 /trust-hooks 输出)");
+    }
+
+    /** 测试接缝：显式信任台账，避免碰真实 ~/.jclaudecode。 */
+    static SlashOutput trustHooks(Path cwd, String text, boolean allowConfirm, Path trustFile) {
+        boolean confirm = text != null && text.endsWith("confirm");
+        if (confirm && !allowConfirm) {
+            return trustRefusal("/trust-hooks");
+        }
+        return summarizeFirstLine(Cli.handleTrustHooks(cwd, trustFile, confirm),
+                "(hooks 原文见 REPL 的 /trust-hooks 输出)");
+    }
+
+    /** /trust-mcp：与 /trust-hooks 同款两步制与单行摘要。 */
+    public static SlashOutput trustMcp(Path cwd, String text, boolean allowConfirm) {
+        boolean confirm = text != null && text.endsWith("confirm");
+        if (confirm && !allowConfirm) {
+            return trustRefusal("/trust-mcp");
+        }
+        return summarizeFirstLine(
+                confirm ? Cli.handleTrustMcpConfirm(cwd) : Cli.handleTrustMcp(cwd),
+                "(MCP 原文见 REPL 的 /trust-mcp 输出)");
+    }
+
+    /** 测试接缝：显式信任台账。 */
+    static SlashOutput trustMcp(Path cwd, String text, boolean allowConfirm, Path trustFile) {
+        boolean confirm = text != null && text.endsWith("confirm");
+        if (confirm && !allowConfirm) {
+            return trustRefusal("/trust-mcp");
+        }
+        return summarizeFirstLine(Cli.handleTrustMcp(cwd, trustFile, confirm),
+                "(MCP 原文见 REPL 的 /trust-mcp 输出)");
+    }
+
+    private static SlashOutput trustRefusal(String cmd) {
+        return SlashOutput.same("TUI 不展示授权原文,未执行 confirm;请到 REPL 执行 " + cmd + " confirm");
+    }
+
+    /** /restore：无参列出检查点；带参恢复（REPL 多行原文，TUI 压成单行）。 */
+    public static SlashOutput restore(Checkpoints checkpoints, String arg) {
+        if (checkpoints == null) {
+            return SlashOutput.same("(尚无检查点 —— 先运行一个任务)");
+        }
+        String a = arg == null ? "" : arg.strip();
+        if (a.isEmpty()) {
+            String listing = checkpoints.list();
+            String[] lines = listing.split("\n");
+            long count = Arrays.stream(lines)
+                    .filter(l -> l.stripLeading().startsWith("#"))
+                    .count();
+            String notice = lines.length == 1
+                    ? listing
+                    : lines[0] + "(共 " + count + " 项;恢复: /restore <编号>)";
+            return SlashOutput.of(listing, notice);
+        }
+        int seq;
+        try {
+            seq = Integer.parseInt(a);
+        } catch (NumberFormatException e) {
+            return SlashOutput.of("[用法] /restore(列出检查点)或 /restore <编号>",
+                    "用法: /restore(列出检查点)或 /restore <编号>");
+        }
+        try {
+            String restored = checkpoints.restore(seq);
+            return SlashOutput.of(restored, restored.replace("\n", "; "));
+        } catch (IllegalArgumentException | ToolException | IOException e) {
+            return SlashOutput.of("[恢复失败] " + e.getMessage(), "恢复失败: " + e.getMessage());
+        }
+    }
+
+    /** /clear：清空会话上下文（REPL/TUI 文案略异，副作用同一实现）。 */
+    public static SlashOutput clear(Session session) {
+        try {
+            session.reset();
+            return SlashOutput.of(
+                    "会话已清空(上下文与转写文件已重置,历史压缩点已丢弃)",
+                    "会话已清空(上下文与转写文件已重置)");
+        } catch (IOException e) {
+            return SlashOutput.of("[清空失败] " + e.getMessage(), "清空失败: " + e.getMessage());
+        }
+    }
+
+    /** /rewind：回退最近 N 轮用户输入（默认 1）；解析/副作用/双槽文案统一。 */
+    public static SlashOutput rewind(Session session, String arg) {
+        String a = arg == null ? "" : arg.strip();
+        int turns;
+        try {
+            turns = a.isEmpty() ? 1 : Integer.parseInt(a);
+        } catch (NumberFormatException e) {
+            String msg = "/rewind [N](N 为要回退的用户输入轮数,默认 1)";
+            return SlashOutput.of("[用法] " + msg, "用法: " + msg);
+        }
+        if (turns <= 0) {
+            return SlashOutput.of("[N 必须为正整数]", "N 必须为正整数");
+        }
+        try {
+            int removed = session.rewindTurns(turns);
+            if (removed == 0) {
+                return SlashOutput.same("(无可回退的轮次)");
+            }
+            return SlashOutput.of(
+                    "[已回退 " + turns + " 轮,删除 " + removed + " 条消息]",
+                    "(已回退 " + turns + " 轮,删除 " + removed + " 条消息)");
+        } catch (IOException e) {
+            return SlashOutput.of("[回退失败] " + e.getMessage(), "回退失败: " + e.getMessage());
+        }
     }
 
     private static SlashOutput summarizeFirstLine(String result, String suffix) {

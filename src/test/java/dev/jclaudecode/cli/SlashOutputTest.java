@@ -1,7 +1,11 @@
 package dev.jclaudecode.cli;
 
+import dev.jclaudecode.llm.UsageTracker;
 import dev.jclaudecode.model.Message;
 import dev.jclaudecode.session.Session;
+import dev.jclaudecode.tool.Checkpoints;
+import dev.jclaudecode.tool.PermissionGate;
+import dev.jclaudecode.tool.TodoStore;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -10,6 +14,7 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -139,5 +144,150 @@ class SlashOutputTest {
         SlashOutput bad = SlashHandlers.export(session, dir, "bad\u0000name.md");
         assertTrue(bad.full().startsWith("[导出失败] "), bad.full());
         assertTrue(bad.notice().startsWith("导出失败: "), bad.notice());
+    }
+
+    @Test
+    void historyUsageAndModeShareOutputSlots() {
+        InputHistory history = new InputHistory(dir.resolve("history"));
+        SlashOutput empty = SlashHandlers.history(history);
+        assertEquals("[暂无历史记录]", empty.full());
+        assertEquals("(暂无历史记录)", empty.notice());
+
+        history.append("第一条");
+        history.append("第二条");
+        SlashOutput filled = SlashHandlers.history(history);
+        assertTrue(filled.full().contains("最近 2 条输入(时间正序):"), filled.full());
+        assertTrue(filled.full().contains("  1. 第一条"), filled.full());
+        assertTrue(filled.notice().contains("最近 2 条(末 5):"), filled.notice());
+        assertTrue(filled.notice().contains("[1] 第一条"), filled.notice());
+        assertFalse(filled.notice().contains("\n"), "history notice 必须单行");
+
+        UsageTracker tracker = new UsageTracker(Map.of());
+        tracker.addEstimated(120, 80);
+        SlashOutput usage = SlashHandlers.usage(tracker);
+        assertEquals(tracker.summary(), usage.full());
+        assertEquals(Cli.usageNotice(tracker), usage.notice());
+        assertTrue(usage.full().contains("模型调用 1 次"), usage.full());
+        assertTrue(usage.notice().contains("用量:"), usage.notice());
+        assertEquals("(尚无用量 —— 先运行一个任务)", SlashHandlers.usage(null).notice());
+
+        PermissionGate gate = PermissionGate.defaults();
+        SlashOutput changed = SlashHandlers.mode(gate, "acceptEdits");
+        assertEquals(changed.full(), changed.notice());
+        assertTrue(changed.notice().contains("acceptEdits"), changed.notice());
+        assertEquals("acceptEdits", gate.modeName());
+        SlashOutput current = SlashHandlers.mode(gate, null);
+        assertTrue(current.full().contains("当前权限模式: acceptEdits"), current.full());
+    }
+
+    @Test
+    void todoSharesFullAndSingleLineNoticeViews() throws Exception {
+        SlashOutput empty = SlashHandlers.todo(dir);
+        assertTrue(empty.full().contains("把长任务拆成条目"), empty.full());
+        assertEquals("(任务清单为空;模型可用 Todo 工具拆条目)", empty.notice());
+
+        TodoStore store = new TodoStore(dir);
+        store.add("任务一");
+        store.add("任务二");
+        store.add("任务三");
+        store.add("任务四");
+        store.update(1, TodoStore.Status.IN_PROGRESS, null);
+        store.update(2, TodoStore.Status.COMPLETED, null);
+        SlashOutput four = SlashHandlers.todo(dir);
+        assertTrue(four.full().contains("#1 [~] 任务一"), four.full());
+        assertTrue(four.full().contains("共 4 项,已完成 1"), four.full());
+        assertTrue(four.notice().contains("#1[~] 任务一"), four.notice());
+        assertTrue(four.notice().contains("…(共 4 项)"), four.notice());
+        assertFalse(four.notice().contains("\n"), "todo notice 必须单行");
+    }
+
+    @Test
+    void effortReturnsSingleLineResult() {
+        SlashOutput show = SlashHandlers.effort("", "claude-x");
+        assertEquals(show.full(), show.notice());
+        assertTrue(show.full().contains("推理强度:"), show.full());
+
+        SlashOutput bad = SlashHandlers.effort("ultra", "gpt-5");
+        assertEquals(bad.full(), bad.notice());
+        assertTrue(bad.full().contains("推理强度只能是"), bad.full());
+    }
+
+    @Test
+    void trustHandlersEnforceTwoStepAndSingleLineNotice() throws Exception {
+        Path settings = dir.resolve(".jclaudecode").resolve("settings.json");
+        Files.createDirectories(settings.getParent());
+        Files.writeString(settings, "{\"hooks\":{\"SessionStart\":[{\"command\":\"echo hi\"}]}}");
+        Path trust = dir.resolve("trust.json");
+
+        SlashOutput preview = SlashHandlers.trustHooks(dir, "/trust-hooks", true, trust);
+        assertTrue(preview.full().contains("尚未授权"), preview.full());
+        assertTrue(preview.full().contains("echo hi"), preview.full());
+        assertTrue(preview.notice().endsWith("(hooks 原文见 REPL 的 /trust-hooks 输出)"),
+                preview.notice());
+        assertFalse(preview.notice().contains("\n"), "trust preview notice 必须单行");
+        assertFalse(Files.exists(trust), "预览不得写台账");
+
+        SlashOutput refused = SlashHandlers.trustHooks(dir, "/trust-hooks confirm", false, trust);
+        assertEquals("TUI 不展示授权原文,未执行 confirm;请到 REPL 执行 /trust-hooks confirm",
+                refused.notice());
+        assertEquals(refused.full(), refused.notice());
+        assertFalse(Files.exists(trust), "TUI 盲 confirm 不得写台账");
+
+        SlashOutput confirmed = SlashHandlers.trustHooks(dir, "/trust-hooks confirm", true, trust);
+        assertTrue(confirmed.full().contains("已信任"), confirmed.full());
+        assertTrue(Files.isRegularFile(trust), "confirm 后应写台账");
+
+        SlashOutput mcpRefused = SlashHandlers.trustMcp(dir, "/trust-mcp confirm", false, trust);
+        assertTrue(mcpRefused.notice().contains("/trust-mcp confirm"), mcpRefused.notice());
+        SlashOutput mcpMissing = SlashHandlers.trustMcp(dir, "/trust-mcp", true, trust);
+        assertTrue(mcpMissing.full().contains("无需授权"), mcpMissing.full());
+        assertEquals(mcpMissing.full(), mcpMissing.notice());
+    }
+
+    @Test
+    void restoreHandlesNullMissingAndUsageErrors() {
+        SlashOutput none = SlashHandlers.restore(null, "");
+        assertEquals("(尚无检查点 —— 先运行一个任务)", none.notice());
+
+        Checkpoints cp = new Checkpoints(dir);
+        SlashOutput listing = SlashHandlers.restore(cp, "");
+        assertEquals(listing.full(), listing.notice());
+        assertTrue(listing.notice().contains("暂无文件检查点"), listing.notice());
+
+        SlashOutput bad = SlashHandlers.restore(cp, "abc");
+        assertEquals("[用法] /restore(列出检查点)或 /restore <编号>", bad.full());
+        assertEquals("用法: /restore(列出检查点)或 /restore <编号>", bad.notice());
+
+        SlashOutput missing = SlashHandlers.restore(cp, "99");
+        assertTrue(missing.full().startsWith("[恢复失败] "), missing.full());
+        assertTrue(missing.notice().startsWith("恢复失败: "), missing.notice());
+    }
+
+    @Test
+    void clearAndRewindKeepReplAndTuiWording() throws Exception {
+        Session session = Session.open(dir.resolve("session.jsonl"));
+        SlashOutput empty = SlashHandlers.rewind(session, "");
+        assertEquals(empty.full(), empty.notice());
+        assertTrue(empty.notice().contains("无可回退"), empty.notice());
+
+        SlashOutput bad = SlashHandlers.rewind(session, "abc");
+        assertTrue(bad.full().startsWith("[用法] /rewind"), bad.full());
+        assertTrue(bad.notice().startsWith("用法: /rewind"), bad.notice());
+        SlashOutput zero = SlashHandlers.rewind(session, "0");
+        assertEquals("[N 必须为正整数]", zero.full());
+        assertEquals("N 必须为正整数", zero.notice());
+
+        session.add(Message.userText("第一问"));
+        SlashOutput rewind = SlashHandlers.rewind(session, "1");
+        assertTrue(rewind.full().contains("已回退 1 轮"), rewind.full());
+        assertTrue(rewind.notice().startsWith("("), rewind.notice());
+        assertEquals(0, session.messages().size());
+
+        session.add(Message.userText("清空前"));
+        SlashOutput clear = SlashHandlers.clear(session);
+        assertTrue(clear.full().contains("历史压缩点已丢弃"), clear.full());
+        assertTrue(clear.notice().contains("会话已清空"), clear.notice());
+        assertFalse(clear.notice().contains("历史压缩点"), "TUI 文案保持简短");
+        assertEquals(0, session.messages().size());
     }
 }

@@ -1199,16 +1199,8 @@ public final class Cli {
                     continue;
                 }
                 if ("/history".equals(cmd)) {
-                    // 输入历史回看(notes/281 G50,round 344):最近 20 条,时间正序
-                    var recent = history.recent(dev.jclaudecode.cli.InputHistory.DEFAULT_RECENT);
-                    if (recent.isEmpty()) {
-                        out.println("[暂无历史记录]");
-                    } else {
-                        out.println("最近 " + recent.size() + " 条输入(时间正序):");
-                        for (int i = 0; i < recent.size(); i++) {
-                            out.println("  " + (i + 1) + ". " + recent.get(i));
-                        }
-                    }
+                    // §2.8 第三阶段：REPL/TUI 共用 SlashHandlers.history
+                    SlashHandlers.history(history).printFull(out);
                     continue;
                 }
                 if (input.equals("exit") || input.equals("quit") || "/exit".equals(cmd)) {
@@ -1228,59 +1220,20 @@ public final class Cli {
                     continue;
                 }
                 if ("/clear".equals(cmd)) {
-                    // /clear(notes/304 D2,round 368):清空会话上下文,转写文件重置(meta 行保留)
-                    try {
-                        session.reset();
-                        out.println("会话已清空(上下文与转写文件已重置,历史压缩点已丢弃)");
-                    } catch (IOException e) {
-                        out.println("[清空失败] " + e.getMessage());
-                    }
+                    // §2.8 第三阶段：REPL/TUI 共用 SlashHandlers.clear
+                    SlashHandlers.clear(session).printFull(out);
                     continue;
                 }
                 if ("/rewind".equals(cmd)) {
-                    // /rewind(notes/322,round 382):回退最近 N 轮用户输入及其全部产物,与 TUI 同口径
+                    // §2.8 第三阶段：REPL/TUI 共用 SlashHandlers.rewind
                     String arg = input.equals("/rewind") ? "" : input.substring("/rewind ".length()).strip();
-                    int turns;
-                    try {
-                        turns = arg.isEmpty() ? 1 : Integer.parseInt(arg);
-                    } catch (NumberFormatException e) {
-                        out.println("[用法] /rewind [N](N 为要回退的用户输入轮数,默认 1)");
-                        continue;
-                    }
-                    if (turns <= 0) {
-                        out.println("[N 必须为正整数]");
-                        continue;
-                    }
-                    try {
-                        int removed = session.rewindTurns(turns);
-                        out.println(removed == 0 ? "(无可回退的轮次)"
-                                : "[已回退 " + turns + " 轮,删除 " + removed + " 条消息]");
-                    } catch (IOException e) {
-                        out.println("[回退失败] " + e.getMessage());
-                    }
+                    SlashHandlers.rewind(session, arg).printFull(out);
                     continue;
                 }
                 if ("/restore".equals(cmd)) {
-                    // /restore(notes/367,阶段十 G56):把文件回滚到某次 Edit/Write 之前;
-                    // 与 /rewind 正交——/rewind 回会话消息,/restore 回文件内容
+                    // §2.8 第三阶段：REPL/TUI 共用 SlashHandlers.restore
                     String arg = input.equals("/restore") ? "" : input.substring("/restore ".length()).strip();
-                    if (arg.isEmpty()) {
-                        out.println(loop.checkpoints().list());
-                        continue;
-                    }
-                    int seq;
-                    try {
-                        seq = Integer.parseInt(arg);
-                    } catch (NumberFormatException e) {
-                        out.println("[用法] /restore(列出检查点)或 /restore <编号>");
-                        continue;
-                    }
-                    try {
-                        out.println(loop.checkpoints().restore(seq));
-                    } catch (IllegalArgumentException | dev.jclaudecode.tool.ToolException
-                            | IOException e) {
-                        out.println("[恢复失败] " + e.getMessage());
-                    }
+                    SlashHandlers.restore(loop.checkpoints(), arg).printFull(out);
                     continue;
                 }
                 if ("/diff".equals(cmd)) {
@@ -1303,16 +1256,14 @@ public final class Cli {
                     continue;
                 }
                 if ("/todo".equals(cmd)) {
-                    // /todo(notes/372,阶段十 G58):查看任务清单(维护由模型经 Todo 工具负责)
-                    out.println(new dev.jclaudecode.tool.TodoStore(cwd).render());
+                    // §2.8 第三阶段：REPL/TUI 共用 SlashHandlers.todo
+                    SlashHandlers.todo(cwd).printFull(out);
                     continue;
                 }
                 if ("/effort".equals(cmd)) {
-                    // /effort(notes/376,阶段十 G62):会话内调推理强度(OpenAI o 系/gpt-5 的
-                    // reasoning_effort;Anthropic thinking 预算留候选池)。无参=查看当前口径
+                    // §2.8 第三阶段：REPL/TUI 共用 SlashHandlers.effort
                     String arg = input.equals("/effort") ? "" : input.substring("/effort ".length()).strip();
-                    out.println(effortLine(arg, Cli::modelSupportsEffort,
-                            provider.info().model()));
+                    SlashHandlers.effort(arg, provider.info().model()).printFull(out);
                     continue;
                 }
                 if ("/tasks".equals(cmd)) {
@@ -1322,16 +1273,13 @@ public final class Cli {
                     continue;
                 }
                 if ("/trust-hooks".equals(cmd)) {
-                    // R488:授权项目层 hooks(审查 P1 修复:两步制——先预览原文不落账,
-                    // 确认可信后 /trust-hooks confirm 才写台账)
-                    out.println(input.endsWith("confirm")
-                            ? handleTrustHooksConfirm(cwd) : handleTrustHooks(cwd));
+                    // §2.8 第三阶段：REPL/TUI 共用 SlashHandlers.trustHooks
+                    SlashHandlers.trustHooks(cwd, input, true).printFull(out);
                     continue;
                 }
                 if ("/trust-mcp".equals(cmd)) {
-                    // R489:与 /trust-hooks 同款两步制
-                    out.println(input.endsWith("confirm")
-                            ? handleTrustMcpConfirm(cwd) : handleTrustMcp(cwd));
+                    // §2.8 第三阶段：REPL/TUI 共用 SlashHandlers.trustMcp
+                    SlashHandlers.trustMcp(cwd, input, true).printFull(out);
                     continue;
                 }
                 if ("/sessions".equals(cmd)) {
@@ -1481,8 +1429,8 @@ public final class Cli {
                     continue;
                 }
                 if ("/usage".equals(cmd)) {
-                    // 用量与成本(notes/337):累计口径见 UsageTracker(实测/估算分列)
-                    out.println(loop.usageTracker().summary());
+                    // §2.8 第三阶段：REPL/TUI 共用 SlashHandlers.usage
+                    SlashHandlers.usage(loop.usageTracker()).printFull(out);
                     continue;
                 }
                 if ("/audit".equals(cmd)) {
@@ -1497,9 +1445,9 @@ public final class Cli {
                     continue;
                 }
                 if ("/mode".equals(cmd)) {
-                    // 权限模式(notes/338):default / acceptEdits / sandbox
-                    out.println(applyMode(gate,
-                            input.equals("/mode") ? null : input.substring("/mode ".length()).strip()));
+                    // §2.8 第三阶段：REPL/TUI 共用 SlashHandlers.mode
+                    String arg = input.equals("/mode") ? "" : input.substring("/mode ".length()).strip();
+                    SlashHandlers.mode(gate, arg).printFull(out);
                     continue;
                 }
                 if ("/doctor".equals(cmd)) {
@@ -2514,7 +2462,11 @@ public final class Cli {
 
     /** /init 初始化脚手架(FR-09 / round 35 / notes/36): */
     public static String historyNotice(dev.jclaudecode.cli.InputHistory history) {
-        var recent = history.recent(dev.jclaudecode.cli.InputHistory.DEFAULT_RECENT);
+        return historyNotice(history.recent(dev.jclaudecode.cli.InputHistory.DEFAULT_RECENT));
+    }
+
+    /** 测试接缝：直接给最近输入列表（SlashHandlers.history 只读一次文件）。 */
+    static String historyNotice(List<String> recent) {
         if (recent.isEmpty()) {
             return "(暂无历史记录)";
         }

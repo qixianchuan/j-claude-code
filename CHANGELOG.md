@@ -27,6 +27,7 @@
 - OAuthFlow 契约与边界补测（第 40 批）：新增 6 例覆盖 challenge 解析边界、authorizeUrl/urlEncode 字符族、废弃 4 参 exchangeCode、缺/空白 token 与中断恢复；`OAuthFlow` 覆盖率 86.8%→93.9%、PIT 50/57（88%，无覆盖 0）；测试 2840→2846，总指令覆盖率 88.3%→88.4%。
 - 文档分层治理与索引（第 41 批）：新增 `docs/README.md` 四层入口与维护规则、`DocsIndexDisciplineTest` 2 例（相对链接存在性 + 根 README 可达性）；测试 2846→2848，总指令覆盖率保持 88.4%。
 - 斜杠命令输出槽与共享 handler（第 43 批，§2.8 第二阶段）：新增 `SlashOutput`（full/notice 双槽）与 `SlashHandlers`，迁移 `/tasks`、`/sessions`、`/cleanup`、`/export`、`/audit`、`/mcp` 6 条命令，REPL 取 full、TUI 取 notice；新增 `SlashOutputTest` 7 例，测试 2848→2855，总指令覆盖率 88.4%→88.6%。
+- 斜杠命令共享 handler 扩展（第 44 批，§2.8 第二阶段）：再迁移 `/history`、`/usage`、`/mode`、`/todo`、`/effort`、`/trust-hooks`、`/trust-mcp`、`/restore`、`/clear`、`/rewind` 10 条命令到 `SlashHandlers`，统一双槽文案与副作用；`SlashOutputTest` 扩至 13 例，测试 2855→2861，总指令覆盖率 88.6%→89.0%。
 
 ## [0.8.0] — 2026-12-17
 
