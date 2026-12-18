@@ -12,7 +12,7 @@ import java.util.Set;
  * 参数形态（仅确认参数 / 接受任意参数 / 仅无参）只在本类维护，两侧不再各写一套匹配条件。
  *
  * <p><b>输出与 handler</b>：多数无异步副作用的命令已收口到 {@link SlashHandlers} 的
- * {@link SlashOutput} 双槽实现（第 43~50 批覆盖 24 条命令）；仍保留在两侧的仅剩状态/异步
+ * {@link SlashOutput} 双槽实现（第 43~51 批覆盖 25 条命令）；仍保留在两侧的仅剩状态/异步
  * 语义命令（如 {@code /model} 的会话重建、{@code /goal} 的后台线程执行）。
  *
  * <p><b>校验边界</b>：

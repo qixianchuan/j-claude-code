@@ -959,19 +959,16 @@ public final class Cli {
      * 有参时构建新 provider(可能抛 RuntimeException:密钥缺失等)。
      */
     static ChatProvider handleModelInput(ChatProvider current, String input, PrintStream out) {
-        String modelName = input.equals("/model") ? null : input.substring("/model ".length()).strip();
-        if (modelName == null || modelName.isEmpty()) {
-            out.println("当前模型: " + current.info().displayName());
-            out.println("用法: /model <模型名> 切换模型(会话与历史保留)");
-            out.println("提示: /compact 压缩上下文 | /init 初始化项目 | /theme 切换主题(两端可用并持久化)");
-            // 可用模型列表(notes/86 D1):帮用户快速选择
-            out.println("可用模型: claude-sonnet-4-6 / gpt-4o-mini");
+        String arg = input.equals("/model") ? null : input.substring("/model ".length()).strip();
+        SlashHandlers.ModelResult mr = SlashHandlers.model(current, arg);
+        if (mr.target() == null) {
+            out.println(mr.output().full());
             return current;
         }
         // 有参时切换模型(notes/73)。批次 7 §2.13:改走 providerForRun —— 它生产默认是
         // Providers.fromEnv,行为逐字不变;复用既有 provider 工厂缝隙,让 "/model 切换会重建
         // 主 loop" 这条产品行为能在测试里被确定性触发(否则测试进程内无密钥,fromEnv 必抛)。
-        return providerForRun(modelName);
+        return providerForRun(mr.target());
     }
     /**
      * 连接 .mcp.json 配置的全部 MCP server 并注册其工具(notes/15 §6)。

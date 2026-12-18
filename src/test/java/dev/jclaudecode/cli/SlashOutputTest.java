@@ -363,6 +363,28 @@ class SlashOutputTest {
     }
 
     @Test
+    void modelSharesUsageAndBlankParsingAcrossFrontends() {
+        var p = new TestProvider(false);
+        String display = p.info().displayName();
+        SlashHandlers.ModelResult none = SlashHandlers.model(p, null);
+        assertEquals(null, none.target());
+        assertTrue(none.output().full().startsWith("当前模型: " + display + "\n"),
+                none.output().full());
+        assertTrue(none.output().full().contains("可用模型: claude-sonnet-4-6 / gpt-4o-mini"));
+        assertEquals("当前模型: " + display + "(/model <name> 切换)", none.output().notice());
+        assertFalse(none.output().notice().contains("\n"));
+
+        SlashHandlers.ModelResult blank = SlashHandlers.model(p, "   ");
+        assertEquals(null, blank.target());
+        assertEquals(none.output().full(), blank.output().full());
+
+        SlashHandlers.ModelResult target = SlashHandlers.model(p, " gpt-4o-mini ");
+        assertEquals("gpt-4o-mini", target.target());
+        assertEquals("", target.output().full());
+        assertEquals("", target.output().notice());
+    }
+
+    @Test
     void planSharesToggleTextAndResumeHint() {
         PermissionGate gate = PermissionGate.defaults();
         SlashOutput resume = SlashHandlers.plan(gate, false);

@@ -494,6 +494,24 @@ public final class SlashHandlers {
         return SlashOutput.same(planToggle(gate, !gate.isPlanMode()));
     }
 
+    /** /model：无参查询文案与目标模型名解析双端共用；状态重建仍由各前端编排。 */
+    public record ModelResult(String target, SlashOutput output) {
+    }
+
+    public static ModelResult model(ChatProvider current, String arg) {
+        String a = arg == null ? "" : arg.strip();
+        if (a.isEmpty()) {
+            String display = current.info().displayName();
+            String full = "当前模型: " + display
+                    + "\n用法: /model <模型名> 切换模型(会话与历史保留)"
+                    + "\n提示: /compact 压缩上下文 | /init 初始化项目 | /theme 切换主题(两端可用并持久化)"
+                    + "\n可用模型: claude-sonnet-4-6 / gpt-4o-mini";
+            String notice = "当前模型: " + display + "(/model <name> 切换)";
+            return new ModelResult(null, SlashOutput.of(full, notice));
+        }
+        return new ModelResult(a, SlashOutput.of("", ""));
+    }
+
     /** /models 结果格式化：REPL 多行清单，TUI 单行逗号清单；空结果两端同文案。 */
     public static SlashOutput models(List<String> ids) {
         if (ids == null || ids.isEmpty()) {

@@ -1044,14 +1044,16 @@ public final class Fullscreen implements AutoCloseable {
      */
     private boolean hModel(String text) {
         String name = text.equals("/model") ? null : text.substring("/model ".length()).strip();
-        if (name == null || name.isEmpty()) {
-            state.notice = "当前模型: " + provider.info().displayName() + "(/model <name> 切换)";
+        dev.jclaudecode.cli.SlashHandlers.ModelResult mr =
+                dev.jclaudecode.cli.SlashHandlers.model(provider, name);
+        if (mr.target() == null) {
+            state.notice = mr.output().notice();
         } else {
             try {
                 // 批次 7 附录 A 发现 2:与 REPL 共用同一个可注入出口,消除双端漂移。
                 // 此前硬编码 Providers.fromEnv,导致 TUI 的 /model 重建路径在测试里
                 // 无法被假 provider 驱动(无密钥必抛),Fullscreen 端因此长期零覆盖。
-                ChatProvider next = dev.jclaudecode.cli.Cli.providerForRun(name);
+                ChatProvider next = dev.jclaudecode.cli.Cli.providerForRun(mr.target());
                 // 先构建成功再发布字段:newLoop 若抛异常,不留“provider 已换、loop 仍旧”的半状态。
                 AgentLoop nextLoop = newLoop(next);
                 // R532(第 5 批):此前 provider 字段是 final,只换了 loop/state.model,
