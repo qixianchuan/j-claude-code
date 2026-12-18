@@ -1303,15 +1303,7 @@ public final class Cli {
                         String key = anthropic ? System.getenv("ANTHROPIC_API_KEY") : System.getenv("OPENAI_API_KEY");
                         try {
                             java.util.List<String> ids = dev.jclaudecode.llm.ModelDiscovery.list(base, key, anthropic);
-                            if (ids.isEmpty()) {
-                                out.println("(端点未返回任何模型)");
-                            } else {
-                                out.println("可用模型(" + ids.size() + "):");
-                                for (String id : ids) {
-                                    out.println("  " + id);
-                                }
-                                out.println("切换: /models <模型名>(等效 /model <模型名>)");
-                            }
+                            SlashHandlers.models(ids).printFull(out);
                         } catch (InterruptedException e) {
                             Thread.currentThread().interrupt();
                             out.println("[拉取被中断] /model <名> 手工切换仍可用");
@@ -1374,22 +1366,12 @@ public final class Cli {
                     continue;
                 }
                 if ("/theme".equals(cmd)) {
-                    // 主题设置(notes/380,双端拉平):TUI 端切配色并即时重绘;REPL(区块模式)端
-                    // 没有调色板可换,但同样能读/写项目 settings.json——让用户在哪一端都能设好主题
+                    // §2.8 第三阶段：主题解析/持久化/文案统一在 SlashHandlers.theme（REPL 取 output）
                     String arg = input.equals("/theme") ? null : input.substring("/theme ".length()).strip();
-                    if (arg == null || arg.isBlank()) {
-                        String current = dev.jclaudecode.tui.Fullscreen.themeName(
-                                dev.jclaudecode.tui.Palette.from(
-                                        dev.jclaudecode.JccPaths.projectSettingsForRead(cwd)));
-                        out.println("当前主题: " + current + "(可选 plain | default;TUI 内切换即时生效)");
-                    } else if (normalizeTheme(arg) == null) {
-                        out.println("[未知主题] " + arg + "(支持: plain | default)");
-                    } else {
-                        String name = normalizeTheme(arg);
-                        out.println("[已设置主题 " + name + "]"
-                                + (persistTheme(cwd, name) ? " 已保存到 settings.json"
-                                : " 保存失败(仅本进程有效)"));
-                    }
+                    String current = dev.jclaudecode.tui.Fullscreen.themeName(
+                            dev.jclaudecode.tui.Palette.from(
+                                    dev.jclaudecode.JccPaths.projectSettingsForRead(cwd)));
+                    SlashHandlers.theme(cwd, arg, current, false).output().printFull(out);
                     continue;
                 }
                 if ("/usage".equals(cmd)) {

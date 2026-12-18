@@ -912,23 +912,14 @@ public final class Fullscreen implements AutoCloseable {
      * 斜杠命令分支:if (text.equals("/theme") || text.startsWith("/theme ")) {
      */
     private boolean hTheme(String text) {
+        // §2.8 第三阶段：主题解析/持久化/双端文案统一在 cli.SlashHandlers.theme
         String arg = text.equals("/theme") ? null : text.substring("/theme ".length()).strip();
-        Palette next = themeFor(arg);
-        if (next != null) {
-            palette = next;
-            state.notice = "已切换为 " + themeName(next) + " 主题";
-            // 主题持久化(notes/296 D1,round 360;notes/380 起实现迁到 Cli.persistTheme,
-            // 与 REPL 的 /theme 共用同一份 read-modify-write,不再各写一套)
-            if (dev.jclaudecode.cli.Cli.persistTheme(cwd, themeName(next))) {
-                state.notice += "、已保存到 settings.json";
-            } else {
-                state.notice += "、保存失败(仅本进程有效)";
-            }
-        } else if (arg == null || arg.isEmpty()) {
-            state.notice = "当前主题: " + themeName(palette) + "(/theme plain|default 切换)";
-        } else {
-            state.notice = "未知主题: " + arg + "(支持: plain | default)";
+        dev.jclaudecode.cli.SlashHandlers.ThemeResult result =
+                dev.jclaudecode.cli.SlashHandlers.theme(cwd, arg, themeName(palette), true);
+        if (result.theme() != null) {
+            palette = themeFor(result.theme());
         }
+        state.notice = result.output().notice();
         dirty.set(true);
         return true;
     }
@@ -1270,10 +1261,7 @@ public final class Fullscreen implements AutoCloseable {
      * 包私有纯函数,便于测试。
      */
     static String modelsNotice(java.util.List<String> ids) {
-        if (ids.isEmpty()) {
-            return "(端点未返回任何模型)";
-        }
-        return "可用模型(" + ids.size() + "): " + String.join(", ", ids) + " — /models <名> 切换";
+        return dev.jclaudecode.cli.SlashHandlers.models(ids).notice();
     }
 
 

@@ -361,4 +361,31 @@ class SlashOutputTest {
         assertTrue(tuiTarget.notice().contains("TUI 仅支持 /diff 会话总览"), tuiTarget.notice());
         assertEquals(tuiTarget.notice(), tuiTarget.full());
     }
+
+    @Test
+    void themeAndModelsShareFormattingAcrossFrontends() {
+        SlashHandlers.ThemeResult tui = SlashHandlers.theme(dir, "plain", "default", true);
+        assertEquals("plain", tui.theme());
+        assertTrue(tui.output().notice().startsWith("已切换为 plain 主题"), tui.output().notice());
+        assertEquals(tui.output().notice(), tui.output().full());
+
+        SlashOutput replCurrent = SlashHandlers.theme(dir, null, "plain", false).output();
+        assertTrue(replCurrent.full().contains("当前主题: plain"), replCurrent.full());
+        SlashOutput replSet = SlashHandlers.theme(dir, "default", "plain", false).output();
+        assertTrue(replSet.full().startsWith("[已设置主题 default]"), replSet.full());
+
+        assertEquals("[未知主题] solarized(支持: plain | default)",
+                SlashHandlers.theme(dir, "solarized", "plain", false).output().full());
+        assertEquals("未知主题: solarized(支持: plain | default)",
+                SlashHandlers.theme(dir, "solarized", "plain", true).output().full());
+        assertEquals(null, SlashHandlers.theme(dir, null, "plain", true).theme());
+
+        SlashOutput none = SlashHandlers.models(java.util.List.of());
+        assertEquals("(端点未返回任何模型)", none.full());
+        SlashOutput list = SlashHandlers.models(java.util.List.of("a", "b"));
+        assertTrue(list.full().contains("可用模型(2):"), list.full());
+        assertTrue(list.full().contains("\n  a\n  b"), list.full());
+        assertTrue(list.notice().contains("a, b"), list.notice());
+        assertFalse(list.notice().contains("\n"), "models notice 必须单行");
+    }
 }

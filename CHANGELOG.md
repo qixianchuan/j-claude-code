@@ -30,6 +30,7 @@
 - 斜杠命令共享 handler 扩展（第 44 批，§2.8 第二阶段）：再迁移 `/history`、`/usage`、`/mode`、`/todo`、`/effort`、`/trust-hooks`、`/trust-mcp`、`/restore`、`/clear`、`/rewind` 10 条命令到 `SlashHandlers`，统一双槽文案与副作用；`SlashOutputTest` 扩至 13 例，测试 2855→2861，总指令覆盖率 88.6%→89.0%。
 - 斜杠命令共享 handler 续并（第 45 批，§2.8 第三阶段）：迁移 `/compact`、`/status`、`/init` 到 `SlashHandlers`，压缩成功/失败/中断、状态页+goal 行与脚手架输出统一双槽；`SlashOutputTest` 扩至 16 例并新增 `SlashHandlersCompactTest`，测试 2861→2865，总指令覆盖率 89.0%→89.1%。
 - /diff 共享 handler 与 /tasks 参数边界（第 46 批，§2.8 第三阶段）：`/diff` 迁移到 `SlashHandlers`（TUI 模式不计算丢弃的全文，异常统一包装）；`/tasks killer` 不再误判为 kill 用法；`SlashOutputTest` 扩至 17 例，测试 2865→2866，总指令覆盖率 pre-push 保持 89.1%（本地 CSV 89.2%）。
+- 主题与模型列表共享 handler（第 47 批，§2.8 第三阶段）：`/theme` 解析/持久化/双端文案合并为 `SlashHandlers.theme`，TUI 按返回主题名切换调色板；`/models` 多行清单与单行摘要合并为 `SlashHandlers.models`；`SlashOutputTest` 扩至 18 例，测试 2866→2867，指令覆盖率 89.1%→89.3%（本地 CSV）。
 
 ## [0.8.0] — 2026-12-17
 

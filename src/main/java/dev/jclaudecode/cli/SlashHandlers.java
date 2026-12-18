@@ -422,6 +422,55 @@ public final class SlashHandlers {
         return SlashOutput.of(full, notice);
     }
 
+    /**
+     * /theme 解析结果：{@code theme} 非 null 表示要切换到该主题，{@code output} 为双端提示。
+     */
+    public record ThemeResult(String theme, SlashOutput output) {
+    }
+
+    /**
+     * /theme：查询/切换/未知参数统一：TUI 负责按 {@link ThemeResult#theme()} 更新调色板，
+     * REPL 只打印提示；持久化统一走 {@link Cli#persistTheme(Path, String)}。
+     */
+    public static ThemeResult theme(Path cwd, String arg, String currentTheme, boolean tui) {
+        String a = arg == null ? null : arg.strip();
+        String name = Cli.normalizeTheme(a);
+        if (name != null) {
+            boolean saved = Cli.persistTheme(cwd, name);
+            String msg = tui
+                    ? "已切换为 " + name + " 主题"
+                            + (saved ? "、已保存到 settings.json" : "、保存失败(仅本进程有效)")
+                    : "[已设置主题 " + name + "]"
+                            + (saved ? " 已保存到 settings.json" : " 保存失败(仅本进程有效)");
+            return new ThemeResult(name, SlashOutput.same(msg));
+        }
+        if (a == null || a.isEmpty()) {
+            String msg = tui
+                    ? "当前主题: " + currentTheme + "(/theme plain|default 切换)"
+                    : "当前主题: " + currentTheme + "(可选 plain | default;TUI 内切换即时生效)";
+            return new ThemeResult(null, SlashOutput.same(msg));
+        }
+        String msg = tui
+                ? "未知主题: " + a + "(支持: plain | default)"
+                : "[未知主题] " + a + "(支持: plain | default)";
+        return new ThemeResult(null, SlashOutput.same(msg));
+    }
+
+    /** /models 结果格式化：REPL 多行清单，TUI 单行逗号清单；空结果两端同文案。 */
+    public static SlashOutput models(List<String> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return SlashOutput.same("(端点未返回任何模型)");
+        }
+        StringBuilder full = new StringBuilder("可用模型(" + ids.size() + "):");
+        for (String id : ids) {
+            full.append("\n  ").append(id);
+        }
+        full.append("\n切换: /models <模型名>(等效 /model <模型名>)");
+        String notice = "可用模型(" + ids.size() + "): " + String.join(", ", ids)
+                + " — /models <名> 切换";
+        return SlashOutput.of(full.toString(), notice);
+    }
+
     private static SlashOutput summarizeFirstLine(String result, String suffix) {
         String[] lines = result.split("\n");
         if (lines.length <= 1) {
