@@ -43,6 +43,7 @@
 - `Cli` 拆分第四步（第 57 批）：doctor、`/mcp` 面板、`/audit`、`/usage`、`parseLongOr`/`parseIntOr`、`clip` 移到 `cli/CliReports`，`Cli` 保留同签名委托；校准 `OPEN-ITEMS` 主源码文件数为 120；`Cli.java` 2421→2196 行，测试维持 2874 例。
 - `Cli` 拆分第五步（第 58 批）：`/trust-hooks`、`/trust-mcp`、`/sessions`、`/cleanup` 与会话搜索迁入 `cli/CliReports`，`Cli` 保留全部同签名委托；`Cli.java` 2196→1992 行，测试维持 2874 例。
 - `Cli` 拆分第六步（第 59 批）：`historyNotice`、`normalizeTheme`/`persistTheme`、`applyMode`、`printStatus`/`statusLines` 迁入 `cli/CliReports`，`Cli` 保留同签名委托；`Cli.java` 1992→1900 行，测试维持 2874 例。
+- 发布治理（第 60 批）：新增 MIT `LICENSE` 并更新 README/README.en 许可段；`.gitee/workflows/build.yml` 由 GitHub Actions 语法改写为 Gitee Go 流水线（`build@maven`、JDK 21、Maven Wrapper 全量测试+打包+jar 冒烟），云端实际运行待 Gitee Go 插件/套餐验证；测试维持 2874 例。
 
 ## [0.8.0] — 2026-12-17
 

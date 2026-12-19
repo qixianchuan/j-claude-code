@@ -1,56 +1,32 @@
 name: build-test-package
+displayName: 'Build & Test (JDK 21)'
 
-# jClaudeCode CI pipeline(round 20 工程化收尾):
-# 每次 push/PR 触发 → JDK21 编译 → 全量单测(jacoco 覆盖率)→ shade 打包 → jar 冒烟(--help)。
-# 注:native(-Pnative)构建在 Windows+MSVC 上跑,耗时 4min+,不在每次 CI 执行(手动/发布时跑)。
+# jClaudeCode CI pipeline（Gitee Go 语法；原文件为 GitHub Actions 语法，已按 Gitee Go YAML 改写）
+# 每次 push master 触发：Maven Wrapper 全量单测（含 JaCoCo 门禁）→ shade 打包 → jar --help 冒烟。
+# 注：Gitee Go 的 build@maven 插件需支持 JDK 21 / Maven 3.9.x；若账号套餐只提供旧版插件，
+# 请在 Gitee Go 控制台把 JDK 版本切到可用的 21 版或改用带 JDK21 的自定义构建环境。
 
-on:
+triggers:
   push:
-    branches: [master]
-  pull_request:
-    branches: [master]
+    - matchType: PRECISE
+      branch: master
 
-jobs:
-  build:
-    name: Build & Test (JDK 21)
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Cache Maven repository
-        uses: actions/cache@v4
-        with:
-          path: ~/.m2/repository
-          key: ${{ runner.os }}-maven-${{ hashFiles('**/pom.xml') }}
-          restore-keys: |
-            ${{ runner.os }}-maven-
-
-      # R525(阶段 5):统一用仓库自带的 Maven Wrapper,不再依赖 runner 预装的 mvn。
-      # 理由与本地三个脚本同源 —— Wrapper 把版本钉死在 .mvn/wrapper/maven-wrapper.properties
-      # (3.9.11);用 runner 的 mvn 会让"本地绿、CI 红"(或反之)变成版本差异问题。
-      - name: Build & run all tests (with jacoco)
-        run: ./mvnw -B test
-
-      - name: Package shaded jar
-        run: ./mvnw -B -DskipTests package
-
-      # 冒烟必须同时验"进程退出码"与"输出内容":
-      # 原写法 `java ... | grep -q` 在未开 pipefail 时只取 grep 的退出码 ——
-      # jar 崩了但只要 stderr/stdout 里出现过关键词,步骤仍会通过。
-      - name: Smoke test (jar --help)
-        run: |
-          set -euo pipefail
-          HELP=$(java -jar target/jcc.jar --help)
-          echo "$HELP" | head -1
-          echo "$HELP" | grep -q "jClaudeCode"
-
-      - name: Verify jacoco report generated
-        run: |
-          test -f target/site/jacoco/jacoco.xml && echo "JACOCO OK"
+stages:
+  - stage:
+      name: build
+      displayName: 'Build & Test (JDK 21)'
+      failFast: true
+      steps:
+        - step: build@maven
+          name: build_maven
+          displayName: 'Maven test, package & smoke'
+          jdkVersion: 21
+          mavenVersion: 3.9.9
+          commands:
+            - set -e
+            - ./mvnw -B test
+            - ./mvnw -B -DskipTests package
+            - HELP=$(java -jar target/jcc.jar --help)
+            - echo "$HELP" | head -1
+            - echo "$HELP" | grep -q "jClaudeCode"
+            - test -f target/site/jacoco/jacoco.xml && echo "JACOCO OK"
