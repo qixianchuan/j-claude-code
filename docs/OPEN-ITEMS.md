@@ -1,6 +1,6 @@
 # OPEN-ITEMS —— 当前挂账单一来源
 
-> **同步于** 2026-12-19 批次 60（MIT LICENSE 与 Gitee Go 流水线改写），审查基线 `823d452`。
+> **同步于** 2026-12-19 批次 61（PIT 分片入口与 session 包分片实测），审查基线 `823d452`。
 > **权威口径**：本文件是**当前还有哪些没解决**的唯一来源。各审查报告正文的「未修 / 待定 / 挂账」是**当时快照**，一律不作当前态使用；报告只引用本文件，不重述状态。
 > **维护纪律**：每批修完，只改本文件 + 在对应报告头部留一行校准说明；**旧报告正文原样保留不删**。
 > **校准头部「同步于第 N 批」时，必须同步核对 §0 基线的测试数/轮次** —— 第 5、6 批都只改了
@@ -15,7 +15,7 @@
 | 指标 | 值 |
 |---|---|
 | 版本 | 0.9.0 |
-| 轮次 | R548 + 分期分批 Code Review 第 1~25 批 + 专家复核 + 发布后改进第 26 批 + 第 27 批（斜杠命令路由单一来源）+ 第 28 批（测试覆盖补强）+ 第 29 批（定向变异测试补强）+ 第 30 批（CancellableHttp 直测补齐）+ 第 31 批（OAuth/MCP 资源测试洼地补齐）+ 第 32 批（Providers 环境解析接缝）+ 第 33 批（WebFetch 契约与边界补测）+ 第 34 批（MCP 适配层补测）+ 第 35 批（TUI 状态行与按键边界补测）+ 第 36 批（Glob/Read 契约与边界补测）+ 第 37 批（Doctor 自检契约与边界补测）+ 第 38 批（BashTool 契约与流捕获边界补测）+ 第 39 批（ChangeDiff 契约与边界补测）+ 第 40 批（OAuthFlow 契约与边界补测）+ 第 41 批（文档分层治理与索引）+ 第 42 批（0.9.0 版本发布）+ 第 43 批（斜杠命令输出槽与共享 handler）+ 第 44 批（斜杠命令共享 handler 扩展）+ 第 45 批（斜杠命令共享 handler 续并）+ 第 46 批（/diff 共享 handler 与 /tasks 参数边界）+ 第 47 批（主题与模型列表共享 handler）+ 第 48 批（版本回退单一来源修复）+ 第 49 批（/doctor 共享 handler）+ 第 50 批（/plan 共享 handler）+ 第 51 批（/model 解析与文案共享）+ 第 52 批（/goal 校验器与控制分类收口）+ 第 53 批（/help 索引生成收口）+ 第 54 批（帮助文本外移）+ 第 55 批（serve 装配外移）+ 第 56 批（CliResume 会话装配外移与 EOL 校准）+ 第 57 批（CliReports 报告纯函数外移与文件数校准）+ 第 58 批（trust/sessions/cleanup 纯函数并入 CliReports）+ 第 59 批（status/theme/mode/history 辅助并入 CliReports）+ 第 60 批（MIT LICENSE 与 Gitee Go 流水线改写） |
+| 轮次 | R548 + 分期分批 Code Review 第 1~25 批 + 专家复核 + 发布后改进第 26 批 + 第 27 批（斜杠命令路由单一来源）+ 第 28 批（测试覆盖补强）+ 第 29 批（定向变异测试补强）+ 第 30 批（CancellableHttp 直测补齐）+ 第 31 批（OAuth/MCP 资源测试洼地补齐）+ 第 32 批（Providers 环境解析接缝）+ 第 33 批（WebFetch 契约与边界补测）+ 第 34 批（MCP 适配层补测）+ 第 35 批（TUI 状态行与按键边界补测）+ 第 36 批（Glob/Read 契约与边界补测）+ 第 37 批（Doctor 自检契约与边界补测）+ 第 38 批（BashTool 契约与流捕获边界补测）+ 第 39 批（ChangeDiff 契约与边界补测）+ 第 40 批（OAuthFlow 契约与边界补测）+ 第 41 批（文档分层治理与索引）+ 第 42 批（0.9.0 版本发布）+ 第 43 批（斜杠命令输出槽与共享 handler）+ 第 44 批（斜杠命令共享 handler 扩展）+ 第 45 批（斜杠命令共享 handler 续并）+ 第 46 批（/diff 共享 handler 与 /tasks 参数边界）+ 第 47 批（主题与模型列表共享 handler）+ 第 48 批（版本回退单一来源修复）+ 第 49 批（/doctor 共享 handler）+ 第 50 批（/plan 共享 handler）+ 第 51 批（/model 解析与文案共享）+ 第 52 批（/goal 校验器与控制分类收口）+ 第 53 批（/help 索引生成收口）+ 第 54 批（帮助文本外移）+ 第 55 批（serve 装配外移）+ 第 56 批（CliResume 会话装配外移与 EOL 校准）+ 第 57 批（CliReports 报告纯函数外移与文件数校准）+ 第 58 批（trust/sessions/cleanup 纯函数并入 CliReports）+ 第 59 批（status/theme/mode/history 辅助并入 CliReports）+ 第 60 批（MIT LICENSE 与 Gitee Go 流水线改写）+ 第 61 批（PIT 分片入口与 session 包实测） |
 | 测试 | **2874 例**（2870 通过 / 4 跳过）· JaCoCo 门禁通过（指令覆盖率 89.3%，pre-push 摘要） |
 | 笔记 | 430 篇（编号 00~450） |
 | 主源码 | 120 个 Java 文件 |
@@ -197,6 +197,7 @@
 | `Cli` 拆分第五步：信任/会话命令纯函数外移（§2.8） | **第 58 批（2026-12-19）** | `CliReports` 新增 `/trust-hooks` 三步重载、`/trust-mcp` 三步重载、`/sessions`/`handleSessionsFrom`、`/cleanup`、`SESSION_FIND_MAX_LINES`/`transcriptContains`；`Cli` 保留同签名委托与测试接缝；`Cli.java` 2196→1992 行，纯搬迁无新增用例，全量 2874 例；详见 [第 58 批改进记录](改进记录-2026-12-19-批次58-信任与会话报告外移.md) |
 | `Cli` 拆分第六步：状态/主题/历史辅助外移（§2.8） | **第 59 批（2026-12-19）** | `CliReports` 新增 `historyNotice` 双入口、`normalizeTheme`/`persistTheme`、`applyMode`、`printStatus`/`statusLines`；`Cli` 保留同签名委托；`Cli.java` 1992→1900 行，纯搬迁无新增用例，全量 2874 例；详见 [第 59 批改进记录](改进记录-2026-12-19-批次59-状态主题与历史辅助外移.md) |
 | MIT LICENSE 与 Gitee Go 流水线改写（发布治理） | **第 60 批（2026-12-19）** | 新增 MIT `LICENSE` 并更新 README/README.en 许可段；`.gitee/workflows/build.yml` 从 GitHub Actions 语法改写为 Gitee Go（`build@maven`、JDK 21、Maven 3.9.9、`./mvnw` 全量测试+打包+jar 冒烟）；云端运行与套餐插件待平台验证；详见 [第 60 批改进记录](改进记录-2026-12-19-批次60-LICENSE选型与GiteeGo流水线改写.md) |
+| PIT 分片入口与 `session` 包实测（变异测试） | **第 61 批（2026-12-19）** | `scripts/pitest.sh` 新增 `PIT_PACKAGE` 分片入口（`targetClasses`/`targetTests` 同包）；`session` 实测 194 mutations / 110 killed（57%）/ strength 67% / line coverage 82%（16s）；`tool`/`loop` 仍受 PIT Minion TIMED_OUT 阻碍，全三包旧基线保留；详见 [第 61 批改进记录](改进记录-2026-12-19-批次61-PIT分片入口与会话包基线刷新.md) |
 | §2.3 轮次边界取消被吞 | **第 8 批** | 清零移到 `runOnce` 入口（1 个生产文件 + 1 条结构纪律测试）；红线测试一行未改、全绿 |
 | `flushGetStreamTail` 满队列挂死 / `drainPush` 无界消费 | **第 8 批** | 两个并发缺陷均为「先红后绿 TimeoutException」；详见第 8 批报告 §4 |
 | 分期分批 Code Review 第 1~8 批 | `299f580` … `git log -1` | 各报告「待启动 / 未修」字样均为当时快照，当前态一律以本文件为准 |

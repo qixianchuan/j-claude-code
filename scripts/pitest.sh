@@ -3,7 +3,13 @@
 #
 # 用法:
 #   scripts/pitest.sh                     # 全量三包(分钟级,首轮需联网下载 pitest 构件)
+#   PIT_PACKAGE=session scripts/pitest.sh # 单包分片(默认 targetTests 同包;可加 PIT_TESTS 覆盖)
 #   JCC_MVN_CMD="mvn -o" scripts/pitest.sh
+#
+# 分片记录(2026-12-19, package-local targetTests):
+#   session: 194 mutations / 110 killed (57%) / test strength 67% / line coverage 82% / 16s;
+#   tool、loop: 仍在部分测试上出现 PIT Minion TIMED_OUT(尤其 tool 的长超时契约测试),
+#   尚未形成新的全三包可比基线;全三包基线仍是 2026-09-17 的 1922/57%/66%。
 #
 # 说明:
 # - 产出 target/pit-reports/(HTML + XML);全三包基线(2026-09-17):1922 变异 / 杀死 57% /
@@ -44,5 +50,10 @@ if [ -z "$MVN" ]; then
     fi
 fi
 
+if [ -n "${PIT_PACKAGE:-}" ]; then
+    TESTS="${PIT_TESTS:-dev.jclaudecode.${PIT_PACKAGE}.*}"
+    echo "[pitest] 变异测试分片:${PIT_PACKAGE}(targetTests=${TESTS})…"
+    exec bash -c "\"$MVN\" -B -Ppit test-compile org.pitest:pitest-maven:mutationCoverage -DtargetClasses=dev.jclaudecode.${PIT_PACKAGE}.* -DtargetTests=${TESTS}"
+fi
 echo "[pitest] 变异测试开始(tool/loop/session 三包,分钟级)…"
 exec bash -c "\"$MVN\" -B -Ppit test-compile org.pitest:pitest-maven:mutationCoverage"
