@@ -22,7 +22,7 @@ final class ServeMode {
     private ServeMode() {
     }
 
-    /** 启动 HTTP SSE 服务并长驻，返回进程退出码（2=配置/启动拒绝，1=启动失败，130=中断）。 */
+    /** 启动 HTTP SSE 服务并长驻，返回进程退出码（0=正常退出，2=配置/启动拒绝，1=启动失败，130=中断）。 */
     static int run(ChatProvider provider, ToolRegistry tools, PermissionGate gate, Session session,
         Path cwd, boolean bypass, String systemPrompt, Hooks sessionHooks) {
         // 无头 HTTP SSE 服务(notes/329,轮9):同 headless 内核,零依赖 JDK httpserver;
