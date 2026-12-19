@@ -46,6 +46,7 @@
 - 发布治理（第 60 批）：新增 MIT `LICENSE` 并更新 README/README.en 许可段；`.gitee/workflows/build.yml` 由 GitHub Actions 语法改写为 Gitee Go 流水线（`build@maven`、JDK 21、Maven Wrapper 全量测试+打包+jar 冒烟），云端实际运行待 Gitee Go 插件/套餐验证；测试维持 2874 例。
 - 变异测试分片（第 61 批）：`scripts/pitest.sh` 增加 `PIT_PACKAGE` 分片入口；实测 `session` 包 194 mutations / 110 killed（57%）/ strength 67% / line coverage 82%（16s）；`tool`/`loop` 分片仍受 Minion TIMED_OUT 阻碍，全三包旧基线保留。
 - 提示词内容信任边界（第 62 批）：`Cli.assembledSystemPrompt` 追加模型侧「内容信任边界」声明，明确项目 JCC.md/skills/commands/agents 注入内容为低优先级上下文数据；README 同步注明硬信任门仍未实现；测试 2874→2875，指令覆盖率 89.4%。
+- 许可证切换（第 63 批）：按 owner 决定将第 60 批 MIT 调整为 Apache License 2.0，补齐官方全文 `LICENSE`、`NOTICE`、`pom.xml` `<licenses>` 元数据与 README/README.en 许可段。
 
 ## [0.8.0] — 2026-12-17
 

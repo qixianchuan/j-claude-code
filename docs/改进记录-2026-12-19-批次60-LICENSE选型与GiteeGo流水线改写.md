@@ -4,7 +4,7 @@
 - **基线**：`6edc7db`（0.9.0，2874 例）
 - **主题**：发布治理起步——补齐 LICENSE，把 `.gitee/workflows/build.yml` 从 GitHub Actions 语法改写为 Gitee Go YAML
 
-## 背景
+> 后续变更：第 63 批按 owner 决定已将许可证从 MIT 切换为 Apache License 2.0（见 [第 63 批改进记录](改进记录-2026-12-19-批次63-切换Apache-2.0许可.md)）；本记录保留第 60 批的历史事实。
 
 `LICENSE` 长期缺失，`README`/`README.en` 仅写“遵循原仓库模板许可”；`.gitee/workflows/build.yml` 仍是 GitHub Actions 语法（`on:`/`jobs:`/`runs-on:`/`actions/checkout`），Gitee Go 无法识别。用户已授权按工程判断收口这些发布治理项。
 

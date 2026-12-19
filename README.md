@@ -811,13 +811,14 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 | [docs/改进记录-2026-12-19-批次60-LICENSE选型与GiteeGo流水线改写.md](docs/改进记录-2026-12-19-批次60-LICENSE选型与GiteeGo流水线改写.md) | 第60批:发布治理——MIT LICENSE + Gitee Go 流水线语法改写 |
 | [docs/改进记录-2026-12-19-批次61-PIT分片入口与会话包基线刷新.md](docs/改进记录-2026-12-19-批次61-PIT分片入口与会话包基线刷新.md) | 第61批:变异测试——`scripts/pitest.sh` 分片入口 + `session` 包实测 194/110/67% |
 | [docs/改进记录-2026-12-19-批次62-提示词内容信任边界声明.md](docs/改进记录-2026-12-19-批次62-提示词内容信任边界声明.md) | 第62批:安全边界——系统提示词追加项目内容信任边界声明 |
+| [docs/改进记录-2026-12-19-批次63-切换Apache-2.0许可.md](docs/改进记录-2026-12-19-批次63-切换Apache-2.0许可.md) | 第63批:许可治理——切换 Apache License 2.0 + NOTICE/pom 元数据 |
 | [docs/OPEN-ITEMS.md](docs/OPEN-ITEMS.md) | **当前挂账单一来源**(待修项 / 待拍板决策 / 已收口) |
 
 ---
 
 ## 路线图
 
-- **v0.9（当前）**: 0.8.0 后完成发布后质量收口（第 26~62 批）：`--serve` 优雅停机、javac `-Xlint:all` 告警清零、斜杠命令路由单一来源与输出槽/共享 handler 抽象（26 条命令）+ `Cli` 拆分起步（帮助文本、`--serve`、`--resume` 装配与报告/信任/会话/状态纯函数外移）、测试/变异补强与文档分层治理（当前 2875 测试 / 89.4% 指令覆盖率）
+- **v0.9（当前）**: 0.8.0 后完成发布后质量收口（第 26~63 批）：`--serve` 优雅停机、javac `-Xlint:all` 告警清零、斜杠命令路由单一来源与输出槽/共享 handler 抽象（26 条命令）+ `Cli` 拆分起步（帮助文本、`--serve`、`--resume` 装配与报告/信任/会话/状态纯函数外移）、测试/变异补强与文档分层治理（当前 2875 测试 / 89.4% 指令覆盖率）
 - **v0.8**: 在 v0.7 全量功能面基础上完成第 1~25 批分期 Code Review（代码技术挂账清零）
 - **v0.7**: ✅ 全屏 TUI ✅ GraalVM 原生构建 ✅ MCP(stdio/HTTP,含动态 tools/list_changed) ✅ plan mode ✅ 并行工具执行 ✅ 错误自动重试 ✅ steer 插话 ✅ /rewind 回退 ✅ /goal 持续执行 ✅ task 子代理(串行/并行/自定义角色) ✅ Skills/自定义命令 ✅ 长期记忆 ✅ 模型发现 ✅ 生命周期 hooks(六事件,项目层需 /trust-hooks) ✅ 文件检查点 /restore ✅ 图片输入 ✅ WebSearch/WebFetch ✅ Todo ✅ Bash 后台任务 ✅ 无头三格式 ✅ OAuth state CSRF ✅ 无头三格式+--continue+--json-schema ✅ --serve HTTP SSE
 - **后续**: native exe 待真实终端重建(`scripts/release.sh native`) / 打包签名 / 候选池(worktree 隔离、statusline/output-styles、MCP server→client 响应、剪贴板图片) / dogfooding 全链路补验
@@ -826,4 +827,4 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 
 ## 许可
 
-本项目采用 MIT License，详见根目录 [LICENSE](LICENSE)。第三方依赖遵循各自许可证。
+本项目采用 Apache License 2.0，详见根目录 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。第三方依赖遵循各自许可证。
