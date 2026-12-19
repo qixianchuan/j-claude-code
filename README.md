@@ -7,7 +7,7 @@
 用纯 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态**:v0.9 · 0.9.0 · 2874 个测试(2870 通过 / 4 跳过)· 430 份笔记 · 原生 exe 57.4MB(0.5.0 产物,热启 47-70ms)
+> **项目状态**:v0.9 · 0.9.0 · 2875 个测试(2871 通过 / 4 跳过)· 430 份笔记 · 原生 exe 57.4MB(0.5.0 产物,热启 47-70ms)
 > 这是一个**文档先行、学习驱动**的项目:需求见 [SRS](docs/srs.md),设计决策见 [ADR](docs/design/),
 > 输入来源见[学习笔记](docs/notes/),逐轮明细见[工程记录](docs/工程记录-迭代过程.md)。
 
@@ -138,7 +138,7 @@ cd j-claude-code
 # 构建 JAR(约 5.30MB,实测 5,296,585 B)
 ./mvnw -q -DskipTests package
 
-# 运行测试(当前 2874 用例:2870 通过 / 4 跳过;含覆盖率门禁)
+# 运行测试(当前 2875 用例:2871 通过 / 4 跳过;含覆盖率门禁)
 ./mvnw test
 ```
 
@@ -334,7 +334,7 @@ java -jar target/jcc.jar --model gpt-4o-mini
 | **路径规则按字面大小写匹配**(工具名与 Bash 命令不敏感) | Windows / macOS 上 `deny=["Read(./.env)"]` **拦不住** `.ENV`、`.Env` —— 同一份文件 | 这是刻意的:Linux 上路径大小写有语义,改成不敏感会**扩大** deny 覆盖面(误伤 `Config.java` vs `config.java`),比规则失效更糟。**在不敏感文件系统上请写前缀形态** `deny=["Read(*.env)"]`,或同时列出大写变体 |
 | **只读 Bash 对含 `$` / `'` / `"` 的命令一律要确认** | `cat $HOME\notes.txt`、`grep "foo" src` 这类合法只读命令也会落到确认 | 引号与变量展开会让「按空白分词后 token 字面 = shell 语义」的前提失真:字面 `$HOME/x` 不以 `~` / `/` / 盘符开头,词法探不到,而真正执行的 shell 会展开它。黑名单天然补不完,故宁可多问一次(R519,notes/428)。反斜杠仅在 POSIX 降级——Windows 上是路径分隔符,`cat .\notes.txt` 仍免确认 |
 | 项目层 `hooks` 需显式信任才生效 | 别人 clone 仓库后 hooks 静默不跑 | 这是有意的:仓库不能分发自动执行的 hook。跑 `/trust-hooks`(两步:先预览,再 confirm)后才生效 |
-| **信任门只管"可执行"内容,不管"提示词"内容** | clone 陌生仓库后,它的 skills / commands / `JCC.md` 会**直接进入上下文** | 见下方展开说明 —— 这是 clone 前最该知道的一条 |
+| **信任门只管"可执行"内容,不管"提示词"内容** | clone 陌生仓库后,它的 skills / commands / `JCC.md` 会**直接进入上下文** | 第 62 批已在系统提示词加入模型侧内容信任边界声明,但**硬信任门(逐文件指纹授权)仍未实现**;见下方展开说明 |
 | `WebFetch` 默认拒绝环回/私网地址 | 抓 `localhost`、`127.0.0.1`、内网地址会被拒 | SSRF 护栏。确需抓取时设 `JCC_WEBFETCH_ALLOW_PRIVATE=1` 或 `jcc.webfetch.allowPrivate=1` |
 | 旧布局 `.jcc/settings.json` **不自动迁移** | 需手工把内容并入 `.jclaudecode/settings.json` 再删旧文件 | `/init` 与 `/doctor` 会提示。自动搬配置属于用户决定(notes/379 取舍原则 2)。读写已分别落在同一文件上,不会出现"新文件遮蔽旧规则" |
 | 会话目录名非 ASCII 时会碰撞 | 旧会话可能落到同一目录 | 已加 ASCII 兜底(附哈希),但**新建**的目录在极端情况下仍可能撞名 |
@@ -342,7 +342,7 @@ java -jar target/jcc.jar --model gpt-4o-mini
 
 ### 覆盖率不等于验证
 
-本轮 2874 个测试用例中，2870 个通过、4 个跳过，JaCoCo 全包覆盖率门禁为 75%（指令覆盖率 89.3%）。在 2026-10-01 那轮审查中
+本轮 2875 个测试用例中，2871 个通过、4 个跳过，JaCoCo 全包覆盖率门禁为 75%（指令覆盖率 89.4%）。在 2026-10-01 那轮审查中
 仍发现一个让**所有** Anthropic 流式工具调用拿不到参数的缺陷(`e305787`):
 
 `AnthropicProvider` 把 `content_block_start` 里的 `input:{}`(官方文档明示是**占位符**)
@@ -392,7 +392,7 @@ java -jar target/jcc.jar --model gpt-4o-mini
 
 后果是**提示词注入**风险,而非直接执行:仓库可以让你看到一段被精心构造的文字,
 但它想真的动手,仍要过权限确认;且只读 Bash 免确认那一档已经额外挡住了符号链接逃逸与
-敏感路径(`~/.ssh`、`.env`、工作区外绝对路径)。想彻底隔离,在陌生仓库里先
+敏感路径(`~/.ssh`、`.env`、工作区外绝对路径)。2026-12-19 第 62 批已在系统提示词中追加模型侧「内容信任边界」声明,提醒模型把项目注入内容视作普通上下文数据;但硬信任门仍未实现,陌生仓库仍建议先审查这些文件。想彻底隔离,在陌生仓库里先
 `/init` 之外别敲斜杠命令,或直接看一遍 `.jclaudecode/commands/` 与 `JCC.md`。
 
 > 曾经存在、**已修复**的限制(供对照,勿再上报):输入框丢弃 emoji、粘贴 emoji 变乱码、
@@ -810,13 +810,14 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 | [docs/改进记录-2026-12-19-批次59-状态主题与历史辅助外移.md](docs/改进记录-2026-12-19-批次59-状态主题与历史辅助外移.md) | 第59批:§2.8——status/theme/mode/history 辅助并入 `CliReports` |
 | [docs/改进记录-2026-12-19-批次60-LICENSE选型与GiteeGo流水线改写.md](docs/改进记录-2026-12-19-批次60-LICENSE选型与GiteeGo流水线改写.md) | 第60批:发布治理——MIT LICENSE + Gitee Go 流水线语法改写 |
 | [docs/改进记录-2026-12-19-批次61-PIT分片入口与会话包基线刷新.md](docs/改进记录-2026-12-19-批次61-PIT分片入口与会话包基线刷新.md) | 第61批:变异测试——`scripts/pitest.sh` 分片入口 + `session` 包实测 194/110/67% |
+| [docs/改进记录-2026-12-19-批次62-提示词内容信任边界声明.md](docs/改进记录-2026-12-19-批次62-提示词内容信任边界声明.md) | 第62批:安全边界——系统提示词追加项目内容信任边界声明 |
 | [docs/OPEN-ITEMS.md](docs/OPEN-ITEMS.md) | **当前挂账单一来源**(待修项 / 待拍板决策 / 已收口) |
 
 ---
 
 ## 路线图
 
-- **v0.9（当前）**: 0.8.0 后完成发布后质量收口（第 26~61 批）：`--serve` 优雅停机、javac `-Xlint:all` 告警清零、斜杠命令路由单一来源与输出槽/共享 handler 抽象（26 条命令）+ `Cli` 拆分起步（帮助文本、`--serve`、`--resume` 装配与报告/信任/会话/状态纯函数外移）、测试/变异补强与文档分层治理（当前 2874 测试 / 89.3% 指令覆盖率）
+- **v0.9（当前）**: 0.8.0 后完成发布后质量收口（第 26~62 批）：`--serve` 优雅停机、javac `-Xlint:all` 告警清零、斜杠命令路由单一来源与输出槽/共享 handler 抽象（26 条命令）+ `Cli` 拆分起步（帮助文本、`--serve`、`--resume` 装配与报告/信任/会话/状态纯函数外移）、测试/变异补强与文档分层治理（当前 2875 测试 / 89.4% 指令覆盖率）
 - **v0.8**: 在 v0.7 全量功能面基础上完成第 1~25 批分期 Code Review（代码技术挂账清零）
 - **v0.7**: ✅ 全屏 TUI ✅ GraalVM 原生构建 ✅ MCP(stdio/HTTP,含动态 tools/list_changed) ✅ plan mode ✅ 并行工具执行 ✅ 错误自动重试 ✅ steer 插话 ✅ /rewind 回退 ✅ /goal 持续执行 ✅ task 子代理(串行/并行/自定义角色) ✅ Skills/自定义命令 ✅ 长期记忆 ✅ 模型发现 ✅ 生命周期 hooks(六事件,项目层需 /trust-hooks) ✅ 文件检查点 /restore ✅ 图片输入 ✅ WebSearch/WebFetch ✅ Todo ✅ Bash 后台任务 ✅ 无头三格式 ✅ OAuth state CSRF ✅ 无头三格式+--continue+--json-schema ✅ --serve HTTP SSE
 - **后续**: native exe 待真实终端重建(`scripts/release.sh native`) / 打包签名 / 候选池(worktree 隔离、statusline/output-styles、MCP server→client 响应、剪贴板图片) / dogfooding 全链路补验
