@@ -807,13 +807,14 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 | [docs/改进记录-2026-12-19-批次56-会话装配外移与EOL校准.md](docs/改进记录-2026-12-19-批次56-会话装配外移与EOL校准.md) | 第56批:§2.8——`Cli` 拆分第三步，`--resume` 装配抽到 `CliResume` + EOL 校准 |
 | [docs/改进记录-2026-12-19-批次57-报告纯函数外移与文件数校准.md](docs/改进记录-2026-12-19-批次57-报告纯函数外移与文件数校准.md) | 第57批:§2.8——doctor/mcp/audit/usage 报告纯函数抽到 `CliReports` + 文件数校准 |
 | [docs/改进记录-2026-12-19-批次58-信任与会话报告外移.md](docs/改进记录-2026-12-19-批次58-信任与会话报告外移.md) | 第58批:§2.8——trust/sessions/cleanup 纯函数并入 `CliReports` |
+| [docs/改进记录-2026-12-19-批次59-状态主题与历史辅助外移.md](docs/改进记录-2026-12-19-批次59-状态主题与历史辅助外移.md) | 第59批:§2.8——status/theme/mode/history 辅助并入 `CliReports` |
 | [docs/OPEN-ITEMS.md](docs/OPEN-ITEMS.md) | **当前挂账单一来源**(待修项 / 待拍板决策 / 已收口) |
 
 ---
 
 ## 路线图
 
-- **v0.9（当前）**: 0.8.0 后完成发布后质量收口（第 26~58 批）：`--serve` 优雅停机、javac `-Xlint:all` 告警清零、斜杠命令路由单一来源与输出槽/共享 handler 抽象（26 条命令）+ `Cli` 拆分起步（帮助文本、`--serve`、`--resume` 装配与报告/信任/会话纯函数外移）、测试/变异补强与文档分层治理（当前 2874 测试 / 89.3% 指令覆盖率）
+- **v0.9（当前）**: 0.8.0 后完成发布后质量收口（第 26~59 批）：`--serve` 优雅停机、javac `-Xlint:all` 告警清零、斜杠命令路由单一来源与输出槽/共享 handler 抽象（26 条命令）+ `Cli` 拆分起步（帮助文本、`--serve`、`--resume` 装配与报告/信任/会话/状态纯函数外移）、测试/变异补强与文档分层治理（当前 2874 测试 / 89.3% 指令覆盖率）
 - **v0.8**: 在 v0.7 全量功能面基础上完成第 1~25 批分期 Code Review（代码技术挂账清零）
 - **v0.7**: ✅ 全屏 TUI ✅ GraalVM 原生构建 ✅ MCP(stdio/HTTP,含动态 tools/list_changed) ✅ plan mode ✅ 并行工具执行 ✅ 错误自动重试 ✅ steer 插话 ✅ /rewind 回退 ✅ /goal 持续执行 ✅ task 子代理(串行/并行/自定义角色) ✅ Skills/自定义命令 ✅ 长期记忆 ✅ 模型发现 ✅ 生命周期 hooks(六事件,项目层需 /trust-hooks) ✅ 文件检查点 /restore ✅ 图片输入 ✅ WebSearch/WebFetch ✅ Todo ✅ Bash 后台任务 ✅ 无头三格式 ✅ OAuth state CSRF ✅ 无头三格式+--continue+--json-schema ✅ --serve HTTP SSE
 - **后续**: native exe 待真实终端重建(`scripts/release.sh native`) / 打包签名 / 候选池(worktree 隔离、statusline/output-styles、MCP server→client 响应、剪贴板图片) / dogfooding 全链路补验

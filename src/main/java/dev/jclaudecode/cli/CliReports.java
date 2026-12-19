@@ -3,6 +3,8 @@ package dev.jclaudecode.cli;
 import dev.jclaudecode.llm.ChatProvider;
 import dev.jclaudecode.mcp.McpClient;
 import dev.jclaudecode.mcp.McpTool;
+import dev.jclaudecode.session.Session;
+import dev.jclaudecode.tool.PermissionGate;
 import dev.jclaudecode.tool.ToolRegistry;
 
 import java.io.IOException;
@@ -571,6 +573,134 @@ final class CliReports {
             }
         }
         return false;
+    }
+
+    /** /init 初始化脚手架(FR-09 / round 35 / notes/36): */
+    public static String historyNotice(dev.jclaudecode.cli.InputHistory history) {
+        return historyNotice(history.recent(dev.jclaudecode.cli.InputHistory.DEFAULT_RECENT));
+    }
+
+    /** 测试接缝：直接给最近输入列表（SlashHandlers.history 只读一次文件）。 */
+    static String historyNotice(List<String> recent) {
+        if (recent.isEmpty()) {
+            return "(暂无历史记录)";
+        }
+        int from = Math.max(0, recent.size() - 5);
+        StringBuilder sb = new StringBuilder("最近 " + recent.size() + " 条(末 5):");
+        for (int i = from; i < recent.size(); i++) {
+            sb.append(" [").append(i + 1).append("] ").append(clip(recent.get(i), 24));
+        }
+        return sb.toString();
+    }
+
+    /** /theme 参数校验:合法返回小写主题名,非法/空返回 null。 */
+    static String normalizeTheme(String arg) {
+        if (arg == null || arg.isBlank()) {
+            return null;
+        }
+        String name = arg.strip().toLowerCase(java.util.Locale.ROOT);
+        return name.equals("plain") || name.equals("default") ? name : null;
+    }
+
+    /**
+     * 把主题写进项目 settings.json(notes/380:从 {@code Fullscreen} 迁出,REPL/TUI 同一实现)。
+     * read-modify-write 保留既有字段;fail-soft:任何 IO/JSON 失败返回 false
+     * (主题切换本身仍在本进程生效,只是没落盘)。
+     */
+    public static boolean persistTheme(Path cwd, String name) {
+        // 审查批次 1 严重 1:写永远落新位置(notes/379 "双读单写"),但基线取
+        // SettingsManager.projectSettingsForWrite —— 新位置不存在时以旧 .jcc/settings.json
+        // 内容为基线。否则旧布局项目切一次配色就会建出空壳新文件,遮蔽旧文件,
+        // 把用户的 deny/hooks/systemAppend 一起废掉(改配色不该动安全规则)。
+        Path settingsFile = dev.jclaudecode.JccPaths.projectSettingsFile(cwd);
+        try {
+            com.fasterxml.jackson.databind.ObjectMapper mapper =
+                    new com.fasterxml.jackson.databind.ObjectMapper();
+            com.fasterxml.jackson.databind.node.ObjectNode root =
+                    dev.jclaudecode.tool.SettingsManager.projectSettingsForWrite(cwd);
+            if (!Files.isRegularFile(settingsFile)) {
+                Files.createDirectories(settingsFile.getParent());
+            }
+            root.put("theme", name);
+            // R541(P1-4)：这里写的正是安全设置文件（permissions/hooks 同一份）—— 必须走原子写。
+            // 旧的 writeValue(toFile) 直接截断，ENOSPC/断电/进程被杀会留下半截 JSON，
+            // 而那层的解析失败降级为"空层"（deny 一起消失，fail-open）。
+            dev.jclaudecode.tool.SettingsManager.writeAtomically(settingsFile,
+                    mapper.writerWithDefaultPrettyPrinter().writeValueAsString(root) + System.lineSeparator());
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * 切换权限模式(notes/338,学自 soloncode-ref 的 plan/acceptEdits/sandbox 档位)。
+     *
+     * <p><b>为什么模式与 plan 互斥</b>:两者都能表达"更严/更松",同时打开会出现
+     * "sandbox 里套着 plan"这类无法解释的状态。故切模式即清 plan,{@code /plan} 切回 default。</p>
+     *
+     * @param gate 权限网关(就地修改)
+     * @param arg  模式名;null/空表示只查询当前模式
+     * @return 给用户看的提示文案
+     */
+    public static String applyMode(PermissionGate gate, String arg) {
+        String usage = "可用: default(默认) / acceptEdits(编辑免确认,Bash 仍问) / sandbox(只读+工作区内写)";
+        if (arg == null || arg.isBlank()) {
+            return "当前权限模式: " + gate.modeName() + "。" + usage;
+        }
+        switch (arg) {
+            case "default" -> {
+                gate.setMode(PermissionGate.Mode.DEFAULT);
+                gate.setPlanMode(false);
+                return "已切到 default 模式:只读自动放行,写/执行按规则或询问。";
+            }
+            case "acceptEdits" -> {
+                gate.setMode(PermissionGate.Mode.ACCEPT_EDITS);
+                gate.setPlanMode(false);
+                return "已切到 acceptEdits 模式:Edit/Write 不再逐个确认;Bash 仍需确认。";
+            }
+            case "sandbox" -> {
+                gate.setMode(PermissionGate.Mode.SANDBOX);
+                gate.setPlanMode(false);
+                return "已切到 sandbox 模式:只读工具 + 工作区内写 + Bash 只读命令,其余一律拒绝"
+                        + "(该档优先于 --dangerously-skip-permissions)。";
+            }
+            default -> {
+                return "未知模式: " + arg + "。" + usage;
+            }
+        }
+    }
+
+    static void printStatus(ChatProvider provider, Session session,
+                            PermissionGate gate, boolean planFeatures, java.io.PrintStream out) {
+        SlashHandlers.status(provider, session, gate, planFeatures,
+                System.getenv().getOrDefault("JCC_THEME", "default"), null).printFull(out);
+    }
+
+    /**
+     * 状态行组装(notes/200 D3,round 263):单一口径,输出 5 行(provider/model、权限模式、
+     * 会话、上下文占用、主题),不含 [status] 头。
+     * <p><b>共同消费方(改签名须同步)</b>:CLI {@link #printStatus} 与 TUI
+     * {@code Fullscreen.statusNotice}(notes/228 G42,round 292 补注)。
+     * theme 由调用方传入:CLI 取 env,TUI 取运行期 palette(运行期可切,比 env 准)。
+     *
+     * @return 不可变状态行列表
+     */
+    public static java.util.List<String> statusLines(ChatProvider provider, Session session,
+                                                     PermissionGate gate, boolean planFeatures, String theme) {
+        String mode = gate.isBypassAll() ? "bypass(--dangerously-skip-permissions)"
+                : gate.isPlanMode() ? "plan(只读探索)"
+                : gate.mode() == dev.jclaudecode.tool.PermissionGate.Mode.SANDBOX ? "sandbox(只读+区内写)"
+                : gate.mode() == dev.jclaudecode.tool.PermissionGate.Mode.ACCEPT_EDITS ? "acceptEdits(编辑免确认)"
+                : "normal";
+        // 上下文占用:复用 TokenEstimator(与 footer、/model 分支一致口径,200k 为 JCC_CONTEXT_LIMIT 默认)
+        String context = dev.jclaudecode.loop.TokenEstimator.statusText(session.messages(), 200_000);
+        return List.of(
+                "provider/model: " + provider.info().displayName() + " / " + provider.info().model(),
+                "permission mode: " + mode + (planFeatures ? "" : "  (plan 特性未启用)"),
+                "session: " + session.sessionId() + " (" + session.messages().size() + " 条消息)",
+                "context: " + context,
+                "theme: " + theme);
     }
 
 }
