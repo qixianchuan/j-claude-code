@@ -1,0 +1,309 @@
+package dev.jclaudecode.cli;
+
+import dev.jclaudecode.llm.ChatProvider;
+import dev.jclaudecode.mcp.McpClient;
+import dev.jclaudecode.mcp.McpTool;
+import dev.jclaudecode.tool.ToolRegistry;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 双端报告/查询纯函数（§2.8 拆分：doctor、/mcp、/audit、/usage、解析兜底）。
+ *
+ * <p>{@link Cli} 保留同签名委托，供 REPL/TUI 与既有测试继续调用。
+ */
+final class CliReports {
+
+    private CliReports() {
+    }
+
+
+    /**
+     * 环境自检条目(notes/381,阶段十一 G68):{@code /doctor} 的**静态**部分(不出网)。
+     * 纯组装、不打印——REPL 渲染多行、TUI 压成单行,两端消费的是同一份事实。
+     *
+     * @param cwd          项目目录
+     * @param provider     当前 provider(取 info 与生效模型名)
+     * @param mcpConnected 已连接的 MCP server 数
+     */
+    public static java.util.List<Doctor.Item> doctorItems(Path cwd, ChatProvider provider, int mcpConnected) {
+        java.util.List<Doctor.Item> items = new java.util.ArrayList<>();
+        var info = provider.info();
+        boolean anthropic = Cli.isAnthropicProvider();
+        String providerModel = System.getenv(anthropic ? "ANTHROPIC_MODEL" : "OPENAI_MODEL");
+        items.add(Doctor.providerCheck(info, dev.jclaudecode.llm.Providers.sourceOf(
+                info.model(), System.getenv("JCC_MODEL"), providerModel)));
+        String keyName = Doctor.requiredKeyName(info.id());
+        items.add(Doctor.keyCheck(info.id(), keyName == null ? null : System.getenv(keyName)));
+        java.util.Map<String, String> env = System.getenv();
+        String home = env.get("JCC_HOME");
+        items.add(Doctor.layoutCheck(cwd, env, home != null && !home.isBlank()));
+        items.add(Doctor.settingsCheck(cwd));
+        items.add(Doctor.hooksCheck(cwd, env));
+        items.add(Doctor.extensionCheck(cwd));
+        items.add(Doctor.mcpCheck(cwd, mcpConnected));
+        items.add(Doctor.sessionsCheck(cwd));
+        items.add(Doctor.proxyCheck(env));
+        return items;
+    }
+
+    /**
+     * 已连接的 MCP server 数(notes/381,{@code /doctor} 用):按适配器类型判认、
+     * 以 server 原始名去重计数。
+     *
+     * <p>审查修复:此前按 "{@code mcp__}" 前缀匹配工具名,而 MCP 工具的实际命名是
+     * {@code <server>_<tool>}(无 mcp__ 前缀,{@code McpResourceTool} 注释已明确),
+     * 导致计数恒为 0。改为遍历注册表里的工具实例、按适配器类型取出 server 名——
+     * 类型判断对任意 server/tool 命名都无歧义。两端走同一实现,才不会对
+     * "MCP 到底连了几个"给出两个答案——这正是 notes/380 的拉平纪律。
+     */
+    public static int connectedMcpServers(ToolRegistry tools) {
+        java.util.Set<String> servers = new java.util.HashSet<>();
+        for (dev.jclaudecode.tool.Tool tool : tools.all()) {
+            String server = McpTool.serverNameOf(tool);
+            if (server != null) {
+                servers.add(server);
+            }
+        }
+        return servers.size();
+    }
+
+    /** 当前 provider 的端点(notes/381 /doctor 连通性用;与 Provider 内部读法同源)。 */
+    public static String baseUrlForProvider() {
+        return Cli.isAnthropicProvider() ? System.getenv("ANTHROPIC_BASE_URL") : System.getenv("OPENAI_BASE_URL");
+    }
+
+    /** 当前 provider 的密钥。 */
+    public static String apiKeyForProvider() {
+        return Cli.isAnthropicProvider() ? System.getenv("ANTHROPIC_API_KEY") : System.getenv("OPENAI_API_KEY");
+    }
+
+    /** 把自检结果压成单行(TUI 的 notice 只容一行:计数 + 非正常项摘要)。 */
+    public static String doctorNotice(java.util.List<Doctor.Item> items) {
+        int bad = Doctor.count(items, Doctor.Status.FAIL);
+        int warn = Doctor.count(items, Doctor.Status.WARN);
+        StringBuilder sb = new StringBuilder("自检: ")
+                .append(bad == 0 && warn == 0 ? "全部正常" : bad + " 异常 / " + warn + " 需注意");
+        for (Doctor.Item item : items) {
+            if (item.status() != Doctor.Status.OK) {
+                sb.append(" · ").append(item.name()).append(' ')
+                        .append(item.status().mark()).append(' ').append(clip(item.detail(), 40));
+            }
+        }
+        if (bad == 0 && warn == 0) {
+            sb.append(" — 详情: REPL /doctor");
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 双端命令面拉平(notes/380,阶段十一 G67):以下纯函数是 REPL 与 TUI 的<b>唯一</b>实现,
+     * 两个前端各自只负责"把结果塞进多行输出 / 塞进单行 notice"——与 {@link #applyMode}
+     * 同款"单一来源"纪律,避免同一命令在两个前端长出两套行为。
+     */
+
+    /**
+     * R514:/mcp —— MCP 连接面板(server 状态/清单规模/最近调用延迟/最近错误),
+     * 双端共用纯函数。REPL 传 {@code mcpClients}(有连接句柄,信息全);
+     * TUI 不持有连接句柄,传 {@code null} —— 面板降级为"注册表归组 + 提示"
+     * (命令面一致,详情见 REPL,与 /audit 的双端口径相同)。
+     *
+     * @param tools   当前注册表(按 server 归组工具)
+     * @param clients 已连接的 MCP 客户端;null = 无句柄(降级展示)
+     * @return 多行面板文本
+     */
+    public static String handleMcpPanel(dev.jclaudecode.tool.ToolRegistry tools,
+            java.util.List<McpClient> clients) {
+        // 按 server 归组注册表里的 MCP 工具(用适配器的归属字段,不做前缀字符串猜测)
+        java.util.Map<String, List<String>> toolsByServer = new java.util.LinkedHashMap<>();
+        for (dev.jclaudecode.tool.Tool tool : tools.all()) {
+            String server = McpTool.serverNameOf(tool);
+            if (server != null) {
+                toolsByServer.computeIfAbsent(server, k -> new ArrayList<>())
+                        .add(tool.spec().name());
+            }
+        }
+        if (toolsByServer.isEmpty()) {
+            return "[/mcp] 未连接任何 MCP server(全局层看 ~/.jcc/.mcp.json;"
+                    + "项目层 .mcp.json 需 /trust-mcp 两步授权)。";
+        }
+        StringBuilder sb = new StringBuilder("[/mcp] 已连接 ").append(toolsByServer.size())
+                .append(" 个 server:\n");
+        java.util.Set<String> described = new java.util.HashSet<>();
+        if (clients != null) {
+            for (McpClient client : clients) {
+                described.add(client.serverName());
+                sb.append("  ").append(client.describe()).append('\n');
+                List<String> names = toolsByServer.get(client.serverName());
+                if (names != null) {
+                    sb.append("    注册工具: ").append(String.join(", ", names)).append('\n');
+                }
+            }
+        } else {
+            sb.append("  (TUI 通道不持有连接句柄,连接状态/延迟/最近错误仅 REPL 的 /mcp 可见)\n");
+        }
+        for (var e : toolsByServer.entrySet()) {
+            if (!described.contains(e.getKey())) {
+                sb.append("  [").append(e.getKey()).append("] (连接句柄不在当前列表)注册工具: ")
+                        .append(String.join(", ", e.getValue())).append('\n');
+            }
+        }
+        return sb.toString().stripTrailing();
+    }
+
+    /**
+     * R506:/audit —— 查看权限审计日志(R502 轮转后的 {@code audit.jsonl})最近条目,
+     * 双端共用纯函数(REPL 直打;TUI 的 notice 单行通道只留首行)。
+     *
+     * <p>arg 形态:空 = 最近 20 条;纯数字 N = 最近 N 条(夹到 1~200);
+     * {@code ALLOWED/ASK/DENIED}(大小写不敏感)= 按 verdict 过滤;可组合
+     * (如 {@code /audit 50 DENIED})。读取走<b>尾部限量</b>(512KB)而非整文件加载 ——
+     * 与 R500 对 BackgroundTasks 的口径一致,超大审计文件不会撑爆堆;
+     * 尾部首行可能被截断,该行仅影响展示不影响判定。
+     *
+     * @param arg 命令参数(可空)
+     * @return 多行结果文本
+     */
+    public static String handleAudit(String arg) {
+        return handleAudit(arg, dev.jclaudecode.JccPaths.globalAssetDir().resolve("audit.jsonl"));
+    }
+
+    /** 测试接缝:显式指定审计文件。 */
+    static String handleAudit(String arg, java.nio.file.Path auditFile) {
+        if (!java.nio.file.Files.isRegularFile(auditFile)) {
+            return "[/audit] 暂无审计日志(权限裁决未发生,或已用 JCC_AUDIT=0 关闭)。";
+        }
+        int limit = 20;
+        String verdictFilter = null;
+        if (arg != null && !arg.isBlank()) {
+            for (String token : arg.strip().split("\\s+")) {
+                if (token.matches("\\d+")) {
+                    // R507(审查 §2.4):token 全是数字也可能超出 int(如 9999999999),
+                    // 裸 Integer.parseInt 会抛 NumberFormatException 穿透 REPL/TUI 打死会话;
+                    // parseIntOr 兜底(与 /rewind、/restore、/tasks kill 的既有口径一致)。
+                    limit = Math.min(Math.max(parseIntOr(token, 20), 1), 200);
+                } else {
+                    String v = token.toUpperCase(java.util.Locale.ROOT);
+                    if (v.equals("ALLOWED") || v.equals("ASK") || v.equals("DENIED")) {
+                        verdictFilter = v;
+                    } else {
+                        return "[/audit] 无法识别的参数: " + token
+                                + "(用法:/audit [条数] [ALLOWED|ASK|DENIED])";
+                    }
+                }
+            }
+        }
+        List<String> lines;
+        try {
+            lines = tailLines(auditFile, 512 * 1024);
+        } catch (IOException e) {
+            return "[/audit] 读取审计日志失败: " + e.getMessage();
+        }
+        List<String> picked = new ArrayList<>();
+        for (int i = lines.size() - 1; i >= 0 && picked.size() < limit; i--) {
+            String line = lines.get(i);
+            if (verdictFilter != null && !line.contains("\"verdict\":\"" + verdictFilter + "\"")) {
+                continue;
+            }
+            picked.add(line);
+        }
+        if (picked.isEmpty()) {
+            return "[/audit] " + auditFile.getFileName() + " 共约 " + lines.size()
+                    + " 条(尾部 512KB),最近无匹配" + (verdictFilter == null ? "" : "(" + verdictFilter + ")")
+                    + "条目。";
+        }
+        StringBuilder sb = new StringBuilder("[/audit] 最近 ").append(picked.size()).append(" 条");
+        if (verdictFilter != null) {
+            sb.append("(verdict=").append(verdictFilter).append(')');
+        }
+        sb.append("(新→旧):\n");
+        for (String line : picked) {
+            sb.append(line).append('\n');
+        }
+        return sb.toString().stripTrailing();
+    }
+
+    /**
+     * R506:从文件尾部限量读取(最多 tailBytes 字节)。尾部首行若被截断则原样保留
+     * (展示用,verdict 过滤对截断行可能失配 —— 可接受);按 UTF-8 解码。
+     */
+    private static List<String> tailLines(java.nio.file.Path file, int tailBytes) throws IOException {
+        long size = java.nio.file.Files.size(file);
+        long start = Math.max(0, size - tailBytes);
+        byte[] data = new byte[(int) (size - start)];
+        try (var raf = new java.io.RandomAccessFile(file.toFile(), "r")) {
+            raf.seek(start);
+            raf.readFully(data);
+        }
+        List<String> lines = new ArrayList<>();
+        for (String line : new String(data, StandardCharsets.UTF_8).split("\n", -1)) {
+            if (!line.isBlank()) {
+                lines.add(line.strip());
+            }
+        }
+        return lines;
+    }
+
+    /** /usage 的单行摘要(TUI 的 notice 是单行通道;多行全文仍走 {@code UsageTracker#summary})。 */
+    public static String usageNotice(dev.jclaudecode.llm.UsageTracker tracker) {
+        StringBuilder sb = new StringBuilder()
+                .append("用量: 输入 ").append(tracker.totalInput())
+                .append(" / 输出 ").append(tracker.totalOutput())
+                .append(" token(共 ").append(tracker.turns()).append(" 轮)");
+        if (tracker.cacheRead() > 0 || tracker.cacheCreation() > 0) {
+            sb.append(" · 缓存命中 ").append(tracker.cacheRead())
+                    .append(" / 写入 ").append(tracker.cacheCreation());
+        }
+        double cost = tracker.costUsd();
+        sb.append(cost >= 0
+                ? String.format(java.util.Locale.ROOT, " · 约 $%.4f", cost)
+                : " · 未配单价(JCC_PRICE_*_PER_MTOK)");
+        return sb.toString();
+    }
+
+    /**
+     * 解析整数环境变量,非法/缺失时用默认值(审查 §2.23,round 490)。
+     *
+     * <p>为什么不直接 {@code Long.parseLong}:它抛 {@code NumberFormatException}
+     * (未检查),会一路穿透 REPL/TUI 主循环把进程打挂 —— 一个拼错的环境变量
+     * 就让整个工具起不来,而报错信息还跟"环境变量"毫无关系,极难定位。
+     * 与 {@code Hooks.readTimeout}、{@code Checkpoints.effectiveKeep} 的既有口径一致:
+     * 配置非法就回落默认,不阻塞启动。
+     *
+     * @param raw      原始取值;null/空白均视为"未设置"
+     * @param fallback 缺失或非法时的默认值
+     * @return 解析结果或 {@code fallback}
+     */
+    public static long parseLongOr(String raw, long fallback) {
+        if (raw == null || raw.isBlank()) {
+            return fallback;
+        }
+        try {
+            return Long.parseLong(raw.strip());
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    /**
+     * 同 {@link #parseLongOr},整数版。
+     *
+     * @param raw      原始取值
+     * @param fallback 缺失或非法时的默认值
+     * @return 解析结果或 {@code fallback}
+     */
+    public static int parseIntOr(String raw, int fallback) {
+        return (int) Math.max(Integer.MIN_VALUE,
+                Math.min(Integer.MAX_VALUE, parseLongOr(raw, fallback)));
+    }
+    /** 单行化并截断(notice/单行通道用)。 */
+    static String clip(String text, int max) {
+        String one = text.replace('\n', ' ').replace('\r', ' ').strip();
+        return one.length() <= max ? one : dev.jclaudecode.tool.TruncateService.safeCut(one, max) + "…";
+    }
+
+}
