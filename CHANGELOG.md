@@ -41,6 +41,7 @@
 - `Cli` 拆分第二步（第 55 批）：`--serve` 装配与优雅停机抽到 `cli/ServeMode`，`Cli.run` 一行委托；鉴权拒绝/退出码/hook 语义不变；`Cli.java` 2592→2543 行，测试维持 2874 例，指令覆盖率 89.4%（本地 CSV）。
 - `Cli` 拆分第三步（第 56 批）：`--resume` 会话装配抽到 `cli/CliResume`，`Cli.run` 改调 `CliResume.resumeHeadless/resumeSession`；同步统一 `Cli`/`CliHelp`/`ServeMode`/`CliResume` 为 LF 并补尾换行；`Cli.java` 2543→2421 行，测试维持 2874 例。
 - `Cli` 拆分第四步（第 57 批）：doctor、`/mcp` 面板、`/audit`、`/usage`、`parseLongOr`/`parseIntOr`、`clip` 移到 `cli/CliReports`，`Cli` 保留同签名委托；校准 `OPEN-ITEMS` 主源码文件数为 120；`Cli.java` 2421→2196 行，测试维持 2874 例。
+- `Cli` 拆分第五步（第 58 批）：`/trust-hooks`、`/trust-mcp`、`/sessions`、`/cleanup` 与会话搜索迁入 `cli/CliReports`，`Cli` 保留全部同签名委托；`Cli.java` 2196→1992 行，测试维持 2874 例。
 
 ## [0.8.0] — 2026-12-17
 

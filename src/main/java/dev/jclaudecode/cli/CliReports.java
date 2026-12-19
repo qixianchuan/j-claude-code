@@ -7,6 +7,7 @@ import dev.jclaudecode.tool.ToolRegistry;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -304,6 +305,272 @@ final class CliReports {
     static String clip(String text, int max) {
         String one = text.replace('\n', ' ').replace('\r', ' ').strip();
         return one.length() <= max ? one : dev.jclaudecode.tool.TruncateService.safeCut(one, max) + "…";
+    }
+
+    /**
+     * R488:/trust-hooks;R489:/trust-mcp —— 查看并信任项目层 hooks / MCP(两步制,审查 P1 修复)。
+     *
+     * <p><b>为什么需要它</b>:项目层 {@code .jclaudecode/settings.json} 的 hooks 与
+     * {@code .mcp.json} 的 mcpServers 都随仓库分发,且都是"启动即执行的本机代码"
+     * (shell 命令 / stdio 子进程)。默认拒绝执行未信任的项目层配置,本命令负责
+     * "让用户看清楚要授权什么,再授权"。
+     *
+     * <p><b>两步制(informed consent 的真正落地)</b>:此前实现是"先写台账、原文拼在返回
+     * 文案里事后展示"——展示时授权已经完成,一次误触/被注入的 /trust-hooks 即完成授权。
+     * 现在 {@code /trust-hooks} 只预览(打印配置段原文与指纹,<b>不写台账</b>),
+     * {@code /trust-hooks confirm} 才真正落账。两类共用 {@link #handleTrust} 是因为
+     * 授权流程的每一步(定位文件、算指纹、查台账、展示原文、写台账)完全相同。
+     *
+     * @param cwd 工作目录
+     * @return 多行结果文本
+     */
+    public static String handleTrustHooks(Path cwd) {
+        return handleTrustHooks(cwd, dev.jclaudecode.tool.ProjectTrust.trustFile(), false);
+    }
+
+    /** /trust-hooks confirm:预览确认后的真正落账入口。 */
+    public static String handleTrustHooksConfirm(Path cwd) {
+        return handleTrustHooks(cwd, dev.jclaudecode.tool.ProjectTrust.trustFile(), true);
+    }
+
+    /** 测试接缝:显式指定信任台账(一步直接授权,不碰真实 ~/.jclaudecode)。 */
+    static String handleTrustHooks(Path cwd, Path trustFile) {
+        return handleTrustHooks(cwd, trustFile, true);
+    }
+
+    static String handleTrustHooks(Path cwd, Path trustFile, boolean confirmed) {
+        return handleTrust(dev.jclaudecode.tool.ProjectTrust.Kind.HOOKS, cwd, trustFile, confirmed);
+    }
+
+    /** R489:/trust-mcp —— 查看并信任项目层 MCP 服务器(两步制,语义同 {@link #handleTrustHooks})。 */
+    public static String handleTrustMcp(Path cwd) {
+        return handleTrustMcp(cwd, dev.jclaudecode.tool.ProjectTrust.trustFile(), false);
+    }
+
+    /** /trust-mcp confirm:预览确认后的真正落账入口。 */
+    public static String handleTrustMcpConfirm(Path cwd) {
+        return handleTrustMcp(cwd, dev.jclaudecode.tool.ProjectTrust.trustFile(), true);
+    }
+
+    /** 测试接缝:显式指定信任台账(一步直接授权,不碰真实 ~/.jclaudecode)。 */
+    static String handleTrustMcp(Path cwd, Path trustFile) {
+        return handleTrustMcp(cwd, trustFile, true);
+    }
+
+    static String handleTrustMcp(Path cwd, Path trustFile, boolean confirmed) {
+        return handleTrust(dev.jclaudecode.tool.ProjectTrust.Kind.MCP, cwd, trustFile, confirmed);
+    }
+
+    /**
+     * 授权流程的共用实现。
+     *
+     * @param confirmed false = 只预览(展示配置段原文与指纹,<b>不写台账</b>,
+     *                  指路 {@code <cmd> confirm});true = 展示原文并写台账
+     */
+    private static String handleTrust(dev.jclaudecode.tool.ProjectTrust.Kind kind, Path cwd,
+            Path trustFile, boolean confirmed) {
+        String cmd = kind == dev.jclaudecode.tool.ProjectTrust.Kind.MCP ? "/trust-mcp" : "/trust-hooks";
+        String envVar = kind == dev.jclaudecode.tool.ProjectTrust.Kind.MCP
+                ? "JCC_TRUST_PROJECT_MCP" : "JCC_TRUST_PROJECT_HOOKS";
+        String subtree = kind.subtreeKey();
+        Path projectFile = dev.jclaudecode.tool.ProjectTrust.configFileOf(kind, cwd);
+        String fingerprint = dev.jclaudecode.tool.ProjectTrust.fingerprintOf(kind, projectFile);
+        if (fingerprint.isBlank()) {
+            return "[" + cmd + "] 项目层没有 " + kind.label() + " 配置,无需授权(检查过的文件: "
+                    + projectFile + ")";
+        }
+        String fp8 = fingerprint.substring(0, Math.min(8, fingerprint.length()));
+        if (dev.jclaudecode.tool.ProjectTrust.isTrusted(kind, trustFile, projectFile, fingerprint)) {
+            return "[" + cmd + "] 项目层 " + kind.label() + " 已信任(指纹 " + fp8 + "),无需重复授权。";
+        }
+        String content;
+        try {
+            com.fasterxml.jackson.databind.JsonNode root = new com.fasterxml.jackson.databind.ObjectMapper()
+                    .readTree(Files.readString(projectFile, StandardCharsets.UTF_8));
+            com.fasterxml.jackson.databind.JsonNode section = root == null ? null : root.path(subtree);
+            content = section == null || !section.isObject()
+                    ? "(无法解析 " + subtree + " 段)" : section.toPrettyString();
+        } catch (Exception e) {
+            return "[" + cmd + "] 读取 " + projectFile + " 失败: " + e.getMessage();
+        }
+        if (!confirmed) {
+            // 预览:只展示,绝不写台账。授权必须发生在"用户看清楚内容之后"的显式 confirm
+            return "[" + cmd + "] 该项目层 " + kind.label() + " 尚未授权。以下是将要授权的 "
+                    + projectFile + " 的 " + subtree + " 段原文(指纹 " + fp8 + "),"
+                    + "确认可信后执行 " + cmd + " confirm 完成授权:\n" + content
+                    + "\n注意:该文件的 " + subtree + " 段一旦改动,指纹变化,"
+                    + "需重新执行 " + cmd + " confirm。";
+        }
+        try {
+            dev.jclaudecode.tool.ProjectTrust.trust(kind, trustFile, projectFile, fingerprint);
+        } catch (IOException e) {
+            return "[" + cmd + "] 写入信任台账失败: " + e.getMessage()
+                    + "(可改用环境变量 " + envVar + "=1 临时信任)";
+        }
+        return "[" + cmd + "] 已信任该项目层 " + kind.label() + "(指纹 " + fp8 + "),**下次启动生效**。\n"
+                + "授权内容(" + projectFile + " 的 " + subtree + " 段):\n" + content + "\n"
+                + "注意:该文件的 " + subtree + " 段一旦改动,指纹变化,需重新授权。";
+    }
+
+    /**
+     * R460/461:/sessions 会话管理(双端共用纯函数)。arg 形态:
+     * 无参=列表(最多 10);{@code rename <id前缀> <名称>};{@code rm <id前缀>}(软删);
+     * {@code find <关键词>}。返回多行文本(REPL 直印;TUI 压缩为单行 notice)。
+     */
+    public static String handleSessions(Path cwd, String arg) {
+        List<Path> sessions;
+        try {
+            sessions = dev.jclaudecode.session.Session.listSessions(cwd);
+        } catch (IOException e) {
+            return "[/sessions] 列表失败: " + e.getMessage();
+        }
+        return handleSessionsFrom(sessions, arg);
+    }
+
+    /** 测试接缝:注入会话文件列表(handleSessions 读取真实根;测试注入 @TempDir 文件)。 */
+    /**
+     * R493:/cleanup —— 会话目录垃圾清理(机制学自 soloncode-ref 的 SessionJanitor)。
+     *
+     * <p>默认<b>只读</b>:报告"扫了多少、保留多少、新鲜度保护跳过多少、可清理多少",
+     * 不碰任何文件;确认后才用 {@code /cleanup apply} 真删。
+     * 清理判据与安全边界见 {@link dev.jclaudecode.session.SessionJanitor}。
+     *
+     * @param arg 空 = 只读报告;{@code apply} = 执行清理
+     * @return 一行/多行报告
+     */
+    public static String handleCleanup(String arg) {
+        boolean apply = arg != null && arg.strip().equals("apply");
+        var scan = dev.jclaudecode.session.SessionJanitor.scan();
+        StringBuilder sb = new StringBuilder();
+        sb.append("[/cleanup] 扫描 ").append(scan.scanned()).append(" 个项目目录:保留 ")
+                .append(scan.kept()).append("、新鲜度保护 ").append(scan.tooFresh())
+                .append("、可清理 ").append(scan.zombieCount());
+        if (scan.zombieCount() == 0) {
+            sb.append("\n无需清理。");
+            return sb.toString();
+        }
+        if (!apply) {
+            sb.append("\n(只读报告,未删任何东西。判据:目录内除 *.tmp 崩溃残留外没有任何条目,")
+                    .append("且近 ").append(dev.jclaudecode.session.SessionJanitor.DEFAULT_FRESHNESS.toMinutes())
+                    .append(" 分钟未改动;软删会话与会话文件一律保留)")
+                    .append("\n确认后执行:/cleanup apply");
+            return sb.toString();
+        }
+        var purge = dev.jclaudecode.session.SessionJanitor.purge(scan.zombies());
+        sb.append("\n已删除 ").append(purge.deleted()).append(" 个目录");
+        if (!purge.failures().isEmpty()) {
+            sb.append(";").append(purge.failures().size()).append(" 个失败(下次再试,余者已跳过)");
+            purge.failures().stream().limit(3).forEach(f -> sb.append("\n  ").append(f));
+        }
+        return sb.toString();
+    }
+
+    static String handleSessionsFrom(List<Path> sessions, String arg) {
+        String[] parts = arg == null ? new String[0] : arg.strip().split("\\s+", 2);
+        StringBuilder sb = new StringBuilder();
+        if (parts.length == 0 || parts[0].isEmpty()) {
+            if (sessions.isEmpty()) {
+                return "[/sessions] 本项目暂无会话";
+            }
+            sb.append("最近会话(本项目,最多 10,共 ").append(sessions.size()).append("):");
+            sessions.stream().limit(10).forEach(p ->
+                    sb.append("\n  ").append(dev.jclaudecode.session.Session.summaryLine(p)));
+            sb.append("\n子命令: /sessions rename <id前缀> <名称> | /sessions rm <id前缀>(软删) | /sessions find <关键词>");
+            return sb.toString();
+        }
+        switch (parts[0]) {
+            case "rename" -> {
+                String[] rest = parts.length > 1 ? parts[1].split("\\s+", 2) : new String[0];
+                if (rest.length < 2 || rest[0].isBlank() || rest[1].isBlank()) {
+                    return "[/sessions] 用法: /sessions rename <id前缀> <名称>";
+                }
+                try {
+                    dev.jclaudecode.session.Session s =
+                            dev.jclaudecode.session.Session.findByPrefix(sessions, rest[0]);
+                    if (s == null) {
+                        return "[/sessions] id 前缀 \"" + rest[0] + "\" 未唯一命中(先 /sessions 看列表)";
+                    }
+                    s.rename(rest[1].strip());
+                    return "[/sessions] 已重命名为 \"" + rest[1].strip() + "\"";
+                } catch (IOException e) {
+                    return "[/sessions] 重命名失败: " + e.getMessage();
+                }
+            }
+            case "rm" -> {
+                if (parts.length < 2 || parts[1].isBlank()) {
+                    return "[/sessions] 用法: /sessions rm <id前缀>(软删,可用手工去后缀恢复)";
+                }
+                try {
+                    dev.jclaudecode.session.Session s =
+                            dev.jclaudecode.session.Session.findByPrefix(sessions, parts[1]);
+                    if (s == null) {
+                        return "[/sessions] id 前缀 \"" + parts[1] + "\" 未唯一命中";
+                    }
+                    Path moved = s.softDelete();
+                    return "[/sessions] 已软删(恢复=去 .deleted 后缀): " + moved.getFileName();
+                } catch (IOException e) {
+                    return "[/sessions] 删除失败: " + e.getMessage();
+                }
+            }
+            case "find" -> {
+                if (parts.length < 2 || parts[1].isBlank()) {
+                    return "[/sessions] 用法: /sessions find <关键词>";
+                }
+                String needle = parts[1];
+                sb.append("包含 \"").append(needle).append("\" 的会话:");
+                int found = 0;
+                for (Path p : sessions) {
+                    if (found >= 10) {
+                        sb.append("\n  …(仅显示前 10)");
+                        break;
+                    }
+                    try {
+                        // R544(P2-9)：不再整读 —— 一个长会话的 transcript 可到几十~几百 MB
+                        // （工具输出全量落盘），而这里是“对每个会话逐个 readString 再 contains”，
+                        // 循环里 OOM 会直接打死 REPL。改流式逐行 + 单文件行数上限
+                        // （跟 Session.firstUserSnippet 的“最多读前 60 行”同一范式）。
+                        if (transcriptContains(p, needle)) {
+                            sb.append("\n  ").append(
+                                    dev.jclaudecode.session.Session.summaryLine(p));
+                            found++;
+                        }
+                    } catch (IOException ignored) {
+                        // 单文件读失败跳过
+                    }
+                }
+                if (found == 0 && sb.indexOf("\n  ") < 0) {
+                    return "[/sessions] 未找到包含 \"" + needle + "\" 的会话";
+                }
+                return sb.toString();
+            }
+            default -> {
+                return "[/sessions] 未知子命令 \"" + parts[0] + "\"(可用: rename / rm / find,或无参列表)";
+            }
+        }
+    }
+
+    /** {@link #transcriptContains} 的单文件扫描上限（行）。 */
+    static final int SESSION_FIND_MAX_LINES = 20_000;
+
+    /**
+     * /sessions find 专用：流式扫转写文件找关键词，单文件最多扫 {@code SESSION_FIND_MAX_LINES} 行。
+     *
+     * <p>超限就停（当“未命中”）：漏一个超长会话的代价远小于把整个项目目录读进堆。
+     */
+    static boolean transcriptContains(Path transcript, String needle) throws java.io.IOException {
+        try (var reader = java.nio.file.Files.newBufferedReader(transcript, StandardCharsets.UTF_8)) {
+            String line;
+            int scanned = 0;
+            while ((line = reader.readLine()) != null) {
+                if (++scanned > SESSION_FIND_MAX_LINES) {
+                    return false;
+                }
+                if (line.contains(needle)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
 }
