@@ -445,7 +445,7 @@ Default on real tty:
 
 ### Coverage is not verification
 
-All 2893 tests run green (2889 passing, 4 skipped) and the JaCoCo gate enforces BUNDLE ≥75% (89.4% instruction coverage), yet the
+All 2893 tests run green (2889 passing, 4 skipped) and the JaCoCo gate enforces BUNDLE ≥75% (89.3% instruction coverage), yet the
 2026-10-01 review still found a defect that left **every** Anthropic streaming
 tool call without its arguments (`e305787`).
 
@@ -639,7 +639,7 @@ Layered details, data flow and key invariants: [docs/ARCHITECTURE.md](docs/ARCHI
 
 ## Roadmap
 
-- **v0.9 (current)**: post-0.8.0 quality closure (batches 26-64): graceful `--serve` shutdown, zero `-Xlint:all` warnings, single-source slash-command routing plus output-slot/shared-handler abstraction for 26 commands and the first `Cli` split steps (help text, `--serve`/`--resume` wiring and report/trust/session/status helpers moved out), a persisted usage ledger (per-call `usage` records plus `/usage --detail/--rebuild` derived views), test/mutation hardening, and layered docs governance (2893 tests / 89.4% instruction coverage)
+- **v0.9 (current)**: post-0.8.0 quality closure (batches 26-64): graceful `--serve` shutdown, zero `-Xlint:all` warnings, single-source slash-command routing plus output-slot/shared-handler abstraction for 26 commands and the first `Cli` split steps (help text, `--serve`/`--resume` wiring and report/trust/session/status helpers moved out), a persisted usage ledger (per-call `usage` records plus `/usage --detail/--rebuild` derived views), test/mutation hardening, and layered docs governance (2893 tests / 89.3% instruction coverage)
 - **v0.8**: v0.7 feature surface plus 25 batches of staged code review (all code-review technical items closed)
 - **v0.7**: ✅ fullscreen TUI ✅ GraalVM native build ✅ MCP (stdio/HTTP, dynamic tools/list_changed) ✅ MCP resources/prompts ✅ plan mode ✅ parallel tools ✅ error auto-retry ✅ mid-run steering ✅ /rewind ✅ /goal continuous execution ✅ task sub-agents (serial/parallel/custom roles) ✅ skills & custom commands ✅ long-term memory ✅ lifecycle hooks (six events, project-level requires /trust-hooks) ✅ file checkpoints /restore ✅ image input ✅ WebSearch/WebFetch ✅ Todo ✅ background Bash ✅ model discovery ✅ OAuth state CSRF ✅ headless 3 formats + --continue + --json-schema ✅ --serve HTTP SSE
 - **Next**: TUI polish (model panel, goal progress deepening) / packaging & signing / MCP push consumption (server-initiated requests) / dogfooding pass on restored API account

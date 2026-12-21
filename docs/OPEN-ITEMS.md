@@ -16,7 +16,7 @@
 |---|---|
 | 版本 | 0.9.0 |
 | 轮次 | R548 + 分期分批 Code Review 第 1~25 批 + 专家复核 + 发布后改进第 26 批 + 第 27 批（斜杠命令路由单一来源）+ 第 28 批（测试覆盖补强）+ 第 29 批（定向变异测试补强）+ 第 30 批（CancellableHttp 直测补齐）+ 第 31 批（OAuth/MCP 资源测试洼地补齐）+ 第 32 批（Providers 环境解析接缝）+ 第 33 批（WebFetch 契约与边界补测）+ 第 34 批（MCP 适配层补测）+ 第 35 批（TUI 状态行与按键边界补测）+ 第 36 批（Glob/Read 契约与边界补测）+ 第 37 批（Doctor 自检契约与边界补测）+ 第 38 批（BashTool 契约与流捕获边界补测）+ 第 39 批（ChangeDiff 契约与边界补测）+ 第 40 批（OAuthFlow 契约与边界补测）+ 第 41 批（文档分层治理与索引）+ 第 42 批（0.9.0 版本发布）+ 第 43 批（斜杠命令输出槽与共享 handler）+ 第 44 批（斜杠命令共享 handler 扩展）+ 第 45 批（斜杠命令共享 handler 续并）+ 第 46 批（/diff 共享 handler 与 /tasks 参数边界）+ 第 47 批（主题与模型列表共享 handler）+ 第 48 批（版本回退单一来源修复）+ 第 49 批（/doctor 共享 handler）+ 第 50 批（/plan 共享 handler）+ 第 51 批（/model 解析与文案共享）+ 第 52 批（/goal 校验器与控制分类收口）+ 第 53 批（/help 索引生成收口）+ 第 54 批（帮助文本外移）+ 第 55 批（serve 装配外移）+ 第 56 批（CliResume 会话装配外移与 EOL 校准）+ 第 57 批（CliReports 报告纯函数外移与文件数校准）+ 第 58 批（trust/sessions/cleanup 纯函数并入 CliReports）+ 第 59 批（status/theme/mode/history 辅助并入 CliReports）+ 第 60 批（MIT LICENSE 与 Gitee Go 流水线改写）+ 第 61 批（PIT 分片入口与 session 包实测）+ 第 62 批（提示词内容信任边界声明）+ 第 63 批（切换 Apache-2.0 许可）+ 第 64 批（合入用量持久化账本） |
-| 测试 | **2893 例**（2889 通过 / 4 跳过）· JaCoCo 门禁通过（指令覆盖率 89.4%，本地 CSV；pre-push 以日志为准） |
+| 测试 | **2893 例**（2889 通过 / 4 跳过）· JaCoCo 门禁通过（指令覆盖率 89.3%，pre-push 摘要；本地 CSV 45201/50587≈89.35%） |
 | 笔记 | 430 篇（编号 00~450） |
 | 主源码 | 122 个 Java 文件 |
 | 工具链 | JDK `D:/software/jdk-21.0.2` · Maven `C:/tools/apache-maven-3.9.9`（旧 `F:/environment/*` 已失效） |

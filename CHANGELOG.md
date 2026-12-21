@@ -47,7 +47,7 @@
 - 变异测试分片（第 61 批）：`scripts/pitest.sh` 增加 `PIT_PACKAGE` 分片入口；实测 `session` 包 194 mutations / 110 killed（57%）/ strength 67% / line coverage 82%（16s）；`tool`/`loop` 分片仍受 Minion TIMED_OUT 阻碍，全三包旧基线保留。
 - 提示词内容信任边界（第 62 批）：`Cli.assembledSystemPrompt` 追加模型侧「内容信任边界」声明，明确项目 JCC.md/skills/commands/agents 注入内容为低优先级上下文数据；README 同步注明硬信任门仍未实现；测试 2874→2875，指令覆盖率 89.4%。
 - 许可证切换（第 63 批）：按 owner 决定将第 60 批 MIT 调整为 Apache License 2.0，补齐官方全文 `LICENSE`、`NOTICE`、`pom.xml` `<licenses>` 元数据与 README/README.en 许可段。
-- 用量持久化账本（第 64 批）：从远端旧 spike 分支 `spike/workbuddy-t1-23-usage-persistence`（`8dfed99`）手工移植并适配当前架构；新增 `UsageRecord`/`UsageLedger`，在会话转写持久化逐调用 `type=usage` 记录（resume/compact/rewind/reset 重建时保留/重发），`/usage` 支持 `--detail [all]` 与 `--rebuild` 派生聚合视图（REPL 多行 / TUI 单行）；加固缺失 source 默认估算、非法 derivedFrom 判过期、派生视图走 `PathSafety.atomicReplace` 原子写；测试 2875→2893，指令覆盖率 89.4%。
+- 用量持久化账本（第 64 批）：从远端旧 spike 分支 `spike/workbuddy-t1-23-usage-persistence`（`8dfed99`）手工移植并适配当前架构；新增 `UsageRecord`/`UsageLedger`，在会话转写持久化逐调用 `type=usage` 记录（resume/compact/rewind/reset 重建时保留/重发），`/usage` 支持 `--detail [all]` 与 `--rebuild` 派生聚合视图（REPL 多行 / TUI 单行）；加固缺失 source 默认估算、非法 derivedFrom 判过期、派生视图走 `PathSafety.atomicReplace` 原子写；测试 2875→2893，指令覆盖率 89.3%（pre-push 摘要；本地 CSV 89.35%）。
 
 ## [0.8.0] — 2026-12-17
 
