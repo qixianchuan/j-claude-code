@@ -164,7 +164,13 @@ public final class SlashHandlers {
         String mode = arg == null ? "" : arg.strip();
         String notice;
         if (mode.isEmpty()) {
-            notice = tracker == null ? "(尚无用量 —— 先运行一个任务)" : Cli.usageNotice(tracker);
+            if (tracker != null) {
+                notice = Cli.usageNotice(tracker);
+            } else {
+                int n = session == null ? 0 : session.usages().size();
+                notice = n == 0 ? "(尚无用量 —— 先运行一个任务)"
+                        : "逐调用用量: " + n + " 轮(详情见 REPL /usage --detail)";
+            }
         } else if ("--detail".equals(mode) || "--detail all".equals(mode)) {
             int n = session == null ? 0 : session.usages().size();
             notice = n == 0 ? "本会话暂无逐调用用量记录"
@@ -321,8 +327,8 @@ public final class SlashHandlers {
         try {
             session.reset();
             return SlashOutput.of(
-                    "会话已清空(上下文与转写文件已重置,历史压缩点已丢弃)",
-                    "会话已清空(上下文与转写文件已重置)");
+                    "会话已清空(上下文与消息行已重置,历史压缩点已丢弃,用量记录保留)",
+                    "会话已清空(上下文已重置,用量记录保留)");
         } catch (IOException e) {
             return SlashOutput.of("[清空失败] " + e.getMessage(), "清空失败: " + e.getMessage());
         }

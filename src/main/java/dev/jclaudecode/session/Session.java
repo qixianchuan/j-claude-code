@@ -86,6 +86,12 @@ public final class Session {
      * 这是一条<b>必须显式维护</b>的不变量:每次 {@code transcript} 重建都要带上它。</p>
      */
     private final List<UsageRecord> usages = new ArrayList<>();
+    /**
+     * 与 {@link #usages} 一一对应的消息锚点：记录该条 usage 产生时 {@code messages.size()}。
+     * 结构性重建（compact/rewind/reset）按锚点把 usage 行重新交织到消息之间，保持原始时序；
+     * 否则所有 usage 行会被堆到文件最前，既丢失与消息的先后关系，也可能挤掉 /sessions 的首条摘要。
+     */
+    private final List<Integer> usageAnchors = new ArrayList<>();
     /** 转写的完整文本行(compaction 行 + usage 行 + 消息行),追加后整体重写落盘(不含 session_meta 头)。 */
     private final List<String> transcript = new ArrayList<>();
     /** session_meta 首行(JSON 文本):provider/model/createdAt,resume 恢复模型用(notes/14 D3)。 */
@@ -187,6 +193,7 @@ public final class Session {
                         // 逐调用用量行:必须解析进 usages,否则压缩重建转写时会被丢掉
                         // (未知 type 的行走下面的"保留原文"分支,但那条路不会重发)
                         session.usages.add(UsageRecord.fromJson(node));
+                        session.usageAnchors.add(session.messages.size());
                         session.transcript.add(trimmed);
                         continue;
                     }
@@ -450,6 +457,7 @@ public final class Session {
             return;
         }
         usages.add(record);
+        usageAnchors.add(messages.size());
         transcript.add(MAPPER.writeValueAsString(usageNode(record)));
         flushTranscript();
     }
@@ -499,29 +507,110 @@ public final class Session {
     public synchronized void reset() throws IOException {
         messages.clear();
         compactions.clear();
-        transcript.clear();
+        clampUsageAnchors(0);
         // spike(T1-23):usage 行**不清** —— /clear 的语义是"清上下文",不是"清账"。
         // 计量是"这个会话花了多少"的事实记录,连它一起丢掉就等于让派生聚合视图无法反推
         // (正是本 spike 要避免的"粒度不可逆丢失")。压缩点保持既有语义(随消息一起丢弃)。
-        appendUsageLines();
+        rebuildTranscriptWithUsages(false);
         markLedgerUnknown(); // R515:结构性变更,强制全量重写
         flushTranscript();
     }
 
     /**
-     * 把内存里的用量记录按原顺序重发到 {@code transcript}（spike · T1-23）。
+     * 按"压缩点（可选）→ 消息与 usage 按锚点交织"重建 {@code transcript}（spike · T1-23）。
      *
      * <p>每次结构性重建转写时都必须调用它 —— 这是本机制最容易被漏掉的一环：
-     * {@code compact} / {@code rewindTurns} / {@code reset} 三处都会
-     * {@code transcript.clear()} 后按"内存列表"重建，只要少了一处，那次重建之后
-     * 被压缩掉的轮次里那些用量就永久丢了，而文件看起来仍然"正常"。</p>
+     * {@code compact} / {@code rewindTurns} / {@code reset} 三处都会重建转写，只要少了一处，
+     * 那次重建之后被压缩掉的轮次里那些用量就永久丢了，而文件看起来仍然"正常"。</p>
      *
+     * <p>usage 行不再统一堆到文件最前，而是按 {@link #usageAnchors} 放回其产生时的消息之间；
+     * 锚点相同的多条 usage 保持原先后顺序，超出当前消息数的锚点落到文件末尾。</p>
+     *
+     * @param includeCompactions 是否重发既有压缩点行（reset 为 false，其余为 true）
      * @throws IOException 序列化失败（{@code JsonProcessingException} 是其子类）
      */
-    private void appendUsageLines() throws IOException {
-        for (UsageRecord record : usages) {
-            transcript.add(MAPPER.writeValueAsString(usageNode(record)));
+    private void rebuildTranscriptWithUsages(boolean includeCompactions) throws IOException {
+        transcript.clear();
+        if (includeCompactions) {
+            for (CompactionRecord record : compactions) {
+                transcript.add(MAPPER.writeValueAsString(compactionNode(record)));
+            }
         }
+        int u = 0;
+        for (int m = 0; m <= messages.size(); m++) {
+            while (u < usages.size() && anchorOf(u) <= m) {
+                transcript.add(MAPPER.writeValueAsString(usageNode(usages.get(u))));
+                u++;
+            }
+            if (m < messages.size()) {
+                transcript.add(MAPPER.writeValueAsString(messages.get(m).toJsonNode()));
+            }
+        }
+        while (u < usages.size()) {
+            transcript.add(MAPPER.writeValueAsString(usageNode(usages.get(u))));
+            u++;
+        }
+    }
+
+    /** 第 {@code i} 条 usage 的消息锚点；历史数据缺锚点时按 0（文件最前）处理。 */
+    private int anchorOf(int i) {
+        return i < usageAnchors.size() ? usageAnchors.get(i) : 0;
+    }
+
+    /** 把所有 usage 锚点钳到 {@code max}（reset/rewind 删除尾部消息后调用）。 */
+    private void clampUsageAnchors(int max) {
+        for (int i = 0; i < usageAnchors.size(); i++) {
+            if (usageAnchors.get(i) > max) {
+                usageAnchors.set(i, max);
+            }
+        }
+        while (usageAnchors.size() < usages.size()) {
+            usageAnchors.add(0);
+        }
+    }
+
+    /**
+     * compact 后重算 usage 锚点：保留消息仍按其原下标先后计数，被压缩掉的历史消息不再占位。
+     * 通过对象身份把 preserved 映射回旧 messages 下标（AutoCompactor 传的是尾段子列表）；
+     * 若调用方传入了新构造的消息对象（测试样例），退回"尾段对齐"假设。
+     */
+    private void remapUsageAnchorsForCompact(List<Message> oldMessages, List<Message> preserved) {
+        java.util.IdentityHashMap<Message, Integer> oldPos = new java.util.IdentityHashMap<>();
+        for (int i = 0; i < oldMessages.size(); i++) {
+            oldPos.put(oldMessages.get(i), i);
+        }
+        List<Integer> preservedOldIndexes = new ArrayList<>();
+        boolean identityMapped = true;
+        for (Message m : preserved) {
+            Integer idx = oldPos.get(m);
+            if (idx == null) {
+                identityMapped = false;
+                break;
+            }
+            preservedOldIndexes.add(idx);
+        }
+        if (!identityMapped) {
+            preservedOldIndexes.clear();
+            int start = Math.max(0, oldMessages.size() - preserved.size());
+            for (int i = 0; i < preserved.size(); i++) {
+                preservedOldIndexes.add(start + i);
+            }
+        }
+        for (int i = 0; i < usages.size(); i++) {
+            int oldAnchor = anchorOf(i);
+            int newAnchor = 0;
+            for (int oldIndex : preservedOldIndexes) {
+                if (oldIndex < oldAnchor) {
+                    newAnchor++;
+                }
+            }
+            if (i < usageAnchors.size()) {
+                usageAnchors.set(i, Math.min(newAnchor, preserved.size()));
+            } else {
+                usageAnchors.add(Math.min(newAnchor, preserved.size()));
+            }
+        }
+        clampUsageAnchors(preserved.size());
     }
 
     /**
@@ -563,14 +652,8 @@ public final class Session {
         }
         int removed = messages.size() - anchor;
         messages.subList(anchor, messages.size()).clear();
-        transcript.clear();
-        appendUsageLines();
-        for (CompactionRecord record : compactions) {
-            transcript.add(MAPPER.writeValueAsString(compactionNode(record)));
-        }
-        for (Message message : messages) {
-            transcript.add(MAPPER.writeValueAsString(message.toJsonNode()));
-        }
+        clampUsageAnchors(messages.size());
+        rebuildTranscriptWithUsages(true);
         markLedgerUnknown(); // R515:结构性变更(回退重建),强制全量重写
         flushTranscript();
         return removed;
@@ -610,17 +693,12 @@ public final class Session {
      * @throws IOException 序列化或写盘失败
      */
     public synchronized void compact(List<Message> preserved, String summary) throws IOException {
+        List<Message> oldMessages = new ArrayList<>(messages);
+        remapUsageAnchorsForCompact(oldMessages, preserved);
         messages.clear();
         messages.addAll(preserved);
         compactions.add(new CompactionRecord(summary, preserved.size()));
-        transcript.clear();
-        appendUsageLines();
-        for (CompactionRecord record : compactions) {
-            transcript.add(MAPPER.writeValueAsString(compactionNode(record)));
-        }
-        for (Message message : messages) {
-            transcript.add(MAPPER.writeValueAsString(message.toJsonNode()));
-        }
+        rebuildTranscriptWithUsages(true);
         markLedgerUnknown(); // R515:结构性变更(压缩重建),强制全量重写 ——
         // 行数可能恰好等于旧账本+1,纯计数判断会让 append 误触发并静默丢历史
         flushTranscript();
@@ -923,7 +1001,7 @@ public final class Session {
      * ② 触发 {@code repairOrphanToolUses} 占位修复并向 stderr 打「[提示] …」,以及坏行
      * 「[警告] 会话文件第 N 行解析失败」; ③ 构造器 {@code cleanupStaleTmpFiles} 在「列个表」
      * 时顺手删 .tmp 文件。现改为只流式读转写头部找 {@code session_meta} 的 name
-     * ({@link #readMetaNameOnly}),找不到再回落 {@link #firstUserSnippet}(最多读前 60 行);
+     * ({@link #readMetaNameOnly}),找不到再回落 {@link #firstUserSnippet}（跳过 usage 行，最多 60 条用户候选 / 5000 条非 usage 行）;
      * 不调用 {@code resume} → 零删除副作用、零 stderr 噪声、不整读大文件。
      */
     public static String summaryLine(Path file) {
@@ -990,14 +1068,26 @@ public final class Session {
         return null;
     }
 
-    /** 首条用户消息的文本摘要(最多读前 60 行,找不到返回 null)。 */
+    /** 首条用户消息的文本摘要（跳过 usage 行，最多 60 条用户候选 / 5000 条非 usage 行；找不到返回 null）。 */
     private static String firstUserSnippet(Path file) {
         try (var reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
             String line;
-            int n = 0;
-            while ((line = reader.readLine()) != null && n++ < 60) {
-                if (!line.contains("\"role\":\"user\"")) {
+            int candidates = 0;
+            int total = 0;
+            while ((line = reader.readLine()) != null) {
+                // usage 行直接跳过、不占任何行数预算：压缩/回退后大量历史 usage 行可能先于
+                // 保留消息出现，旧实现按总行数截断会让 /sessions 退化成(无备注)。
+                if (line.contains("\"type\":\"usage\"") || line.contains("\"type\": \"usage\"")) {
                     continue;
+                }
+                if (++total > 5000) {
+                    break; // 防病态大文件：只看头部足够找到首条用户消息
+                }
+                if (!line.contains("\"role\":\"user\"") && !line.contains("\"role\": \"user\"")) {
+                    continue;
+                }
+                if (++candidates > 60) {
+                    break;
                 }
                 try {
                     JsonNode node = MAPPER.readTree(line);

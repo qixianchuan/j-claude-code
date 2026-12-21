@@ -95,7 +95,7 @@ class CliUsageCommandTest {
 
         assertTrue(rebuilt.contains("已重建派生视图"), "应报重建成功，实际: " + rebuilt);
         assertTrue(rebuilt.contains("实测 1 轮 / 估算 1 轮"), "应分列报轮数，实际: " + rebuilt);
-        assertTrue(java.nio.file.Files.isRegularFile(UsageLedger.fileFor(dir.resolve("proj"))),
+        assertTrue(java.nio.file.Files.isRegularFile(UsageLedger.fileFor(dir.resolve("proj"), s.sessionId())),
                 "派生文件应已落盘");
     }
 
@@ -105,6 +105,46 @@ class CliUsageCommandTest {
         Session s = sessionWithTwoRecords();
         String out = Cli.handleUsage("--nope", s, new UsageTracker(java.util.Map.of()), dir.resolve("proj"));
         assertTrue(out.contains("用法: /usage"), "未知参数应给用法，实际: " + out);
+    }
+
+    /** 派生视图按会话落文件：A 会话的视图不能被 B 会话的摘要当作自己的缓存。 */
+    @Test
+    void summaryReadsOnlyOwnSessionLedger() throws Exception {
+        Path proj = dir.resolve("proj");
+        Session a = Session.open(dir.resolve("a.jsonl"));
+        a.addUsage(rec(true, 100, 10));
+        Cli.handleUsage("--rebuild", a, new UsageTracker(java.util.Map.of()), proj);
+        String outA = Cli.handleUsage("", a, new UsageTracker(java.util.Map.of()), proj);
+        assertTrue(outA.contains("派生视图 a.json(源 1 条)"), "A 应看到自己的派生视图，实际: " + outA);
+
+        Session b = Session.open(dir.resolve("b.jsonl"));
+        b.addUsage(rec(false, 200, 20));
+        String outB = Cli.handleUsage("", b, new UsageTracker(java.util.Map.of()), proj);
+        assertTrue(outB.contains("派生视图未生成"), "B 不应把 A 的视图当自己的，实际: " + outB);
+        assertFalse(outB.contains("a.json"), "B 摘要里不应出现 A 的文件名，实际: " + outB);
+    }
+
+    /** 未知 token(-1) 在明细里显示为 ?，不冒充 0。 */
+    @Test
+    void detailShowsUnknownTokensAsQuestionMark() throws Exception {
+        Session s = Session.open(dir.resolve("unknown.jsonl"));
+        s.addUsage(new UsageRecord(true, 10, 2, -1, 5, "anthropic", "claude-x", TS));
+        String out = Cli.handleUsage("--detail", s, new UsageTracker(java.util.Map.of()), dir.resolve("proj"));
+        assertTrue(out.contains("in=10 out=2"), "具体值应照原样显示，实际: " + out);
+        assertTrue(out.contains("cache=?/5"), "未知缓存值应显示 ?，实际: " + out);
+    }
+
+    /** tracker 为 null 但会话有持久化记录时，不能一边说"尚无用量"一边报出明细条数。 */
+    @Test
+    void defaultModeWithPersistedRecordsButNoTrackerDoesNotClaimEmpty() throws Exception {
+        Session s = sessionWithTwoRecords();
+        String out = Cli.handleUsage("", s, null, dir.resolve("proj"));
+        assertFalse(out.contains("尚无用量"), "已有持久化记录不应自称尚无用量，实际: " + out);
+        assertTrue(out.contains("2 条逐调用用量记录"), "应说明从转写读到的记录数，实际: " + out);
+        assertTrue(out.contains("2 条逐调用原始记录"), "应保留明细条数，实际: " + out);
+        SlashOutput tui = SlashHandlers.usage(null, s, dir.resolve("proj"), "");
+        assertFalse(tui.notice().contains("尚无用量"), "TUI notice 也不应自相矛盾: " + tui.notice());
+        assertEquals("逐调用用量: 2 轮(详情见 REPL /usage --detail)", tui.notice());
     }
 
     /** TUI 共享入口返回单行 notice：detail 给轮数提示、非法参数给单行用法。 */

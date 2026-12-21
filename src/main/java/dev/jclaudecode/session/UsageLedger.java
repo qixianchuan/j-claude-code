@@ -38,11 +38,11 @@ import java.util.TreeMap;
  */
 public final class UsageLedger {
 
-    /** 派生文件 schema 版本（结构变化时递增）。 */
-    public static final int SCHEMA_VERSION = 1;
+    /** 派生文件 schema 版本（结构变化时递增；v2 增加未知字段计数）。 */
+    public static final int SCHEMA_VERSION = 2;
 
     /** 派生口径标识（算法变化时改这里；读方据此判断缓存是否可复用）。 */
-    public static final String ALGO = "usage-rows/v1";
+    public static final String ALGO = "usage-rows/v2";
 
     /** 目录名：{@code <globalDataDir>/usage/}。 */
     public static final String DIR_NAME = "usage";
@@ -75,13 +75,17 @@ public final class UsageLedger {
     }
 
     /**
-     * 某项目的派生视图路径：{@code <usageDir>/<projectKey>.json}。
+     * 某会话的派生视图路径：{@code <usageDir>/<projectKey>/<sessionId>.json}。
      *
-     * @param cwd 项目工作目录
+     * <p>按会话隔离而不是按项目单文件：同一项目可同时有多个会话（含 --resume 后的新会话），
+     * 按项目共用一份文件会让后重建的会话覆盖前一个，且 stale 校验无法判断这份视图属于谁。</p>
+     *
+     * @param cwd       项目工作目录
+     * @param sessionId 会话 id
      * @return 派生视图文件路径（文件可能尚不存在）
      */
-    public static Path fileFor(Path cwd) {
-        return fileFor(cwd, usageDir());
+    public static Path fileFor(Path cwd, String sessionId) {
+        return fileFor(cwd, usageDir(), sessionId);
     }
 
     /**
@@ -89,10 +93,13 @@ public final class UsageLedger {
      *
      * @param cwd       项目工作目录
      * @param usageRoot 派生视图根目录（生产为 {@code <globalDataDir>/usage}）
+     * @param sessionId 会话 id（非法路径字符净化为下划线）
      * @return 派生视图文件路径
      */
-    public static Path fileFor(Path cwd, Path usageRoot) {
-        return usageRoot.resolve(Session.projectKey(cwd) + ".json");
+    public static Path fileFor(Path cwd, Path usageRoot, String sessionId) {
+        String sid = sessionId == null || sessionId.isBlank() ? "unknown" : sessionId;
+        String safe = sid.replaceAll("[^A-Za-z0-9._-]", "_");
+        return usageRoot.resolve(Session.projectKey(cwd)).resolve(safe + ".json");
     }
 
     /**
@@ -138,8 +145,8 @@ public final class UsageLedger {
     /**
      * 从会话的逐调用记录重建派生视图并落盘（覆盖写；调用方无需先删旧文件）。
      *
-     * @param session 会话（其 {@link Session#usages()} 即源）
-     * @param cwd     项目工作目录（决定落点文件名）
+     * @param session 会话（其 {@link Session#usages()} 即源；同时决定落点会话文件名）
+     * @param cwd     项目工作目录（决定落点项目目录）
      * @return 写入的文件路径
      * @throws IOException 目录创建或写盘失败
      */
@@ -158,10 +165,12 @@ public final class UsageLedger {
      * @throws IOException 目录创建或写盘失败
      */
     public static Path rebuild(Session session, Path cwd, Path usageRoot, long derivedAt) throws IOException {
-        Path file = fileFor(cwd, usageRoot);
+        if (session == null) {
+            throw new IllegalArgumentException("session 不能为空");
+        }
+        Path file = fileFor(cwd, usageRoot, session.sessionId());
         Files.createDirectories(file.getParent());
-        ObjectNode view = derive(session == null ? List.of() : session.usages(),
-                session == null ? null : session.transcriptFile(), derivedAt);
+        ObjectNode view = derive(session.usages(), session.transcriptFile(), derivedAt);
         // 统一走 PathSafety.atomicReplace：唯一临时名 + ATOMIC_MOVE（不支持时降级普通替换），
         // 避免固定 .tmp 并发互相覆盖或留下半份 JSON。
         dev.jclaudecode.tool.PathSafety.atomicReplace(file,
@@ -191,13 +200,14 @@ public final class UsageLedger {
     }
 
     /**
-     * 读取某项目的派生视图。
+     * 读取某会话的派生视图。
      *
-     * @param cwd 项目工作目录
+     * @param cwd       项目工作目录
+     * @param sessionId 会话 id
      * @return 解析出的 JSON；文件不存在或损坏时 null
      */
-    public static JsonNode load(Path cwd) {
-        return loadFile(fileFor(cwd));
+    public static JsonNode load(Path cwd, String sessionId) {
+        return loadFile(fileFor(cwd, sessionId));
     }
 
     /**
@@ -228,6 +238,19 @@ public final class UsageLedger {
      * @return true 表示应当重建
      */
     public static boolean stale(JsonNode view, Path cwd) {
+        return stale(view, cwd, null);
+    }
+
+    /**
+     * 带"期望源转写"的过期判定：除 mtime 外还校验视图的 {@code derivedFrom} 确实指向当前会话，
+     * 避免把同一项目下另一个会话重建的视图误报为当前会话的新鲜缓存。
+     *
+     * @param view           已加载的派生视图（可为 null）
+     * @param cwd            项目工作目录（解析相对 derivedFrom）
+     * @param expectedSource 当前查询会话的转写路径；null 表示不校验归属（兼容旧调用/直测）
+     * @return true 表示应当重建
+     */
+    public static boolean stale(JsonNode view, Path cwd, Path expectedSource) {
         if (view == null) {
             return true;
         }
@@ -245,6 +268,9 @@ public final class UsageLedger {
             if (!source.isAbsolute() && cwd != null) {
                 source = cwd.resolve(source);
             }
+            if (expectedSource != null && !samePath(source, expectedSource)) {
+                return true; // 视图属于同项目的另一个会话，不能当作当前会话的缓存
+            }
         } catch (RuntimeException e) {
             return true; // 头部被改坏（非法路径字符等）：按需重建处理
         }
@@ -253,6 +279,16 @@ public final class UsageLedger {
             return true; // 源文件缺失/不可读：不能把陈旧缓存当作新鲜事实
         }
         return view.path("derivedAt").asLong(0) < mtime;
+    }
+
+    private static boolean samePath(Path a, Path b) {
+        Path na = a.toAbsolutePath().normalize();
+        Path nb = b.toAbsolutePath().normalize();
+        if (na.equals(nb)) {
+            return true;
+        }
+        return System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win")
+                && na.toString().equalsIgnoreCase(nb.toString());
     }
 
     private static String nullToUnknown(String v) {
@@ -285,31 +321,49 @@ public final class UsageLedger {
     private static final class Bucket {
 
         private final Map<String, long[]> bySource = new LinkedHashMap<>();
+        /** 与 bySource 同键：各 token 字段的"未知(-1)"记录数，避免把未知静默并成 0。 */
+        private final Map<String, long[]> unknownBySource = new LinkedHashMap<>();
 
         Bucket() {
             bySource.put(UsageRecord.SOURCE_MEASURED, new long[5]);
             bySource.put(UsageRecord.SOURCE_ESTIMATED, new long[5]);
+            unknownBySource.put(UsageRecord.SOURCE_MEASURED, new long[5]);
+            unknownBySource.put(UsageRecord.SOURCE_ESTIMATED, new long[5]);
         }
 
         void add(UsageRecord u) {
             long[] acc = bySource.computeIfAbsent(u.source(), k -> new long[5]);
+            long[] unk = unknownBySource.computeIfAbsent(u.source(), k -> new long[5]);
             acc[0]++;                                     // turns
-            acc[1] += Math.max(0, u.inputTokens());       // input
-            acc[2] += Math.max(0, u.outputTokens());      // output
-            acc[3] += Math.max(0, u.cacheReadTokens());   // cacheRead
-            acc[4] += Math.max(0, u.cacheCreationTokens());// cacheCreation
+            addToken(acc, unk, 1, u.inputTokens());       // input
+            addToken(acc, unk, 2, u.outputTokens());      // output
+            addToken(acc, unk, 3, u.cacheReadTokens());   // cacheRead
+            addToken(acc, unk, 4, u.cacheCreationTokens());// cacheCreation
+        }
+
+        private static void addToken(long[] acc, long[] unk, int index, long value) {
+            if (value < 0) {
+                unk[index]++; // 未知只计次数，绝不并入已知合计冒充 0
+            } else {
+                acc[index] += value;
+            }
         }
 
         ObjectNode toJson() {
             ObjectNode node = MAPPER.createObjectNode();
             for (Map.Entry<String, long[]> e : bySource.entrySet()) {
                 long[] a = e.getValue();
+                long[] unk = unknownBySource.getOrDefault(e.getKey(), new long[5]);
                 ObjectNode src = node.putObject(e.getKey());
                 src.put("turns", a[0]);
                 src.put("input", a[1]);
                 src.put("output", a[2]);
                 src.put("cacheRead", a[3]);
                 src.put("cacheCreation", a[4]);
+                src.put("unknownInput", unk[1]);
+                src.put("unknownOutput", unk[2]);
+                src.put("unknownCacheRead", unk[3]);
+                src.put("unknownCacheCreation", unk[4]);
             }
             return node;
         }

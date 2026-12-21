@@ -31,6 +31,10 @@ class SlashCommandsTest {
         assertEquals(new SlashCommands.Invocation("/diff", "a b.txt"), SlashCommands.parse("/diff a b.txt"));
         assertEquals(new SlashCommands.Invocation("/tasks", "kill 2"), SlashCommands.parse("/tasks kill 2"));
         assertEquals(new SlashCommands.Invocation("/doctor", "net"), SlashCommands.parse("/doctor net"));
+        assertEquals(new SlashCommands.Invocation("/usage", "--detail"), SlashCommands.parse("/usage --detail"));
+        assertEquals(new SlashCommands.Invocation("/usage", "--detail all"), SlashCommands.parse("/usage --detail all"));
+        assertEquals(new SlashCommands.Invocation("/usage", "--rebuild"), SlashCommands.parse("/usage --rebuild"));
+        assertEquals(new SlashCommands.Invocation("/usage", "bogus"), SlashCommands.parse("/usage bogus"));
         assertEquals(new SlashCommands.Invocation("/exit", ""), SlashCommands.parse(" /quit "));
     }
 

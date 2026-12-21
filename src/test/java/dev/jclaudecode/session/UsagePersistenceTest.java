@@ -2,6 +2,7 @@ package dev.jclaudecode.session;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.jclaudecode.model.ContentBlock;
 import dev.jclaudecode.model.Message;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -15,6 +16,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -240,6 +242,97 @@ class UsagePersistenceTest {
         assertEquals(1, countUsageLines(transcript), "磁盘上 usage 行必须保留");
     }
 
+    /** 压缩重建必须按原时序保留 usage 与保留消息的相对位置，而不是把所有 usage 堆到最前。 */
+    @Test
+    void compactKeepsUsageInterleavedWithPreservedMessages() throws Exception {
+        Path transcript = dir.resolve("s.jsonl");
+        Session s = Session.open(transcript);
+        Message u1 = Message.userText("第一轮");
+        Message a1 = Message.assistant(List.of(new ContentBlock.Text("回答一")));
+        Message u2 = Message.userText("第二轮");
+        s.add(u1);
+        s.addUsage(measured(11, 1, DAY1));
+        s.add(a1);
+        s.addUsage(measured(22, 2, DAY1));
+        s.add(u2);
+        s.addUsage(measured(33, 3, DAY2));
+
+        s.compact(List.of(u2), "摘要");
+
+        List<String> lines = Files.readAllLines(transcript);
+        int compaction = indexOfLine(lines, "\"type\":\"compaction\"");
+        int usage1 = indexOfLine(lines, "\"input\":11");
+        int usage2 = indexOfLine(lines, "\"input\":22");
+        int msgU2 = indexOfLine(lines, "第二轮");
+        int usage3 = indexOfLine(lines, "\"input\":33");
+        assertTrue(compaction >= 0 && usage1 > compaction && usage1 < usage2
+                        && usage2 < msgU2 && msgU2 < usage3,
+                "usage 行应按原时序交织在保留消息前后，实际: " + lines);
+        assertEquals(1, s.messages().size());
+        assertEquals(3, s.usages().size());
+    }
+
+    /** 转写前部有很多 usage 行时，/sessions 的首条用户摘要不能因前 60 行被占满而退化。 */
+    @Test
+    void summarySnippetSkipsManyLeadingUsageRows() throws Exception {
+        Path transcript = dir.resolve("s.jsonl");
+        Session s = Session.open(transcript);
+        for (int i = 0; i < 65; i++) {
+            s.addUsage(measured(1, 1, DAY1 + i));
+        }
+        s.add(Message.userText("首条用户消息仍然可见"));
+
+        String line = Session.summaryLine(transcript);
+
+        assertTrue(line.contains("首条用户消息仍然可见"),
+                "前 60 行被 usage 占满时摘要不应退化成无备注: " + line);
+    }
+
+    /** 派生视图按会话隔离；跨会话视图不得因 mtime 较旧而被误判为当前会话的新鲜缓存。 */
+    @Test
+    void derivedViewsAreIsolatedPerSessionAndRejectForeignSource() throws Exception {
+        Session a = Session.open(dir.resolve("a.jsonl"));
+        a.addUsage(measured(100, 10, DAY1));
+        Session b = Session.open(dir.resolve("b.jsonl"));
+        b.addUsage(estimated(200, 20, DAY1));
+        Path proj = dir.resolve("proj");
+        Path root = dir.resolve("usage");
+        long now = System.currentTimeMillis() + 1000;
+
+        Path fa = UsageLedger.rebuild(a, proj, root, now);
+        Path fb = UsageLedger.rebuild(b, proj, root, now);
+
+        assertNotEquals(fa, fb, "同项目不同会话必须落不同派生文件");
+        assertEquals(Session.projectKey(proj), fa.getParent().getFileName().toString());
+        assertEquals("a.json", fa.getFileName().toString());
+        assertEquals("b.json", fb.getFileName().toString());
+        JsonNode va = UsageLedger.loadFile(fa);
+        JsonNode vb = UsageLedger.loadFile(fb);
+        assertFalse(UsageLedger.stale(va, proj, a.transcriptFile()), "A 自己的视图应判新鲜");
+        assertTrue(UsageLedger.stale(va, proj, b.transcriptFile()), "A 的视图不能当作 B 的新鲜缓存");
+        assertEquals(100, sum(va.path("totals"), UsageRecord.SOURCE_MEASURED, "input"));
+        assertEquals(200, sum(vb.path("totals"), UsageRecord.SOURCE_ESTIMATED, "input"));
+    }
+
+    /** 未知 token(-1) 只累计 unknown 次数，不得并入已知合计冒充 0。 */
+    @Test
+    void unknownTokenFieldsAreCountedNotFoldedIntoKnownSums() throws Exception {
+        Session s = Session.open(dir.resolve("s.jsonl"));
+        s.addUsage(new UsageRecord(true, 10, 2, -1, -1, "p", "m", DAY1));
+        s.addUsage(new UsageRecord(true, 5, 1, 3, -1, "p", "m", DAY1));
+
+        JsonNode m = UsageLedger.derive(s.usages(), s.transcriptFile(), 1L)
+                .path("totals").path(UsageRecord.SOURCE_MEASURED);
+
+        assertEquals(2, m.path("turns").asLong());
+        assertEquals(15, m.path("input").asLong());
+        assertEquals(3, m.path("output").asLong());
+        assertEquals(3, m.path("cacheRead").asLong(), "只有已知值参与合计");
+        assertEquals(1, m.path("unknownCacheRead").asLong());
+        assertEquals(2, m.path("unknownCacheCreation").asLong());
+        assertEquals(0, m.path("unknownInput").asLong());
+    }
+
     // ---------------------------------------------------------------- 跨进程一致性
 
     /** 进程重启（resume）后：原始行能读回、派生视图仍能算出同一结果。 */
@@ -309,6 +402,15 @@ class UsagePersistenceTest {
     }
 
     // ---------------------------------------------------------------- 工具
+
+    private static int indexOfLine(List<String> lines, String needle) {
+        for (int i = 0; i < lines.size(); i++) {
+            if (lines.get(i).contains(needle)) {
+                return i;
+            }
+        }
+        return -1;
+    }
 
     /** 数一数磁盘上有多少行 {@code type=usage}。 */
     private static int countUsageLines(Path transcript) throws IOException {

@@ -291,7 +291,9 @@ class SlashOutputTest {
         session.add(Message.userText("清空前"));
         SlashOutput clear = SlashHandlers.clear(session);
         assertTrue(clear.full().contains("历史压缩点已丢弃"), clear.full());
+        assertTrue(clear.full().contains("用量记录保留"), clear.full());
         assertTrue(clear.notice().contains("会话已清空"), clear.notice());
+        assertTrue(clear.notice().contains("用量记录保留"), clear.notice());
         assertFalse(clear.notice().contains("历史压缩点"), "TUI 文案保持简短");
         assertEquals(0, session.messages().size());
     }

@@ -738,15 +738,24 @@ final class CliReports {
 
     /** 摘要：内存累计器 + 原始记录条数 + 派生视图新鲜度。 */
     private static String usageSummary(UsageTracker tracker, Session session, Path cwd) {
-        StringBuilder sb = new StringBuilder(tracker == null ? "(尚无用量 —— 先运行一个任务)" : tracker.summary());
         int records = session == null ? 0 : session.usages().size();
+        StringBuilder sb = new StringBuilder();
+        if (tracker != null) {
+            sb.append(tracker.summary());
+        } else if (records > 0) {
+            // 有持久化记录时不能再说"尚无用量"：那是自相矛盾的降级文案。
+            sb.append("本会话已持久化 ").append(records)
+                    .append(" 条逐调用用量记录(内存累计器暂无数据;可用 /usage --detail 查看)");
+        } else {
+            sb.append("(尚无用量 —— 先运行一个任务)");
+        }
         sb.append('\n').append("明细: 转写内 ").append(records).append(" 条逐调用原始记录");
-        if (cwd != null) {
-            Path file = UsageLedger.fileFor(cwd);
+        if (cwd != null && session != null) {
+            Path file = UsageLedger.fileFor(cwd, session.sessionId());
             com.fasterxml.jackson.databind.JsonNode view = UsageLedger.loadFile(file);
             if (view == null) {
                 sb.append(" · 派生视图未生成(/usage --rebuild)");
-            } else if (UsageLedger.stale(view, cwd)) {
+            } else if (UsageLedger.stale(view, cwd, session.transcriptFile())) {
                 sb.append(" · 派生视图已过期(/usage --rebuild)");
             } else {
                 sb.append(" · 派生视图 ").append(file.getFileName())
@@ -768,11 +777,12 @@ final class CliReports {
                 .append(" 轮;m=实测 / e=估算)");
         for (int i = from; i < records.size(); i++) {
             UsageRecord r = records.get(i);
-            sb.append('\n').append(String.format(java.util.Locale.ROOT, "  #%d %s in=%d out=%d",
-                    i + 1, r.measured() ? "m" : "e", r.inputTokens(), r.outputTokens()));
+            sb.append('\n').append(String.format(java.util.Locale.ROOT, "  #%d %s in=%s out=%s",
+                    i + 1, r.measured() ? "m" : "e", tokenText(r.inputTokens()),
+                    tokenText(r.outputTokens())));
             if (r.cacheReadTokens() >= 0 || r.cacheCreationTokens() >= 0) {
-                sb.append(" cache=").append(Math.max(0, r.cacheReadTokens()))
-                        .append('/').append(Math.max(0, r.cacheCreationTokens()));
+                sb.append(" cache=").append(tokenText(r.cacheReadTokens()))
+                        .append('/').append(tokenText(r.cacheCreationTokens()));
             }
             if (r.providerId() != null && !r.providerId().isBlank()) {
                 sb.append(" @").append(r.providerId());
@@ -789,10 +799,18 @@ final class CliReports {
         return sb.toString();
     }
 
+    /** 未知 token（-1）显示为 ?，不冒充 0。 */
+    private static String tokenText(long value) {
+        return value < 0 ? "?" : Long.toString(value);
+    }
+
     /** 由原始记录重建派生聚合视图。 */
     private static String usageRebuild(Session session, Path cwd) {
         if (cwd == null) {
             return "重建失败: 缺少项目目录";
+        }
+        if (session == null) {
+            return "重建失败: 缺少会话";
         }
         try {
             Path file = UsageLedger.rebuild(session, cwd);

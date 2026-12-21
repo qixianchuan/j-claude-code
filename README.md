@@ -7,7 +7,7 @@
 用纯 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态**:v0.9 · 0.9.0 · 2893 个测试(2889 通过 / 4 跳过)· 430 份笔记 · 原生 exe 57.4MB(0.5.0 产物,热启 47-70ms)
+> **项目状态**:v0.9 · 0.9.0 · 2902 个测试(2898 通过 / 4 跳过)· 430 份笔记 · 原生 exe 57.4MB(0.5.0 产物,热启 47-70ms)
 > 这是一个**文档先行、学习驱动**的项目:需求见 [SRS](docs/srs.md),设计决策见 [ADR](docs/design/),
 > 输入来源见[学习笔记](docs/notes/),逐轮明细见[工程记录](docs/工程记录-迭代过程.md)。
 
@@ -138,7 +138,7 @@ cd j-claude-code
 # 构建 JAR(约 5.30MB,实测 5,296,585 B)
 ./mvnw -q -DskipTests package
 
-# 运行测试(当前 2893 用例:2889 通过 / 4 跳过;含覆盖率门禁)
+# 运行测试(当前 2902 用例:2898 通过 / 4 跳过;含覆盖率门禁)
 ./mvnw test
 ```
 
@@ -247,7 +247,7 @@ java -jar target/jcc.jar -p "任务描述" --model gpt-4o-mini
 | `/cleanup` | `/cleanup` / `/cleanup apply` | 会话目录垃圾清理:**默认只读报告**(扫了多少/保留多少/新鲜度保护多少/可清理多少),`apply` 才真删。判据:目录内除 `*.tmp` 崩溃残留外没有任何条目,且近 10 分钟未改动;**软删回收站与会话文件一律保留** |
 | `/export` | `/export [文件名]` | 会话导出为 Markdown(默认 `jcc-export-<会话id>.md`;工具输出只留摘要) |
 | `/effort` | `/effort [级别]` | 会话内调推理强度 `minimal\|low\|medium\|high`(`off` 清除;无参查看)。按 provider 分方言:OpenAI 发 `reasoning_effort`;Anthropic 发 `thinking.budget_tokens`(1k/4k/16k/32k,`JCC_ANTHROPIC_THINKING=0\|1` 可强制关/开) |
-| `/usage` | `/usage [--detail [all] \| --rebuild]` | 本会话用量与成本(实测/估算分列;缓存命中/写入分档外显;成本需配 `JCC_PRICE_*_PER_MTOK`;≥3 轮附输出 token 近轮趋势);逐调用记录落盘在会话转写,`--detail [all]` 查明细,`--rebuild` 重建派生视图(全局数据根 `usage/<项目键>.json`,系统属性 `jcc.usage.dir` 可覆盖) |
+| `/usage` | `/usage [--detail [all] \| --rebuild]` | 本会话用量与成本(实测/估算分列;缓存命中/写入分档外显;成本需配 `JCC_PRICE_*_PER_MTOK`;≥3 轮附输出 token 近轮趋势);逐调用记录落盘在会话转写,`--detail [all]` 查明细,`--rebuild` 重建会话级派生视图(全局数据根 `usage/<项目键>/<会话id>.json`,系统属性 `jcc.usage.dir` 可覆盖;未知 token 显示 `?`) |
 | `/audit [N] [verdict]` | `/audit` | 查看权限审计日志最近条目(默认 20 条,新→旧;按 ALLOWED/ASK/DENIED 过滤) |
 | `/mcp` | `/mcp` | MCP 连接面板(每 server 状态/传输/清单规模/最近调用延迟/最近错误;TUI 端精简) |
 | `/models` | `/models` / `/models <模型名>` | 从端点拉取可用模型列表 / 切换(等效 `/model <模型名>`) |
@@ -342,7 +342,7 @@ java -jar target/jcc.jar --model gpt-4o-mini
 
 ### 覆盖率不等于验证
 
-本轮 2893 个测试用例中，2889 个通过、4 个跳过，JaCoCo 全包覆盖率门禁为 75%（指令覆盖率 89.3%）。在 2026-10-01 那轮审查中
+本轮 2902 个测试用例中，2898 个通过、4 个跳过，JaCoCo 全包覆盖率门禁为 75%（指令覆盖率 89.4%）。在 2026-10-01 那轮审查中
 仍发现一个让**所有** Anthropic 流式工具调用拿不到参数的缺陷(`e305787`):
 
 `AnthropicProvider` 把 `content_block_start` 里的 `input:{}`(官方文档明示是**占位符**)
@@ -813,13 +813,14 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 | [docs/改进记录-2026-12-19-批次62-提示词内容信任边界声明.md](docs/改进记录-2026-12-19-批次62-提示词内容信任边界声明.md) | 第62批:安全边界——系统提示词追加项目内容信任边界声明 |
 | [docs/改进记录-2026-12-19-批次63-切换Apache-2.0许可.md](docs/改进记录-2026-12-19-批次63-切换Apache-2.0许可.md) | 第63批:许可治理——切换 Apache License 2.0 + NOTICE/pom 元数据 |
 | [docs/改进记录-2026-12-21-批次64-合入用量持久化账本.md](docs/改进记录-2026-12-21-批次64-合入用量持久化账本.md) | 第64批:用量账本——从远端 spike 分支合入逐调用用量持久化与 /usage --detail/--rebuild |
+| [docs/改进记录-2026-12-21-批次65-用量账本复核修正.md](docs/改进记录-2026-12-21-批次65-用量账本复核修正.md) | 第65批:复核修正——usage 时序交织、会话级派生视图、未知 token 单列与 /clear 文案 |
 | [docs/OPEN-ITEMS.md](docs/OPEN-ITEMS.md) | **当前挂账单一来源**(待修项 / 待拍板决策 / 已收口) |
 
 ---
 
 ## 路线图
 
-- **v0.9（当前）**: 0.8.0 后完成发布后质量收口（第 26~64 批）：`--serve` 优雅停机、javac `-Xlint:all` 告警清零、斜杠命令路由单一来源与输出槽/共享 handler 抽象（26 条命令）+ `Cli` 拆分起步（帮助文本、`--serve`、`--resume` 装配与报告/信任/会话/状态纯函数外移）、用量持久化账本（逐调用 `usage` 记录 + `/usage --detail/--rebuild` 派生视图）、测试/变异补强与文档分层治理（当前 2893 测试 / 89.3% 指令覆盖率）
+- **v0.9（当前）**: 0.8.0 后完成发布后质量收口（第 26~65 批）：`--serve` 优雅停机、javac `-Xlint:all` 告警清零、斜杠命令路由单一来源与输出槽/共享 handler 抽象（26 条命令）+ `Cli` 拆分起步（帮助文本、`--serve`、`--resume` 装配与报告/信任/会话/状态纯函数外移）、用量持久化账本（逐调用 `usage` 记录 + `/usage --detail/--rebuild` 会话级派生视图，第 65 批复核修正时序/隔离/未知值）、测试/变异补强与文档分层治理（当前 2902 测试 / 89.4% 指令覆盖率）
 - **v0.8**: 在 v0.7 全量功能面基础上完成第 1~25 批分期 Code Review（代码技术挂账清零）
 - **v0.7**: ✅ 全屏 TUI ✅ GraalVM 原生构建 ✅ MCP(stdio/HTTP,含动态 tools/list_changed) ✅ plan mode ✅ 并行工具执行 ✅ 错误自动重试 ✅ steer 插话 ✅ /rewind 回退 ✅ /goal 持续执行 ✅ task 子代理(串行/并行/自定义角色) ✅ Skills/自定义命令 ✅ 长期记忆 ✅ 模型发现 ✅ 生命周期 hooks(六事件,项目层需 /trust-hooks) ✅ 文件检查点 /restore ✅ 图片输入 ✅ WebSearch/WebFetch ✅ Todo ✅ Bash 后台任务 ✅ 无头三格式 ✅ OAuth state CSRF ✅ 无头三格式+--continue+--json-schema ✅ --serve HTTP SSE
 - **后续**: native exe 待真实终端重建(`scripts/release.sh native`) / 打包签名 / 候选池(worktree 隔离、statusline/output-styles、MCP server→client 响应、剪贴板图片) / dogfooding 全链路补验
