@@ -202,6 +202,19 @@ public final class AgentLoop {
     }
 
     /**
+     * 本 loop 正在写的会话（spike · T1-23）。
+     *
+     * <p>供 {@code /usage --detail} 读逐调用原始记录、{@code /usage --rebuild}
+     * 从原始记录重建派生聚合视图。刻意只暴露会话对象本身、不在这里再加一层包装：
+     * 计量的事实来源就是会话转写，多一层转发只会多一处漂移点。</p>
+     *
+     * @return 本 loop 持有的会话（非 null）
+     */
+    public dev.jclaudecode.session.Session session() {
+        return session;
+    }
+
+    /**
      * 插话注入消息的前缀(notes/321):向模型标识这是运行中的用户补充,自带表意,不改 system prompt。
      * 同时是会话回放时识别插话的判据。
      */
@@ -290,14 +303,42 @@ public final class AgentLoop {
      * @param turn    本轮结果(用于估算输出侧)
      */
     private void recordUsage(TurnRequest request, AssistantTurn turn) {
+        String providerId = provider == null ? null : provider.info().id();
+        String modelId = provider == null ? null : provider.info().model();
+        long now = System.currentTimeMillis();
         if (turn != null && turn.usage() != null && turn.usage().isKnown()) {
             usageTracker.addMeasured(turn.usage());
+            // spike(T1-23):逐调用原始粒度同时落到会话转写 —— 内存累计器会随进程退出消失、
+            // recentTurns 只留 20 条,只有转写里这一行是"可回溯到某一轮"的依据。
+            persistUsage(new dev.jclaudecode.session.UsageRecord(true,
+                    turn.usage().inputTokens(), turn.usage().outputTokens(),
+                    turn.usage().cacheReadTokens(), turn.usage().cacheCreationTokens(),
+                    providerId, modelId, now));
             return;
         }
         int input = TokenEstimator.estimate(request.messages())
                 + (request.system() == null ? 0 : TokenEstimator.estimate(List.of(Message.userText(request.system()))));
         int output = turn == null ? 0 : TokenEstimator.estimateMessage(Message.assistant(turn.blocks()));
         usageTracker.addEstimated(input, output);
+        persistUsage(new dev.jclaudecode.session.UsageRecord(false, input, output, -1, -1,
+                providerId, modelId, now));
+    }
+
+    /**
+     * 把一条用量记录追加到会话转写（spike · T1-23）。
+     *
+     * <p><b>为什么吞掉 IOException 并只告警</b>：计量落盘失败不该打断用户正在做的任务
+     * —— 消息落盘的失败要上报（用户输入不能丢），计量是旁路事实记录，降级为告警更合适。
+     * 这与"宁可如实说未知，也不假装成功"同一取向：告警里写清失败原因，不假装已记录。</p>
+     *
+     * @param record 用量记录
+     */
+    private void persistUsage(dev.jclaudecode.session.UsageRecord record) {
+        try {
+            session.addUsage(record);
+        } catch (IOException e) {
+            System.err.println("[警告] 用量记录未能落盘(不影响本轮任务): " + e.getMessage());
+        }
     }
 
     /**

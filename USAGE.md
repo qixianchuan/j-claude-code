@@ -1,7 +1,7 @@
 # jClaudeCode 使用文档
 
-> 版本:v0.9(0.9.0,0.8.0 后发布后质量收口 + 斜杠命令路由单一来源与输出槽/共享 handler 抽象 + 第 28~63 批测试/变异补强、文档分层治理(2026-12-18);全量功能清单见 README 状态行)
-> 更新时间:2026-12-18
+> 版本:v0.9(0.9.0,0.8.0 后发布后质量收口 + 斜杠命令路由单一来源与输出槽/共享 handler 抽象 + 第 28~64 批测试/变异补强、文档分层治理(2026-12-21);全量功能清单见 README 状态行)
+> 更新时间:2026-12-21
 
 ## 环境要求
 
@@ -268,6 +268,8 @@ java -jar target/jcc.jar --dangerously-skip-permissions
 └── ...
 ```
 
+每轮用量还会以 `type=usage` 记进会话转写（resume/compact/rewind 重建转写时保留并重发）；`/usage --rebuild` 生成的派生聚合视图位于 `<JCC_HOME|家目录>/.jcc/usage/<项目键>.json`（系统属性 `jcc.usage.dir` 可覆盖目录）。
+
 项目键 = 可读前缀 + 绝对路径 SHA-256 前 16 位(notes/380),例 `D:/项目/甲` →
 `D_____-8a3bfb34f9e9b1a1`。旧规则只做字符替换,非 ASCII 路径会落到同一目录;升级后旧目录
 仍可被 `--resume` 找到,但不迁移。
@@ -279,8 +281,8 @@ java -jar target/jcc.jar --dangerously-skip-permissions
 
 | 等级 | 命令 | 说明 |
 |---|---|---|
-| **只读** | `/help` `/history` `/status` `/usage` `/todo` `/diff` `/audit` `/doctor` `/mode`(无参)`/effort` `/models` `/mcp` `/theme`(无参)`/tasks` `/sessions`(无参)`/goal status` | 不写任何状态;仅在无参时为只读 |
-| **可逆 / 有备份** | `/compact` `/rewind` `/restore` `/export` `/init` `/trust-hooks` `/cleanup`(默认预演) | 会改会话或生成文件。`/compact`/`/rewind` 走 Checkpoints,可回退;`/init` 只建目录骨架。`/cleanup` **默认只预演不删** |
+| **只读** | `/help` `/history` `/status` `/usage`(默认/`--detail`) `/todo` `/diff` `/audit` `/doctor` `/mode`(无参)`/effort` `/models` `/mcp` `/theme`(无参)`/tasks` `/sessions`(无参)`/goal status` | 不写任何状态;仅在无参时为只读 |
+| **可逆 / 有备份** | `/compact` `/rewind` `/restore` `/export` `/init` `/trust-hooks` `/cleanup`(默认预演) `/usage --rebuild`(重建派生视图) | 会改会话或生成文件。`/compact`/`/rewind` 走 Checkpoints,可回退;`/init` 只建目录骨架。`/cleanup` **默认只预演不删** |
 | **不可逆** | `/cleanup apply`(真删目录)`/clear`(清空当前会话上下文)`/goal`(设目标后会持续驱动子任务,**会烧 token**)`/theme` `/mode` `/effort` `/model` `/models <名>`(改配置落盘) | 前者删文件不可撤销;后两类不毁数据但会改行为,可能让后续每轮都按新设置跑 |
 
 要点:

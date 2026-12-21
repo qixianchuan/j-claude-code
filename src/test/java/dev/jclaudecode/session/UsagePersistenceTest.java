@@ -1,0 +1,328 @@
+package dev.jclaudecode.session;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.jclaudecode.model.Message;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * 用量持久化守卫测试（spike · workbuddy T1-23 借鉴）。
+ *
+ * <p>四条断言直接对应卡片的四个验收问题：① 反推性（聚合能否精确分解回每一轮）
+ * ② 可重建性（删掉派生文件后能否得到完全一致的结果）③ 压缩存活性（压缩后最早一轮是否还在）
+ * ④ 分列正确性（实测与估算是否始终分列且总数 = 两者之和）。另加"跨进程（resume）后仍一致"。</p>
+ *
+ * <p>被守护的不变量是这条：<b>逐调用原始记录是源，聚合永远是派生</b> ——
+ * 一旦有人为了"只存一个总数"而砍掉原始行，本测试的 ① 会立刻变红。</p>
+ */
+class UsagePersistenceTest {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    /** 一个固定的"某天中午"时间戳（用系统时区换算成日期，避免测试与实现口径不一致）。 */
+    private static final long DAY1 = Instant.parse("2026-10-16T12:00:00Z").toEpochMilli();
+    private static final long DAY2 = DAY1 + 24L * 60 * 60 * 1000;
+
+    @TempDir
+    Path dir;
+
+    private static UsageRecord measured(long in, long out, long ts) {
+        return new UsageRecord(true, in, out, -1, -1, "anthropic", "claude-x", ts);
+    }
+
+    private static UsageRecord estimated(long in, long out, long ts) {
+        return new UsageRecord(false, in, out, -1, -1, "anthropic", "claude-x", ts);
+    }
+
+    private static String dayKey(long ts) {
+        return Instant.ofEpochMilli(ts).atZone(ZoneId.systemDefault()).toLocalDate().toString();
+    }
+
+    private static long sum(JsonNode bucket, String source, String field) {
+        return bucket.path(source).path(field).asLong();
+    }
+
+    // ---------------------------------------------------------------- 验收 4：分列
+
+    /** 实测与估算必须分列累计，且各自轮数正确；总数 = 两者之和。 */
+    @Test
+    void measuredAndEstimatedStaySeparate() throws Exception {
+        Session s = Session.open(dir.resolve("s.jsonl"));
+        s.addUsage(measured(100, 10, DAY1));
+        s.addUsage(measured(200, 20, DAY1));
+        s.addUsage(estimated(300, 30, DAY1));
+
+        JsonNode totals = totalsOf(s);
+        assertEquals(2, sum(totals, UsageRecord.SOURCE_MEASURED, "turns"));
+        assertEquals(1, sum(totals, UsageRecord.SOURCE_ESTIMATED, "turns"));
+        assertEquals(300, sum(totals, UsageRecord.SOURCE_MEASURED, "input"));
+        assertEquals(300, sum(totals, UsageRecord.SOURCE_ESTIMATED, "input"));
+        // 总数 = 两者之和（而不是混算成一个数）
+        assertEquals(600, sum(totals, UsageRecord.SOURCE_MEASURED, "input")
+                + sum(totals, UsageRecord.SOURCE_ESTIMATED, "input"));
+    }
+
+    // ---------------------------------------------------------------- 验收 1：反推性
+
+    /**
+     * 反推性：给定"某天的聚合 token 数"，能否精确反推构成该天的每一轮调用明细？
+     *
+     * <p>这是 WorkBuddy 做不到的那一条（它 db 侧只留按对话请求折叠后的聚合值，
+     * 单条量与总量都差约 10 倍且无法回溯）。本测试的做法是：拿聚合出来的某天数字，
+     * 与"原始记录里属于该天的记录之和"逐项对齐 —— 能对齐即原始粒度未丢。</p>
+     */
+    @Test
+    void aggregateCanBeTracedBackToEachTurn() throws Exception {
+        Session s = Session.open(dir.resolve("s.jsonl"));
+        // 第一天 3 轮、第二天 2 轮，且实测/估算混排
+        s.addUsage(measured(11, 1, DAY1));
+        s.addUsage(estimated(22, 2, DAY1));
+        s.addUsage(measured(33, 3, DAY1));
+        s.addUsage(measured(44, 4, DAY2));
+        s.addUsage(estimated(55, 5, DAY2));
+
+        JsonNode view = UsageLedger.derive(s.usages(), s.transcriptFile(), 1L);
+        JsonNode byDay = view.path("byDay");
+
+        // 从原始记录独立重算"每一天应当是多少"，再与派生视图对账
+        for (String day : List.of(dayKey(DAY1), dayKey(DAY2))) {
+            long expMeasuredIn = 0;
+            long expEstimatedIn = 0;
+            int expMeasuredTurns = 0;
+            for (UsageRecord r : s.usages()) {
+                if (!dayKey(r.epochMillis()).equals(day)) {
+                    continue;
+                }
+                if (r.measured()) {
+                    expMeasuredIn += r.inputTokens();
+                    expMeasuredTurns++;
+                } else {
+                    expEstimatedIn += r.inputTokens();
+                }
+            }
+            JsonNode bucket = byDay.path(day);
+            assertEquals(expMeasuredIn, sum(bucket, UsageRecord.SOURCE_MEASURED, "input"),
+                    "第 " + day + " 天的实测输入必须能由原始逐轮记录精确重算");
+            assertEquals(expEstimatedIn, sum(bucket, UsageRecord.SOURCE_ESTIMATED, "input"),
+                    "第 " + day + " 天的估算输入必须能由原始逐轮记录精确重算");
+            assertEquals(expMeasuredTurns, sum(bucket, UsageRecord.SOURCE_MEASURED, "turns"));
+        }
+
+        // 逐轮明细本身必须还在（这是"能反推"的前提，不是结果）
+        assertEquals(5, s.usages().size(), "原始逐轮记录不得被聚合取代");
+        assertEquals(11, s.usages().get(0).inputTokens(), "最早一轮仍可逐条读出");
+    }
+
+    // ---------------------------------------------------------------- 验收 2：可重建性
+
+    /** 删除派生文件后 rebuild，结果必须与删除前**完全一致**（含头部之外的每个数字）。 */
+    @Test
+    void rebuildAfterDeleteYieldsIdenticalView() throws Exception {
+        Session s = Session.open(dir.resolve("s.jsonl"));
+        s.addUsage(measured(100, 10, DAY1));
+        s.addUsage(estimated(200, 20, DAY2));
+
+        Path usageRoot = dir.resolve("usage");
+        Path file = UsageLedger.rebuild(s, dir.resolve("proj"), usageRoot, 12345L);
+        String first = MAPPER.readTree(Files.readString(file)).path("totals").toString();
+
+        assertTrue(Files.deleteIfExists(file), "前置：派生文件应已生成并可删除");
+        Path again = UsageLedger.rebuild(s, dir.resolve("proj"), usageRoot, 12345L);
+        String second = MAPPER.readTree(Files.readString(again)).path("totals").toString();
+
+        assertEquals(first, second, "删除后重建必须逐字段一致（聚合未丢粒度）");
+    }
+
+    /** 头部自描述：必须指回源转写、标明口径版本 —— 否则读方无法判断缓存能否复用。 */
+    @Test
+    void headerIsSelfDescribing() throws Exception {
+        Session s = Session.open(dir.resolve("s.jsonl"));
+        s.addUsage(measured(1, 1, DAY1));
+        Path file = UsageLedger.rebuild(s, dir.resolve("proj"), dir.resolve("usage"), 999L);
+
+        JsonNode view = MAPPER.readTree(Files.readString(file));
+        assertEquals(UsageLedger.SCHEMA_VERSION, view.path("schemaVersion").asInt());
+        assertEquals(UsageLedger.ALGO, view.path("algo").asText());
+        assertEquals(999L, view.path("derivedAt").asLong());
+        assertEquals(s.transcriptFile().toString(), view.path("derivedFrom").asText(),
+                "derivedFrom 必须指回源转写");
+        assertEquals(1, view.path("sourceRecords").asInt());
+    }
+
+    /** 缓存新鲜度：源转写更新后派生视图应被判为过期（不因"文件已存在"而跳过校验）。 */
+    @Test
+    void staleIsDetectedWhenSourceIsNewer() throws Exception {
+        Path transcript = dir.resolve("s.jsonl");
+        Session s = Session.open(transcript);
+        s.addUsage(measured(1, 1, DAY1));
+        Path file = UsageLedger.rebuild(s, dir.resolve("proj"), dir.resolve("usage"),
+                System.currentTimeMillis());
+        JsonNode view = MAPPER.readTree(Files.readString(file));
+
+        assertFalse(UsageLedger.stale(view, dir.resolve("proj")), "刚重建的应视为新鲜");
+
+        // 源转写被更新（模拟"又跑了一轮"）→ 派生视图必须被判为过期，而不是照旧返回缓存
+        Files.setLastModifiedTime(transcript,
+                java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() + 60_000));
+        assertTrue(UsageLedger.stale(view, dir.resolve("proj")), "源比缓存新时必须判过期");
+
+        // 口径不符也必须判过期（不按旧口径静默解读）
+        ((com.fasterxml.jackson.databind.node.ObjectNode) view).put("algo", "usage-rows/v0");
+        assertTrue(UsageLedger.stale(view, dir.resolve("proj")), "口径不符必须判过期");
+    }
+
+    // ---------------------------------------------------------------- 验收 3：压缩存活性
+
+    /** 压缩会重写整个转写文件 —— 用量行必须活着（这是本机制最容易被漏掉的一环）。 */
+    @Test
+    void usageRowsSurviveCompaction() throws Exception {
+        Path transcript = dir.resolve("s.jsonl");
+        Session s = Session.open(transcript);
+        s.add(Message.userText("第一轮"));
+        s.addUsage(measured(11, 1, DAY1));
+        s.add(Message.userText("第二轮"));
+        s.addUsage(measured(22, 2, DAY1));
+        JsonNode before = UsageLedger.derive(s.usages(), transcript, 0L).path("totals");
+
+        // 压缩：只保留最后一条消息，历史消息行在磁盘上永久丢失
+        s.compact(List.of(Message.userText("保留")), "摘要");
+
+        assertEquals(2, s.usages().size(), "压缩后原始用量记录不得减少");
+        assertEquals(2, countUsageLines(transcript), "压缩后磁盘上必须仍有 2 行 usage");
+        assertEquals(before.toString(),
+                UsageLedger.derive(s.usages(), transcript, 0L).path("totals").toString(),
+                "压缩前后派生数字必须一致（否则就是丢了粒度）");
+        assertEquals(1, s.messages().size(), "前置对照：消息确实被压缩掉了");
+    }
+
+    /** 会话回退同样会重写转写文件 —— 用量行同样必须活着。 */
+    @Test
+    void usageRowsSurviveRewind() throws Exception {
+        Path transcript = dir.resolve("s.jsonl");
+        Session s = Session.open(transcript);
+        s.add(Message.userText("第一轮"));
+        s.addUsage(measured(11, 1, DAY1));
+        s.add(Message.userText("第二轮"));
+        s.addUsage(measured(22, 2, DAY2));
+
+        s.rewindTurns(1);
+
+        assertEquals(2, s.usages().size(), "回退不得丢用量记录（账不是上下文）");
+        assertEquals(2, countUsageLines(transcript));
+    }
+
+    /** /clear 的语义是"清上下文"，不是"清账"：消息清空、用量行保留（本 spike 的有意例外）。 */
+    @Test
+    void clearDropsMessagesButKeepsUsageRows() throws Exception {
+        Path transcript = dir.resolve("s.jsonl");
+        Session s = Session.open(transcript);
+        s.add(Message.userText("第一轮"));
+        s.addUsage(measured(11, 1, DAY1));
+
+        s.reset();
+
+        assertTrue(s.messages().isEmpty(), "reset 后消息应为空");
+        assertEquals(1, s.usages().size(), "reset 后用量记录必须保留");
+        assertEquals(1, countUsageLines(transcript), "磁盘上 usage 行必须保留");
+    }
+
+    // ---------------------------------------------------------------- 跨进程一致性
+
+    /** 进程重启（resume）后：原始行能读回、派生视图仍能算出同一结果。 */
+    @Test
+    void resumeRestoresUsageRowsAndRebuildStaysConsistent() throws Exception {
+        Path transcript = dir.resolve("s.jsonl");
+        Session s = Session.open(transcript);
+        s.add(Message.userText("第一轮"));
+        s.addUsage(measured(100, 10, DAY1));
+        s.addUsage(estimated(200, 20, DAY1));
+        Path usageRoot = dir.resolve("usage");
+        Path file = UsageLedger.rebuild(s, dir.resolve("proj"), usageRoot, 1L);
+        String before = MAPPER.readTree(Files.readString(file)).path("totals").toString();
+
+        // 模拟进程重启：换一个全新 Session 对象从磁盘恢复
+        Session resumed = Session.resume(transcript);
+        assertNotSame(s, resumed);
+        assertEquals(2, resumed.usages().size(), "resume 必须把 usage 行解析回内存列表");
+        assertEquals(100, resumed.usages().get(0).inputTokens());
+        assertEquals(UsageRecord.SOURCE_MEASURED, resumed.usages().get(0).source());
+        assertEquals(UsageRecord.SOURCE_ESTIMATED, resumed.usages().get(1).source());
+        assertNotNull(resumed.usages().get(0).providerId(), "provider 应随行恢复");
+
+        Path again = UsageLedger.rebuild(resumed, dir.resolve("proj"), usageRoot, 2L);
+        assertEquals(before, MAPPER.readTree(Files.readString(again)).path("totals").toString(),
+                "重启后重建的数字必须与重启前一致");
+    }
+
+    /** 未知字段/缺失字段的行不应让 resume 崩（转写可能来自更早的版本）。 */
+    @Test
+    void resumeToleratesPartialUsageLine() throws Exception {
+        Path transcript = dir.resolve("s.jsonl");
+        Files.writeString(transcript, """
+                {"type":"usage","source":"measured","input":7,"ts":1}
+                """);
+        Session resumed = Session.resume(transcript);
+        assertEquals(1, resumed.usages().size());
+        assertEquals(7, resumed.usages().get(0).inputTokens());
+        assertEquals(-1, resumed.usages().get(0).outputTokens(), "缺失字段按未知(-1)处理，不冒充当 0");
+        assertEquals(-1, resumed.usages().get(0).cacheReadTokens());
+    }
+
+    /** 缺失 source 字段时不能冒充"供应商实测"，按估算记录处理。 */
+    @Test
+    void missingSourceDefaultsToEstimatedNotMeasured() throws Exception {
+        Path transcript = dir.resolve("s.jsonl");
+        Files.writeString(transcript, "{\"type\":\"usage\",\"input\":5,\"ts\":1}\n");
+        Session resumed = Session.resume(transcript);
+        assertEquals(1, resumed.usages().size());
+        assertFalse(resumed.usages().get(0).measured(), "缺 source 不得默认视为实测");
+        assertEquals(UsageRecord.SOURCE_ESTIMATED, resumed.usages().get(0).source());
+    }
+
+    /** 派生视图头部损坏/源缺失/非法路径时按"需重建"处理，不抛异常也不声称新鲜。 */
+    @Test
+    void staleTreatsUnusableSourceHintAsStale() throws Exception {
+        Session s = Session.open(dir.resolve("s.jsonl"));
+        s.addUsage(measured(1, 1, DAY1));
+        com.fasterxml.jackson.databind.node.ObjectNode view =
+                UsageLedger.derive(s.usages(), s.transcriptFile(), 1L);
+        view.put("derivedFrom", "bad" + (char) 0 + "path");
+        assertTrue(UsageLedger.stale(view, dir), "非法 derivedFrom 应判过期");
+        view.put("derivedFrom", dir.resolve("missing.jsonl").toString());
+        assertTrue(UsageLedger.stale(view, dir), "源文件缺失应判过期");
+        view.put("derivedFrom", "   ");
+        assertTrue(UsageLedger.stale(view, dir), "空 derivedFrom 应判过期");
+    }
+
+    // ---------------------------------------------------------------- 工具
+
+    /** 数一数磁盘上有多少行 {@code type=usage}。 */
+    private static int countUsageLines(Path transcript) throws IOException {
+        int n = 0;
+        for (String line : Files.readAllLines(transcript)) {
+            if (line.contains("\"type\":\"usage\"")) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /** 小工具：直接对给定记录算一遍派生视图的 totals。 */
+    private static JsonNode totalsOf(Session s) {
+        return UsageLedger.derive(s.usages(), s.transcriptFile(), 0L).path("totals");
+    }
+}

@@ -37,7 +37,7 @@ class SlashCommandsTest {
     @Test
     void exactOnlyCommandsRejectTrailingArgs() {
         for (String invocation : List.of(
-                "/help x", "/usage x", "/status x", "/todo x", "/mcp x", "/clear x",
+                "/help x", "/status x", "/todo x", "/mcp x", "/clear x",
                 "/init x", "/plan x", "/exit x", "/quit x", "/history x")) {
             assertNull(SlashCommands.parse(invocation), "无参命令不应接受参数: " + invocation);
         }

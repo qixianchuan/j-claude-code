@@ -808,9 +808,11 @@ public final class Fullscreen implements AutoCloseable {
      * 斜杠命令分支:if (text.equals("/usage")) {
      */
     private boolean hUsage(String text) {
-        // §2.8 第三阶段：用量摘要统一在 cli.SlashHandlers.usage
+        // /usage 摘要与 --detail [all] / --rebuild 统一在 cli.SlashHandlers.usage（TUI 取单行 notice）
+        String arg = text.equals("/usage") ? "" : text.substring("/usage ".length()).strip();
+        dev.jclaudecode.session.Session s = loop == null ? session : loop.session();
         state.notice = dev.jclaudecode.cli.SlashHandlers.usage(
-                loop == null ? null : loop.usageTracker()).notice();
+                loop == null ? null : loop.usageTracker(), s, cwd, arg).notice();
         dirty.set(true);
         return true;
     }

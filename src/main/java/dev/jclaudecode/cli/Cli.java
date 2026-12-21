@@ -1323,8 +1323,10 @@ public final class Cli {
                     continue;
                 }
                 if ("/usage".equals(cmd)) {
-                    // §2.8 第三阶段：REPL/TUI 共用 SlashHandlers.usage
-                    SlashHandlers.usage(loop.usageTracker()).printFull(out);
+                    // 用量摘要 + 逐调用账本子命令（--detail [all] / --rebuild），REPL/TUI 共用
+                    String usageArg = input.equals("/usage") ? ""
+                            : input.substring("/usage ".length()).strip();
+                    SlashHandlers.usage(loop.usageTracker(), loop.session(), cwd, usageArg).printFull(out);
                     continue;
                 }
                 if ("/audit".equals(cmd)) {
@@ -1719,6 +1721,12 @@ public final class Cli {
     /** @see CliReports#usageNotice(dev.jclaudecode.llm.UsageTracker) */
     public static String usageNotice(dev.jclaudecode.llm.UsageTracker tracker) {
         return CliReports.usageNotice(tracker);
+    }
+
+    /** @see CliReports#usageCommand(String, Session, dev.jclaudecode.llm.UsageTracker, Path) */
+    static String handleUsage(String arg, Session session,
+                              dev.jclaudecode.llm.UsageTracker tracker, Path cwd) {
+        return CliReports.usageCommand(arg, session, tracker, cwd);
     }
 
     /** @see CliReports#parseLongOr(String, long) */

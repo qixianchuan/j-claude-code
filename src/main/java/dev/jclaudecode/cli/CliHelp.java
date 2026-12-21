@@ -52,7 +52,7 @@ final class CliHelp {
         out.println("  /status  状态一览(provider/model、权限模式、会话、上下文占用)");
         out.println("  /doctor  环境自检(配置根/模型来源/密钥掩码/设置与 hooks 各层/扩展清单/MCP/会话);/doctor net 追加端点连通性");
         out.println("  输入里的 @shot.png 或 @img:路径 会作为图片附件发给模型(白名单 png/jpg/jpeg/gif/webp,单张≤5MB,单条≤4张)");
-        out.println("  /usage   本会话用量与成本(实测/估算分列;成本需配 JCC_PRICE_*_PER_MTOK)");
+        out.println("  /usage   本会话用量与成本(实测/估算分列;成本需配 JCC_PRICE_*_PER_MTOK;--detail [all] 逐调用记录 / --rebuild 重建派生视图)");
         out.println("  /audit [N] [ALLOWED|ASK|DENIED] 查看权限审计日志最近条目(默认 20 条,新→旧)");
         out.println("  /mcp     MCP 连接面板(每 server 状态/清单规模/最近调用延迟/最近错误;TUI 端为精简版)");
         out.println("  /mode [模式] 查看/切换权限模式: default | acceptEdits(编辑免确认) | sandbox(只读+区内写)");

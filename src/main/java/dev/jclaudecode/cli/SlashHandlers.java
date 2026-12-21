@@ -147,12 +147,35 @@ public final class SlashHandlers {
         return SlashOutput.of(full, Cli.historyNotice(recent));
     }
 
-    /** /usage：REPL 多行用量明细，TUI 单行摘要；无 tracker 时给既有降级提示。 */
+    /** /usage 旧入口（无会话上下文时保持既有摘要；供 TUI 降级与既有测试使用）。 */
     public static SlashOutput usage(UsageTracker tracker) {
         if (tracker == null) {
             return SlashOutput.same("(尚无用量 —— 先运行一个任务)");
         }
         return SlashOutput.of(tracker.summary(), Cli.usageNotice(tracker));
+    }
+
+    /**
+     * /usage 带子命令入口（REPL/TUI 共用）：默认摘要+派生状态、{@code --detail [all]}、
+     * {@code --rebuild}；REPL 取 full 多行输出，TUI 取 notice 单行摘要。
+     */
+    public static SlashOutput usage(UsageTracker tracker, Session session, Path cwd, String arg) {
+        String full = CliReports.usageCommand(arg, session, tracker, cwd);
+        String mode = arg == null ? "" : arg.strip();
+        String notice;
+        if (mode.isEmpty()) {
+            notice = tracker == null ? "(尚无用量 —— 先运行一个任务)" : Cli.usageNotice(tracker);
+        } else if ("--detail".equals(mode) || "--detail all".equals(mode)) {
+            int n = session == null ? 0 : session.usages().size();
+            notice = n == 0 ? "本会话暂无逐调用用量记录"
+                    : "逐调用用量: " + n + " 轮(详情见 REPL /usage --detail)";
+        } else if ("--rebuild".equals(mode)) {
+            int nl = full.indexOf('\n');
+            notice = nl >= 0 ? full.substring(0, nl) : full;
+        } else {
+            notice = "用法: /usage [--detail [all] | --rebuild]";
+        }
+        return SlashOutput.of(full, notice);
     }
 
     /** /mode：权限模式查询/切换（双端同一单行文案）。 */

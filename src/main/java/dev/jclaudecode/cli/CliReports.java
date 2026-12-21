@@ -1,9 +1,12 @@
 package dev.jclaudecode.cli;
 
 import dev.jclaudecode.llm.ChatProvider;
+import dev.jclaudecode.llm.UsageTracker;
 import dev.jclaudecode.mcp.McpClient;
 import dev.jclaudecode.mcp.McpTool;
 import dev.jclaudecode.session.Session;
+import dev.jclaudecode.session.UsageLedger;
+import dev.jclaudecode.session.UsageRecord;
 import dev.jclaudecode.tool.PermissionGate;
 import dev.jclaudecode.tool.ToolRegistry;
 
@@ -703,4 +706,105 @@ final class CliReports {
                 "theme: " + theme);
     }
 
+    /** {@code --detail} 默认展示的最近条数（完整列表用 {@code --detail all}）。 */
+    static final int USAGE_DETAIL_LIMIT = 20;
+
+    /**
+     * {@code /usage [--detail [all] | --rebuild]} 的统一输出体（逐调用用量账本）。
+     *
+     * <p>默认档读内存累计器 + 原始记录条数/派生视图状态；{@code --detail} 读转写里的逐调用
+     * 原始记录；{@code --rebuild} 从原始记录重建派生聚合视图。无 tracker 且无参数时保持既有降级文案。
+     */
+    public static String usageCommand(String arg, Session session, UsageTracker tracker, Path cwd) {
+        String mode = arg == null ? "" : arg.strip();
+        if (mode.isEmpty()) {
+            if (tracker == null && session == null) {
+                return "(尚无用量 —— 先运行一个任务)";
+            }
+            return usageSummary(tracker, session, cwd);
+        }
+        if ("--detail".equals(mode) || "--detail all".equals(mode)) {
+            return usageDetail(session, "--detail all".equals(mode));
+        }
+        if ("--rebuild".equals(mode)) {
+            return usageRebuild(session, cwd);
+        }
+        return "用法: /usage [--detail [all] | --rebuild]\n"
+                + "  /usage                本会话用量摘要 + 派生视图状态\n"
+                + "  /usage --detail       逐调用原始记录(最近 " + USAGE_DETAIL_LIMIT + " 条)\n"
+                + "  /usage --detail all   逐调用原始记录(全部)\n"
+                + "  /usage --rebuild      由原始记录重建派生聚合视图(删除后可用)";
+    }
+
+    /** 摘要：内存累计器 + 原始记录条数 + 派生视图新鲜度。 */
+    private static String usageSummary(UsageTracker tracker, Session session, Path cwd) {
+        StringBuilder sb = new StringBuilder(tracker == null ? "(尚无用量 —— 先运行一个任务)" : tracker.summary());
+        int records = session == null ? 0 : session.usages().size();
+        sb.append('\n').append("明细: 转写内 ").append(records).append(" 条逐调用原始记录");
+        if (cwd != null) {
+            Path file = UsageLedger.fileFor(cwd);
+            com.fasterxml.jackson.databind.JsonNode view = UsageLedger.loadFile(file);
+            if (view == null) {
+                sb.append(" · 派生视图未生成(/usage --rebuild)");
+            } else if (UsageLedger.stale(view, cwd)) {
+                sb.append(" · 派生视图已过期(/usage --rebuild)");
+            } else {
+                sb.append(" · 派生视图 ").append(file.getFileName())
+                        .append("(源 ").append(view.path("sourceRecords").asInt()).append(" 条)");
+            }
+        }
+        return sb.toString();
+    }
+
+    /** 逐调用原始记录（这是"可回溯到某一轮"的落点）。 */
+    private static String usageDetail(Session session, boolean all) {
+        java.util.List<UsageRecord> records = session == null
+                ? java.util.List.of() : session.usages();
+        if (records.isEmpty()) {
+            return "本会话暂无逐调用用量记录(供应商未回 usage 的轮次会记为估算)";
+        }
+        int from = all ? 0 : Math.max(0, records.size() - USAGE_DETAIL_LIMIT);
+        StringBuilder sb = new StringBuilder("逐调用用量(").append(records.size())
+                .append(" 轮;m=实测 / e=估算)");
+        for (int i = from; i < records.size(); i++) {
+            UsageRecord r = records.get(i);
+            sb.append('\n').append(String.format(java.util.Locale.ROOT, "  #%d %s in=%d out=%d",
+                    i + 1, r.measured() ? "m" : "e", r.inputTokens(), r.outputTokens()));
+            if (r.cacheReadTokens() >= 0 || r.cacheCreationTokens() >= 0) {
+                sb.append(" cache=").append(Math.max(0, r.cacheReadTokens()))
+                        .append('/').append(Math.max(0, r.cacheCreationTokens()));
+            }
+            if (r.providerId() != null && !r.providerId().isBlank()) {
+                sb.append(" @").append(r.providerId());
+            }
+            if (r.modelId() != null && !r.modelId().isBlank()) {
+                sb.append('/').append(r.modelId());
+            }
+        }
+        if (!all && from > 0) {
+            sb.append('\n').append("(仅显示最近 ").append(USAGE_DETAIL_LIMIT)
+                    .append(" 条;更早的用 /usage --detail all,完整原文见 ")
+                    .append(session.transcriptFile().getFileName()).append(')');
+        }
+        return sb.toString();
+    }
+
+    /** 由原始记录重建派生聚合视图。 */
+    private static String usageRebuild(Session session, Path cwd) {
+        if (cwd == null) {
+            return "重建失败: 缺少项目目录";
+        }
+        try {
+            Path file = UsageLedger.rebuild(session, cwd);
+            com.fasterxml.jackson.databind.JsonNode view = UsageLedger.loadFile(file);
+            com.fasterxml.jackson.databind.JsonNode totals = view == null ? null : view.path("totals");
+            long measured = totals == null ? 0 : totals.path("measured").path("turns").asLong();
+            long estimated = totals == null ? 0 : totals.path("estimated").path("turns").asLong();
+            return "已重建派生视图: " + file
+                    + "\n  源记录 " + (view == null ? 0 : view.path("sourceRecords").asInt())
+                    + " 条 · 实测 " + measured + " 轮 / 估算 " + estimated + " 轮";
+        } catch (IOException e) {
+            return "重建失败: " + e.getMessage();
+        }
+    }
 }

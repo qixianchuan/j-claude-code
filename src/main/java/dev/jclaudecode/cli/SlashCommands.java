@@ -82,7 +82,7 @@ public final class SlashCommands {
             new Entry("/restore", List.of(), Args.ANY),
             new Entry("/export", List.of(), Args.ANY),
             new Entry("/history", List.of(), Args.NONE),
-            new Entry("/usage", List.of(), Args.NONE),
+            new Entry("/usage", List.of(), Args.ANY),
             new Entry("/status", List.of(), Args.NONE),
             new Entry("/mode", List.of(), Args.ANY),
             new Entry("/plan", List.of(), Args.NONE),

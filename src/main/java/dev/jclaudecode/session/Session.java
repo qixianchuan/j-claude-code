@@ -78,7 +78,15 @@ public final class Session {
     private final Path transcriptFile;
     private final List<Message> messages = new ArrayList<>();
     private final List<CompactionRecord> compactions = new ArrayList<>();
-    /** 转写的完整文本行(compaction 行 + 消息行),追加后整体重写落盘(不含 session_meta 头)。 */
+    /**
+     * 逐调用用量记录(spike · workbuddy T1-23 借鉴:原始粒度先行)。
+     *
+     * <p>与 {@code compactions} 一样是"结构性"数据 —— 压缩/回退/清空重建转写时必须一并
+     * 重发,否则被压缩掉的历史里那些用量就永久丢了(聚合视图再也无法反推)。
+     * 这是一条<b>必须显式维护</b>的不变量:每次 {@code transcript} 重建都要带上它。</p>
+     */
+    private final List<UsageRecord> usages = new ArrayList<>();
+    /** 转写的完整文本行(compaction 行 + usage 行 + 消息行),追加后整体重写落盘(不含 session_meta 头)。 */
     private final List<String> transcript = new ArrayList<>();
     /** session_meta 首行(JSON 文本):provider/model/createdAt,resume 恢复模型用(notes/14 D3)。 */
     private String meta;
@@ -172,6 +180,13 @@ public final class Session {
                         session.compactions.add(new CompactionRecord(
                                 node.path("summary").asText(""),
                                 node.path("preservedMessages").asInt(0)));
+                        session.transcript.add(trimmed);
+                        continue;
+                    }
+                    if ("usage".equals(type)) {
+                        // 逐调用用量行:必须解析进 usages,否则压缩重建转写时会被丢掉
+                        // (未知 type 的行走下面的"保留原文"分支,但那条路不会重发)
+                        session.usages.add(UsageRecord.fromJson(node));
                         session.transcript.add(trimmed);
                         continue;
                     }
@@ -413,6 +428,60 @@ public final class Session {
     }
 
     /**
+     * 追加一条逐调用用量记录（spike · workbuddy T1-23 借鉴）。
+     *
+     * <p><b>为什么写在会话转写上而不是另开一个文件</b>：与消息同文件才能保证"顺序与因果关系"
+     * 存在同一处 —— 回看"哪一轮调用异常"时能直接对应到那一轮的消息。派生聚合视图另存
+     * （见 {@link UsageLedger}），但它永远是本记录的派生，删掉可重建。</p>
+     *
+     * <p><b>落盘策略与 {@link #add(Message)} 完全一致</b>：先入内存再落盘，能 O(1) 追加就
+     * 追加、否则全量原子重写。因此"进程死在单行 write 中间"的容错口径也一致
+     * （resume 对坏行跳过+警告）。</p>
+     *
+     * <p><b>失败行为</b>：写盘失败抛 {@link IOException}，但记录已进内存、不回滚。
+     * 调用方（{@code AgentLoop}）应把计量落盘失败当作"非致命"处理 ——
+     * 计量失败不该打断用户正在做的任务。</p>
+     *
+     * @param record 待追加的用量记录；{@code null} 直接忽略
+     * @throws IOException 序列化或写盘失败
+     */
+    public synchronized void addUsage(UsageRecord record) throws IOException {
+        if (record == null) {
+            return;
+        }
+        usages.add(record);
+        transcript.add(MAPPER.writeValueAsString(usageNode(record)));
+        flushTranscript();
+    }
+
+    /**
+     * 用量记录 → JSONL 的一行。
+     *
+     * <p>{@code type=usage} 让它与 {@code session_meta} / {@code compaction} / 消息行
+     * 在同一份转写里可区分；字段名与 {@link UsageRecord} 对齐。</p>
+     *
+     * @param record 一条用量记录
+     * @return 该行的 JSON 节点
+     */
+    static ObjectNode usageNode(UsageRecord record) {
+        ObjectNode node = MAPPER.createObjectNode();
+        node.put("type", "usage");
+        node.put("source", record.source());
+        node.put("input", record.inputTokens());
+        node.put("output", record.outputTokens());
+        node.put("cacheRead", record.cacheReadTokens());
+        node.put("cacheCreation", record.cacheCreationTokens());
+        if (record.providerId() != null && !record.providerId().isBlank()) {
+            node.put("provider", record.providerId());
+        }
+        if (record.modelId() != null && !record.modelId().isBlank()) {
+            node.put("model", record.modelId());
+        }
+        node.put("ts", record.epochMillis());
+        return node;
+    }
+
+    /**
      * 清空会话(/clear,notes/304 D1,round 368):消息、转写行、压缩点全部清零并同步
      * 重写转写文件(文件保留、meta 行保留,JSONL 仍有效);压缩点随之丢弃——与 compact
      * 一样是"磁盘上永久丢失"的不可逆操作,由调用方负责向用户确认/提示。
@@ -420,14 +489,39 @@ public final class Session {
      * <p>与 {@link #compact(List, String)} 的差异:不保留任何消息、不追加压缩点行;
      * reset 后会话回到"空会话"状态,可继续 {@link #add(Message)} 正常落盘。
      *
+     * <p><b>spike 起的一处有意例外(T1-23)</b>:逐调用<b>用量行不清</b>。理由是
+     * {@code /clear} 的语义是"清上下文"而不是"清账" —— 若连计量一起丢掉,派生聚合视图
+     * 就再也无法反推原始粒度(本 spike 要避免的正是这个)。因此本方法的"清空"范围是
+     * 消息 + 压缩点 + 消息/压缩行,<b>不含</b> {@link #usages()}。</p>
+     *
      * @throws IOException 转写文件重写失败(目录被删、磁盘满、无写权限等)
      */
     public synchronized void reset() throws IOException {
         messages.clear();
         compactions.clear();
         transcript.clear();
+        // spike(T1-23):usage 行**不清** —— /clear 的语义是"清上下文",不是"清账"。
+        // 计量是"这个会话花了多少"的事实记录,连它一起丢掉就等于让派生聚合视图无法反推
+        // (正是本 spike 要避免的"粒度不可逆丢失")。压缩点保持既有语义(随消息一起丢弃)。
+        appendUsageLines();
         markLedgerUnknown(); // R515:结构性变更,强制全量重写
         flushTranscript();
+    }
+
+    /**
+     * 把内存里的用量记录按原顺序重发到 {@code transcript}（spike · T1-23）。
+     *
+     * <p>每次结构性重建转写时都必须调用它 —— 这是本机制最容易被漏掉的一环：
+     * {@code compact} / {@code rewindTurns} / {@code reset} 三处都会
+     * {@code transcript.clear()} 后按"内存列表"重建，只要少了一处，那次重建之后
+     * 被压缩掉的轮次里那些用量就永久丢了，而文件看起来仍然"正常"。</p>
+     *
+     * @throws IOException 序列化失败（{@code JsonProcessingException} 是其子类）
+     */
+    private void appendUsageLines() throws IOException {
+        for (UsageRecord record : usages) {
+            transcript.add(MAPPER.writeValueAsString(usageNode(record)));
+        }
     }
 
     /**
@@ -470,6 +564,7 @@ public final class Session {
         int removed = messages.size() - anchor;
         messages.subList(anchor, messages.size()).clear();
         transcript.clear();
+        appendUsageLines();
         for (CompactionRecord record : compactions) {
             transcript.add(MAPPER.writeValueAsString(compactionNode(record)));
         }
@@ -519,6 +614,7 @@ public final class Session {
         messages.addAll(preserved);
         compactions.add(new CompactionRecord(summary, preserved.size()));
         transcript.clear();
+        appendUsageLines();
         for (CompactionRecord record : compactions) {
             transcript.add(MAPPER.writeValueAsString(compactionNode(record)));
         }
@@ -1075,6 +1171,18 @@ public final class Session {
      */
     public List<CompactionRecord> compactions() {
         return Collections.unmodifiableList(compactions);
+    }
+
+    /**
+     * 逐调用用量记录（按产生顺序，spike · T1-23）。
+     *
+     * <p>这是"计量"的<b>原始粒度</b>来源：派生聚合视图（{@link UsageLedger}）由它算出，
+     * 且必须随时可由它重建 —— 不要在本方法之外另行维护聚合值。</p>
+     *
+     * @return 不可修改视图;无记录时为空列表(永不返回 {@code null})
+     */
+    public List<UsageRecord> usages() {
+        return Collections.unmodifiableList(usages);
     }
 
     /**

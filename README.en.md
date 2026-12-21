@@ -9,7 +9,7 @@ it works inside your local repository and autonomously loops over
 "reason → call tools → observe results" to read code, make precise edits,
 and run commands/tests for you.
 
-> **Status**: v0.9 · 0.9.0 · 2875 tests (2871 passing / 4 skipped) · 430 study notes ·
+> **Status**: v0.9 · 0.9.0 · 2893 tests (2889 passing / 4 skipped) · 430 study notes ·
 > native exe 57.4MB (0.5.0 build, hot start 47-70ms)
 >
 > This is a **docs-first, learning-driven** project: requirements in the
@@ -141,7 +141,7 @@ cd j-claude-code
 # Build the JAR (shaded, ~5.30MB; measured 5,296,585 B)
 ./mvnw -q -DskipTests package
 
-# Run tests (2875 cases, 4 skipped)
+# Run tests (2893 cases, 4 skipped)
 ./mvnw test
 ```
 
@@ -244,7 +244,7 @@ a local JSON Schema).
 | `/rewind` | `/rewind [N]` | Rewind the last N user turns and all their artifacts (default 1; irreversible; whole tool_use/tool_result chains) |
 | `/goal` | `/goal <condition>` | Start continuous execution (default cap 10 iterations; `/goal status\|pause\|resume\|stop` to control — control commands stay available while it runs; `JCC_GOAL_VALIDATE_CMD` for an objective validation command) |
 | `/status` | `/status` | Status overview (provider/model, permission mode, session, context usage; goal progress when active) |
-| `/usage` | `/usage` | Session usage & cost (measured/estimated split; costs need `JCC_PRICE_*_PER_MTOK`) |
+| `/usage` | `/usage [--detail [all] \| --rebuild]` | Session usage & cost (measured/estimated split; costs need `JCC_PRICE_*_PER_MTOK`); per-call records persist in the session transcript, `--detail [all]` lists them and `--rebuild` regenerates the derived ledger view |
 | `/mode` | `/mode [mode]` | Permission mode: `default` / `acceptEdits` (edits auto-approved, Bash still asks) / `sandbox` (read-only + workspace writes) |
 | `/plan` | `/plan` | Enter/exit plan mode (read-only exploration) |
 | `/theme` | `/theme [plain\|default]` | Switch theme and persist it to `.jclaudecode/settings.json` (works in both REPL and TUI; TUI applies immediately) |
@@ -445,7 +445,7 @@ Default on real tty:
 
 ### Coverage is not verification
 
-All 2875 tests run green (2871 passing, 4 skipped) and the JaCoCo gate enforces BUNDLE ≥75% (89.4% instruction coverage), yet the
+All 2893 tests run green (2889 passing, 4 skipped) and the JaCoCo gate enforces BUNDLE ≥75% (89.4% instruction coverage), yet the
 2026-10-01 review still found a defect that left **every** Anthropic streaming
 tool call without its arguments (`e305787`).
 
@@ -639,7 +639,7 @@ Layered details, data flow and key invariants: [docs/ARCHITECTURE.md](docs/ARCHI
 
 ## Roadmap
 
-- **v0.9 (current)**: post-0.8.0 quality closure (batches 26-63): graceful `--serve` shutdown, zero `-Xlint:all` warnings, single-source slash-command routing plus output-slot/shared-handler abstraction for 26 commands and the first `Cli` split steps (help text, `--serve`/`--resume` wiring and report/trust/session/status helpers moved out), test/mutation hardening, and layered docs governance (2875 tests / 89.4% instruction coverage)
+- **v0.9 (current)**: post-0.8.0 quality closure (batches 26-64): graceful `--serve` shutdown, zero `-Xlint:all` warnings, single-source slash-command routing plus output-slot/shared-handler abstraction for 26 commands and the first `Cli` split steps (help text, `--serve`/`--resume` wiring and report/trust/session/status helpers moved out), a persisted usage ledger (per-call `usage` records plus `/usage --detail/--rebuild` derived views), test/mutation hardening, and layered docs governance (2893 tests / 89.4% instruction coverage)
 - **v0.8**: v0.7 feature surface plus 25 batches of staged code review (all code-review technical items closed)
 - **v0.7**: ✅ fullscreen TUI ✅ GraalVM native build ✅ MCP (stdio/HTTP, dynamic tools/list_changed) ✅ MCP resources/prompts ✅ plan mode ✅ parallel tools ✅ error auto-retry ✅ mid-run steering ✅ /rewind ✅ /goal continuous execution ✅ task sub-agents (serial/parallel/custom roles) ✅ skills & custom commands ✅ long-term memory ✅ lifecycle hooks (six events, project-level requires /trust-hooks) ✅ file checkpoints /restore ✅ image input ✅ WebSearch/WebFetch ✅ Todo ✅ background Bash ✅ model discovery ✅ OAuth state CSRF ✅ headless 3 formats + --continue + --json-schema ✅ --serve HTTP SSE
 - **Next**: TUI polish (model panel, goal progress deepening) / packaging & signing / MCP push consumption (server-initiated requests) / dogfooding pass on restored API account
