@@ -27,7 +27,7 @@ class AgentRolesWhitelistTest {
         Files.writeString(agents.resolve("dev.md"),
                 "---\nname: dev\ndescription: 开发型\ntools: read, grep\n---\n角色正文");
 
-        List<AgentRoles.Role> roles = AgentRoles.load(dir);
+        List<AgentRoles.Role> roles = AgentRoles.loadWithHome(dir, Skills.homeDir());
         AgentRoles.Role dev = AgentRoles.resolveRole(roles, "dev");
         assertNotNull(dev, "自定义角色应被解析");
         assertNotNull(dev.allowedTools(), "tools: 应解析进白名单");

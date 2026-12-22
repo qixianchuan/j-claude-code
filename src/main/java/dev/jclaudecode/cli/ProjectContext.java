@@ -46,7 +46,7 @@ public final class ProjectContext {
      * @return 组合好的约定段;两层都不存在时返回 null(调用方跳过注入,与 Skills 同口径)
      */
     public static String bootSection(Path cwd) {
-        return bootSection(cwd, dev.jclaudecode.JccPaths.globalAssetDir());
+        return bootSectionTrusted(cwd, dev.jclaudecode.JccPaths.globalAssetDir());
     }
 
     /**
@@ -67,6 +67,52 @@ public final class ProjectContext {
             files.add(project);
         }
         return sectionFor(files);
+    }
+
+    /** 生产入口：全局 + 已授权项目根 JCC.md；未授权项目文件跳过。 */
+    private static String bootSectionTrusted(Path cwd, Path globalDir) {
+        List<Path> files = new ArrayList<>();
+        Path global = globalDir.resolve(FILE_NAME);
+        if (Files.isRegularFile(global)) {
+            files.add(global);
+        }
+        Path project = cwd.resolve(FILE_NAME);
+        if (Files.isRegularFile(project)
+                && dev.jclaudecode.tool.ProjectTrust.isPromptFileTrusted(project)) {
+            files.add(project);
+        }
+        return sectionFor(files);
+    }
+
+    /**
+     * 生产入口：按项目提示词信任门过滤子目录 JCC.md（未授权文件不注入、不占用 seen）。
+     *
+     * @param cwd     项目工作目录
+     * @param touched 被 Read 触达的文件
+     * @param seen    会话级已注入集合
+     * @return 新发现的约定段；无新发现/未授权返回 null
+     */
+    public static String subdirectorySectionTrusted(Path cwd, Path touched, Set<Path> seen) {
+        if (touched == null) {
+            return null;
+        }
+        Path normalized = touched.toAbsolutePath().normalize();
+        Path root = cwd.toAbsolutePath().normalize();
+        if (!normalized.startsWith(root) || normalized.equals(root)) {
+            return null;
+        }
+        List<Path> found = new ArrayList<>();
+        Path dir = normalized.getParent();
+        while (dir != null && !dir.equals(root)) {
+            Path convention = dir.resolve(FILE_NAME);
+            if (Files.isRegularFile(convention)
+                    && dev.jclaudecode.tool.ProjectTrust.isPromptFileTrusted(convention)
+                    && seen.add(convention)) {
+                found.add(convention);
+            }
+            dir = dir.getParent();
+        }
+        return sectionFor(found);
     }
 
     /**

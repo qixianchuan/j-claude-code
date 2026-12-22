@@ -94,7 +94,7 @@ public final class AgentRoles {
      * @return 角色列表(至少含内置 explore,永不为 null)
      */
     public static List<Role> load(Path cwd) {
-        return loadWithHome(cwd, Skills.homeDir());
+        return loadTrusted(cwd, Skills.homeDir());
     }
 
     /** 测试接缝:显式注入全局根目录(生产路径 {@link Skills#homeDir()})。 */
@@ -104,6 +104,21 @@ public final class AgentRoles {
         merged.put(BUILTIN, new Role(BUILTIN, BUILTIN_DESCRIPTION, null, ""));
         merge(merged, loadDir(globalHome.resolve("agents")));
         merge(merged, loadDir(dev.jclaudecode.JccPaths.projectAssetDir(cwd).resolve("agents")));
+        List<Role> list = new ArrayList<>(merged.values());
+        list.sort(Comparator.comparing(Role::name));
+        return list;
+    }
+
+    /** 生产入口：加载全局角色 + 已授权项目级角色（未授权项目文件逐文件跳过）。 */
+    private static List<Role> loadTrusted(Path cwd, Path globalHome) {
+        Map<String, Role> merged = new LinkedHashMap<>();
+        merged.put(BUILTIN, new Role(BUILTIN, BUILTIN_DESCRIPTION, null, ""));
+        merge(merged, loadDir(globalHome.resolve("agents")));
+        for (Role r : loadDir(dev.jclaudecode.JccPaths.projectAssetDir(cwd).resolve("agents"))) {
+            if (r.file() != null && dev.jclaudecode.tool.ProjectTrust.isPromptFileTrusted(r.file())) {
+                merged.put(r.name(), r);
+            }
+        }
         List<Role> list = new ArrayList<>(merged.values());
         list.sort(Comparator.comparing(Role::name));
         return list;
@@ -262,7 +277,7 @@ public final class AgentRoles {
      * <b>无自定义角色时返回 null</b>(内置 explore 已由 task 工具描述覆盖,不重复注入)。
      */
     public static String roleSection(Path cwd) {
-        return roleSectionWithHome(cwd, Skills.homeDir());
+        return sectionFor(load(cwd));
     }
 
     /** 测试接缝:显式注入全局根目录。 */

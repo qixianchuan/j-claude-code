@@ -1,5 +1,6 @@
 package dev.jclaudecode.tui;
 
+import dev.jclaudecode.TestPromptTrust;
 import dev.jclaudecode.TestProvider;
 import dev.jclaudecode.llm.AssistantTurn;
 import dev.jclaudecode.llm.ChatProvider;
@@ -378,8 +379,12 @@ class BranchNoticeIntegrationTest {
         Path cmdDir = Files.createDirectories(dir.resolve(".jclaudecode").resolve("commands"));
         Files.writeString(cmdDir.resolve("hello.md"), "自定义命令正文");
 
+        Path trustFile = dir.resolve("test-trust.json");
+        String previousTrust = TestPromptTrust.install(trustFile);
+        TestPromptTrust.trust(dir, trustFile);
         app.stateForTest().input = "/hello 参数";
         app.submit();
+        TestPromptTrust.restore(previousTrust);
 
         assertTrue(provider.called.await(2, TimeUnit.SECONDS),
                 "TUI 自定义命令应展开并启动一轮");

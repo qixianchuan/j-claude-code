@@ -1,6 +1,6 @@
 # jClaudeCode 使用文档
 
-> 版本:v0.9(0.9.0,0.8.0 后发布后质量收口 + 斜杠命令路由单一来源与输出槽/共享 handler 抽象 + 第 28~66 批测试/变异补强、文档分层治理(2026-12-21);全量功能清单见 README 状态行)
+> 版本:v0.9(0.9.0,0.8.0 后发布后质量收口 + 斜杠命令路由单一来源与输出槽/共享 handler 抽象 + 第 28~67 批测试/变异补强、文档分层治理(2026-12-21);全量功能清单见 README 状态行)
 > 更新时间:2026-12-21
 
 ## 环境要求
@@ -256,6 +256,7 @@ java -jar target/jcc.jar --dangerously-skip-permissions
 | `JCC_HTTP_TOKEN` | 未设置 | Headless HTTP 服务鉴权 token |
 | `JCC_TRUST_PROJECT_HOOKS` | 未设置 | 非交互信任项目 hooks:1=信任 |
 | `JCC_TRUST_PROJECT_MCP` | 未设置 | 非交互信任项目 MCP:1=信任 |
+| `JCC_TRUST_PROJECT_PROMPTS` | 未设置 | 非交互信任项目提示词(JCC.md/skills/commands/agents/systemAppend):1=信任 |
 | `JCC_WEBFETCH_ALLOW_PRIVATE` | 关 | 允许 WebFetch 抓环回/私网:1=允许 |
 | `JCC_WEBSEARCH_BASE_URL` | DuckDuckGo | WebSearch 自建端点 |
 | `JCC_GOAL_VALIDATE_CMD` | 未设置 | goal 模式客观验证命令 |
@@ -282,14 +283,13 @@ java -jar target/jcc.jar --dangerously-skip-permissions
 | 等级 | 命令 | 说明 |
 |---|---|---|
 | **只读** | `/help` `/history` `/status` `/usage`(默认/`--detail`) `/todo` `/diff` `/audit` `/doctor` `/mode`(无参)`/effort` `/models` `/mcp` `/theme`(无参)`/tasks` `/sessions`(无参)`/goal status` | 不写任何状态;仅在无参时为只读 |
-| **可逆 / 有备份** | `/compact` `/rewind` `/restore` `/export` `/init` `/trust-hooks` `/cleanup`(默认预演) `/usage --rebuild`(重建派生视图) | 会改会话或生成文件。`/compact`/`/rewind` 走 Checkpoints,可回退;`/init` 只建目录骨架。`/cleanup` **默认只预演不删** |
+| **可逆 / 有备份** | `/compact` `/rewind` `/restore` `/export` `/init` `/trust-hooks` `/trust-mcp` `/trust-prompts` `/cleanup`(默认预演) `/usage --rebuild`(重建派生视图) | 会改会话或生成文件。`/compact`/`/rewind` 走 Checkpoints,可回退;`/init` 只建目录骨架。`/cleanup` **默认只预演不删** |
 | **不可逆** | `/cleanup apply`(真删目录)`/clear`(清空当前会话上下文)`/goal`(设目标后会持续驱动子任务,**会烧 token**)`/theme` `/mode` `/effort` `/model` `/models <名>`(改配置落盘) | 前者删文件不可撤销;后两类不毁数据但会改行为,可能让后续每轮都按新设置跑 |
 
 要点:
 
 - `/cleanup` **默认只预演**(R493),真删必须显式 `apply`。
-- `/trust-hooks` 是两步制:先 `/trust-hooks` 预览原文,再 `/trust-hooks confirm` 才写台账 ——
-  防止误把仓库里的 hook 直接变成自动执行。
+- `/trust-hooks` / `/trust-mcp` / `/trust-prompts` 都是两步制:先预览配置原文/提示词文件清单与指纹(不写台账),再 `confirm` 才写台账;`/trust-prompts` 按文件逐项授权项目 `JCC.md`(含子目录)、`skills`、`commands`、`agents` 与 `settings.json` 的 `systemAppend`(TUI 拒绝盲 confirm)。
 - `/goal` 不是"设置一个值"那么简单:`GoalRunner` 是个 while 循环调度器
   (装填目标 → 校验 → 展示状态 → 再装填),会**连续多轮**推进目标,每轮都可能触发
   工具调用,**成本不受单轮预算约束**。运行中仍可用 `/goal status|pause|stop` 控制

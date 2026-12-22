@@ -287,6 +287,27 @@ public final class SlashHandlers {
                 "(MCP 原文见 REPL 的 /trust-mcp 输出)");
     }
 
+    /** 第 67 批 /trust-prompts：项目提示词逐文件授权（TUI 拒绝盲 confirm，与 hooks/MCP 同款两步制）。 */
+    public static SlashOutput trustPrompts(Path cwd, String text, boolean allowConfirm) {
+        boolean confirm = text != null && text.endsWith("confirm");
+        if (confirm && !allowConfirm) {
+            return trustRefusal("/trust-prompts");
+        }
+        return summarizeFirstLine(
+                confirm ? Cli.handleTrustPromptsConfirm(cwd) : Cli.handleTrustPrompts(cwd),
+                "(提示词文件清单见 REPL 的 /trust-prompts 输出)");
+    }
+
+    /** 测试接缝：显式信任台账。 */
+    static SlashOutput trustPrompts(Path cwd, String text, boolean allowConfirm, Path trustFile) {
+        boolean confirm = text != null && text.endsWith("confirm");
+        if (confirm && !allowConfirm) {
+            return trustRefusal("/trust-prompts");
+        }
+        return summarizeFirstLine(Cli.handleTrustPrompts(cwd, trustFile, confirm),
+                "(提示词文件清单见 REPL 的 /trust-prompts 输出)");
+    }
+
     private static SlashOutput trustRefusal(String cmd) {
         return SlashOutput.same("TUI 不展示授权原文,未执行 confirm;请到 REPL 执行 " + cmd + " confirm");
     }

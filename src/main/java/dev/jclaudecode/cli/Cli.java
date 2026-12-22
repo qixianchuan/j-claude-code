@@ -1218,6 +1218,11 @@ public final class Cli {
                     SlashHandlers.trustMcp(cwd, input, true).printFull(out);
                     continue;
                 }
+                if ("/trust-prompts".equals(cmd)) {
+                    // 第 67 批：项目提示词逐文件信任门（REPL 可 confirm / TUI 只预览）
+                    SlashHandlers.trustPrompts(cwd, input, true).printFull(out);
+                    continue;
+                }
                 if ("/sessions".equals(cmd)) {
                     // §2.8 第二阶段：REPL/TUI 共用 SlashHandlers.sessions，REPL 取 full 槽
                     SlashHandlers.sessions(cwd,
@@ -1782,6 +1787,26 @@ public final class Cli {
     /** @see CliReports#handleTrustMcp(Path, Path, boolean) */
     static String handleTrustMcp(Path cwd, Path trustFile, boolean confirmed) {
         return CliReports.handleTrustMcp(cwd, trustFile, confirmed);
+    }
+
+    /** @see CliReports#handleTrustPrompts(Path) */
+    public static String handleTrustPrompts(Path cwd) {
+        return CliReports.handleTrustPrompts(cwd);
+    }
+
+    /** @see CliReports#handleTrustPromptsConfirm(Path) */
+    public static String handleTrustPromptsConfirm(Path cwd) {
+        return CliReports.handleTrustPromptsConfirm(cwd);
+    }
+
+    /** @see CliReports#handleTrustPrompts(Path, Path) */
+    static String handleTrustPrompts(Path cwd, Path trustFile) {
+        return CliReports.handleTrustPrompts(cwd, trustFile);
+    }
+
+    /** @see CliReports#handleTrustPrompts(Path, Path, boolean) */
+    static String handleTrustPrompts(Path cwd, Path trustFile, boolean confirmed) {
+        return CliReports.handleTrustPrompts(cwd, trustFile, confirmed);
     }
 
     /** @see CliReports#handleSessions(Path, String) */

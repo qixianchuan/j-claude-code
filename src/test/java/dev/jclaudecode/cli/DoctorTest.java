@@ -1,6 +1,7 @@
 package dev.jclaudecode.cli;
 
 import dev.jclaudecode.JccPaths;
+import dev.jclaudecode.TestPromptTrust;
 import dev.jclaudecode.llm.ProviderInfo;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -167,7 +168,11 @@ class DoctorTest {
         Files.createDirectories(skill);
         Files.writeString(skill.resolve("SKILL.md"), "---\nname: demo\ndescription: 示例\n---\n正文");
 
+        Path trustFile = dir.resolve("test-trust.json");
+        String previousTrust = TestPromptTrust.install(trustFile);
+        TestPromptTrust.trust(dir, trustFile);
         Doctor.Item one = Doctor.extensionCheck(dir);
+        TestPromptTrust.restore(previousTrust);
         assertEquals(Doctor.Status.OK, one.status());
         assertTrue(one.detail().contains("技能=1"), one.detail());
     }

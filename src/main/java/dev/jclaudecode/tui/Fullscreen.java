@@ -774,6 +774,7 @@ public final class Fullscreen implements AutoCloseable {
             case "/tasks" -> hTasks(text);
             case "/trust-hooks" -> hTrustHooks(text);
             case "/trust-mcp" -> hTrustMcp(text);
+            case "/trust-prompts" -> hTrustPrompts(text);
             case "/sessions" -> hSessions(text);
             case "/cleanup" -> hCleanup(text);
             case "/audit" -> hAudit(text);
@@ -1178,6 +1179,16 @@ public final class Fullscreen implements AutoCloseable {
     private boolean hTrustMcp(String text) {
         // §2.8 第三阶段：MCP 两步授权统一在 cli.SlashHandlers.trustMcp（TUI 拒绝盲 confirm）
         state.notice = dev.jclaudecode.cli.SlashHandlers.trustMcp(cwd, text, false).notice();
+        dirty.set(true);
+        return true;
+    }
+
+    /**
+     * 斜杠命令分支:if (text.equals("/trust-prompts") || text.equals("/trust-prompts confirm")) {
+     */
+    private boolean hTrustPrompts(String text) {
+        // 第 67 批：项目提示词逐文件授权，TUI 只预览、拒绝盲 confirm
+        state.notice = dev.jclaudecode.cli.SlashHandlers.trustPrompts(cwd, text, false).notice();
         dirty.set(true);
         return true;
     }

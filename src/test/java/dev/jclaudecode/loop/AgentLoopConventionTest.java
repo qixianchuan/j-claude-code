@@ -2,6 +2,7 @@ package dev.jclaudecode.loop;
 
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import dev.jclaudecode.TestPromptTrust;
 import dev.jclaudecode.TestProvider;
 import dev.jclaudecode.llm.AssistantTurn;
 import dev.jclaudecode.llm.ChatProvider;
@@ -73,8 +74,16 @@ class AgentLoopConventionTest {
                 Approver.alwaysAllow(), session, dir, null,
                 AgentLoop.DEFAULT_MAX_TOKENS, AgentLoop.DEFAULT_MAX_TURNS);
 
-        loop.runOnce("读一下 src/main/App.java", delta -> {
-        });
+        Path trustFile = dir.resolve("test-trust.json");
+        String previousTrust = TestPromptTrust.install(trustFile);
+        TestPromptTrust.trust(dir, trustFile);
+        try {
+            loop.runOnce("读一下 src/main/App.java", delta -> {
+            });
+        } finally {
+            TestPromptTrust.restore(previousTrust);
+        }
+
 
         assertEquals(2, provider.systems.size(), "两轮主请求都要有 system");
         String first = provider.systems.get(0);

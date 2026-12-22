@@ -1322,7 +1322,7 @@ public final class AgentLoop {
         }
         try {
             Path touched = dev.jclaudecode.tool.PathSafety.resolve(cwd, raw);
-            String section = dev.jclaudecode.cli.ProjectContext.subdirectorySection(
+            String section = dev.jclaudecode.cli.ProjectContext.subdirectorySectionTrusted(
                     cwd, touched, injectedConventions);
             if (section != null) {
                 synchronized (dynamicLock) {

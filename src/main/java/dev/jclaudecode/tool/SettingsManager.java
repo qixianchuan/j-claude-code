@@ -154,8 +154,23 @@ public final class SettingsManager {
      */
     public static PromptSettings loadSystemAppend(Path cwd) {
         String global = readAppend(dev.jclaudecode.JccPaths.globalSettingsForRead(), "全局设置");
-        String project = readAppend(dev.jclaudecode.JccPaths.projectSettingsForRead(cwd), "项目设置");
+        Path projectFile = dev.jclaudecode.JccPaths.projectSettingsForRead(cwd);
+        String project = readAppend(projectFile, "项目设置");
+        if (project != null && !ProjectTrust.isPromptTextTrusted(projectFile, project)) {
+            // 第 67 批：项目层 systemAppend 属于提示词注入面，未信任时跳过并回退全局层
+            project = null;
+        }
         return new PromptSettings(project != null ? project : global);
+    }
+
+    /**
+     * 读取项目 settings 的 systemAppend 原文（不校验信任），供 /trust-prompts 预览与确认登记。
+     *
+     * @param cwd 工作目录
+     * @return 项目层追加文本；缺失/为空/解析失败返回 null
+     */
+    public static String projectSystemAppendRaw(Path cwd) {
+        return readAppend(dev.jclaudecode.JccPaths.projectSettingsForRead(cwd), "项目设置");
     }
 
     /**

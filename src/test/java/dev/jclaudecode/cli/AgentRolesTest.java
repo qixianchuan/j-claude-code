@@ -1,5 +1,6 @@
 package dev.jclaudecode.cli;
 
+import dev.jclaudecode.TestPromptTrust;
 import dev.jclaudecode.TestProvider;
 import dev.jclaudecode.llm.TurnRequest;
 import dev.jclaudecode.model.ContentBlock;
@@ -179,17 +180,24 @@ class AgentRolesTest {
                 "reviewer.md", "description: 严格审查", "你是严格的代码审查员,只挑错不夸奖。");
         TestProvider provider = new TestProvider(false);
         provider.mainReply = "审查结论:发现 1 处问题";
-        SubAgents sub = new SubAgents(() -> provider, () -> null,
-                PermissionGate.defaults(), proj, proj.resolve(".jclaudecode"));
+        Path trustFile = dir.resolve("test-trust.json");
+        String previousTrust = TestPromptTrust.install(trustFile);
+        try {
+            TestPromptTrust.trust(proj, trustFile);
+            SubAgents sub = new SubAgents(() -> provider, () -> null,
+                    PermissionGate.defaults(), proj, proj.resolve(".jclaudecode"));
 
-        String summary = sub.run("reviewer", "看看 PermissionGate 有没有绕过的可能");
+            String summary = sub.run("reviewer", "看看 PermissionGate 有没有绕过的可能");
 
-        assertEquals("审查结论:发现 1 处问题", summary);
-        String seen = flatten(provider.lastMainRequest);
-        assertTrue(seen.contains("你是严格的代码审查员,只挑错不夸奖。"),
-                "角色指令必须进入子代理提示词,实际: " + seen);
-        assertTrue(seen.contains("看看 PermissionGate 有没有绕过的可能"),
-                "子任务原文不能被角色前缀吃掉");
+            assertEquals("审查结论:发现 1 处问题", summary);
+            String seen = flatten(provider.lastMainRequest);
+            assertTrue(seen.contains("你是严格的代码审查员,只挑错不夸奖。"),
+                    "角色指令必须进入子代理提示词,实际: " + seen);
+            assertTrue(seen.contains("看看 PermissionGate 有没有绕过的可能"),
+                    "子任务原文不能被角色前缀吃掉");
+        } finally {
+            TestPromptTrust.restore(previousTrust);
+        }
     }
 
     @Test

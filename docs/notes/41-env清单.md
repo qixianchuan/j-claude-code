@@ -95,6 +95,7 @@ BashTool 的 timeout 变量通过 BashTool.envLong() 读取,不在 grep 中直�
 | `JCC_THEME` | tui/Palette.java:62 | TUI 主题(plain / default) | default |
 | `JCC_TRUST_PROJECT_HOOKS` | tool/SettingsManager.java:144 | 非交互信任项目 hooks(1 = 信任) | 未设置(不信任) |
 | `JCC_TRUST_PROJECT_MCP` | mcp/McpConfig.java:89 | 非交互信任项目 MCP(1 = 信任) | 未设置(不信任) |
+| `JCC_TRUST_PROJECT_PROMPTS` | tool/ProjectTrust.java | 非交互信任项目提示词(JCC.md/skills/commands/agents/systemAppend，1 = 信任) | 未设置(不信任) |
 | `JCC_TUI` | tui/Fullscreen.java:232 | 全屏 TUI 开关(0 / false 回退区块) | 1(开) |
 | `JCC_WEBFETCH_ALLOW_PRIVATE` | tool/WebFetchTool.java:238 | 允许 WebFetch 抓环回/私网(1 = 允许) | 关(拒绝) |
 | `JCC_WEBSEARCH_BASE_URL` | tool/WebSearchTool.java:113 | WebSearch 自建端点(如自建 SearXNG) | https://html.duckduckgo.com/html/?q= |

@@ -249,6 +249,11 @@ public final class Doctor {
         Status status = skills == 0 && commands == 0 ? Status.WARN : Status.OK;
         String detail = "技能=" + skills + " 命令=" + commands + " 角色=" + roles
                 + " · 扫描 " + JccPaths.globalAssetDir() + " 与 " + JccPaths.projectAssetDir(cwd);
+        long untrustedPrompts = dev.jclaudecode.tool.ProjectTrust.projectPromptFiles(cwd).stream()
+                .filter(f -> !dev.jclaudecode.tool.ProjectTrust.isPromptFileTrusted(f)).count();
+        if (untrustedPrompts > 0) {
+            detail += " · 项目提示词 " + untrustedPrompts + " 个未信任已跳过(/trust-prompts 授权)";
+        }
         return new Item("扩展", status, detail);
     }
 

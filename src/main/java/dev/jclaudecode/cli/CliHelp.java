@@ -59,6 +59,7 @@ final class CliHelp {
         out.println("  /history 最近输入历史(持久化在 <JCC_HOME|家目录>/.jcc/history)");
         out.println("  /trust-hooks [confirm] 预览并信任项目层 hooks(先看原文;/trust-hooks confirm 落账,下次启动生效)");
         out.println("  /trust-mcp [confirm] 预览并信任项目层 MCP 服务器(未授权的 stdio 子进程不启动;confirm 落账)");
+        out.println("  /trust-prompts [confirm] 预览并信任项目层提示词(JCC.md/skills/commands/agents/systemAppend;逐文件指纹,confirm 落账)");
         out.println("  /plan 进入/退出 plan 模式(只读探索,不修改文件)");
         out.println("  /theme [plain|default] 查看/设置 TUI 主题并持久化到项目 settings.json(REPL 设置,TUI 即时生效)");
         out.println("  /init 创建项目 .jclaudecode/ 骨架(settings.json + skills/ commands/ agents/)+ .mcp.json");

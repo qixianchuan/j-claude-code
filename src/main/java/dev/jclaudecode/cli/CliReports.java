@@ -366,6 +366,85 @@ final class CliReports {
         return handleTrust(dev.jclaudecode.tool.ProjectTrust.Kind.MCP, cwd, trustFile, confirmed);
     }
 
+    /** 第 67 批 /trust-prompts：预览项目提示词注入面（JCC.md/skills/commands/agents/systemAppend）。 */
+    public static String handleTrustPrompts(Path cwd) {
+        return handleTrustPrompts(cwd, dev.jclaudecode.tool.ProjectTrust.trustFile(), false);
+    }
+
+    /** /trust-prompts confirm：逐文件指纹落账。 */
+    public static String handleTrustPromptsConfirm(Path cwd) {
+        return handleTrustPrompts(cwd, dev.jclaudecode.tool.ProjectTrust.trustFile(), true);
+    }
+
+    /** 测试接缝：显式台账 + 一步授权。 */
+    static String handleTrustPrompts(Path cwd, Path trustFile) {
+        return handleTrustPrompts(cwd, trustFile, true);
+    }
+
+    static String handleTrustPrompts(Path cwd, Path trustFile, boolean confirmed) {
+        List<Path> files = dev.jclaudecode.tool.ProjectTrust.projectPromptFiles(cwd);
+        String append = dev.jclaudecode.tool.SettingsManager.projectSystemAppendRaw(cwd);
+        Path settingsFile = dev.jclaudecode.JccPaths.projectSettingsForRead(cwd);
+        boolean hasAppend = append != null && !append.isBlank();
+        if (files.isEmpty() && !hasAppend) {
+            return "[/trust-prompts] 项目层没有提示词内容,无需授权";
+        }
+        Path root = cwd.toAbsolutePath().normalize();
+        List<String> lines = new ArrayList<>();
+        int pending = 0;
+        int trusted = 0;
+        for (Path file : files) {
+            boolean ok = dev.jclaudecode.tool.ProjectTrust.isPromptFileTrusted(trustFile, file);
+            if (ok) {
+                trusted++;
+            } else {
+                pending++;
+            }
+            String hash = dev.jclaudecode.tool.ProjectTrust.promptFileHash(file);
+            String fp8 = hash == null ? "读取失败" : hash.substring(0, Math.min(8, hash.length()));
+            String rel;
+            try {
+                rel = root.relativize(file.toAbsolutePath().normalize()).toString();
+            } catch (RuntimeException e) {
+                rel = file.toString();
+            }
+            lines.add((ok ? "  [已信任] " : "  [未授权] ") + rel + " (指纹 " + fp8 + ")");
+        }
+        if (hasAppend) {
+            boolean ok = dev.jclaudecode.tool.ProjectTrust.isPromptTextTrusted(trustFile, settingsFile, append);
+            if (ok) {
+                trusted++;
+            } else {
+                pending++;
+            }
+            String rel;
+            try {
+                rel = root.relativize(settingsFile.toAbsolutePath().normalize()).toString();
+            } catch (RuntimeException e) {
+                rel = settingsFile.toString();
+            }
+            lines.add((ok ? "  [已信任] " : "  [未授权] ") + rel + "#systemAppend");
+        }
+        String listing = String.join("\n", lines);
+        if (pending == 0) {
+            return "[/trust-prompts] 项目层提示词已信任(共 " + trusted + " 项),无需重复授权。";
+        }
+        if (!confirmed) {
+            return "[/trust-prompts] 该项目层提示词尚未授权(" + pending + " 项未授权)。以下内容会进入模型上下文"
+                    + "(JCC.md / skills / commands / agents / settings.systemAppend):\n" + listing
+                    + "\n确认可信后执行 /trust-prompts confirm 完成授权(逐文件指纹);"
+                    + "改动任一提示词文件后指纹变化,需重新执行 /trust-prompts confirm。";
+        }
+        try {
+            int count = dev.jclaudecode.tool.ProjectTrust.trustProjectPrompts(trustFile, cwd);
+            return "[/trust-prompts] 已信任该项目层提示词(" + count + " 项,逐文件指纹),**下次启动生效**。\n"
+                    + listing + "\n注意:任一提示词文件改动后指纹变化,需重新执行 /trust-prompts confirm。";
+        } catch (IOException e) {
+            return "[/trust-prompts] 写入信任台账失败: " + e.getMessage()
+                    + "(可改用环境变量 JCC_TRUST_PROJECT_PROMPTS=1 临时信任)";
+        }
+    }
+
     /**
      * 授权流程的共用实现。
      *

@@ -1,5 +1,7 @@
 package dev.jclaudecode.tool;
 
+import dev.jclaudecode.TestPromptTrust;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -92,7 +94,7 @@ class LegacyLayoutCompatTest {
     void systemAppendStillLoadsFromLegacyDir() throws Exception {
         legacySettings("{\"systemAppend\": \"旧布局里的追加提示词\"}");
 
-        assertEquals("旧布局里的追加提示词", SettingsManager.loadSystemAppend(cwd).systemAppend());
+        assertEquals("旧布局里的追加提示词", TestPromptTrust.loadSystemAppend(cwd, cwd.resolveSibling(cwd.getFileName().toString() + "-trust.json")));
     }
 
     @Test
@@ -102,7 +104,7 @@ class LegacyLayoutCompatTest {
         Files.createDirectories(newDir);
         Files.writeString(newDir.resolve("settings.json"), "{\"systemAppend\": \"新的\"}");
 
-        assertEquals("新的", SettingsManager.loadSystemAppend(cwd).systemAppend(),
+        assertEquals("新的", TestPromptTrust.loadSystemAppend(cwd, cwd.resolveSibling(cwd.getFileName().toString() + "-trust.json")),
                 "两处都有时以新位置为准(否则用户改不动配置)");
     }
 
@@ -142,7 +144,7 @@ class LegacyLayoutCompatTest {
                 null, true);
         assertTrue(perms.deny().contains("Bash"),
                 "写一次 allow 不得弄丢旧文件里的 deny 规则(实际:" + perms.deny() + ")");
-        assertEquals("旧布局追加提示词", SettingsManager.loadSystemAppend(cwd).systemAppend(),
+        assertEquals("旧布局追加提示词", TestPromptTrust.loadSystemAppend(cwd, cwd.resolveSibling(cwd.getFileName().toString() + "-trust.json")),
                 "写一次 allow 不得弄丢旧文件里的 systemAppend");
 
         SettingsManager.HooksSettings hooks = SettingsManager.loadHooks(

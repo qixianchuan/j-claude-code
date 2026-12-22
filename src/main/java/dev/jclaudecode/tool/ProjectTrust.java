@@ -6,11 +6,20 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HexFormat;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * 项目层"会执行本机代码"的配置的信任台账(审查 round 488,round 489 泛化到 MCP)。
@@ -49,7 +58,12 @@ public final class ProjectTrust {
         /** {@code .mcp.json} 的 mcpServers 段。 */
         MCP("mcpServers", "MCP 服务器"),
         /** {@code settings.json} 的 permissions 段(项目层 allow 的信任门,审查 P1-2)。 */
-        PERMISSIONS("permissions", "项目 permissions");
+        PERMISSIONS("permissions", "项目 permissions"),
+        /**
+         * 项目层提示词注入面(JCC.md / skills / commands / agents / settings.systemAppend)。
+         * 第 67 批：与 hooks/MCP 同为仓库随附内容，逐文件指纹授权，防止陌生仓库直接注入上下文。
+         */
+        PROMPTS("prompts", "项目提示词");
 
         private final String subtreeKey;
         private final String label;
@@ -96,6 +110,7 @@ public final class ProjectTrust {
             case HOOKS -> dev.jclaudecode.JccPaths.projectSettingsForRead(cwd);
             case MCP -> cwd.toAbsolutePath().normalize().resolve(MCP_FILE_NAME);
             case PERMISSIONS -> dev.jclaudecode.JccPaths.projectSettingsForRead(cwd);
+            case PROMPTS -> cwd.toAbsolutePath().normalize();
         };
     }
 
@@ -131,6 +146,10 @@ public final class ProjectTrust {
      *         (空串语义为"没有需要授权的内容",调用方据此直接放行)
      */
     public static String fingerprintOf(Kind kind, Path file) {
+        if (kind == Kind.PROMPTS) {
+            // 提示词按文件逐项授权（见 projectPromptFiles/isPromptFileTrusted），不存在单一聚合子树指纹。
+            return "";
+        }
         if (kind == null || file == null || !Files.isRegularFile(file)) {
             return "";
         }
@@ -190,6 +209,10 @@ public final class ProjectTrust {
         }
         ObjectNode ledger = readLedger(trustFile);
         ledger.put(keyOf(kind, file), fingerprint);
+        writeLedger(trustFile, ledger);
+    }
+
+    private static void writeLedger(Path trustFile, ObjectNode ledger) throws IOException {
         Path parent = trustFile.getParent();
         if (parent != null) {
             Files.createDirectories(parent);
@@ -198,6 +221,207 @@ public final class ProjectTrust {
         // 但会把用户已有的授权一次抹掉；与 settings 同一口径，顺手复用 writeAtomically。
         SettingsManager.writeAtomically(trustFile,
                 MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(ledger) + System.lineSeparator());
+    }
+
+    /**
+     * 项目提示词注入面的文件清单：根/子目录 JCC.md（跳过 .git）+ 项目级 skills/commands/agents。
+     * 清单按相对路径排序，供 {@code /trust-prompts} 预览/确认与测试核对；实际加载时仍逐文件核验。
+     *
+     * @param cwd 项目工作目录
+     * @return 去重并排序的文件绝对路径；目录不存在时返回空列表
+     */
+    public static List<Path> projectPromptFiles(Path cwd) {
+        if (cwd == null) {
+            return List.of();
+        }
+        Path root = cwd.toAbsolutePath().normalize();
+        if (!Files.isDirectory(root)) {
+            return List.of();
+        }
+        Set<Path> found = new LinkedHashSet<>();
+        try {
+            Files.walkFileTree(root, new SimpleFileVisitor<>() {
+                @Override
+                public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+                    if (!dir.equals(root) && ".git".equals(dir.getFileName().toString())) {
+                        return FileVisitResult.SKIP_SUBTREE;
+                    }
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                    if (attrs.isRegularFile() && "JCC.md".equals(file.getFileName().toString())) {
+                        found.add(file.toAbsolutePath().normalize());
+                    }
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult visitFileFailed(Path file, IOException exc) {
+                    return FileVisitResult.CONTINUE;
+                }
+            });
+        } catch (IOException | RuntimeException ignored) {
+            // 遍历失败不阻断预览：能扫到的仍列出；真正加载时每个文件各自核验，未授权就跳过
+        }
+        Path assets = dev.jclaudecode.JccPaths.projectAssetDir(cwd);
+        addSkillFiles(found, assets.resolve("skills"));
+        addMdFiles(found, assets.resolve("commands"));
+        addMdFiles(found, assets.resolve("agents"));
+        List<Path> out = new ArrayList<>(found);
+        out.sort(Comparator.comparing(p -> root.relativize(p).toString()));
+        return out;
+    }
+
+    private static void addSkillFiles(Set<Path> found, Path skillsDir) {
+        if (!Files.isDirectory(skillsDir)) {
+            return;
+        }
+        try (var entries = Files.list(skillsDir)) {
+            entries.filter(Files::isDirectory).forEach(sub -> {
+                Path skillFile = sub.resolve("SKILL.md");
+                if (Files.isRegularFile(skillFile)) {
+                    found.add(skillFile.toAbsolutePath().normalize());
+                }
+            });
+        } catch (IOException | RuntimeException ignored) {
+            // 不可读按空处理
+        }
+    }
+
+    private static void addMdFiles(Set<Path> found, Path dir) {
+        if (!Files.isDirectory(dir)) {
+            return;
+        }
+        try (var entries = Files.list(dir)) {
+            entries.filter(p -> Files.isRegularFile(p) && p.getFileName().toString().endsWith(".md"))
+                    .forEach(p -> found.add(p.toAbsolutePath().normalize()));
+        } catch (IOException | RuntimeException ignored) {
+            // 不可读按空处理
+        }
+    }
+
+    /**
+     * 计算单个提示词文件的 SHA-256（UTF-8 文本）。
+     *
+     * @param file 提示词文件
+     * @return 十六进制指纹；读取失败或异常返回 null（调用方按未授权处理）
+     */
+    public static String promptFileHash(Path file) {
+        if (file == null || !Files.isRegularFile(file)) {
+            return null;
+        }
+        try {
+            return sha256Hex(Files.readString(file, StandardCharsets.UTF_8));
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    /**
+     * 环境变量 {@code JCC_TRUST_PROJECT_PROMPTS} 是否为显式真值（headless 逃生口）。
+     *
+     * @param env 环境变量表；null 按未设置处理
+     * @return true 表示跳过逐文件台账校验
+     */
+    public static boolean promptsExplicitlyTrusted(Map<String, String> env) {
+        return parseTrustFlag(env == null ? null : env.get("JCC_TRUST_PROJECT_PROMPTS"));
+    }
+
+    /**
+     * 项目提示词文件是否已逐文件授权（生产入口：尊重 JCC_TRUST_PROJECT_PROMPTS）。
+     * 不存在的文件视为无需授权（true）；读取失败视为未授权（fail-closed）。
+     *
+     * @param file 提示词文件
+     * @return true 表示可加载
+     */
+    public static boolean isPromptFileTrusted(Path file) {
+        if (file == null || !Files.isRegularFile(file)) {
+            return true; // 没有文件就没有要注入的内容
+        }
+        if (promptsExplicitlyTrusted(System.getenv())) {
+            return true;
+        }
+        return isPromptFileTrusted(trustFile(), file);
+    }
+
+    /**
+     * 指定台账的逐文件校验（测试/预览用，不读环境变量）。
+     *
+     * @param trustFile 信任台账路径
+     * @param file      提示词文件
+     * @return true 表示该文件当前内容已登记；读取失败返回 false
+     */
+    public static boolean isPromptFileTrusted(Path trustFile, Path file) {
+        if (file == null || !Files.isRegularFile(file)) {
+            return true;
+        }
+        String hash = promptFileHash(file);
+        return hash != null && isTrusted(Kind.PROMPTS, trustFile, file, hash);
+    }
+
+    /**
+     * 项目 settings 的 systemAppend 是否已授权（生产入口：尊重 JCC_TRUST_PROJECT_PROMPTS）。
+     *
+     * @param settingsFile 项目设置文件
+     * @param text         读取出的 systemAppend 文本
+     * @return true 表示可注入
+     */
+    public static boolean isPromptTextTrusted(Path settingsFile, String text) {
+        if (text == null || text.isBlank()) {
+            return true;
+        }
+        if (promptsExplicitlyTrusted(System.getenv())) {
+            return true;
+        }
+        return isPromptTextTrusted(trustFile(), settingsFile, text);
+    }
+
+    /**
+     * 指定台账的 systemAppend 校验（不读环境变量）。
+     *
+     * @param trustFile    信任台账路径
+     * @param settingsFile 项目设置文件（台账键的归属文件）
+     * @param text         读取出的 systemAppend 文本
+     * @return true 表示当前文本已登记
+     */
+    public static boolean isPromptTextTrusted(Path trustFile, Path settingsFile, String text) {
+        if (text == null || text.isBlank()) {
+            return true;
+        }
+        if (settingsFile == null) {
+            return false;
+        }
+        return isTrusted(Kind.PROMPTS, trustFile, settingsFile, sha256Hex(text));
+    }
+
+    /**
+     * 一次性把项目提示词各文件与 systemAppend 登记进台账（供 /trust-prompts confirm）。
+     *
+     * @param trustFile 台账路径
+     * @param cwd       项目工作目录
+     * @return 本次登记的文件/段数量
+     * @throws IOException 台账写入失败
+     */
+    public static int trustProjectPrompts(Path trustFile, Path cwd) throws IOException {
+        ObjectNode ledger = readLedger(trustFile);
+        int count = 0;
+        for (Path file : projectPromptFiles(cwd)) {
+            String hash = promptFileHash(file);
+            if (hash != null) {
+                ledger.put(keyOf(Kind.PROMPTS, file), hash);
+                count++;
+            }
+        }
+        String append = SettingsManager.projectSystemAppendRaw(cwd);
+        if (append != null && !append.isBlank()) {
+            Path settingsFile = dev.jclaudecode.JccPaths.projectSettingsForRead(cwd);
+            ledger.put(keyOf(Kind.PROMPTS, settingsFile), sha256Hex(append));
+            count++;
+        }
+        writeLedger(trustFile, ledger);
+        return count;
     }
 
     /**

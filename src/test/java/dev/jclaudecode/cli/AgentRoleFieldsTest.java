@@ -104,7 +104,7 @@ class AgentRoleFieldsTest {
         Files.writeString(agents.resolve("dev.md"),
                 "---\nname: dev\ndescription: 开发型\ntools: read, grep\ndisallowedTools: grep, glob\n---\n正文");
 
-        AgentRoles.Role dev = AgentRoles.resolveRole(AgentRoles.load(root), "dev");
+        AgentRoles.Role dev = AgentRoles.resolveRole(AgentRoles.loadWithHome(root, Skills.homeDir()), "dev");
 
         assertNotNull(dev);
         assertEquals(List.of("read", "grep"), dev.allowedTools());
@@ -124,8 +124,8 @@ class AgentRoleFieldsTest {
         Files.writeString(agents.resolve("open.md"),
                 "---\nname: open\ndescription: 公开用\n---\n公开角色");
 
-        List<AgentRoles.Role> roles = AgentRoles.load(dir);
-        String section = AgentRoles.roleSection(dir);
+        List<AgentRoles.Role> roles = AgentRoles.loadWithHome(dir, Skills.homeDir());
+        String section = AgentRoles.roleSectionWithHome(dir, Skills.homeDir());
 
         assertNotNull(AgentRoles.resolveRole(roles, "secret"), "hidden 角色仍应可解析/可派发");
         assertNotNull(section);
@@ -141,7 +141,7 @@ class AgentRoleFieldsTest {
         Files.writeString(agents.resolve("a.md"), "---\nname: a\nhidden: yes\n---\nA");
         Files.writeString(agents.resolve("b.md"), "---\nname: b\nhidden: 1\n---\nB");
 
-        assertNull(AgentRoles.roleSection(dir),
+        assertNull(AgentRoles.roleSectionWithHome(dir, Skills.homeDir()),
                 "没有可见的自定义角色时不应注入清单段(否则只是白白占上下文)");
     }
 
@@ -154,7 +154,7 @@ class AgentRoleFieldsTest {
         Files.writeString(agents.resolve("y.md"), "---\nhidden: Yes\n---\nY");
         Files.writeString(agents.resolve("n.md"), "---\nhidden: nope\n---\nN");
 
-        List<AgentRoles.Role> roles = AgentRoles.load(dir);
+        List<AgentRoles.Role> roles = AgentRoles.loadWithHome(dir, Skills.homeDir());
 
         assertTrue(AgentRoles.resolveRole(roles, "t").hidden(), "TRUE 应视为隐藏");
         assertTrue(AgentRoles.resolveRole(roles, "y").hidden(), "Yes 应视为隐藏");

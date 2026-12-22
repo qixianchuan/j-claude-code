@@ -1,7 +1,11 @@
 package dev.jclaudecode.cli;
 
+import dev.jclaudecode.TestPromptTrust;
 import dev.jclaudecode.TestProvider;
 import dev.jclaudecode.tool.PermissionGate;
+import dev.jclaudecode.tool.ProjectTrust;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -36,11 +40,27 @@ class AgentRoleModelTest {
     @TempDir
     Path dir;
 
-    private static void writeRole(Path agentsDir, String fileName, String frontmatter, String body)
+    private Path trustFile;
+    private String previousTrust;
+
+    @BeforeEach
+    void setUpPromptTrust() {
+        trustFile = dir.resolve("test-trust.json");
+        previousTrust = TestPromptTrust.install(trustFile);
+    }
+
+    @AfterEach
+    void tearDownPromptTrust() {
+        TestPromptTrust.restore(previousTrust);
+    }
+
+    private void writeRole(Path agentsDir, String fileName, String frontmatter, String body)
             throws IOException {
         Files.createDirectories(agentsDir);
         Files.writeString(agentsDir.resolve(fileName),
                 "---\n" + frontmatter + "\n---\n" + body, StandardCharsets.UTF_8);
+        // 第 67 批：项目 agents 属于提示词注入面，测试首次写角色后按真实用户流程登记信任
+        ProjectTrust.trustProjectPrompts(trustFile, agentsDir.getParent().getParent());
     }
 
     private static Path agentsDir(Path proj) {

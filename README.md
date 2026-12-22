@@ -7,7 +7,7 @@
 用纯 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态**:v0.9 · 0.9.0 · 2907 个测试(2903 通过 / 4 跳过)· 430 份笔记 · 原生 exe 57.4MB(0.5.0 产物,热启 47-70ms)
+> **项目状态**:v0.9 · 0.9.0 · 2912 个测试(2908 通过 / 4 跳过)· 430 份笔记 · 原生 exe 57.4MB(0.5.0 产物,热启 47-70ms)
 > 这是一个**文档先行、学习驱动**的项目:需求见 [SRS](docs/srs.md),设计决策见 [ADR](docs/design/),
 > 输入来源见[学习笔记](docs/notes/),逐轮明细见[工程记录](docs/工程记录-迭代过程.md)。
 
@@ -20,7 +20,7 @@
 | **输入与知识** | @文件 引用展开 + 图片附件(`@shot.png` / `@img:路径`) · Skills/自定义命令 · memory 记忆 · JCC.md 分层约定 · 权限审计日志(JCC_AUDIT=0 关) |
 | **子代理与 hooks** | task 子代理(串行/并行/自定义角色) · 生命周期 hooks 六事件(PreToolUse 阻断 / PostToolUse / Stop / UserPromptSubmit / PreCompact / SessionStart) |
 | **协议与集成** | 无头三格式(text/json/stream-json)+ --continue + --json-schema · --serve HTTP SSE · MCP(stdio/HTTP) · OAuth(PKCE+state) · WebFetch · WebSearch · Bash 后台任务 |
-| **安全与权限** | 权限模式(acceptEdits/sandbox) · Bash 安全加固 · 项目层 hooks/MCP 需两步信任授权(/trust-hooks /trust-mcp)+ 子进程环境变量净化——随仓库分发的配置不默认执行 |
+| **安全与权限** | 权限模式(acceptEdits/sandbox) · Bash 安全加固 · 项目层 hooks/MCP/提示词需两步信任授权(/trust-hooks /trust-mcp /trust-prompts)+ 子进程环境变量净化——随仓库分发的配置不默认执行 |
 | **健壮性** | HTTP 代理 · 分层超时 + SSE 看门狗 + 单轮总时长熔断 · 用量/预算熔断 + 提示词缓存(JCC_PROMPT_CACHE) · 文件检查点 /restore |
 | **质量与演进** | 外部 review P0/P1 及 P3 遗留项全量核销、多轮复审闭环(R493~R502、R517~R520) · **全项目分期分批复审四面收官 + 两轮收口**(R541~R544:安全权限 / 循环与工具 / LLM·网络·MCP / 交互与会话,累计 P0×2+P1×10+P2×22+P3×23 全修，每批带变异验证;R545~R546 把四条纪律收口为单一出口并由 `SingleExitDisciplineTest` 在 CI 拦下) · 阶段十~十二收官(notes/378~395)+ 候选池转正批(notes/396;仅 PreToolUse 改写与 REPL 历史召回留池) |
 
@@ -46,7 +46,7 @@
   - [全屏 TUI](#全屏-tui)
 - [已知限制](#已知限制)
   - [覆盖率不等于验证](#覆盖率不等于验证)
-  - [信任门覆盖不到的项目内容](#信任门覆盖不到的项目内容)
+  - [项目内容信任门](#项目内容信任门)
 - [配置参考](#配置参考)
   - [环境变量](#环境变量)
   - [项目配置](#项目配置)
@@ -138,7 +138,7 @@ cd j-claude-code
 # 构建 JAR(约 5.30MB,实测 5,296,585 B)
 ./mvnw -q -DskipTests package
 
-# 运行测试(当前 2907 用例:2903 通过 / 4 跳过;含覆盖率门禁)
+# 运行测试(当前 2912 用例:2908 通过 / 4 跳过;含覆盖率门禁)
 ./mvnw test
 ```
 
@@ -263,6 +263,7 @@ java -jar target/jcc.jar -p "任务描述" --model gpt-4o-mini
 | `/help` | `/help` | 两端命令名集合一致;REPL 给完整使用帮助(用法/退出码/环境变量/示例),TUI 给多行消息区块命令索引(**仅 TUI 由 `SlashCommands.ALL` 生成**) |
 | `/trust-hooks` | `/trust-hooks` / `/trust-hooks confirm` | 授权项目层 hooks(两步制;confirm 目前仅 REPL) |
 | `/trust-mcp` | `/trust-mcp` / `/trust-mcp confirm` | 授权项目层 MCP 配置(两步制;confirm 目前仅 REPL) |
+| `/trust-prompts` | `/trust-prompts` / `/trust-prompts confirm` | 授权项目层提示词注入面(JCC.md/skills/commands/agents/systemAppend;逐文件指纹两步制,confirm 仅 REPL) |
 | `ToolSearch` | `ToolSearch <关键词>` | 搜索工具能力(按名称/描述匹配) |
 | `ToolSearch` | `ToolSearch search` | 示例:搜索含 "search" 的工具 |
 
@@ -334,7 +335,7 @@ java -jar target/jcc.jar --model gpt-4o-mini
 | **路径规则按字面大小写匹配**(工具名与 Bash 命令不敏感) | Windows / macOS 上 `deny=["Read(./.env)"]` **拦不住** `.ENV`、`.Env` —— 同一份文件 | 这是刻意的:Linux 上路径大小写有语义,改成不敏感会**扩大** deny 覆盖面(误伤 `Config.java` vs `config.java`),比规则失效更糟。**在不敏感文件系统上请写前缀形态** `deny=["Read(*.env)"]`,或同时列出大写变体 |
 | **只读 Bash 对含 `$` / `'` / `"` 的命令一律要确认** | `cat $HOME\notes.txt`、`grep "foo" src` 这类合法只读命令也会落到确认 | 引号与变量展开会让「按空白分词后 token 字面 = shell 语义」的前提失真:字面 `$HOME/x` 不以 `~` / `/` / 盘符开头,词法探不到,而真正执行的 shell 会展开它。黑名单天然补不完,故宁可多问一次(R519,notes/428)。反斜杠仅在 POSIX 降级——Windows 上是路径分隔符,`cat .\notes.txt` 仍免确认 |
 | 项目层 `hooks` 需显式信任才生效 | 别人 clone 仓库后 hooks 静默不跑 | 这是有意的:仓库不能分发自动执行的 hook。跑 `/trust-hooks`(两步:先预览,再 confirm)后才生效 |
-| **信任门只管"可执行"内容,不管"提示词"内容** | clone 陌生仓库后,它的 skills / commands / `JCC.md` 会**直接进入上下文** | 第 62 批已在系统提示词加入模型侧内容信任边界声明,但**硬信任门(逐文件指纹授权)仍未实现**;见下方展开说明 |
+| 项目层提示词默认不注入 | clone 陌生仓库后,它的 skills / commands / `JCC.md` / `systemAppend` 不会直接进入上下文 | 第 67 批起走逐文件指纹信任门:跑 `/trust-prompts`(先预览,再 confirm)授权,或 headless 设 `JCC_TRUST_PROJECT_PROMPTS=1`;全局层不受门控 |
 | `WebFetch` 默认拒绝环回/私网地址 | 抓 `localhost`、`127.0.0.1`、内网地址会被拒 | SSRF 护栏。确需抓取时设 `JCC_WEBFETCH_ALLOW_PRIVATE=1` 或 `jcc.webfetch.allowPrivate=1` |
 | 旧布局 `.jcc/settings.json` **不自动迁移** | 需手工把内容并入 `.jclaudecode/settings.json` 再删旧文件 | `/init` 与 `/doctor` 会提示。自动搬配置属于用户决定(notes/379 取舍原则 2)。读写已分别落在同一文件上,不会出现"新文件遮蔽旧规则" |
 | 会话目录名非 ASCII 时会碰撞 | 旧会话可能落到同一目录 | 已加 ASCII 兜底(附哈希),但**新建**的目录在极端情况下仍可能撞名 |
@@ -342,7 +343,7 @@ java -jar target/jcc.jar --model gpt-4o-mini
 
 ### 覆盖率不等于验证
 
-本轮 2907 个测试用例中，2903 个通过、4 个跳过，JaCoCo 全包覆盖率门禁为 75%（指令覆盖率 89.4%）。在 2026-10-01 那轮审查中
+本轮 2912 个测试用例中，2908 个通过、4 个跳过，JaCoCo 全包覆盖率门禁为 75%（指令覆盖率 89.5%）。在 2026-10-01 那轮审查中
 仍发现一个让**所有** Anthropic 流式工具调用拿不到参数的缺陷(`e305787`):
 
 `AnthropicProvider` 把 `content_block_start` 里的 `input:{}`(官方文档明示是**占位符**)
@@ -374,26 +375,27 @@ java -jar target/jcc.jar --model gpt-4o-mini
 (`EventStreamGuard`、`Transports` 经核查均无问题)。排查方法与结论见
 [docs/code-review-2026-09-30.md](docs/code-review-2026-09-30.md) 阶段 6。
 
-### 信任门覆盖不到的项目内容
+### 项目内容信任门
 
-仓库提供的项目内容分两类,处理方式**不同**,而这个区别此前没有写在任何文档里:
+仓库随附内容分为"可执行"与"提示词"两类,现在都需显式信任(全局层始终不受门控):
 
 | 类别 | 项目里的东西 | 是否需显式信任 |
 |---|---|---|
 | **可执行** | `settings.json` 的 `hooks` | ✅ `/trust-hooks` |
 | **可执行** | `.mcp.json` 的 `mcpServers` | ✅ `/trust-mcp` |
 | **可执行** | `settings.json` 的 `permissions.allow` | ✅ 交互选 `p` 永久允许时自动登记台账放行;headless 可用 `JCC_TRUST_PROJECT_HOOKS=1`(`SettingsManager`) |
-| **提示词** | `.jclaudecode/skills/*/SKILL.md` 的**名称与描述** | ❌ 直接进系统提示 |
-| **提示词** | `.jclaudecode/commands/*.md` 的**正文** | ❌ 输入 `/命令` 时整段内联进你的消息 |
-| **提示词** | 项目根 `JCC.md` | ❌ 直接进系统提示 |
+| **提示词** | `.jclaudecode/skills/*/SKILL.md` 的**名称与描述** | ✅ `/trust-prompts`(逐文件指纹) |
+| **提示词** | `.jclaudecode/commands/*.md` 的**正文** | ✅ `/trust-prompts`(逐文件指纹) |
+| **提示词** | 项目根与子目录 `JCC.md` | ✅ `/trust-prompts`(逐文件指纹) |
+| **提示词** | `.jclaudecode/agents/*.md`、项目 `settings.json` 的 `systemAppend` | ✅ `/trust-prompts`(逐文件指纹) |
 
-也就是说:**陌生仓库的 hook 不会自动跑,但它的 `/deploy` 一被你敲下去,正文就当你说的话贴进了对话。**
-技能正文本身需要模型再 `Read` 一次才会展开(所以只有名称/描述常驻提示),但命令正文是直接内联的。
-
-后果是**提示词注入**风险,而非直接执行:仓库可以让你看到一段被精心构造的文字,
-但它想真的动手,仍要过权限确认;且只读 Bash 免确认那一档已经额外挡住了符号链接逃逸与
-敏感路径(`~/.ssh`、`.env`、工作区外绝对路径)。2026-12-19 第 62 批已在系统提示词中追加模型侧「内容信任边界」声明,提醒模型把项目注入内容视作普通上下文数据;但硬信任门仍未实现,陌生仓库仍建议先审查这些文件。想彻底隔离,在陌生仓库里先
-`/init` 之外别敲斜杠命令,或直接看一遍 `.jclaudecode/commands/` 与 `JCC.md`。
+**第 67 批硬信任门**:未授权的项目提示词文件在加载期逐个跳过(不进入系统提示、不展开为命令、
+不注入子代理角色、不回退覆盖全局 `systemAppend`);同一项目可以逐文件授权,任一文件内容改动后
+仅该文件指纹失效、需重新 `/trust-prompts confirm`。两步制:`/trust-prompts` 只预览文件清单与指纹
+(不写台账),`/trust-prompts confirm` 才落账;TUI 拒绝盲 confirm。非交互场景可设
+`JCC_TRUST_PROJECT_PROMPTS=1`;`/doctor` 会标出未信任而跳过的项目提示词数量。
+`/trust-hooks`、`/trust-mcp` 与 `/trust-prompts` 共用 `<JCC_HOME>/.jclaudecode/trust.json` 台账
+(`-Djcc.trust.file` 可迁移)。第 62 批的系统提示词「内容信任边界」声明继续保留,作为纵深防御。
 
 > 曾经存在、**已修复**的限制(供对照,勿再上报):输入框丢弃 emoji、粘贴 emoji 变乱码、
 > Bash 只读命令不校验符号链接、旧设置被新模板遮蔽、未知斜杠命令被当普通消息发给模型。
@@ -656,6 +658,7 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 | `JCC_THEME` | TUI 主题: plain / default | default |
 | `JCC_TRUST_PROJECT_HOOKS` | 非交互信任项目 hooks: 1=信任 | 未设置(不信任) |
 | `JCC_TRUST_PROJECT_MCP` | 非交互信任项目 MCP: 1=信任 | 未设置(不信任) |
+| `JCC_TRUST_PROJECT_PROMPTS` | 非交互信任项目提示词(JCC.md/skills/commands/agents/systemAppend): 1=信任 | 未设置(不信任) |
 | `JCC_WEBFETCH_ALLOW_PRIVATE` | 允许 WebFetch 抓环回/私网: 1=允许 | 关(拒绝) |
 | `JCC_WEBSEARCH_BASE_URL` | WebSearch 自建端点 | DuckDuckGo |
 | `JCC_GOAL_VALIDATE_CMD` | goal 模式客观验证命令 | 未设置(noop) |
@@ -815,13 +818,14 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 | [docs/改进记录-2026-12-21-批次64-合入用量持久化账本.md](docs/改进记录-2026-12-21-批次64-合入用量持久化账本.md) | 第64批:用量账本——从远端 spike 分支合入逐调用用量持久化与 /usage --detail/--rebuild |
 | [docs/改进记录-2026-12-21-批次65-用量账本复核修正.md](docs/改进记录-2026-12-21-批次65-用量账本复核修正.md) | 第65批:复核修正——usage 时序交织、会话级派生视图、未知 token 单列与 /clear 文案 |
 | [docs/改进记录-2026-12-22-批次66-复核补强.md](docs/改进记录-2026-12-22-批次66-复核补强.md) | 第66批:复核补强——旧转写/多次压缩/相对路径边界测试、--detail all 提示与 Javadoc 补全 |
+| [docs/改进记录-2026-12-23-批次67-提示词硬信任门.md](docs/改进记录-2026-12-23-批次67-提示词硬信任门.md) | 第67批:提示词硬信任门——项目 JCC.md/skills/commands/agents/systemAppend 逐文件指纹授权与 /trust-prompts |
 | [docs/OPEN-ITEMS.md](docs/OPEN-ITEMS.md) | **当前挂账单一来源**(待修项 / 待拍板决策 / 已收口) |
 
 ---
 
 ## 路线图
 
-- **v0.9（当前）**: 0.8.0 后完成发布后质量收口（第 26~66 批）：`--serve` 优雅停机、javac `-Xlint:all` 告警清零、斜杠命令路由单一来源与输出槽/共享 handler 抽象（26 条命令）+ `Cli` 拆分起步（帮助文本、`--serve`、`--resume` 装配与报告/信任/会话/状态纯函数外移）、用量持久化账本（逐调用 `usage` 记录 + `/usage --detail/--rebuild` 会话级派生视图，第 65 批复核修正时序/隔离/未知值、第 66 批复核补强边界测试与提示文案）、测试/变异补强与文档分层治理（当前 2907 测试 / 89.4% 指令覆盖率）
+- **v0.9（当前）**: 0.8.0 后完成发布后质量收口（第 26~67 批）：`--serve` 优雅停机、javac `-Xlint:all` 告警清零、斜杠命令路由单一来源与输出槽/共享 handler 抽象（26 条命令）+ `Cli` 拆分起步（帮助文本、`--serve`、`--resume` 装配与报告/信任/会话/状态纯函数外移）、用量持久化账本（逐调用 `usage` 记录 + `/usage --detail/--rebuild` 会话级派生视图，第 65 批复核修正时序/隔离/未知值、第 66 批复核补强边界测试与提示文案、第 67 批项目提示词硬信任门（JCC.md/skills/commands/agents/systemAppend 逐文件授权））、测试/变异补强与文档分层治理（当前 2912 测试 / 89.5% 指令覆盖率）
 - **v0.8**: 在 v0.7 全量功能面基础上完成第 1~25 批分期 Code Review（代码技术挂账清零）
 - **v0.7**: ✅ 全屏 TUI ✅ GraalVM 原生构建 ✅ MCP(stdio/HTTP,含动态 tools/list_changed) ✅ plan mode ✅ 并行工具执行 ✅ 错误自动重试 ✅ steer 插话 ✅ /rewind 回退 ✅ /goal 持续执行 ✅ task 子代理(串行/并行/自定义角色) ✅ Skills/自定义命令 ✅ 长期记忆 ✅ 模型发现 ✅ 生命周期 hooks(六事件,项目层需 /trust-hooks) ✅ 文件检查点 /restore ✅ 图片输入 ✅ WebSearch/WebFetch ✅ Todo ✅ Bash 后台任务 ✅ 无头三格式 ✅ OAuth state CSRF ✅ 无头三格式+--continue+--json-schema ✅ --serve HTTP SSE
 - **后续**: native exe 待真实终端重建(`scripts/release.sh native`) / 打包签名 / 候选池(worktree 隔离、statusline/output-styles、MCP server→client 响应、剪贴板图片) / dogfooding 全链路补验

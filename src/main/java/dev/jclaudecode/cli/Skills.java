@@ -47,11 +47,24 @@ public final class Skills {
         return dev.jclaudecode.JccPaths.globalAssetDir();
     }
 
-    /** 测试接缝:显式注入全局根目录(生产路径 homeDir() 读 ~/.jclaudecode)。 */
+    /** 测试接缝:显式注入全局根目录(生产路径 homeDir() 读 ~/.jclaudecode)；绕过项目提示词信任门。 */
     static List<Definition> loadSkillsWithHome(Path cwd, Path globalHome) {
+        return loadSkillsInternal(cwd, globalHome, true);
+    }
+
+    private static List<Definition> loadSkillsInternal(Path cwd, Path globalHome, boolean includeUntrustedProject) {
         Map<String, Definition> merged = new LinkedHashMap<>();
         mergeSkills(merged, loadDir(globalHome.resolve("skills")));
-        mergeSkills(merged, loadDir(dev.jclaudecode.JccPaths.projectAssetDir(cwd).resolve("skills")));
+        List<Definition> project = loadDir(dev.jclaudecode.JccPaths.projectAssetDir(cwd).resolve("skills"));
+        if (includeUntrustedProject) {
+            mergeSkills(merged, project);
+        } else {
+            for (Definition d : project) {
+                if (dev.jclaudecode.tool.ProjectTrust.isPromptFileTrusted(d.file())) {
+                    merged.put(d.name(), d);
+                }
+            }
+        }
         List<Definition> list = new ArrayList<>(merged.values());
         list.sort(Comparator.comparing(Definition::name));
         return list;
@@ -66,9 +79,22 @@ public final class Skills {
     }
 
     static List<Definition> loadCommandsWithHome(Path cwd, Path globalHome) {
+        return loadCommandsInternal(cwd, globalHome, true);
+    }
+
+    private static List<Definition> loadCommandsInternal(Path cwd, Path globalHome, boolean includeUntrustedProject) {
         Map<String, Definition> merged = new LinkedHashMap<>();
         mergeSkills(merged, loadCommandDir(globalHome.resolve("commands")));
-        mergeSkills(merged, loadCommandDir(dev.jclaudecode.JccPaths.projectAssetDir(cwd).resolve("commands")));
+        List<Definition> project = loadCommandDir(dev.jclaudecode.JccPaths.projectAssetDir(cwd).resolve("commands"));
+        if (includeUntrustedProject) {
+            mergeSkills(merged, project);
+        } else {
+            for (Definition d : project) {
+                if (dev.jclaudecode.tool.ProjectTrust.isPromptFileTrusted(d.file())) {
+                    merged.put(d.name(), d);
+                }
+            }
+        }
         List<Definition> list = new ArrayList<>(merged.values());
         list.sort(Comparator.comparing(Definition::name));
         return list;
@@ -81,7 +107,7 @@ public final class Skills {
      * @return 技能定义列表(可能为空,永不为 null)
      */
     public static List<Definition> loadSkills(Path cwd) {
-        return loadSkillsWithHome(cwd, homeDir());
+        return loadSkillsInternal(cwd, homeDir(), false);
     }
 
     private static void mergeSkills(Map<String, Definition> merged, List<Definition> from) {
@@ -161,7 +187,7 @@ public final class Skills {
      * 加载自定义命令:全局 + 项目级,项目级同名覆盖,按名称排序。
      */
     public static List<Definition> loadCommands(Path cwd) {
-        return loadCommandsWithHome(cwd, homeDir());
+        return loadCommandsInternal(cwd, homeDir(), false);
     }
 
     private static List<Definition> loadCommandDir(Path dir) {

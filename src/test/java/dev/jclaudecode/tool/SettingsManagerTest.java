@@ -1,5 +1,7 @@
 package dev.jclaudecode.tool;
 
+import dev.jclaudecode.TestPromptTrust;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -159,9 +161,9 @@ class SettingsManagerTest {
                 "{\"deny\":[],\"allow\":[],\"systemAppend\":\"你可以用中文回复,除非用户指定英文。\","
                         + "\"_mcpAuth\":\"MCP OAuth 见 .mcp.json\",\"_example\":{}}");
 
-        SettingsManager.PromptSettings ps = SettingsManager.loadSystemAppend(cwd);
+        String trustedAppend = TestPromptTrust.loadSystemAppend(cwd, dir.resolve("test-trust.json"));
         assertEquals("你可以用中文回复,除非用户指定英文。",
-                ps.systemAppend(), "模板 camelCase systemAppend 应被读取(notes/187 D1)");
+                trustedAppend, "模板 camelCase systemAppend 应被读取(notes/187 D1)");
     }
 
     @Test

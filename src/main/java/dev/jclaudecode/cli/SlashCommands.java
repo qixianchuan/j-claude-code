@@ -101,7 +101,8 @@ public final class SlashCommands {
             new Entry("/audit", List.of(), Args.ANY),
             new Entry("/mcp", List.of(), Args.NONE),
             new Entry("/trust-hooks", List.of(), Args.CONFIRM_ONLY),
-            new Entry("/trust-mcp", List.of(), Args.CONFIRM_ONLY)
+            new Entry("/trust-mcp", List.of(), Args.CONFIRM_ONLY),
+            new Entry("/trust-prompts", List.of(), Args.CONFIRM_ONLY)
     );
 
     /**

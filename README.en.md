@@ -9,7 +9,7 @@ it works inside your local repository and autonomously loops over
 "reason → call tools → observe results" to read code, make precise edits,
 and run commands/tests for you.
 
-> **Status**: v0.9 · 0.9.0 · 2907 tests (2903 passing / 4 skipped) · 430 study notes ·
+> **Status**: v0.9 · 0.9.0 · 2912 tests (2908 passing / 4 skipped) · 430 study notes ·
 > native exe 57.4MB (0.5.0 build, hot start 47-70ms)
 >
 > This is a **docs-first, learning-driven** project: requirements in the
@@ -26,7 +26,7 @@ and run commands/tests for you.
 | **Input & knowledge** | @file mention expansion + image attachments (`@shot.png` / `@img:path`) · skills & custom commands · long-term memory · layered JCC.md conventions · permission audit log (off with JCC_AUDIT=0) |
 | **Sub-agents & hooks** | task sub-agents (serial/parallel/custom roles) · lifecycle hooks, six events (PreToolUse block / PostToolUse / Stop / UserPromptSubmit / PreCompact / SessionStart) |
 | **Protocol & integration** | headless 3 formats (text/json/stream-json) + --continue + --json-schema · --serve HTTP SSE · MCP (stdio/HTTP) · OAuth (PKCE+state) · WebFetch · WebSearch · Bash background tasks |
-| **Safety & permissions** | permission modes (acceptEdits/sandbox) · Bash hardening · project-level hooks/MCP require two-step trust authorization (/trust-hooks /trust-mcp) + subprocess env sanitization — configs shipped with a repo are NOT executed by default |
+| **Safety & permissions** | permission modes (acceptEdits/sandbox) · Bash hardening · project-level hooks/MCP/prompts require two-step trust authorization (/trust-hooks /trust-mcp /trust-prompts) + subprocess env sanitization — configs shipped with a repo are NOT executed by default |
 | **Robustness** | HTTP proxy · tiered timeouts + SSE idle watchdog + per-turn total-duration cap · usage/budget circuit breaker + prompt caching (JCC_PROMPT_CACHE) · file checkpoints /restore |
 | **Quality & evolution** | external review P0/P1 and all P3 leftovers closed, multiple re-review rounds (R493~R502, R517~R520) · **whole-project staged batch re-review closed out (four faces) plus two follow-up rounds** — R541~R544: security & permissions / loop & tools / LLM·network·MCP / interaction & session, P0×2 + P1×10 + P2×22 + P3×23 all fixed, every batch with mutation verification; R545~R546 collapsed four disciplines into single exits enforced by `SingleExitDisciplineTest` in CI · phases 10-12 complete (notes/378~395) + candidate-pool promotion batch (notes/396; only PreToolUse rewrite and REPL history recall remain in pool) |
 
@@ -52,7 +52,7 @@ and run commands/tests for you.
   - [Fullscreen TUI](#fullscreen-tui)
 - [Known limitations](#known-limitations)
   - [Coverage is not verification](#coverage-is-not-verification)
-  - [Project content the trust gate does not cover](#project-content-the-trust-gate-does-not-cover)
+  - [Project content trust gates](#project-content-trust-gates)
 - [Configuration reference](#configuration-reference)
   - [Environment variables](#environment-variables)
   - [Project configuration](#project-configuration)
@@ -141,7 +141,7 @@ cd j-claude-code
 # Build the JAR (shaded, ~5.30MB; measured 5,296,585 B)
 ./mvnw -q -DskipTests package
 
-# Run tests (2907 cases, 4 skipped)
+# Run tests (2912 cases, 4 skipped)
 ./mvnw test
 ```
 
@@ -445,7 +445,7 @@ Default on real tty:
 
 ### Coverage is not verification
 
-All 2907 tests run green (2903 passing, 4 skipped) and the JaCoCo gate enforces BUNDLE ≥75% (89.4% instruction coverage), yet the
+All 2912 tests run green (2908 passing, 4 skipped) and the JaCoCo gate enforces BUNDLE ≥75% (89.5% instruction coverage), yet the
 2026-10-01 review still found a defect that left **every** Anthropic streaming
 tool call without its arguments (`e305787`).
 
@@ -484,26 +484,32 @@ direct calls from indirectly covered behaviour (`EventStreamGuard` and
 `Transports` both checked out fine). Method and results:
 [docs/code-review-2026-09-30.md](docs/code-review-2026-09-30.md), stage 6.
 
-### Project content the trust gate does not cover
+### Project content trust gates
 
-Project content falls into two categories handled **differently** — a
-distinction previously documented nowhere:
+Project content comes in two categories — **executable** and **prompt text** —
+and both now require explicit trust (the global layer is never gated):
 
 | Category | What it is | Needs explicit trust |
 |---|---|---|
 | **Executable** | `settings.json` → `hooks` | ✅ `/trust-hooks` |
 | **Executable** | `.mcp.json` → `mcpServers` | ✅ `/trust-mcp` |
 | **Executable** | `settings.json` → `permissions.allow` | ✅ `JCC_TRUST_PROJECT_PERMISSIONS` |
-| **Prompt text** | `.jclaudecode/skills/*/SKILL.md` — **names & descriptions** | ❌ injected straight into the system prompt |
-| **Prompt text** | `.jclaudecode/commands/*.md` — **body** | ❌ inlined verbatim into your message when you type `/cmd` |
-| **Prompt text** | project-root `JCC.md` | ❌ injected straight into the system prompt |
+| **Prompt text** | `.jclaudecode/skills/*/SKILL.md` — **names & descriptions** | ✅ `/trust-prompts` (per-file fingerprint) |
+| **Prompt text** | `.jclaudecode/commands/*.md` — **body** | ✅ `/trust-prompts` (per-file fingerprint) |
+| **Prompt text** | project-root and nested `JCC.md` | ✅ `/trust-prompts` (per-file fingerprint) |
+| **Prompt text** | `.jclaudecode/agents/*.md` and project `settings.json` → `systemAppend` | ✅ `/trust-prompts` (per-file fingerprint) |
 
-So a hook from an unfamiliar repo will not auto-run, but the moment you type
-`/deploy`, its body is pasted into the conversation as if you had said it. That
-is a **prompt injection** risk rather than direct execution: a repo can show you
-carefully crafted text, but acting on it still requires permission approval, and
-the read-only Bash tier already blocks symlink escapes and sensitive paths
-(`~/.ssh`, `.env`, absolute paths outside the workspace).
+**Since batch 67** untrusted project prompt files are skipped file by file at
+load time (not injected into the system prompt, not expanded as commands, not
+registered as sub-agent roles, not overriding the global `systemAppend`). Trust
+is per file: editing one file revokes only that file's fingerprint. Two-step
+consent: `/trust-prompts` previews the file list and fingerprints without
+writing the ledger; `/trust-prompts confirm` records them (TUI refuses blind
+confirm). Headless environments can set `JCC_TRUST_PROJECT_PROMPTS=1`, and
+`/doctor` reports how many project prompt files were skipped as untrusted. The
+ledger is shared with `/trust-hooks` and `/trust-mcp` at
+`<JCC_HOME>/.jclaudecode/trust.json` (`-Djcc.trust.file` relocates it). The
+batch 62 model-side content trust-boundary note remains as defense in depth.
 
 ---
 
@@ -542,6 +548,9 @@ the read-only Bash tier already blocks symlink escapes and sensitive paths
 | `JCC_SESSION_OLD_DAYS` | Stale-session age threshold (days) | 30 |
 | `JCC_SESSION_MAX_LINES` | Transcript line threshold (triggers compaction hint) | 500 |
 | `JCC_MCP_GET_STREAM` | MCP GET downstream stream: 1=on / 0=off | 1 |
+| `JCC_TRUST_PROJECT_HOOKS` | Headless trust for project hooks: 1=trust | unset (untrusted) |
+| `JCC_TRUST_PROJECT_MCP` | Headless trust for project MCP servers: 1=trust | unset (untrusted) |
+| `JCC_TRUST_PROJECT_PROMPTS` | Headless trust for project prompts (JCC.md/skills/commands/agents/systemAppend): 1=trust | unset (untrusted) |
 
 Full template in [`.env.example`](.env.example).
 
@@ -639,7 +648,7 @@ Layered details, data flow and key invariants: [docs/ARCHITECTURE.md](docs/ARCHI
 
 ## Roadmap
 
-- **v0.9 (current)**: post-0.8.0 quality closure (batches 26-66): graceful `--serve` shutdown, zero `-Xlint:all` warnings, single-source slash-command routing plus output-slot/shared-handler abstraction for 26 commands and the first `Cli` split steps (help text, `--serve`/`--resume` wiring and report/trust/session/status helpers moved out), a persisted usage ledger (per-call `usage` records plus `/usage --detail/--rebuild` per-session derived views; batch 65 tightened ordering, isolation and unknown-token reporting, batch 66 added boundary tests and notice/Javadoc polish), test/mutation hardening, and layered docs governance (2907 tests / 89.4% instruction coverage)
+- **v0.9 (current)**: post-0.8.0 quality closure (batches 26-67): graceful `--serve` shutdown, zero `-Xlint:all` warnings, single-source slash-command routing plus output-slot/shared-handler abstraction for 26 commands and the first `Cli` split steps (help text, `--serve`/`--resume` wiring and report/trust/session/status helpers moved out), a persisted usage ledger (per-call `usage` records plus `/usage --detail/--rebuild` per-session derived views; batch 65 tightened ordering, isolation and unknown-token reporting, batch 66 added boundary tests and notice/Javadoc polish, batch 67 added a per-file project-prompt trust gate under /trust-prompts), test/mutation hardening, and layered docs governance (2912 tests / 89.5% instruction coverage)
 - **v0.8**: v0.7 feature surface plus 25 batches of staged code review (all code-review technical items closed)
 - **v0.7**: ✅ fullscreen TUI ✅ GraalVM native build ✅ MCP (stdio/HTTP, dynamic tools/list_changed) ✅ MCP resources/prompts ✅ plan mode ✅ parallel tools ✅ error auto-retry ✅ mid-run steering ✅ /rewind ✅ /goal continuous execution ✅ task sub-agents (serial/parallel/custom roles) ✅ skills & custom commands ✅ long-term memory ✅ lifecycle hooks (six events, project-level requires /trust-hooks) ✅ file checkpoints /restore ✅ image input ✅ WebSearch/WebFetch ✅ Todo ✅ background Bash ✅ model discovery ✅ OAuth state CSRF ✅ headless 3 formats + --continue + --json-schema ✅ --serve HTTP SSE
 - **Next**: TUI polish (model panel, goal progress deepening) / packaging & signing / MCP push consumption (server-initiated requests) / dogfooding pass on restored API account

@@ -1,6 +1,7 @@
 package dev.jclaudecode.cli;
 
 import dev.jclaudecode.JccPaths;
+import dev.jclaudecode.TestPromptTrust;
 import dev.jclaudecode.tool.SettingsManager;import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -98,7 +99,7 @@ class InitCommandLegacyLayoutTest {
 
         Cli.handleInitCommand(cwd, ps);
 
-        assertTrue("旧布局追加".equals(SettingsManager.loadSystemAppend(cwd).systemAppend()),
+        assertTrue("旧布局追加".equals(TestPromptTrust.loadSystemAppend(cwd, cwd.resolveSibling(cwd.getFileName().toString() + "-trust.json"))),
                 "跑完 /init 后 systemAppend 必须仍然生效");
         // 遮蔽的直接判据:读取路径仍应落在旧文件上。
         // 不断言 hooks 生效 —— 项目层 hooks 受信任门限制(ProjectTrust),未信任时
