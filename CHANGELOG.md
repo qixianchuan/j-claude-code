@@ -49,6 +49,7 @@
 - 许可证切换（第 63 批）：按 owner 决定将第 60 批 MIT 调整为 Apache License 2.0，补齐官方全文 `LICENSE`、`NOTICE`、`pom.xml` `<licenses>` 元数据与 README/README.en 许可段。
 - 用量持久化账本（第 64 批）：从远端旧 spike 分支 `spike/workbuddy-t1-23-usage-persistence`（`8dfed99`）手工移植并适配当前架构；新增 `UsageRecord`/`UsageLedger`，在会话转写持久化逐调用 `type=usage` 记录（resume/compact/rewind/reset 重建时保留/重发），`/usage` 支持 `--detail [all]` 与 `--rebuild` 派生聚合视图（REPL 多行 / TUI 单行）；加固缺失 source 默认估算、非法 derivedFrom 判过期、派生视图走 `PathSafety.atomicReplace` 原子写；测试 2875→2893，指令覆盖率 89.3%（pre-push 摘要；本地 CSV 89.35%）。
 - 用量账本复核修正（第 65 批）：按独立复核收紧用量账本——`Session` 以消息锚点把 usage 行按原时序交织回转写（`/sessions` 首条摘要跳过 usage 行）；派生视图改为按会话落盘 `<项目键>/<会话id>.json` 且 stale 校验 `derivedFrom` 归属；未知 token 不并入已知合计，聚合新增 `unknown*` 计数、明细显示 `?`；tracker 缺失但已有持久化记录时不再自称“尚无用量”；`/clear` 文案注明用量记录保留；新增 AgentLoop→Session 落盘集成测试与参数/隔离/未知值测试 9 例，测试 2893→2902，指令覆盖率 89.4%（pre-push 摘要；本地 CSV 45634/51013≈89.46%）。
+- 用量账本复核补强（第 66 批）：按独立复核低风险建议补强——`UsagePersistenceTest` 新增非 identity preserved 连续两次 compact、旧版本头部 usage 转写 resume 后 compact/rewind、相对 derivedFrom 基于 cwd 解析、Windows 大小写不敏感归属 4 例；`CliUsageCommandTest` 新增 `--detail all` 的 TUI notice 指回 `/usage --detail all` 1 例；`SlashHandlers` 的 `--detail all` notice 同步带 `all`；`UsageLedger.rebuild` 补 `@throws IllegalArgumentException` 与 `fileFor` 净化碰撞说明 Javadoc；测试 2902→2907，指令覆盖率 89.4%（pre-push 摘要；本地 CSV 45651/51022≈89.47%）。
 
 ## [0.8.0] — 2026-12-17
 

@@ -173,8 +173,9 @@ public final class SlashHandlers {
             }
         } else if ("--detail".equals(mode) || "--detail all".equals(mode)) {
             int n = session == null ? 0 : session.usages().size();
+            String replayCommand = "--detail all".equals(mode) ? "/usage --detail all" : "/usage --detail";
             notice = n == 0 ? "本会话暂无逐调用用量记录"
-                    : "逐调用用量: " + n + " 轮(详情见 REPL /usage --detail)";
+                    : "逐调用用量: " + n + " 轮(详情见 REPL " + replayCommand + ")";
         } else if ("--rebuild".equals(mode)) {
             int nl = full.indexOf('\n');
             notice = nl >= 0 ? full.substring(0, nl) : full;

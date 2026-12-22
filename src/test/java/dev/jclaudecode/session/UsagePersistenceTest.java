@@ -2,17 +2,22 @@ package dev.jclaudecode.session;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.jclaudecode.model.ContentBlock;
 import dev.jclaudecode.model.Message;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -270,6 +275,118 @@ class UsagePersistenceTest {
                 "usage 行应按原时序交织在保留消息前后，实际: " + lines);
         assertEquals(1, s.messages().size());
         assertEquals(3, s.usages().size());
+    }
+
+    /** 手工/未来压缩器传入非同一对象 preserved 时走尾段启发式；连续两次 compact 不丢、不乱序。 */
+    @Test
+    void nonIdentityPreservedListMapsByTailAcrossRepeatedCompacts() throws Exception {
+        Session s = Session.open(dir.resolve("s.jsonl"));
+        s.add(Message.userText("一"));
+        s.addUsage(measured(11, 1, DAY1));
+        s.add(Message.userText("二"));
+        s.addUsage(measured(22, 2, DAY1));
+        s.add(Message.userText("三"));
+        s.addUsage(measured(33, 3, DAY2));
+
+        s.compact(List.of(Message.userText("保留一")), "摘要一");
+        s.compact(List.of(Message.userText("保留二")), "摘要二");
+
+        List<String> lines = Files.readAllLines(s.transcriptFile());
+        assertEquals(3, s.usages().size(), "多次压缩不得丢 usage");
+        int c1 = indexOfLine(lines, "摘要一");
+        int c2 = indexOfLine(lines, "摘要二");
+        int usage11 = indexOfLine(lines, "\"input\":11");
+        int usage22 = indexOfLine(lines, "\"input\":22");
+        int msg = indexOfLine(lines, "保留二");
+        int usage33 = indexOfLine(lines, "\"input\":33");
+        assertTrue(c1 >= 0 && c2 > c1 && usage11 > c2 && usage11 < usage22
+                        && usage22 < msg && msg < usage33,
+                "两次非 identity compact 后 usage 应仍在保留消息前后保持原序，实际: " + lines);
+        assertEquals(-1, indexOfLine(lines, "保留一"), "前一次保留消息应被第二次压缩替换");
+    }
+
+    /** 旧版本把 usage 行放在文件头部的转写，resume 后 compact/rewind 仍保序且不丢用量。 */
+    @Test
+    void resumeLegacyHeaderUsageSurvivesCompactAndRewind() throws Exception {
+        Path file = dir.resolve("legacy.jsonl");
+        Session s = Session.open(file);
+        s.add(Message.userText("旧问"));
+        s.addUsage(measured(7, 1, DAY1));
+        s.add(Message.assistant(List.of(new ContentBlock.Text("旧答"))));
+        s.addUsage(measured(8, 2, DAY1));
+
+        List<String> original = Files.readAllLines(file);
+        List<String> legacy = new ArrayList<>();
+        legacy.add(original.get(0)); // session_meta 头
+        for (int i = 1; i < original.size(); i++) {
+            if (original.get(i).contains("\"type\":\"usage\"")) {
+                legacy.add(original.get(i));
+            }
+        }
+        for (int i = 1; i < original.size(); i++) {
+            if (!original.get(i).contains("\"type\":\"usage\"")) {
+                legacy.add(original.get(i));
+            }
+        }
+        Files.write(file, legacy, StandardCharsets.UTF_8);
+
+        Session resumed = Session.resume(file);
+        assertEquals(2, resumed.messages().size());
+        assertEquals(2, resumed.usages().size());
+        resumed.compact(List.of(resumed.messages().get(1)), "旧转写摘要");
+        List<String> rebuilt = Files.readAllLines(file);
+        int comp = indexOfLine(rebuilt, "旧转写摘要");
+        int usage7 = indexOfLine(rebuilt, "\"input\":7");
+        int usage8 = indexOfLine(rebuilt, "\"input\":8");
+        int answer = indexOfLine(rebuilt, "旧答");
+        assertTrue(comp >= 0 && usage7 > comp && usage7 < usage8 && usage8 < answer,
+                "旧转写头部 usage 压缩后应仍在保留消息之前，实际: " + rebuilt);
+
+        resumed.rewindTurns(1);
+        List<String> afterRewind = Files.readAllLines(file);
+        assertEquals(2, resumed.usages().size());
+        assertTrue(indexOfLine(afterRewind, "\"input\":7") >= 0
+                        && indexOfLine(afterRewind, "\"input\":8") >= 0,
+                "rewind 清掉消息后 usage 行仍应保留: " + afterRewind);
+        assertTrue(afterRewind.stream().noneMatch(l -> l.contains("旧答")),
+                "rewind 后保留消息应被移除");
+    }
+
+    /** 相对 derivedFrom 应按 cwd 解析并与当前会话源匹配。 */
+    @Test
+    void staleResolvesRelativeDerivedFromAgainstCwd() throws Exception {
+        Path proj = dir.resolve("proj");
+        Files.createDirectories(proj);
+        Session s = Session.open(proj.resolve("s.jsonl"));
+        s.addUsage(measured(1, 1, DAY1));
+        long now = System.currentTimeMillis() + 1000;
+        Path file = UsageLedger.rebuild(s, proj, dir.resolve("usage"), now);
+        ObjectNode view = (ObjectNode) UsageLedger.loadFile(file).deepCopy();
+        view.put("derivedFrom", Path.of("s.jsonl").toString());
+
+        assertFalse(UsageLedger.stale(view, proj, s.transcriptFile()),
+                "相对 derivedFrom 应基于 cwd 解析并匹配当前会话");
+        assertTrue(UsageLedger.stale(view, dir.resolve("other"), s.transcriptFile()),
+                "基于其它 cwd 解析不到源文件/不匹配当前会话时应判过期");
+    }
+
+    /** Windows 大小写不敏感路径下，仅大小写不同的 derivedFrom 仍视为当前会话源。 */
+    @Test
+    void staleTreatsCaseVariantsAsSameSourceOnWindows() throws Exception {
+        Assumptions.assumeTrue(
+                System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win"),
+                "仅 Windows 路径大小写不敏感");
+        Path proj = dir.resolve("proj");
+        Files.createDirectories(proj);
+        Session s = Session.open(proj.resolve("MixedCase.jsonl"));
+        s.addUsage(estimated(1, 1, DAY1));
+        long now = System.currentTimeMillis() + 1000;
+        Path file = UsageLedger.rebuild(s, proj, dir.resolve("usage"), now);
+        ObjectNode view = (ObjectNode) UsageLedger.loadFile(file).deepCopy();
+        view.put("derivedFrom", s.transcriptFile().toString().toUpperCase(Locale.ROOT));
+
+        assertFalse(UsageLedger.stale(view, proj, s.transcriptFile()),
+                "Windows 下仅大小写不同的同一路径应视为当前会话");
     }
 
     /** 转写前部有很多 usage 行时，/sessions 的首条用户摘要不能因前 60 行被占满而退化。 */

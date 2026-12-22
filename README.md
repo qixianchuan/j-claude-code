@@ -7,7 +7,7 @@
 用纯 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态**:v0.9 · 0.9.0 · 2902 个测试(2898 通过 / 4 跳过)· 430 份笔记 · 原生 exe 57.4MB(0.5.0 产物,热启 47-70ms)
+> **项目状态**:v0.9 · 0.9.0 · 2907 个测试(2903 通过 / 4 跳过)· 430 份笔记 · 原生 exe 57.4MB(0.5.0 产物,热启 47-70ms)
 > 这是一个**文档先行、学习驱动**的项目:需求见 [SRS](docs/srs.md),设计决策见 [ADR](docs/design/),
 > 输入来源见[学习笔记](docs/notes/),逐轮明细见[工程记录](docs/工程记录-迭代过程.md)。
 
@@ -138,7 +138,7 @@ cd j-claude-code
 # 构建 JAR(约 5.30MB,实测 5,296,585 B)
 ./mvnw -q -DskipTests package
 
-# 运行测试(当前 2902 用例:2898 通过 / 4 跳过;含覆盖率门禁)
+# 运行测试(当前 2907 用例:2903 通过 / 4 跳过;含覆盖率门禁)
 ./mvnw test
 ```
 
@@ -342,7 +342,7 @@ java -jar target/jcc.jar --model gpt-4o-mini
 
 ### 覆盖率不等于验证
 
-本轮 2902 个测试用例中，2898 个通过、4 个跳过，JaCoCo 全包覆盖率门禁为 75%（指令覆盖率 89.4%）。在 2026-10-01 那轮审查中
+本轮 2907 个测试用例中，2903 个通过、4 个跳过，JaCoCo 全包覆盖率门禁为 75%（指令覆盖率 89.4%）。在 2026-10-01 那轮审查中
 仍发现一个让**所有** Anthropic 流式工具调用拿不到参数的缺陷(`e305787`):
 
 `AnthropicProvider` 把 `content_block_start` 里的 `input:{}`(官方文档明示是**占位符**)
@@ -814,13 +814,14 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 | [docs/改进记录-2026-12-19-批次63-切换Apache-2.0许可.md](docs/改进记录-2026-12-19-批次63-切换Apache-2.0许可.md) | 第63批:许可治理——切换 Apache License 2.0 + NOTICE/pom 元数据 |
 | [docs/改进记录-2026-12-21-批次64-合入用量持久化账本.md](docs/改进记录-2026-12-21-批次64-合入用量持久化账本.md) | 第64批:用量账本——从远端 spike 分支合入逐调用用量持久化与 /usage --detail/--rebuild |
 | [docs/改进记录-2026-12-21-批次65-用量账本复核修正.md](docs/改进记录-2026-12-21-批次65-用量账本复核修正.md) | 第65批:复核修正——usage 时序交织、会话级派生视图、未知 token 单列与 /clear 文案 |
+| [docs/改进记录-2026-12-22-批次66-复核补强.md](docs/改进记录-2026-12-22-批次66-复核补强.md) | 第66批:复核补强——旧转写/多次压缩/相对路径边界测试、--detail all 提示与 Javadoc 补全 |
 | [docs/OPEN-ITEMS.md](docs/OPEN-ITEMS.md) | **当前挂账单一来源**(待修项 / 待拍板决策 / 已收口) |
 
 ---
 
 ## 路线图
 
-- **v0.9（当前）**: 0.8.0 后完成发布后质量收口（第 26~65 批）：`--serve` 优雅停机、javac `-Xlint:all` 告警清零、斜杠命令路由单一来源与输出槽/共享 handler 抽象（26 条命令）+ `Cli` 拆分起步（帮助文本、`--serve`、`--resume` 装配与报告/信任/会话/状态纯函数外移）、用量持久化账本（逐调用 `usage` 记录 + `/usage --detail/--rebuild` 会话级派生视图，第 65 批复核修正时序/隔离/未知值）、测试/变异补强与文档分层治理（当前 2902 测试 / 89.4% 指令覆盖率）
+- **v0.9（当前）**: 0.8.0 后完成发布后质量收口（第 26~66 批）：`--serve` 优雅停机、javac `-Xlint:all` 告警清零、斜杠命令路由单一来源与输出槽/共享 handler 抽象（26 条命令）+ `Cli` 拆分起步（帮助文本、`--serve`、`--resume` 装配与报告/信任/会话/状态纯函数外移）、用量持久化账本（逐调用 `usage` 记录 + `/usage --detail/--rebuild` 会话级派生视图，第 65 批复核修正时序/隔离/未知值、第 66 批复核补强边界测试与提示文案）、测试/变异补强与文档分层治理（当前 2907 测试 / 89.4% 指令覆盖率）
 - **v0.8**: 在 v0.7 全量功能面基础上完成第 1~25 批分期 Code Review（代码技术挂账清零）
 - **v0.7**: ✅ 全屏 TUI ✅ GraalVM 原生构建 ✅ MCP(stdio/HTTP,含动态 tools/list_changed) ✅ plan mode ✅ 并行工具执行 ✅ 错误自动重试 ✅ steer 插话 ✅ /rewind 回退 ✅ /goal 持续执行 ✅ task 子代理(串行/并行/自定义角色) ✅ Skills/自定义命令 ✅ 长期记忆 ✅ 模型发现 ✅ 生命周期 hooks(六事件,项目层需 /trust-hooks) ✅ 文件检查点 /restore ✅ 图片输入 ✅ WebSearch/WebFetch ✅ Todo ✅ Bash 后台任务 ✅ 无头三格式 ✅ OAuth state CSRF ✅ 无头三格式+--continue+--json-schema ✅ --serve HTTP SSE
 - **后续**: native exe 待真实终端重建(`scripts/release.sh native`) / 打包签名 / 候选池(worktree 隔离、statusline/output-styles、MCP server→client 响应、剪贴板图片) / dogfooding 全链路补验

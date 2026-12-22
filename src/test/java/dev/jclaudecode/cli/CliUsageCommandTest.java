@@ -147,6 +147,15 @@ class CliUsageCommandTest {
         assertEquals("逐调用用量: 2 轮(详情见 REPL /usage --detail)", tui.notice());
     }
 
+    /** --detail all 的 TUI notice 应指回带 all 的完整命令，而不是只提示 --detail。 */
+    @Test
+    void detailAllNoticePointsAtDetailAll() throws Exception {
+        Session s = sessionWithTwoRecords();
+        SlashOutput all = SlashHandlers.usage(new UsageTracker(java.util.Map.of()), s,
+                dir.resolve("proj"), "--detail all");
+        assertEquals("逐调用用量: 2 轮(详情见 REPL /usage --detail all)", all.notice());
+    }
+
     /** TUI 共享入口返回单行 notice：detail 给轮数提示、非法参数给单行用法。 */
     @Test
     void sharedUsageHandlerReturnsSingleLineNoticesForTui() throws Exception {

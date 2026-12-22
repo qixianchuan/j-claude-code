@@ -93,7 +93,8 @@ public final class UsageLedger {
      *
      * @param cwd       项目工作目录
      * @param usageRoot 派生视图根目录（生产为 {@code <globalDataDir>/usage}）
-     * @param sessionId 会话 id（非法路径字符净化为下划线）
+     * @param sessionId 会话 id（非法路径字符净化为下划线；仅非法字符不同的极端同名会话会落到同一文件名，
+     *                  正常 UUID/时间戳式会话 id 不受影响）
      * @return 派生视图文件路径
      */
     public static Path fileFor(Path cwd, Path usageRoot, String sessionId) {
@@ -148,6 +149,7 @@ public final class UsageLedger {
      * @param session 会话（其 {@link Session#usages()} 即源；同时决定落点会话文件名）
      * @param cwd     项目工作目录（决定落点项目目录）
      * @return 写入的文件路径
+     * @throws IllegalArgumentException session 为 null
      * @throws IOException 目录创建或写盘失败
      */
     public static Path rebuild(Session session, Path cwd) throws IOException {
@@ -162,6 +164,7 @@ public final class UsageLedger {
      * @param usageRoot 派生视图根目录
      * @param derivedAt 派生时刻（Unix 毫秒）
      * @return 写入的文件路径
+     * @throws IllegalArgumentException session 为 null
      * @throws IOException 目录创建或写盘失败
      */
     public static Path rebuild(Session session, Path cwd, Path usageRoot, long derivedAt) throws IOException {
