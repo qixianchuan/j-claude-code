@@ -269,7 +269,7 @@ java -jar target/jcc.jar --dangerously-skip-permissions
 └── ...
 ```
 
-每轮用量还会以 `type=usage` 记进会话转写（resume/compact/rewind/reset 重建转写时保留并按消息锚点交织回原时序）；`/usage --rebuild` 生成的派生聚合视图按会话隔离，位于 `<JCC_HOME|家目录>/.jcc/usage/<项目键>/<会话id>.json`（系统属性 `jcc.usage.dir` 可覆盖目录）；明细里未知 token 显示 `?`，聚合视图单列 `unknown*` 计数。
+每轮用量还会以 `type=usage` 记进会话转写（resume/compact/rewind/reset 重建转写时保留并按消息锚点交织回原时序）；`/usage --rebuild` 生成的派生聚合视图按会话隔离，位于 `<JCC_HOME|家目录>/.jcc/usage/<项目键>/<会话id>.json`（系统属性 `jcc.usage.dir` 可覆盖目录）。派生文件名对非法路径字符、点前缀、超长 id 和 Windows 保留设备名使用有界前缀加原始 id 短哈希，普通 id 路径不变；明细里未知 token 显示 `?`，聚合视图单列 `unknown*` 计数。
 
 项目键 = 可读前缀 + 绝对路径 SHA-256 前 16 位(notes/380),例 `D:/项目/甲` →
 `D_____-8a3bfb34f9e9b1a1`。旧规则只做字符替换,非 ASCII 路径会落到同一目录;升级后旧目录

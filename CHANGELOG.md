@@ -52,6 +52,7 @@
 - 用量账本复核补强（第 66 批）：按独立复核低风险建议补强——`UsagePersistenceTest` 新增非 identity preserved 连续两次 compact、旧版本头部 usage 转写 resume 后 compact/rewind、相对 derivedFrom 基于 cwd 解析、Windows 大小写不敏感归属 4 例；`CliUsageCommandTest` 新增 `--detail all` 的 TUI notice 指回 `/usage --detail all` 1 例；`SlashHandlers` 的 `--detail all` notice 同步带 `all`；`UsageLedger.rebuild` 补 `@throws IllegalArgumentException` 与 `fileFor` 净化碰撞说明 Javadoc；测试 2902→2907，指令覆盖率 89.4%（pre-push 摘要；本地 CSV 45651/51022≈89.47%）。
 - 项目提示词硬信任门（第 67 批）：`ProjectTrust.Kind.PROMPTS` 逐文件指纹授权项目提示词注入面（根/子目录 `JCC.md`、`.jclaudecode/skills|commands|agents`、项目 `settings.json` 的 `systemAppend`）；未授权项目文件在 `ProjectContext`/`Skills`/`AgentRoles`/`SettingsManager` 加载期逐项跳过、全局层照常生效；新增 `/trust-prompts [confirm]` 两步制与 `JCC_TRUST_PROJECT_PROMPTS=1` 逃生口，`/doctor` 标出跳过数量，TUI 拒绝盲 confirm；新增 `ProjectPromptsTrustTest` 5 例并更新依赖项目提示词的既有测试，测试 2907→2912，指令覆盖率 89.5%（pre-push 摘要；本地 CSV 46484/51929≈89.51%）。
 - 账本边界与 CI 路径收口（第 68 批）：`UsageLedger.fileFor` 对含非法路径字符的 sessionId 净化后附加原文 SHA-256 前 8 位（`a/b` 与 `a_b` 不再撞名，`.`/`..` 不得逃出项目目录，正常 id 保持原名）；`Session.repairOrphanToolUses` 补占位 tool_result 时按旧消息边界前移 `usageAnchors`，compact 重建后 usage 仍位于占位结果之后、下一条消息之前；Gitee Go 流水线迁正到实际读取路径 `.workflow/master-pipeline.yml` 并移除 `.gitee/workflows/build.yml`（云端仍受插件 JDK 21 支持限制）；新增 2 例测试，测试 2912→2914，指令覆盖率 89.5%（pre-push 摘要；本地 CSV 46585/52044≈89.51%）。
+- 派生视图文件名可写性收口（第 69 批）：`UsageLedger.fileFor` 对点前缀、超过 64 字符或撞 Windows 保留设备名的 sessionId 也采用有界前缀加原始 id 短哈希，哈希分支完整派生文件名最多 62 字符，普通 id 路径不变；新增超长与 `CON` 实际重建用例，旧实现 2 红、修复后全绿；测试 2914→2916，本地 CSV 46670/52130≈89.53%。
 
 ## [0.8.0] — 2026-12-17
 

@@ -96,18 +96,39 @@ public final class UsageLedger {
      *
      * @param cwd       项目工作目录
      * @param usageRoot 派生视图根目录（生产为 {@code <globalDataDir>/usage}）
-     * @param sessionId 会话 id（非法路径字符净化为下划线并附原始 id 的 SHA-256 前 8 位，
-     *                  避免 "a/b" 与 "a_b" 之类不同会话映射到同一派生文件；普通 id 保持原名）
+     * @param sessionId 会话 id（非法路径字符净化为下划线；含非法字符、超长或撞 Windows 保留设备名时
+     *                  追加原文 SHA-256 前 8 位并截断前缀，保证文件名可实际写盘并降低撞名风险；普通 id 保持原名）
      * @return 派生视图文件路径
      */
     public static Path fileFor(Path cwd, Path usageRoot, String sessionId) {
         String sid = sessionId == null || sessionId.isBlank() ? "unknown" : sessionId;
         String safe = sid.replaceAll("[^A-Za-z0-9._-]", "_");
-        if (!safe.equals(sid) || ".".equals(safe) || "..".equals(safe)) {
+        if (!safe.equals(sid) || safe.length() > 64 || safe.startsWith(".") || isWindowsReservedName(safe)) {
             String prefix = safe.replaceFirst("^\\.+", "_");
+            if (prefix.isEmpty()) {
+                prefix = "_";
+            }
+            if (prefix.length() > 48) {
+                prefix = prefix.substring(0, 48);
+            }
             safe = prefix + "-" + shortIdHash(sid);
         }
         return usageRoot.resolve(Session.projectKey(cwd)).resolve(safe + ".json");
+    }
+
+    /** Windows 保留设备名（带任意扩展名也不可写）：CON/PRN/AUX/NUL/COM1..9/LPT1..9/CONIN$/CONOUT$。 */
+    private static boolean isWindowsReservedName(String safe) {
+        int dot = safe.indexOf('.');
+        String stem = (dot >= 0 ? safe.substring(0, dot) : safe).toUpperCase(java.util.Locale.ROOT);
+        if (stem.equals("CON") || stem.equals("PRN") || stem.equals("AUX") || stem.equals("NUL")
+                || stem.equals("CONIN$") || stem.equals("CONOUT$")) {
+            return true;
+        }
+        if (stem.length() == 4 && (stem.startsWith("COM") || stem.startsWith("LPT"))) {
+            char c = stem.charAt(3);
+            return c >= '1' && c <= '9';
+        }
+        return false;
     }
 
     private static String shortIdHash(String raw) {

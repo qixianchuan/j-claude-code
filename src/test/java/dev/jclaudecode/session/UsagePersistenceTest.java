@@ -535,6 +535,47 @@ class UsagePersistenceTest {
         assertTrue(dots.getFileName().toString().matches("_-[0-9a-f]{8}\\.json"), dots.toString());
         assertEquals("plain.json", UsageLedger.fileFor(proj, root, "plain").getFileName().toString(),
                 "正常 sessionId 保持原名，兼容既有文件");
+        String boundary = "n".repeat(64);
+        assertEquals(boundary + ".json", UsageLedger.fileFor(proj, root, boundary).getFileName().toString(),
+                "64 字符普通 id 不进入哈希分支；62 字符上界只约束哈希后的文件名");
+    }
+
+    /** 超长 id 仍须生成可实际写盘的有界文件名，且不同 id 不得因截前缀碰撞。 */
+    @Test
+    void overlongSessionIdsGetWritableBoundedHashedNames() throws IOException {
+        Path proj = dir.resolve("proj");
+        Path root = dir.resolve("usage");
+        String first = "s".repeat(300) + "-first";
+        String second = "s".repeat(300) + "-second";
+        Path file = UsageLedger.fileFor(proj, root, first);
+
+        assertTrue(file.getFileName().toString().length() <= 62,
+                "哈希分支的派生文件单组件必须有界，实际: " + file.getFileName());
+        assertNotEquals(file, UsageLedger.fileFor(proj, root, second),
+                "相同超长前缀的不同 id 不得撞到同一文件");
+        Path rebuilt = UsageLedger.rebuild(Session.open(proj.resolve(first + ".jsonl")), proj, root, 1L);
+        assertEquals(file, rebuilt);
+        assertTrue(Files.isRegularFile(rebuilt), "有界派生文件名必须能实际落盘");
+    }
+
+    /** Windows 设备名不能原样用作派生文件名；统一哈希命名才可写且跨平台稳定。 */
+    @Test
+    void windowsReservedSessionIdsGetWritableHashedNames() throws IOException {
+        Path proj = dir.resolve("proj");
+        Path root = dir.resolve("usage");
+        Path file = UsageLedger.fileFor(proj, root, "CON");
+        assertNotEquals("CON.json", file.getFileName().toString(),
+                "Windows 设备名不得原样进入派生文件名");
+        assertNotEquals(file, UsageLedger.fileFor(proj, root, "NUL"),
+                "不同设备名仍须映射到不同派生文件");
+        for (String reserved : List.of("con", "PRN", "COM1.foo", "LPT9")) {
+            assertNotEquals(reserved + ".json", UsageLedger.fileFor(proj, root, reserved).getFileName().toString(),
+                    "大小写、COM/LPT 数字和扩展名边界不得原样落名: " + reserved);
+        }
+
+        Path rebuilt = UsageLedger.rebuild(Session.open(proj.resolve("CON.jsonl")), proj, root, 1L);
+        assertEquals(file, rebuilt);
+        assertTrue(Files.isRegularFile(rebuilt), "设备名会话的派生文件必须能实际落盘");
     }
 
     /** 孤儿 tool_use 补占位结果后，usage 锚点随旧边界前移（不排到占位结果之前）。 */
