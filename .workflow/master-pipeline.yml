@@ -1,10 +1,12 @@
-name: build-test-package
+version: '1.0'
+
+name: jcc-build
 displayName: 'Build & Test (JDK 21)'
 
-# jClaudeCode CI pipeline（Gitee Go 语法；原文件为 GitHub Actions 语法，已按 Gitee Go YAML 改写）
+# Gitee Go 实际读取仓库根 .workflow/*.yml（第 68 批从 .gitee/workflows 迁正）。
 # 每次 push master 触发：Maven Wrapper 全量单测（含 JaCoCo 门禁）→ shade 打包 → jar --help 冒烟。
-# 注：Gitee Go 的 build@maven 插件需支持 JDK 21 / Maven 3.9.x；若账号套餐只提供旧版插件，
-# 请在 Gitee Go 控制台把 JDK 版本切到可用的 21 版或改用带 JDK21 的自定义构建环境。
+# 注：Gitee Go 官方云端 build@maven 插件当前文档列出的 JDK 最高为 17；这里显式请求 21，
+# 若账号套餐的插件不支持 JDK 21，请在 Gitee Go 控制台切换可用版本或改用带 JDK 21 的自建主机组。
 
 triggers:
   push:
@@ -24,6 +26,7 @@ stages:
           mavenVersion: 3.9.9
           commands:
             - set -e
+            - chmod +x ./mvnw
             - ./mvnw -B test
             - ./mvnw -B -DskipTests package
             - HELP=$(java -jar target/jcc.jar --help)

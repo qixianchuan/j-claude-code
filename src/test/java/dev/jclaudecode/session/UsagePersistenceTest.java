@@ -518,6 +518,70 @@ class UsagePersistenceTest {
         assertTrue(UsageLedger.stale(view, dir), "空 derivedFrom 应判过期");
     }
 
+    /** sessionId 净化后附加短哈希：非法字符不同的原始 id 不得撞到同一派生文件，也不得逃出项目目录。 */
+    @Test
+    void sanitizedSessionIdsGetStableCollisionResistantNames() {
+        Path proj = dir.resolve("proj");
+        Path root = dir.resolve("usage");
+        Path slash = UsageLedger.fileFor(proj, root, "a/b");
+        Path underscore = UsageLedger.fileFor(proj, root, "a_b");
+
+        assertNotEquals(slash, underscore, "a/b 与 a_b 必须落到不同派生文件");
+        assertEquals(slash, UsageLedger.fileFor(proj, root, "a/b"), "同一 id 多次调用必须稳定");
+        assertTrue(slash.getFileName().toString().matches("a_b-[0-9a-f]{8}\\.json"), slash.toString());
+        assertEquals(Session.projectKey(proj), slash.getParent().getFileName().toString());
+        Path dots = UsageLedger.fileFor(proj, root, "..");
+        assertEquals(slash.getParent(), dots.getParent(), "净化后不得逃出项目目录");
+        assertTrue(dots.getFileName().toString().matches("_-[0-9a-f]{8}\\.json"), dots.toString());
+        assertEquals("plain.json", UsageLedger.fileFor(proj, root, "plain").getFileName().toString(),
+                "正常 sessionId 保持原名，兼容既有文件");
+    }
+
+    /** 孤儿 tool_use 补占位结果后，usage 锚点随旧边界前移（不排到占位结果之前）。 */
+    @Test
+    void orphanRepairShiftsUsageAnchorsToStayAfterSyntheticToolResult() throws Exception {
+        Path file = dir.resolve("orphan.jsonl");
+        Session s = Session.open(file);
+        var input = MAPPER.createObjectNode().put("file_path", "a.txt");
+        Message a1 = Message.assistant(List.of(new ContentBlock.ToolUse("call_1", "Read", input)));
+        Message a2 = Message.assistant(List.of(new ContentBlock.Text("下一轮")));
+        s.add(a1);
+        s.add(a2);
+        s.addUsage(measured(9, 1, DAY1));
+
+        // 重排为旧形态：header → assistant(tool_use) → usage → 下一条 assistant（usage 锚点=1）
+        List<String> original = Files.readAllLines(file);
+        List<String> legacy = new ArrayList<>();
+        legacy.add(original.get(0));
+        for (int i = 1; i < original.size(); i++) {
+            if (original.get(i).contains("call_1")) {
+                legacy.add(original.get(i));
+            }
+        }
+        for (int i = 1; i < original.size(); i++) {
+            if (original.get(i).contains("\"type\":\"usage\"")) {
+                legacy.add(original.get(i));
+            }
+        }
+        for (int i = 1; i < original.size(); i++) {
+            if (original.get(i).contains("下一轮")) {
+                legacy.add(original.get(i));
+            }
+        }
+        Files.write(file, legacy, StandardCharsets.UTF_8);
+
+        Session resumed = Session.resume(file);
+        assertEquals(3, resumed.messages().size(), "孤儿 tool_use 应补占位结果");
+        assertEquals(1, resumed.usages().size());
+        resumed.compact(new ArrayList<>(resumed.messages()), "摘要");
+
+        List<String> lines = Files.readAllLines(file);
+        int placeholder = indexOfLine(lines, "该工具调用没有留下结果");
+        int usage = indexOfLine(lines, "\"input\":9");
+        int next = indexOfLine(lines, "下一轮");
+        assertTrue(placeholder >= 0 && usage > placeholder && usage < next,
+                "usage 锚点应随占位消息前移：占位结果之后、下一条消息之前，实际: " + lines);
+    }
     // ---------------------------------------------------------------- 工具
 
     private static int indexOfLine(List<String> lines, String needle) {

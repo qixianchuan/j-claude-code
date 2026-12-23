@@ -247,9 +247,12 @@ public final class Session {
      * @return 补齐的 tool_use 个数;0 表示历史本身完整
      */
     private static int repairOrphanToolUses(Session session) {
-        List<Message> rebuilt = new ArrayList<>(session.messages.size());
+        int oldSize = session.messages.size();
+        List<Message> rebuilt = new ArrayList<>(oldSize);
+        int[] boundary = new int[oldSize + 1];
         java.util.LinkedHashSet<String> pending = new java.util.LinkedHashSet<>();
         int repaired = 0;
+        int index = 0;
         for (Message message : session.messages) {
             if (message.role() == Role.ASSISTANT) {
                 // 进入下一条 assistant 时,上一批还没结果的 tool_use 已经是孤儿
@@ -258,6 +261,7 @@ public final class Session {
                     repaired += pending.size();
                     pending.clear();
                 }
+                boundary[index++] = rebuilt.size();
                 rebuilt.add(message);
                 for (ContentBlock block : message.content()) {
                     if (block instanceof ContentBlock.ToolUse toolUse) {
@@ -265,6 +269,7 @@ public final class Session {
                     }
                 }
             } else {
+                boundary[index++] = rebuilt.size();
                 rebuilt.add(message);
                 for (ContentBlock block : message.content()) {
                     if (block instanceof ContentBlock.ToolResult result) {
@@ -278,8 +283,18 @@ public final class Session {
             rebuilt.add(new Message(Role.USER, errorResultsFor(pending)));
             repaired += pending.size();
         }
+        boundary[oldSize] = rebuilt.size();
         if (repaired == 0) {
             return 0;
+        }
+        // 第 68 批：占位 tool_result 消息会改变消息下标，usage 锚点必须随旧边界一起前移，
+        // 否则恢复后的转写在 compact 重建时会把 usage 行排到占位结果之前。
+        while (session.usageAnchors.size() < session.usages.size()) {
+            session.usageAnchors.add(0);
+        }
+        for (int u = 0; u < session.usageAnchors.size(); u++) {
+            int oldAnchor = Math.max(0, Math.min(session.usageAnchors.get(u), oldSize));
+            session.usageAnchors.set(u, Math.min(boundary[oldAnchor], rebuilt.size()));
         }
         session.messages.clear();
         session.messages.addAll(rebuilt);

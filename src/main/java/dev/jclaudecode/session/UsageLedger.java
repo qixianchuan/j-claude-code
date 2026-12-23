@@ -8,7 +8,10 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.util.HexFormat;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -93,14 +96,28 @@ public final class UsageLedger {
      *
      * @param cwd       项目工作目录
      * @param usageRoot 派生视图根目录（生产为 {@code <globalDataDir>/usage}）
-     * @param sessionId 会话 id（非法路径字符净化为下划线；仅非法字符不同的极端同名会话会落到同一文件名，
-     *                  正常 UUID/时间戳式会话 id 不受影响）
+     * @param sessionId 会话 id（非法路径字符净化为下划线并附原始 id 的 SHA-256 前 8 位，
+     *                  避免 "a/b" 与 "a_b" 之类不同会话映射到同一派生文件；普通 id 保持原名）
      * @return 派生视图文件路径
      */
     public static Path fileFor(Path cwd, Path usageRoot, String sessionId) {
         String sid = sessionId == null || sessionId.isBlank() ? "unknown" : sessionId;
         String safe = sid.replaceAll("[^A-Za-z0-9._-]", "_");
+        if (!safe.equals(sid) || ".".equals(safe) || "..".equals(safe)) {
+            String prefix = safe.replaceFirst("^\\.+", "_");
+            safe = prefix + "-" + shortIdHash(sid);
+        }
         return usageRoot.resolve(Session.projectKey(cwd)).resolve(safe + ".json");
+    }
+
+    private static String shortIdHash(String raw) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(raw.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest).substring(0, 8);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 不可用", e);
+        }
     }
 
     /**
