@@ -57,6 +57,7 @@
 - 改进记录流水线迁入仓库（第 71 批）：新增 `scripts/jclaude-batch-doc/`，包含事实包、火山方舟初稿、18 项校验、人确认落盘与一键入口，保留 Coze Code 节点校验同源副本；新增 23 个 Python 单元测试（逐规则失败、同源对拍、HTTP 截断重试、accept 流程、临时 git 仓库端到端），`.gitignore` 忽略 `.secrets/`，同步使用说明与文档索引。仅迁移 `jclaude-batch-doc` 本地版，未迁 Coze 画布工厂/运行桥或其它流水线；Java 生产/测试代码未改，Java 基线维持 2916 例。
 - OAuthTrigger 覆盖补强（第 72 批）：`OAuthTriggerTest` 新增三参默认超时重载与阻塞等待中断路径用例，断言 `IOException` 包装、`InterruptedException` cause 与线程中断标记恢复，并锁定默认 180s；定向 3 例通过，完整 Maven 回归 2917 例（2913 通过 / 4 跳过），`OAuthTrigger` 指令覆盖 52/67→61/67（77.6%→91.0%），无生产代码改动。
 - OAuthTrigger 满覆盖（第 73 批）：模拟浏览器全链路用例改走三参默认超时重载，补齐正常返回路径；完整 Maven 回归 2917 例（2913 通过 / 4 跳过）与 JaCoCo 门禁通过，总指令覆盖 46680/52130≈89.55%，`OAuthTrigger` 指令 67/67、分支 2/2（100%），无生产代码改动。
+- PathSafety 定向变异补强（第 74 批）：`PathSafetyTest` +8 例覆盖 `atomicReplaceFrom` 成功/属性保留/失败清理、陈旧非匹配 `.tmp` 与目录保护、`resolveInside` 成功路径、越界目录链接过滤等；修复失败时只读 tmp 未被清理的问题（`deleteTempQuietly` 先清 DOS 只读位再重试删除）；定向 PIT 52/60 KILLED（87%，原 40%），完整 Maven 2925 例（2921 通过 / 4 跳过），总指令覆盖 46711/52151≈89.57%。
 
 ## [0.8.0] — 2026-12-17
 

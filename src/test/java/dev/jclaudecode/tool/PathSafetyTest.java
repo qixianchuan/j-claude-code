@@ -291,8 +291,14 @@ class PathSafetyTest {
                 "错误信息应点明成因(只读/占用),实际: " + msg);
         assertTrue(msg.contains("只读") || msg.contains("清除"),
                 "错误信息应给出可操作的下一步,实际: " + msg);
+        assertTrue(msg.contains("目标文件是只读的"),
+                "已确认是只读目标时应给出针对性提示,实际: " + msg);
         assertFalse(msg.contains(".tmp"),
                 "错误信息不应把内部临时文件名暴露给用户,实际: " + msg);
+        try (var leftovers = Files.list(dir)) {
+            assertTrue(leftovers.noneMatch(p -> p.getFileName().toString().endsWith(".tmp")),
+                    "覆盖失败后临时文件必须被清理,不能留下孤儿 .tmp");
+        }
 
         // 只读保护不得被绕过:内容必须还是原样
         assertEquals("original", Files.readString(target),
@@ -350,5 +356,174 @@ class PathSafetyTest {
         assertTrue(Files.exists(fresh),
                 "新鲜的同模式 .tmp 可能属于正在写的并发进程,不得误删(新鲜度保护)");
         assertEquals("new-content", Files.readString(target));
+    }
+
+    @Test
+    void resolveInsideReturnsNormalizedAbsolutePath() throws Exception {
+        Path nested = dir.resolve("sub").resolve("..").resolve("sub").resolve("a.txt");
+        Path resolved = PathSafety.resolveInside(dir, nested.toString());
+
+        assertTrue(resolved.isAbsolute());
+        assertEquals(dir.toAbsolutePath().normalize().resolve("sub").resolve("a.txt"), resolved);
+    }
+
+    @Test
+    void atomicReplaceFromReplacesContentAndCleansStaleTmp() throws Exception {
+        Path target = dir.resolve("restore.txt");
+        Files.writeString(target, "old");
+        Path source = dir.resolve("blob.bin");
+        Files.writeString(source, "restored");
+        Path stale = dir.resolve("restore.txt.12345-987654321.tmp");
+        Files.writeString(stale, "stale-leftover");
+        Files.setLastModifiedTime(stale, java.nio.file.attribute.FileTime.fromMillis(
+                System.currentTimeMillis() - java.util.concurrent.TimeUnit.HOURS.toMillis(2)));
+
+        PathSafety.atomicReplaceFrom(target, source);
+
+        assertEquals("restored", Files.readString(target));
+        assertEquals("restored", Files.readString(source), "源文件应保持不动");
+        assertFalse(Files.exists(stale), "替换成功后应清理同目录陈旧 .tmp");
+    }
+
+    @Test
+    void atomicReplaceFromPreservesFileAttributes() throws Exception {
+        Path target = dir.resolve("restore-attrs.txt");
+        Files.writeString(target, "old");
+        Path source = dir.resolve("blob.bin");
+        Files.writeString(source, "new");
+        boolean windows = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
+        if (windows) {
+            java.nio.file.attribute.DosFileAttributeView dos = Files.getFileAttributeView(
+                    target, java.nio.file.attribute.DosFileAttributeView.class);
+            Assumptions.assumeTrue(dos != null, "本环境无 DOS 属性视图,跳过");
+            dos.setHidden(true);
+            assertTrue(dos.readAttributes().isHidden(), "前置:隐藏属性应已设置");
+
+            PathSafety.atomicReplaceFrom(target, source);
+
+            assertTrue(dos.readAttributes().isHidden(), "还原覆盖后隐藏属性必须保留");
+            assertEquals("new", Files.readString(target));
+        } else {
+            java.util.Set<java.nio.file.attribute.PosixFilePermission> perms =
+                    java.util.EnumSet.of(
+                            java.nio.file.attribute.PosixFilePermission.OWNER_READ,
+                            java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
+                            java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE);
+            try {
+                Files.setPosixFilePermissions(target, perms);
+            } catch (UnsupportedOperationException e) {
+                Assumptions.abort("本环境无 POSIX 权限视图,跳过");
+            }
+            assertEquals(perms, Files.getPosixFilePermissions(target), "前置:权限位应已设置");
+
+            PathSafety.atomicReplaceFrom(target, source);
+
+            assertEquals(perms, Files.getPosixFilePermissions(target), "还原覆盖后权限位必须保留");
+            assertEquals("new", Files.readString(target));
+        }
+    }
+
+    @Test
+    void atomicReplaceFromFailureCleansTmpSibling() throws Exception {
+        Path target = dir.resolve("ro-restore.txt");
+        Files.writeString(target, "original");
+        Path source = dir.resolve("blob.bin");
+        Files.writeString(source, "new");
+
+        java.nio.file.attribute.DosFileAttributeView dos = Files.getFileAttributeView(
+                target, java.nio.file.attribute.DosFileAttributeView.class);
+        Assumptions.assumeTrue(dos != null, "本环境无 DOS 属性视图(非 Windows),跳过");
+        dos.setReadOnly(true);
+        try {
+            assertThrows(java.io.IOException.class, () -> PathSafety.atomicReplaceFrom(target, source));
+            assertEquals("original", Files.readString(target), "失败时目标内容不得变化");
+            try (var leftovers = Files.list(dir)) {
+                assertTrue(leftovers.noneMatch(p -> p.getFileName().toString().endsWith(".tmp")),
+                        "替换失败后临时文件必须被清理");
+            }
+        } finally {
+            dos.setReadOnly(false);
+        }
+    }
+
+    @Test
+    void atomicReplaceCleanupSkipsNonMatchingStaleFilesAndDirectories() throws Exception {
+        Path target = dir.resolve("clean.txt");
+        Path staleUser = dir.resolve("important.tmp");
+        Files.writeString(staleUser, "user");
+        Path staleOdd = dir.resolve("report.123-456.tmp.bak");
+        Files.writeString(staleOdd, "user2");
+        Path staleDir = dir.resolve("images.123-456.tmp");
+        Files.createDirectory(staleDir);
+        long old = System.currentTimeMillis() - java.util.concurrent.TimeUnit.HOURS.toMillis(2);
+        Files.setLastModifiedTime(staleUser, java.nio.file.attribute.FileTime.fromMillis(old));
+        Files.setLastModifiedTime(staleOdd, java.nio.file.attribute.FileTime.fromMillis(old));
+        Files.setLastModifiedTime(staleDir, java.nio.file.attribute.FileTime.fromMillis(old));
+
+        PathSafety.atomicReplace(target, "ok");
+
+        assertTrue(Files.exists(staleUser), "不匹配命名模式的陈旧 .tmp 不得误删");
+        assertTrue(Files.exists(staleOdd), "不匹配命名模式的陈旧文件不得误删");
+        assertTrue(Files.exists(staleDir), "即使匹配命名模式，目录也不得被当普通临时文件删除");
+    }
+
+    @Test
+    void uniqueTempSiblingWithoutFileNameUsesJccPrefix() {
+        Path root = dir.toAbsolutePath().getRoot();
+        Path tmp = PathSafety.uniqueTempSibling(root);
+
+        assertTrue(tmp.getFileName().toString().startsWith("jcc."),
+                "目标没有文件名时临时名应以 jcc 为前缀，实际: " + tmp);
+        assertTrue(tmp.getFileName().toString().endsWith(".tmp"));
+    }
+
+    @Test
+    void isInsideWithNoExistingAncestorFallsBackToLexicalComparison() throws Exception {
+        String os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
+        Assumptions.assumeTrue(os.contains("win"), "仅 Windows 存在无祖先的未挂载盘符路径");
+        Path missingRoot = null;
+        for (char drive = 'Z'; drive >= 'D'; drive--) {
+            Path candidate = Path.of(drive + ":\\");
+            if (!Files.exists(candidate)) {
+                missingRoot = candidate;
+                break;
+            }
+        }
+        Assumptions.assumeTrue(missingRoot != null, "未找到空闲盘符，跳过");
+        Path target = missingRoot.resolve("jcc-ghost").resolve("a.txt");
+
+        assertFalse(PathSafety.isInside(dir, target),
+                "无已存在祖先时只能退回词法比较：不同盘符不在 cwd 内");
+        assertTrue(PathSafety.isInside(missingRoot.resolve("jcc-ghost"), target),
+                "无已存在祖先时同盘符前缀应判为内");
+    }
+
+    @Test
+    void containedWalkAndFilterSkipEscapedDirectorySubtree() throws Exception {
+        Path cwd = Files.createDirectories(dir.resolve("walk-proj"));
+        Path inside = Files.createDirectories(cwd.resolve("inside"));
+        Files.writeString(inside.resolve("ok.txt"), "ok");
+        Path outside = Files.createDirectories(dir.resolve("walk-outside"));
+        Files.writeString(outside.resolve("secret.txt"), "secret");
+        Path escape = dirLinkTo(cwd.resolve("escape"), outside);
+        try {
+            try (var stream = PathSafety.containedWalk(cwd, cwd)) {
+                var paths = stream.toList();
+                assertTrue(paths.contains(inside.resolve("ok.txt")), "cwd 内文件应正常返回");
+                assertFalse(paths.stream().anyMatch(p -> p.startsWith(escape)),
+                        "指向 cwd 外的目录链接及其子孙不应出现在遍历结果中");
+            }
+
+            var filter = PathSafety.subtreeContainmentFilter(cwd);
+            assertTrue(filter.test(inside), "cwd 内普通目录应放行");
+            assertTrue(filter.test(inside.resolve("ok.txt")), "cwd 内普通文件应放行");
+            assertFalse(filter.test(escape), "越界目录本身应被拒绝");
+            assertFalse(filter.test(escape.resolve("secret.txt")), "越界目录的子树应被传染拒绝");
+            assertFalse(filter.test(escape.resolve("nested")), "越界目录下的子目录应被拒绝并入集");
+            assertFalse(filter.test(escape.resolve("nested").resolve("x.txt")),
+                    "越界目录更深层子孙同样应被拒绝");
+        } finally {
+            Files.deleteIfExists(escape);
+        }
     }
 }

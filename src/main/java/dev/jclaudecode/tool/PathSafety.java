@@ -225,11 +225,31 @@ public final class PathSafety {
             cleanupStaleTempSiblings(target);
         } finally {
             if (!moved) {
-                try {
+                deleteTempQuietly(tmp);
+            }
+        }
+    }
+
+    /**
+     * 尽力删除失败路径留下的临时文件。
+     *
+     * <p>Windows 上 {@link #copyAttributes} 可能已把目标的只读属性复制到 tmp；
+     * 后续 move 覆盖只读目标失败时，tmp 本身也是只读的，直接 deleteIfExists 会再次被拒，
+     * 留下孤儿 .tmp。这里先清 tmp 的只读位再重试一次；其余失败按尽力而为吞掉。
+     */
+    private static void deleteTempQuietly(Path tmp) {
+        try {
+            Files.deleteIfExists(tmp);
+        } catch (IOException first) {
+            try {
+                java.nio.file.attribute.DosFileAttributeView dos = Files.getFileAttributeView(
+                        tmp, java.nio.file.attribute.DosFileAttributeView.class);
+                if (dos != null && dos.readAttributes().isReadOnly()) {
+                    dos.setReadOnly(false);
                     Files.deleteIfExists(tmp);
-                } catch (IOException ignored) {
-                    // 清理失败不再抛，不掩盖原始异常
                 }
+            } catch (IOException | UnsupportedOperationException ignored) {
+                // 清理失败不再抛，不掩盖原始异常
             }
         }
     }
@@ -307,11 +327,7 @@ public final class PathSafety {
             cleanupStaleTempSiblings(target);
         } finally {
             if (!moved) {
-                try {
-                    Files.deleteIfExists(tmp);
-                } catch (IOException ignored) {
-                    // 同上
-                }
+                deleteTempQuietly(tmp);
             }
         }
     }

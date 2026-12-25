@@ -29,7 +29,7 @@
 #   McpTool 45/48 killed(94%,无覆盖 0);McpPromptTool 6/7 killed(86%,无覆盖 0);
 #   Tui 18/23 killed(78%,覆盖变异强度 100%,enabled 5 个因 PIT 不采集子进程记无覆盖,行为由子进程测守护);Keys 60/61 killed(98%,无覆盖 0);
 #   GlobTool 16/18 killed(89%,无覆盖 0);ReadTool 58/64 killed(91%,无覆盖 0);Doctor 54/58 killed(93%,无覆盖 2,强度 96%);
-#   ChangeDiff 105/122 detected(101 killed+4 timed_out,86%,无覆盖 0,强度 86%);OAuthFlow 50/57 killed(88%,无覆盖 0)。(BashTool 第 38 批未重跑 PIT)
+#   ChangeDiff 105/122 detected(101 killed+4 timed_out,86%,无覆盖 0,强度 86%);OAuthFlow 50/57 killed(88%,无覆盖 0);PathSafety 52/60 killed(87%,无覆盖 2,强度 90%,行覆盖 84%,第74批)。(BashTool 第 38 批未重跑 PIT)
 #   定向跑法:
 #   mvn -B -Ppit test-compile org.pitest:pitest-maven:mutationCoverage \
 #       -DtargetClasses=dev.jclaudecode.tool.WebSearchTool \
