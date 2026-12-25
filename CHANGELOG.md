@@ -56,6 +56,7 @@
 - PIT 三包分片基线刷新（第 70 批）：沿用 `PIT_PACKAGE` 原入口并修复 `JCC_MVN_CMD` 带参数时的命令包装，未排除测试或调整超时，`tool` / `loop` / `session` 均完成 `BUILD SUCCESS`（合计 2649 变异）；分片 detected/KILLED/TIMED_OUT 精确状态写入脚本说明与第 70 批记录。默认全三包实测 36 分 37 秒仍未汇总后主动停止，不生成或冒充全包新基线。
 - 改进记录流水线迁入仓库（第 71 批）：新增 `scripts/jclaude-batch-doc/`，包含事实包、火山方舟初稿、18 项校验、人确认落盘与一键入口，保留 Coze Code 节点校验同源副本；新增 23 个 Python 单元测试（逐规则失败、同源对拍、HTTP 截断重试、accept 流程、临时 git 仓库端到端），`.gitignore` 忽略 `.secrets/`，同步使用说明与文档索引。仅迁移 `jclaude-batch-doc` 本地版，未迁 Coze 画布工厂/运行桥或其它流水线；Java 生产/测试代码未改，Java 基线维持 2916 例。
 - OAuthTrigger 覆盖补强（第 72 批）：`OAuthTriggerTest` 新增三参默认超时重载与阻塞等待中断路径用例，断言 `IOException` 包装、`InterruptedException` cause 与线程中断标记恢复，并锁定默认 180s；定向 3 例通过，完整 Maven 回归 2917 例（2913 通过 / 4 跳过），`OAuthTrigger` 指令覆盖 52/67→61/67（77.6%→91.0%），无生产代码改动。
+- OAuthTrigger 满覆盖（第 73 批）：模拟浏览器全链路用例改走三参默认超时重载，补齐正常返回路径；完整 Maven 回归 2917 例（2913 通过 / 4 跳过）与 JaCoCo 门禁通过，总指令覆盖 46680/52130≈89.55%，`OAuthTrigger` 指令 67/67、分支 2/2（100%），无生产代码改动。
 
 ## [0.8.0] — 2026-12-17
 

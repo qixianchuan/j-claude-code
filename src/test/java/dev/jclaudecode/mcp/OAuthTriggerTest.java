@@ -75,8 +75,10 @@ class OAuthTriggerTest {
             browser.setDaemon(true);
             browser.start();
 
+            // 走三参默认超时重载（DEFAULT_TIMEOUT_MS=180s）：模拟浏览器立即回调，不会真等 180s，
+            // 同时覆盖默认重载的正常返回路径（第 72 批中断用例只覆盖其异常路径）。
             OAuthFlow.TokenPair pair = OAuthTrigger.run("https://auth.example.com/authorize",
-                    tokenEndpoint, "my-client", 10_000L);
+                    tokenEndpoint, "my-client");
             browser.join(2000);
 
             assertNotNull(pair, "全链路应返回 TokenPair(notes/185 D3)");
