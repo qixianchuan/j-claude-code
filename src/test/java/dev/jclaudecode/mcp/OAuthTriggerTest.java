@@ -16,6 +16,9 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -83,6 +86,55 @@ class OAuthTriggerTest {
         } finally {
             System.setOut(originalOut);
             tokenServer.stop(0);
+        }
+    }
+
+    /**
+     * 默认超时重载 + 阻塞等待被中断：应包装为 IOException("...被中断")、cause 为
+     * InterruptedException，并恢复线程中断标记；避免默认 180s 等待路径无人守护。
+     */
+    @Test
+    void runDefaultOverloadInterruptRestoresFlagAndWraps() throws Exception {
+        PrintStream originalOut = System.out;
+        ByteArrayOutputStream captured = new ByteArrayOutputStream();
+        System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8));
+        AtomicReference<Throwable> thrown = new AtomicReference<>();
+        AtomicBoolean interruptedAfterCatch = new AtomicBoolean(false);
+        Thread worker = new Thread(() -> {
+            try {
+                // 三参重载使用 DEFAULT_TIMEOUT_MS=180s；只验证启动/中断包装，不真等 180s
+                OAuthTrigger.run("https://auth.example.com/authorize",
+                        "https://auth.example.com/token", "my-client");
+                thrown.set(new AssertionError("预期被中断抛出 IOException"));
+            } catch (Throwable t) {
+                thrown.set(t);
+                interruptedAfterCatch.set(Thread.currentThread().isInterrupted());
+            }
+        }, "oauth-trigger-interrupt-test");
+        worker.setDaemon(true);
+        worker.start();
+        try {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (System.nanoTime() < deadline
+                    && !captured.toString(StandardCharsets.UTF_8).contains("https://")) {
+                Thread.sleep(20);
+            }
+            assertTrue(captured.toString(StandardCharsets.UTF_8).contains("https://"),
+                    "三参默认重载应先打印授权 URL");
+            assertEquals(180_000L, OAuthTrigger.DEFAULT_TIMEOUT_MS, "默认授权等待超时应保持 180s");
+
+            worker.interrupt();
+            worker.join(3000);
+            assertFalse(worker.isAlive(), "中断后 run 应及时返回");
+            assertTrue(thrown.get() instanceof IOException, "中断应包装为 IOException: " + thrown.get());
+            assertTrue(thrown.get().getMessage().contains("被中断"),
+                    "IOException 应说明被中断: " + thrown.get().getMessage());
+            assertTrue(thrown.get().getCause() instanceof InterruptedException,
+                    "cause 应为 InterruptedException: " + thrown.get());
+            assertTrue(interruptedAfterCatch.get(), "OAuthTrigger 应恢复线程中断标记");
+        } finally {
+            System.setOut(originalOut);
+            worker.interrupt();
         }
     }
 
