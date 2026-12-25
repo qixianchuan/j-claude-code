@@ -54,6 +54,7 @@
 - 账本边界与 CI 路径收口（第 68 批）：`UsageLedger.fileFor` 对含非法路径字符的 sessionId 净化后附加原文 SHA-256 前 8 位（`a/b` 与 `a_b` 不再撞名，`.`/`..` 不得逃出项目目录，正常 id 保持原名）；`Session.repairOrphanToolUses` 补占位 tool_result 时按旧消息边界前移 `usageAnchors`，compact 重建后 usage 仍位于占位结果之后、下一条消息之前；Gitee Go 流水线迁正到实际读取路径 `.workflow/master-pipeline.yml` 并移除 `.gitee/workflows/build.yml`（云端仍受插件 JDK 21 支持限制）；新增 2 例测试，测试 2912→2914，指令覆盖率 89.5%（pre-push 摘要；本地 CSV 46585/52044≈89.51%）。
 - 派生视图文件名可写性收口（第 69 批）：`UsageLedger.fileFor` 对点前缀、超过 64 字符或撞 Windows 保留设备名的 sessionId 也采用有界前缀加原始 id 短哈希，哈希分支完整派生文件名最多 62 字符，普通 id 路径不变；新增超长与 `CON` 实际重建用例，旧实现 2 红、修复后全绿；测试 2914→2916，本地 CSV 46670/52130≈89.53%。
 - PIT 三包分片基线刷新（第 70 批）：沿用 `PIT_PACKAGE` 原入口并修复 `JCC_MVN_CMD` 带参数时的命令包装，未排除测试或调整超时，`tool` / `loop` / `session` 均完成 `BUILD SUCCESS`（合计 2649 变异）；分片 detected/KILLED/TIMED_OUT 精确状态写入脚本说明与第 70 批记录。默认全三包实测 36 分 37 秒仍未汇总后主动停止，不生成或冒充全包新基线。
+- 改进记录流水线迁入仓库（第 71 批）：新增 `scripts/jclaude-batch-doc/`，包含事实包、火山方舟初稿、18 项校验、人确认落盘与一键入口，保留 Coze Code 节点校验同源副本；新增 23 个 Python 单元测试（逐规则失败、同源对拍、HTTP 截断重试、accept 流程、临时 git 仓库端到端），`.gitignore` 忽略 `.secrets/`，同步使用说明与文档索引。仅迁移 `jclaude-batch-doc` 本地版，未迁 Coze 画布工厂/运行桥或其它流水线；Java 生产/测试代码未改，Java 基线维持 2916 例。
 
 ## [0.8.0] — 2026-12-17
 

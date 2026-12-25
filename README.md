@@ -822,13 +822,14 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 | [docs/改进记录-2026-12-23-批次68-账本边界与CI路径收口.md](docs/改进记录-2026-12-23-批次68-账本边界与CI路径收口.md) | 第68批:账本边界与 CI 路径收口——sessionId 净化短哈希、孤儿 tool 修复锚点前移与 .workflow 流水线迁正 |
 | [docs/改进记录-2026-12-23-批次69-派生视图文件名可写性.md](docs/改进记录-2026-12-23-批次69-派生视图文件名可写性.md) | 第69批:派生视图文件名可写性——超长 sessionId 有界哈希命名与 Windows 保留设备名收口 |
 | [docs/改进记录-2026-12-23-批次70-PIT分片基线刷新.md](docs/改进记录-2026-12-23-批次70-PIT分片基线刷新.md) | 第70批:PIT `tool` / `loop` / `session` 分片完整实测——刷新 2649 个变异的可比基线，区分 KILLED / TIMED_OUT，全包未完成不冒充通过 |
+| [docs/改进记录-2026-12-25-批次71-改进记录流水线迁入仓库.md](docs/改进记录-2026-12-25-批次71-改进记录流水线迁入仓库.md) | 第71批:`jclaude-batch-doc` 本地流水线、校验同源副本与 23 个 Python 单测迁入 `scripts/jclaude-batch-doc/`，补齐使用说明与 `.secrets/` 忽略 |
 | [docs/OPEN-ITEMS.md](docs/OPEN-ITEMS.md) | **当前挂账单一来源**(待修项 / 待拍板决策 / 已收口) |
 
 ---
 
 ## 路线图
 
-- **v0.9（当前）**: 0.8.0 后完成发布后质量收口（第 26~70 批）：`--serve` 优雅停机、javac `-Xlint:all` 告警清零、斜杠命令路由单一来源与输出槽/共享 handler 抽象（26 条命令）+ `Cli` 拆分起步（帮助文本、`--serve`、`--resume` 装配与报告/信任/会话/状态纯函数外移）、用量持久化账本（逐调用 `usage` 记录 + `/usage --detail/--rebuild` 会话级派生视图，第 65 批复核修正时序/隔离/未知值、第 66 批复核补强边界测试与提示文案、第 67 批项目提示词硬信任门（JCC.md/skills/commands/agents/systemAppend 逐文件授权）、第 68 批账本边界与 CI 路径收口、第 69 批派生视图文件名可写性收口）、测试/变异补强与文档分层治理（当前 2916 测试 / 89.5% 指令覆盖率）
+- **v0.9（当前）**: 0.8.0 后完成发布后质量收口（第 26~71 批）：`--serve` 优雅停机、javac `-Xlint:all` 告警清零、斜杠命令路由单一来源与输出槽/共享 handler 抽象（26 条命令）+ `Cli` 拆分起步（帮助文本、`--serve`、`--resume` 装配与报告/信任/会话/状态纯函数外移）、用量持久化账本（逐调用 `usage` 记录 + `/usage --detail/--rebuild` 会话级派生视图，第 65 批复核修正时序/隔离/未知值、第 66 批复核补强边界测试与提示文案、第 67 批项目提示词硬信任门（JCC.md/skills/commands/agents/systemAppend 逐文件授权）、第 68 批账本边界与 CI 路径收口、第 69 批派生视图文件名可写性收口）、测试/变异补强与文档分层治理（当前 2916 测试 / 89.5% 指令覆盖率）；第 71 批把 `jclaude-batch-doc` 改进记录本地流水线与 23 个 Python 单测迁入 `scripts/jclaude-batch-doc/`
 - **v0.8**: 在 v0.7 全量功能面基础上完成第 1~25 批分期 Code Review（代码技术挂账清零）
 - **v0.7**: ✅ 全屏 TUI ✅ GraalVM 原生构建 ✅ MCP(stdio/HTTP,含动态 tools/list_changed) ✅ plan mode ✅ 并行工具执行 ✅ 错误自动重试 ✅ steer 插话 ✅ /rewind 回退 ✅ /goal 持续执行 ✅ task 子代理(串行/并行/自定义角色) ✅ Skills/自定义命令 ✅ 长期记忆 ✅ 模型发现 ✅ 生命周期 hooks(六事件,项目层需 /trust-hooks) ✅ 文件检查点 /restore ✅ 图片输入 ✅ WebSearch/WebFetch ✅ Todo ✅ Bash 后台任务 ✅ 无头三格式 ✅ OAuth state CSRF ✅ 无头三格式+--continue+--json-schema ✅ --serve HTTP SSE
 - **后续**: native exe 待真实终端重建(`scripts/release.sh native`) / 打包签名 / 候选池(worktree 隔离、statusline/output-styles、MCP server→client 响应、剪贴板图片) / dogfooding 全链路补验

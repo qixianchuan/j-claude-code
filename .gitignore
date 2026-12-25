@@ -36,6 +36,13 @@ dist/
 # Local session data (JSONL transcripts)
 .jcc/
 
+# Local secrets (API keys, tokens; never commit)
+.secrets/
+
+# Python cache (scripts/jclaude-batch-doc)
+__pycache__/
+*.pyc
+
 
 # Maven shade 插件中间产物
 dependency-reduced-pom.xml
