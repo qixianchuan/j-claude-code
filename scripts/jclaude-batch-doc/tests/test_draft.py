@@ -79,6 +79,15 @@ class DraftTest(unittest.TestCase):
         self.assertEqual(100, _Handler.calls[0]["max_tokens"])
         self.assertEqual(200, _Handler.calls[1]["max_tokens"])
 
+    def test_generate_draft_does_not_retry_auth_error(self):
+        failure = RuntimeError("HTTP 401 Unauthorized: invalid credential")
+        with mock.patch.object(draftmod, "call_ark", side_effect=failure) as call, \
+                mock.patch.object(draftmod.time, "sleep", return_value=None) as sleep:
+            with self.assertRaisesRegex(RuntimeError, "HTTP 401"):
+                draftmod.generate_draft(make_input(), "fake-key", max_tokens=100, attempts=2)
+        self.assertEqual(1, call.call_count)
+        sleep.assert_not_called()
+
     def test_default_api_key_precedence(self):
         with tempfile.TemporaryDirectory() as td:
             repo = Path(td)

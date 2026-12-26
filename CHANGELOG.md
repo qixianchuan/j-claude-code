@@ -58,6 +58,7 @@
 - OAuthTrigger 覆盖补强（第 72 批）：`OAuthTriggerTest` 新增三参默认超时重载与阻塞等待中断路径用例，断言 `IOException` 包装、`InterruptedException` cause 与线程中断标记恢复，并锁定默认 180s；定向 3 例通过，完整 Maven 回归 2917 例（2913 通过 / 4 跳过），`OAuthTrigger` 指令覆盖 52/67→61/67（77.6%→91.0%），无生产代码改动。
 - OAuthTrigger 满覆盖（第 73 批）：模拟浏览器全链路用例改走三参默认超时重载，补齐正常返回路径；完整 Maven 回归 2917 例（2913 通过 / 4 跳过）与 JaCoCo 门禁通过，总指令覆盖 46680/52130≈89.55%，`OAuthTrigger` 指令 67/67、分支 2/2（100%），无生产代码改动。
 - PathSafety 定向变异补强（第 74 批）：`PathSafetyTest` +8 例覆盖 `atomicReplaceFrom` 成功/属性保留/失败清理、陈旧非匹配 `.tmp` 与目录保护、`resolveInside` 成功路径、越界目录链接过滤等；修复失败时只读 tmp 未被清理的问题（`deleteTempQuietly` 先清 DOS 只读位再重试删除）；定向 PIT 52/60 KILLED（87%，原 40%），完整 Maven 2925 例（2921 通过 / 4 跳过），总指令覆盖 46711/52151≈89.57%。
+- 流水线审查修正与指标对齐（第 75 批）：`jclaude-batch-doc` 命令日志不再输出显式传入的 API key，鉴权/网络/解析错误不再进入 token 翻倍重试；新增两条回归（含旧提交泄露负例），Python 测试 23→25 例全绿。完整 Maven 2925 例（2921 通过 / 4 跳过），同步 README/英文 README 的当前测试数与流水线使用说明。
 
 ## [0.8.0] — 2026-12-17
 

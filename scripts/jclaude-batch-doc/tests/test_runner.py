@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import io
 import json
 import shutil
 import subprocess
@@ -24,6 +25,28 @@ def _git(repo: Path, git_bin: str, *args: str) -> str:
     if cp.returncode != 0:
         raise RuntimeError(cp.stderr)
     return cp.stdout.strip()
+
+
+from unittest import mock  # noqa: E402
+
+import run_jclaude_batch_doc as runmod  # noqa: E402
+
+
+class RunnerOutputTest(unittest.TestCase):
+    def test_command_log_redacts_api_key_but_forwards_it(self):
+        api_key = "r75-fake-key-not-a-credential"
+        result = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        with tempfile.TemporaryDirectory() as td, \
+                mock.patch.object(runmod.subprocess, "run", return_value=result) as step, \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as printed:
+            rc = runmod.main(["--batch", "71", "--repo", td, "--api-key", api_key])
+        self.assertEqual(0, rc)
+        self.assertEqual(3, step.call_count)
+        text = printed.getvalue()
+        self.assertNotIn(api_key, text)
+        self.assertIn("--api-key <redacted>", text)
+        draft_cmd = step.call_args_list[1].args[0]
+        self.assertEqual(api_key, draft_cmd[draft_cmd.index("--api-key") + 1])
 
 
 class RunnerEndToEndTest(unittest.TestCase):

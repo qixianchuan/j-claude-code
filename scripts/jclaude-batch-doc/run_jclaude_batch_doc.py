@@ -38,9 +38,20 @@ def resolve_repo(value: str = "") -> Path:
     return DEFAULT_REPO
 
 
+def command_for_log(cmd: list[str]) -> str:
+    """仅脱敏显示命令；返回副本，不改变传给子进程的参数。"""
+    display = list(cmd)
+    for i, arg in enumerate(display):
+        if arg.startswith("--api-key="):
+            display[i] = "--api-key=<redacted>"
+        elif arg == "--api-key" and i + 1 < len(display):
+            display[i + 1] = "<redacted>"
+    return " ".join(display)
+
+
 def run_step(title: str, cmd: list[str], cwd: Path) -> subprocess.CompletedProcess:
     print(f"\n== {title} ==")
-    print("  " + " ".join(cmd))
+    print("  " + command_for_log(cmd))
     cp = subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True,
                         encoding="utf-8", errors="replace")
     if cp.stdout:

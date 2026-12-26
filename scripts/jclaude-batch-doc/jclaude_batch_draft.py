@@ -134,23 +134,20 @@ def generate_draft(inp: dict, api_key: str, base_url: str = DEFAULT_BASE, model:
     content = dt = usage = reasoning = finish = None
     cur_max = max_tokens
     for attempt in range(1, attempts + 1):
-        try:
-            content, dt, usage, reasoning, finish = call_ark(
-                build_messages(inp), base_url, model, api_key, cur_max, temperature, timeout
-            )
-            if finish == "length" or usage.get("completion_tokens", 0) >= cur_max:
-                raise RuntimeError(
-                    f"hit max_tokens={cur_max}（finish={finish}，completion={usage.get('completion_tokens')}）→ 可能被截断"
-                )
+        content, dt, usage, reasoning, finish = call_ark(
+            build_messages(inp), base_url, model, api_key, cur_max, temperature, timeout
+        )
+        if finish != "length" and usage.get("completion_tokens", 0) < cur_max:
             last_err = None
             break
-        except Exception as e:  # noqa: BLE001
-            last_err = e
-            print(f"attempt {attempt} failed: {e}", file=sys.stderr)
-            if attempt < attempts:
-                cur_max = min(cur_max * 2, 64000)
-                print(f"  → retry with max_tokens={cur_max}", file=sys.stderr)
-                time.sleep(3)
+        last_err = RuntimeError(
+            f"hit max_tokens={cur_max}（finish={finish}，completion={usage.get('completion_tokens')}）→ 可能被截断"
+        )
+        print(f"attempt {attempt} failed: {last_err}", file=sys.stderr)
+        if attempt < attempts:
+            cur_max = min(cur_max * 2, 64000)
+            print(f"  → retry with max_tokens={cur_max}", file=sys.stderr)
+            time.sleep(3)
     if last_err is not None or content is None or dt is None or usage is None:
         raise RuntimeError(f"Ark call failed after {attempts} attempts: {last_err}")
     meta = {

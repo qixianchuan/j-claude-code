@@ -41,9 +41,9 @@ $py = "python"   # 也可以用本机 Python 3.12 的绝对路径
 ## 模型配置
 
 - API key 优先级：`--api-key` > 环境变量 `ARK_API_KEY` > `<repo>/.secrets/ark_api_key.txt`。
-- `.secrets/` 已加入 `.gitignore`；不要把 key 写进脚本、文档或提交。
-- 密钥文件位置可用 `JCLAUDE_BATCH_ARK_KEY_FILE` 覆盖；接口地址可用 `--base-url` 覆盖。
-- 初稿被 `max_tokens` 截断（`finish_reason=length` 或 completion 触顶）时会自动翻倍重试，默认最多 2 次。
+- `.secrets/` 已加入 `.gitignore`；不要把 key 写进脚本、文档或提交。优先用环境变量或密钥文件，避免把密钥放进命令行。
+- 密钥文件位置可用 `JCLAUDE_BATCH_ARK_KEY_FILE` 覆盖；接口地址可用 `--base-url` 覆盖。命令日志中的 `--api-key` 值显示为 `<redacted>`，不修改实际子进程参数。
+- 初稿被 `max_tokens` 截断（`finish_reason=length` 或 completion 触顶）时会自动翻倍重试，默认最多 2 次。鉴权、网络或解析错误直接失败，不进入 token 翻倍重试。
 
 ## 事实包与 `--notes`
 
@@ -64,7 +64,7 @@ cd scripts\jclaude-batch-doc
 & $py -m unittest discover -s tests -v
 ```
 
-覆盖 18 项逐规则失败、Coze/本地校验同源、事实包读取与 git mocks、草稿 HTTP 成功/截断重试、accept dry-run/落盘/拒绝失败稿，以及临时 git 仓库上的一键端到端与落盘。当前 23 个测试。
+覆盖 18 项逐规则失败、Coze/本地校验同源、事实包读取与 git mocks、草稿 HTTP 成功/截断重试、accept dry-run/落盘/拒绝失败稿，以及临时 git 仓库上的一键端到端与落盘。当前 25 个测试，新增密钥日志脱敏和鉴权错误不重试两条回归。
 
 ## 与外部 Coze 流水线的关系
 
