@@ -538,6 +538,7 @@ batch 62 model-side content trust-boundary note remains as defense in depth.
 | `JCC_MCP_STDIO_TIMEOUT_MS` | MCP stdio per-line read timeout (0 = unlimited) | 120000 |
 | `JCC_PRICE_INPUT_PER_MTOK` / `JCC_PRICE_OUTPUT_PER_MTOK` | Unit price (USD/million tokens) for `/usage` & budget | unset (no money reported) |
 | `JCC_MAX_BUDGET_USD` | Session cost ceiling, stop on exceed (exit code 4) | unset (unlimited) |
+| `JCC_HTTP_TOKEN` | Required for `--serve`. `POST /run` requires a Bearer token; `GET /health` does not. | Missing or blank: exit 2 before creating a session |
 | `JCC_GOAL_VALIDATE_CMD` | Objective validation command for `/goal` (e.g. `mvn test`) | unset (no-op validator) |
 | `JCC_REASONING_EFFORT` | o-series / gpt-5 reasoning effort `minimal\|low\|medium\|high` | unset (not sent) |
 | `JCC_OPENAI_TOKEN_FIELD` | Force output-limit field name (dialect escape hatch) | auto by model |

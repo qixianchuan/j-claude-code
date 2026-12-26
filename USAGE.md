@@ -253,7 +253,7 @@ java -jar target/jcc.jar --dangerously-skip-permissions
 | `JCC_AUDIT` | 开 | 权限审计日志开关:0=关 |
 | `JCC_AUDIT_GZIP` | 关 | 审计日志轮转 gzip:1=开 |
 | `JCC_CHECKPOINT_KEEP` | `20` | 检查点留存数 |
-| `JCC_HTTP_TOKEN` | 未设置 | `--serve` 必填；缺失或空白时退出码 2，不创建会话 |
+| `JCC_HTTP_TOKEN` | 未设置 | `--serve` 必填；缺失或空白时退出码 2，不创建会话。`GET /health` 免鉴权，`POST /run` 需 `Authorization: Bearer <令牌>`，缺失或错误返回 401 |
 | `JCC_TRUST_PROJECT_HOOKS` | 未设置 | 非交互信任项目 hooks:1=信任 |
 | `JCC_TRUST_PROJECT_MCP` | 未设置 | 非交互信任项目 MCP:1=信任 |
 | `JCC_TRUST_PROJECT_PROMPTS` | 未设置 | 非交互信任项目提示词(JCC.md/skills/commands/agents/systemAppend):1=信任 |

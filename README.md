@@ -653,7 +653,7 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 | `JCC_AUDIT` | 权限审计日志开关: 0=关 | 开(默认记录) |
 | `JCC_AUDIT_GZIP` | 审计日志轮转 gzip: 1=开 | 关 |
 | `JCC_CHECKPOINT_KEEP` | 检查点留存数 | 20 |
-| `JCC_HTTP_TOKEN` | Headless HTTP 服务鉴权 token | 未设置(不鉴权) |
+| `JCC_HTTP_TOKEN` | `--serve` 必填；`POST /run` 需要 Bearer 令牌，`GET /health` 免鉴权 | 未设置或为空白时拒绝启动，退出码 2，不创建会话 |
 | `JCC_MCP_PASS_ENV` | MCP 子进程显式放行的机密变量名(逗号分隔) | 未设置(全部剥除) |
 | `JCC_THEME` | TUI 主题: plain / default | default |
 | `JCC_TRUST_PROJECT_HOOKS` | 非交互信任项目 hooks: 1=信任 | 未设置(不信任) |
