@@ -98,6 +98,18 @@ class CliNonInteractiveRunTest {
         return runCli(args);
     }
 
+    @Test
+    void missingServeTokenDoesNotCreateSession() throws IOException {
+        String token = System.getenv("JCC_HTTP_TOKEN");
+        org.junit.jupiter.api.Assumptions.assumeTrue(token == null || token.isBlank());
+        Path cwd = Path.of("").toAbsolutePath().normalize();
+        var before = Session.listSessions(cwd);
+        Run result = runWith(new TestProvider(false), "--serve");
+        assertEquals(2, result.code());
+        assertTrue(result.err().contains("JCC_HTTP_TOKEN"));
+        assertEquals(before, Session.listSessions(cwd), "缺少服务令牌时不能创建空会话");
+    }
+
     /** json 格式的输出是最后一行单行 JSON;取出来解析。 */
     private static JsonNode jsonResult(String out) throws IOException {
         String[] lines = out.strip().split("\r?\n");

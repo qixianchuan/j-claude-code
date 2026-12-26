@@ -9,7 +9,7 @@ it works inside your local repository and autonomously loops over
 "reason → call tools → observe results" to read code, make precise edits,
 and run commands/tests for you.
 
-> **Status**: v0.9 · 0.9.0 · 2925 tests (2921 passing / 4 skipped) · 430 study notes ·
+> **Status**: v0.9 · 0.9.0 · 2926 tests (2922 passing / 4 skipped) · 430 study notes ·
 > native exe 57.4MB (0.5.0 build, hot start 47-70ms)
 >
 > This is a **docs-first, learning-driven** project: requirements in the
@@ -141,7 +141,7 @@ cd j-claude-code
 # Build the JAR (shaded, ~5.30MB; measured 5,296,585 B)
 ./mvnw -q -DskipTests package
 
-# Run tests (2925 cases, 4 skipped)
+# Run tests (2926 cases, 4 skipped)
 ./mvnw test
 ```
 
@@ -445,7 +445,7 @@ Default on real tty:
 
 ### Coverage is not verification
 
-All 2925 tests run green (2921 passing, 4 skipped) and the JaCoCo gate enforces BUNDLE ≥75% (89.6% instruction coverage), yet the
+All 2926 tests run green (2922 passing, 4 skipped) and the JaCoCo gate enforces BUNDLE ≥75% (89.6% instruction coverage), yet the
 2026-10-01 review still found a defect that left **every** Anthropic streaming
 tool call without its arguments (`e305787`).
 
@@ -648,7 +648,7 @@ Layered details, data flow and key invariants: [docs/ARCHITECTURE.md](docs/ARCHI
 
 ## Roadmap
 
-- **v0.9 (current)**: post-0.8.0 quality closure (batches 26-76): graceful `--serve` shutdown, zero `-Xlint:all` warnings, single-source slash-command routing plus output-slot/shared-handler abstraction for 26 commands and the first `Cli` split steps (help text, `--serve`/`--resume` wiring and report/trust/session/status helpers moved out), a persisted usage ledger (per-call `usage` records plus `/usage --detail/--rebuild` per-session derived views; batch 65 tightened ordering, isolation and unknown-token reporting, batch 66 added boundary tests and notice/Javadoc polish, batch 67 added a per-file project-prompt trust gate under /trust-prompts, batch 68 hardened ledger session-id collisions/orphan usage anchors and moved Gitee Go CI to .workflow/master-pipeline.yml, batch 69 bounded derived-view filenames for long ids and Windows reserved device names), batch 71 moved the local `jclaude-batch-doc` improvement-note pipeline and 23 Python tests into `scripts/jclaude-batch-doc/` (Coze canvas factory/runner and other pipelines remain external), batches 72-73 added `OAuthTrigger` default-timeout overload, blocked-interrupt and normal-return coverage (67/67 instructions, 100% branches), batch 74 hardened `PathSafety` with targeted PIT tests (mutation detection 40%→87%) plus a fix for read-only temp leftovers on failed atomic replace, batch 75 redacted API-key logging and limited draft retries to token truncation (25 Python tests), batch 76 added staged document validation and no-clobber publication (30 Python tests), test/mutation hardening, and layered docs governance (2925 Java tests / 89.6% instruction coverage)
+- **v0.9 (current)**: post-0.8.0 quality closure (batches 26-77): graceful `--serve` shutdown, zero `-Xlint:all` warnings, single-source slash-command routing plus output-slot/shared-handler abstraction for 26 commands and the first `Cli` split steps (help text, `--serve`/`--resume` wiring and report/trust/session/status helpers moved out), a persisted usage ledger (per-call `usage` records plus `/usage --detail/--rebuild` per-session derived views; batch 65 tightened ordering, isolation and unknown-token reporting, batch 66 added boundary tests and notice/Javadoc polish, batch 67 added a per-file project-prompt trust gate under /trust-prompts, batch 68 hardened ledger session-id collisions/orphan usage anchors and moved Gitee Go CI to .workflow/master-pipeline.yml, batch 69 bounded derived-view filenames for long ids and Windows reserved device names), batch 71 moved the local `jclaude-batch-doc` improvement-note pipeline and 23 Python tests into `scripts/jclaude-batch-doc/` (Coze canvas factory/runner and other pipelines remain external), batches 72-73 added `OAuthTrigger` default-timeout overload, blocked-interrupt and normal-return coverage (67/67 instructions, 100% branches), batch 74 hardened `PathSafety` with targeted PIT tests (mutation detection 40%→87%) plus a fix for read-only temp leftovers on failed atomic replace, batch 75 redacted API-key logging and limited draft retries to token truncation (25 Python tests), batch 76 added staged document validation and no-clobber publication (30 Python tests), test/mutation hardening, and layered docs governance (2926 Java tests / 89.6% instruction coverage)
 - **v0.8**: v0.7 feature surface plus 25 batches of staged code review (all code-review technical items closed)
 - **v0.7**: ✅ fullscreen TUI ✅ GraalVM native build ✅ MCP (stdio/HTTP, dynamic tools/list_changed) ✅ MCP resources/prompts ✅ plan mode ✅ parallel tools ✅ error auto-retry ✅ mid-run steering ✅ /rewind ✅ /goal continuous execution ✅ task sub-agents (serial/parallel/custom roles) ✅ skills & custom commands ✅ long-term memory ✅ lifecycle hooks (six events, project-level requires /trust-hooks) ✅ file checkpoints /restore ✅ image input ✅ WebSearch/WebFetch ✅ Todo ✅ background Bash ✅ model discovery ✅ OAuth state CSRF ✅ headless 3 formats + --continue + --json-schema ✅ --serve HTTP SSE
 - **Next**: TUI polish (model panel, goal progress deepening) / packaging & signing / MCP push consumption (server-initiated requests) / dogfooding pass on restored API account

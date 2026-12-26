@@ -351,6 +351,10 @@ public final class Cli {
 
         ChatProvider provider;
         try {
+            // 服务配置无效时不能写入 session_meta，否则 --continue 会选中新建的空会话。
+            if (serve) {
+                HeadlessHttpServer.requireToken(System.getenv("JCC_HTTP_TOKEN"));
+            }
             provider = providerForRun(modelOverride);
         } catch (RuntimeException e) {
             System.err.println(e.getMessage());

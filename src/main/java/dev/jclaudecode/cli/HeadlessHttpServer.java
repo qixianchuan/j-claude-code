@@ -63,6 +63,13 @@ public final class HeadlessHttpServer {
         this.executor = executor;
     }
 
+    static void requireToken(String token) {
+        if (token == null || token.isBlank()) {
+            throw new IllegalStateException(
+                    "HTTP 服务需要鉴权 token:设置环境变量 JCC_HTTP_TOKEN 后重试(不提供无鉴权模式)");
+        }
+    }
+
     /**
      * 启动(只绑 127.0.0.1)。
      *
@@ -74,10 +81,7 @@ public final class HeadlessHttpServer {
      *                                覆盖字段,使旧 server 与旧线程池双双泄漏)
      */
     public synchronized int start(int port) throws IOException {
-        if (token == null || token.isBlank()) {
-            throw new IllegalStateException(
-                    "HTTP 服务需要鉴权 token:设置环境变量 JCC_HTTP_TOKEN 后重试(不提供无鉴权模式)");
-        }
+        requireToken(token);
         if (server != null) {
             throw new IllegalStateException("HTTP 服务已在运行(端口 " + server.getAddress().getPort() + "),先 stop() 再 start()");
         }
