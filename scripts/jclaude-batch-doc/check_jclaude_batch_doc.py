@@ -185,13 +185,14 @@ def main(argv: list[str] | None = None) -> int:
 
     draft = Path(a.draft).read_text(encoding="utf-8", errors="replace")
     inp = json.loads(Path(a.input).read_text(encoding="utf-8"))
-    report = render_report(check_draft(draft, inp, resolve_repo(a.repo)))
+    results = check_draft(draft, inp, resolve_repo(a.repo))
+    report = render_report(results)
     print(report)
     if a.report:
         report_path = Path(a.report)
         report_path.parent.mkdir(parents=True, exist_ok=True)
         report_path.write_text(report + "\n", encoding="utf-8")
-    return 0 if "RESULT: PASS" in report else 1
+    return 0 if results and all(ok for _, ok, _ in results) else 1
 
 
 if __name__ == "__main__":

@@ -45,6 +45,52 @@ class AcceptTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 accept.main(["--run", str(run_dir), "--repo", str(repo)])
 
+    def test_force_keeps_previous_document_when_recheck_fails(self):
+        from unittest.mock import patch
+
+        passed = (0, "RESULT: PASS (18/18)")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "input.json").write_text(json.dumps(make_input()), encoding="utf-8")
+            draft = root / "draft.md"
+            draft.write_text(valid_draft(), encoding="utf-8")
+            dest = root / "docs" / "review.md"
+            dest.parent.mkdir()
+            args = ["--run", td, "--repo", td, "--name", "review.md", "--force"]
+            for result in [(1, "RESULT: FAIL (17/18)"), (0, ""), (0, "RESULT: FAIL (17/18)")]:
+                with self.subTest(result=result), patch.object(accept, "run_check", side_effect=[passed, result]):
+                    dest.write_bytes(b"original\r\n")
+                    with self.assertRaises(SystemExit):
+                        accept.main(args)
+                    self.assertEqual(b"original\r\n", dest.read_bytes())
+                    self.assertEqual([dest], list(dest.parent.iterdir()))
+            self.assertEqual(0, accept.main(args))
+            self.assertEqual(draft.read_bytes(), dest.read_bytes())
+
+    def test_concurrent_creation_wins_without_force(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "input.json").write_text(json.dumps(make_input()), encoding="utf-8")
+            (root / "draft.md").write_text(valid_draft(), encoding="utf-8")
+            dest = root / "docs" / "review.md"
+
+            def check(script, draft, inp, report, repo):
+                if report is None:
+                    dest.write_bytes(b"concurrent")
+                return 0, "RESULT: PASS (18/18)"
+
+            with patch.object(accept, "run_check", side_effect=check), self.assertRaises(SystemExit):
+                accept.main(["--run", td, "--repo", td, "--name", "review"])
+            self.assertEqual(b"concurrent", dest.read_bytes())
+            self.assertEqual([dest], list(dest.parent.iterdir()))
+
+    def test_name_must_be_one_portable_file_component(self):
+        for name in ("../other", r"sub\other", "C:other", ".md", "  ", "/tmp/other"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                accept.derive_document_name(valid_draft(), make_input(), name)
+
     def test_rejects_failing_draft(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

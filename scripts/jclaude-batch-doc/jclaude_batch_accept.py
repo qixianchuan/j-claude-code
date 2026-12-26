@@ -7,16 +7,17 @@
                                  [--name ...] [--out-dir ...] [--repo ...]
 
 流程：找 draft.md / input.json → 跑 check 必须 PASS → 从标题推文件名
-改进记录-<date>-批次<N>-<主题>.md → 复制到 docs/ → 落盘后再 check 一次。
+改进记录-<date>-批次<N>-<主题>.md → 同目录暂存并复核 → 发布到 docs/。
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
-import shutil
 import subprocess
 import sys
+import uuid
 from pathlib import Path
 
 DEFAULT_REPO = Path(__file__).resolve().parents[2]
@@ -27,8 +28,6 @@ CHECK = HERE / "check_jclaude_batch_doc.py"
 def resolve_repo(value: str = "") -> Path:
     if value:
         return Path(value).expanduser().resolve()
-    import os
-
     env = os.environ.get("JCLAUDE_CODE_REPO", "").strip()
     if env:
         return Path(env).expanduser().resolve()
@@ -49,7 +48,17 @@ def derive_document_name(draft: str, inp: dict, custom_name: str = "") -> str:
     name = custom_name or f"改进记录-{date}-批次{batch}-{theme}"
     if name.endswith(".md"):
         name = name[:-3]
+    if not name.strip(" .") or re.search(r'[\\/:*?"<>|\x00-\x1f]', name):
+        raise ValueError("文件名必须是单个非空名称，目录请用 --out-dir 指定")
     return name
+
+
+def require_pass(code: int, output: str) -> None:
+    lines = output.rstrip().splitlines()
+    if code != 0 or not lines or lines[-1] != "RESULT: PASS (18/18)":
+        print(output[-2000:], file=sys.stderr)
+        raise SystemExit("校验未通过，未发布文档")
+    print(lines[-1])
 
 
 def find_draft(run_dir: Path) -> Path:
@@ -111,15 +120,10 @@ def main(argv: list[str] | None = None) -> int:
     draft_p = find_draft(run_dir)
     inp_p = find_input(run_dir, a.input)
 
-    cp_rc, out = run_check(CHECK, draft_p, inp_p, run_dir / "check.txt", repo)
-    res = [line for line in out.splitlines() if line.startswith("RESULT")]
-    if cp_rc != 0 or not res or "PASS" not in res[-1]:
-        print(out[-2000:])
-        raise SystemExit(f"check 不是 PASS，不能落盘（输出见上；完整报告 → {run_dir / 'check.txt'}）")
-    print(res[-1])
-
+    require_pass(*run_check(CHECK, draft_p, inp_p, run_dir / "check.txt", repo))
     inp = json.loads(inp_p.read_text(encoding="utf-8"))
-    draft = draft_p.read_text(encoding="utf-8", errors="replace")
+    content = draft_p.read_bytes()
+    draft = content.decode("utf-8")
     try:
         name = derive_document_name(draft, inp, a.name)
     except ValueError as e:
@@ -137,17 +141,22 @@ def main(argv: list[str] | None = None) -> int:
         print("dry-run: 未复制")
         return 0
     out_dir.mkdir(parents=True, exist_ok=True)
-    existed = dest.exists()
-    shutil.copyfile(draft_p, dest)
-    cp2_rc, out2 = run_check(CHECK, dest, inp_p, None, repo)
-    res2 = [line for line in out2.splitlines() if line.startswith("RESULT")]
+    # 先复核同目录副本；非强制发布用硬链接，避免检查后并发创建的目标被覆盖。
+    staged = out_dir / f".batch-{uuid.uuid4().hex}.tmp"
+    stream = staged.open("xb")
+    try:
+        with stream:
+            stream.write(content)
+        require_pass(*run_check(CHECK, staged, inp_p, None, repo))
+        if a.force:
+            staged.replace(dest)
+        else:
+            os.link(staged, dest)
+    except OSError as exc:
+        raise SystemExit(f"发布失败：{exc}") from exc
+    finally:
+        staged.unlink(missing_ok=True)
     print(f"accepted -> {dest}")
-    print(f"  recheck: {res2[-1] if res2 else 'NO RESULT'}")
-    if cp2_rc != 0:
-        if not existed:
-            dest.unlink(missing_ok=True)
-            print(f"  rolled back: removed {dest}", file=sys.stderr)
-        raise SystemExit("落盘后复核没 PASS —— 请检查文件")
     return 0
 
 

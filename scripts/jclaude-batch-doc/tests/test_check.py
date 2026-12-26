@@ -22,6 +22,14 @@ class CheckDraftTest(unittest.TestCase):
         self.inp = make_input()
         self.draft = valid_draft()
 
+    def test_cli_failure_does_not_depend_on_detail_text(self):
+        from unittest.mock import patch
+
+        results = [("sample", False, "RESULT: PASS")]
+        with patch.object(checker, "check_draft", return_value=results), \
+                patch.object(checker.json, "loads", return_value=self.inp):
+            self.assertEqual(1, checker.main(["--draft", __file__, "--input", __file__]))
+
     def test_valid_draft_passes_all_18_rules(self):
         results = checker.check_draft(self.draft, self.inp)
         self.assertEqual(18, len(results))

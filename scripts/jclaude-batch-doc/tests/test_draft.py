@@ -79,6 +79,16 @@ class DraftTest(unittest.TestCase):
         self.assertEqual(100, _Handler.calls[0]["max_tokens"])
         self.assertEqual(200, _Handler.calls[1]["max_tokens"])
 
+    def test_retry_signals_are_independent(self):
+        for reason, count in [("length", 50), ("stop", 100)]:
+            responses = [("short", 0, {"completion_tokens": count}, "", reason),
+                         ("full", 0, {}, "", "stop")]
+            with self.subTest(reason=reason), mock.patch.object(draftmod, "call_ark", side_effect=responses) as call, \
+                    mock.patch.object(draftmod.time, "sleep"):
+                text, _ = draftmod.generate_draft(make_input(), "fake-key", max_tokens=100)
+                self.assertEqual("full", text)
+                self.assertEqual([100, 200], [c.args[4] for c in call.call_args_list])
+
     def test_generate_draft_does_not_retry_auth_error(self):
         failure = RuntimeError("HTTP 401 Unauthorized: invalid credential")
         with mock.patch.object(draftmod, "call_ark", side_effect=failure) as call, \

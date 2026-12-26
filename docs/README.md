@@ -19,7 +19,7 @@
 
 ## 2. 迭代记录（只增不改，按时间读）
 
-- `改进记录-2026-12-17-*.md`、`改进记录-2026-12-18-*.md` 等 —— 发布后质量收口与第 27~75 批改进记录（每批一份，含验证数据与残余）。
+- `改进记录-2026-12-17-*.md`、`改进记录-2026-12-18-*.md` 等 —— 发布后质量收口与第 27~76 批改进记录（每批一份，含验证数据与残余）。
 - [改进记录-流水线使用说明.md](改进记录-流水线使用说明.md) —— 改进记录初稿怎么用仓库内 `scripts/jclaude-batch-doc/` 流水线生成（含事实包、18 项校验、测试与外部 Coze 边界）。
 - `code-review-2026-12-16-*.md`、`code-review-2026-12-17-*.md` —— 第 1~25 批分期 Code Review 报告（当时快照）。
 - `code-review-*.md` 其余日期文件 —— 更早的专项审查与复核，结论以 [OPEN-ITEMS.md](OPEN-ITEMS.md) 为准。
@@ -33,7 +33,7 @@
 
 ## 4. 仓库根目录配套
 
-- `scripts/` —— 构建、发布、变异测试（`scripts/pitest.sh`）与 pre-push 门禁脚本；`scripts/jclaude-batch-doc/` 为改进记录本地流水线及 25 个 Python 单测（见其 [README](../scripts/jclaude-batch-doc/README.md)）。
+- `scripts/` —— 构建、发布、变异测试（`scripts/pitest.sh`）与 pre-push 门禁脚本；`scripts/jclaude-batch-doc/` 为改进记录本地流水线及 30 个 Python 单测（见其 [README](../scripts/jclaude-batch-doc/README.md)）。
 - `.githooks/pre-push` —— 推送前在干净临时 worktree 跑全量测试的门禁。
 - `.mvn/wrapper/` —— 固定 Maven Wrapper 版本并校验分发包 SHA-256。
 

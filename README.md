@@ -343,7 +343,7 @@ java -jar target/jcc.jar --model gpt-4o-mini
 
 ### 覆盖率不等于验证
 
-本轮 2925 个测试用例中，2921 个通过、4 个跳过，JaCoCo 全包覆盖率门禁为 75%（指令覆盖率 89.5%）。在 2026-10-01 那轮审查中
+本轮 2925 个测试用例中，2921 个通过、4 个跳过，JaCoCo 全包覆盖率门禁为 75%（指令覆盖率 89.6%）。在 2026-10-01 那轮审查中
 仍发现一个让**所有** Anthropic 流式工具调用拿不到参数的缺陷(`e305787`):
 
 `AnthropicProvider` 把 `content_block_start` 里的 `input:{}`(官方文档明示是**占位符**)
@@ -827,13 +827,14 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 | [docs/改进记录-2026-12-25-批次73-OAuthTrigger满覆盖.md](docs/改进记录-2026-12-25-批次73-OAuthTrigger满覆盖.md) | 第73批:全链路改走三参默认超时重载补齐正常返回路径，`OAuthTrigger` 指令/分支达 100% |
 | [docs/改进记录-2026-12-25-批次74-PathSafety定向变异补强.md](docs/改进记录-2026-12-25-批次74-PathSafety定向变异补强.md) | 第74批:`PathSafety` 定向 PIT 补测与只读临时文件清理修复，变异检出 40%→87% |
 | [docs/改进记录-2026-12-26-批次75-流水线审查修正与指标对齐.md](docs/改进记录-2026-12-26-批次75-流水线审查修正与指标对齐.md) | 第75批:审查 71~74 批增量，修复流水线密钥日志与重试边界，Python 单测 23→25，对齐当前 2925 例 Java 回归 |
+| [第 76 批改进记录](docs/改进记录-2026-12-26-批次76-改进记录发布保护.md) | 复核失败保留旧稿、并发发布保护与重试条件复验 |
 | [docs/OPEN-ITEMS.md](docs/OPEN-ITEMS.md) | **当前挂账单一来源**(待修项 / 待拍板决策 / 已收口) |
 
 ---
 
 ## 路线图
 
-- **v0.9（当前）**: 0.8.0 后完成发布后质量收口（第 26~75 批）：`--serve` 优雅停机、javac `-Xlint:all` 告警清零、斜杠命令路由单一来源与输出槽/共享 handler 抽象（26 条命令）+ `Cli` 拆分起步（帮助文本、`--serve`、`--resume` 装配与报告/信任/会话/状态纯函数外移）、用量持久化账本（逐调用 `usage` 记录 + `/usage --detail/--rebuild` 会话级派生视图，第 65 批复核修正时序/隔离/未知值、第 66 批复核补强边界测试与提示文案、第 67 批项目提示词硬信任门（JCC.md/skills/commands/agents/systemAppend 逐文件授权）、第 68 批账本边界与 CI 路径收口、第 69 批派生视图文件名可写性收口）、测试/变异补强与文档分层治理（当前 2925 测试 / 89.6% 指令覆盖率）；第 71 批把 `jclaude-batch-doc` 改进记录本地流水线与 23 个 Python 单测迁入 `scripts/jclaude-batch-doc/`；第 72~73 批补 `OAuthTrigger` 默认超时重载、阻塞中断路径与正常返回链路，类覆盖达 100%；第 74 批对 `PathSafety` 做定向 PIT 补强并修复只读临时文件失败残留，变异检出 40%→87%；第 75 批修复改进记录流水线的密钥日志输出与错误重试边界，Python 单测增至 25 例
+- **v0.9（当前）**: 0.8.0 后完成发布后质量收口（第 26~76 批）：`--serve` 优雅停机、javac `-Xlint:all` 告警清零、斜杠命令路由单一来源与输出槽/共享 handler 抽象（26 条命令）+ `Cli` 拆分起步（帮助文本、`--serve`、`--resume` 装配与报告/信任/会话/状态纯函数外移）、用量持久化账本（逐调用 `usage` 记录 + `/usage --detail/--rebuild` 会话级派生视图，第 65 批复核修正时序/隔离/未知值、第 66 批复核补强边界测试与提示文案、第 67 批项目提示词硬信任门（JCC.md/skills/commands/agents/systemAppend 逐文件授权）、第 68 批账本边界与 CI 路径收口、第 69 批派生视图文件名可写性收口）、测试/变异补强与文档分层治理（当前 2925 测试 / 89.6% 指令覆盖率）；第 71 批把 `jclaude-batch-doc` 改进记录本地流水线与 23 个 Python 单测迁入 `scripts/jclaude-batch-doc/`；第 72~73 批补 `OAuthTrigger` 默认超时重载、阻塞中断路径与正常返回链路，类覆盖达 100%；第 74 批对 `PathSafety` 做定向 PIT 补强并修复只读临时文件失败残留，变异检出 40%→87%；第 75 批修复改进记录流水线的密钥日志输出与错误重试边界，Python 单测增至 25 例
 - **v0.8**: 在 v0.7 全量功能面基础上完成第 1~25 批分期 Code Review（代码技术挂账清零）
 - **v0.7**: ✅ 全屏 TUI ✅ GraalVM 原生构建 ✅ MCP(stdio/HTTP,含动态 tools/list_changed) ✅ plan mode ✅ 并行工具执行 ✅ 错误自动重试 ✅ steer 插话 ✅ /rewind 回退 ✅ /goal 持续执行 ✅ task 子代理(串行/并行/自定义角色) ✅ Skills/自定义命令 ✅ 长期记忆 ✅ 模型发现 ✅ 生命周期 hooks(六事件,项目层需 /trust-hooks) ✅ 文件检查点 /restore ✅ 图片输入 ✅ WebSearch/WebFetch ✅ Todo ✅ Bash 后台任务 ✅ 无头三格式 ✅ OAuth state CSRF ✅ 无头三格式+--continue+--json-schema ✅ --serve HTTP SSE
 - **后续**: native exe 待真实终端重建(`scripts/release.sh native`) / 打包签名 / 候选池(worktree 隔离、statusline/output-styles、MCP server→client 响应、剪贴板图片) / dogfooding 全链路补验
