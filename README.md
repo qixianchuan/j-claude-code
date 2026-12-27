@@ -1,3 +1,65 @@
+<!-- HERO -->
+<p align="center">
+  <img src="assets/banner.svg" alt="jClaudeCode" width="100%" />
+</p>
+
+<div align="center">
+
+### ☕ jClaudeCode — 纯 Java 终端 AI 编程助手
+
+> 在本地代码仓库里，通过多轮 **「思考 → 调用工具 → 看结果」** 的自主循环，读代码、精确改文件、跑命令与测试。
+
+![Java 21](https://img.shields.io/badge/Java-21-ED8B00?style=flat-square&logo=openjdk&logoColor=white)
+![Maven](https://img.shields.io/badge/Maven-3.9%2B-C71A36?style=flat-square&logo=apachemaven&logoColor=white)
+![GraalVM Native](https://img.shields.io/badge/GraalVM-Native-10B981?style=flat-square&logo=graalvm&logoColor=white)
+![Tests](https://img.shields.io/badge/Tests-2926%20green-10B981?style=flat-square&logo=junit5&logoColor=white)
+![Version](https://img.shields.io/badge/Version-v0.9.0-f59e0b?style=flat-square)
+![License](https://img.shields.io/badge/License-MIT-6366F1?style=flat-square)
+
+[⚡ 三步上手](#-三步上手) · [🧭 能力一览](#-能力一览) · [📊 数字速览](#-数字速览) · [📖 完整文档](#-完整文档原样保留) · [English](README.en.md)
+
+</div>
+
+## ⚡ 三步上手
+
+前置：**JDK 21+**（自带 `./mvnw` 无需预装 Maven）。
+
+```bash
+# 1. 构建
+./mvnw -q -DskipTests package          # Windows 用 mvnw.cmd
+
+# 2. 设置 API Key（OpenAI / Anthropic 二选一）
+export OPENAI_API_KEY=sk-xxx
+export OPENAI_MODEL=gpt-4o-mini
+export JCC_PROVIDER=openai             # 或 anthropic
+
+# 3. 启动
+java -jar target/jcc.jar
+```
+
+## 🧭 能力一览
+
+| 模块 | 能做什么 |
+|---|---|
+| 🤖 **自主 Agent 循环** | 多轮「思考 → 工具 → 观察」，支持 steer 插话、运行中 ESC 取消、检查点 `/restore` |
+| 🧩 **工具与扩展** | 14 个内置工具 · 29 条斜杠命令 · task 子代理 · 六类生命周期 Hooks · MCP（stdio/HTTP）· Skills / JCC.md |
+| 🛡️ **安全与护栏** | 权限模式（acceptEdits / sandbox）· 项目内容两步信任门 · 子进程环境变量净化 · 权限审计日志 |
+| 🔌 **多协议集成** | REPL + 全屏 TUI · headless（text / json / stream-json）· `--serve` HTTP SSE · OAuth(PKCE) · WebFetch / WebSearch |
+| ✅ **质量纪律** | 2926 个测试、JaCoCo 75% 门禁、单一出口纪律测试在 CI 拦下；P0/P1 全量核销并配变异验证 |
+
+## 📊 数字速览
+
+| `v0.9.0` | `2,926` | `430` | `14` / `29` | `6` | `57.4 MB` |
+|---|---|---|---|---|---|
+| 当前版本 | 单元测试（2922 通过 / 4 跳过）| 学习笔记 | 内置工具 / 斜杠命令 | 生命周期 Hooks | 原生 exe（0.5.0 产物，热启 47–70 ms） |
+
+> 文档先行、学习驱动：[SRS](docs/srs.md) · [ADR 设计决策](docs/design/) · [工程记录](docs/工程记录-迭代过程.md) · [未结项 OPEN-ITEMS](docs/OPEN-ITEMS.md)
+
+---
+
+<details>
+<summary>📖 完整文档（原样保留，777 行：功能一览、安装与构建、使用方法、核心功能、配置参考、架构概览、路线图）</summary>
+
 # jClaudeCode — 终端 AI 编程助手(Java)
 
 [![Java 21](https://img.shields.io/badge/Java-21-blue)](https://openjdk.org/projects/jdk/21/)
@@ -775,3 +837,6 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 ## 许可
 
 本项目采用 Apache License 2.0，详见根目录 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。第三方依赖遵循各自许可证。
+</details>
+
+<p align="center">☕ THINK · ACT · VERIFY · REPEAT · 纯 Java，零运行时依赖</p>
