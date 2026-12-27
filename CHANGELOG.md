@@ -1,7 +1,9 @@
 # 更新日志
 
-本项目在 `0.x` 阶段按 `v0.x.0` 逐级递增发布；逐批审查报告见 `docs/code-review-*.md`，
+本项目在 `0.x` 阶段按 `v0.x.0` 逐级递增发布；逐批审查与改进记录见
+`docs/code-review-*.md` / `docs/改进记录-*.md`（统一索引见 [docs/README.md](docs/README.md)），
 当前挂账以 [docs/OPEN-ITEMS.md](docs/OPEN-ITEMS.md) 为唯一来源。
+`0.9.0` 之后的逐批质量收口仍在该版本线上进行，见 [docs/README.md](docs/README.md)。
 
 ## [0.9.0] — 2026-12-17
 
