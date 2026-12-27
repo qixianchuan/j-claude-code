@@ -9,8 +9,8 @@ it works inside your local repository and autonomously loops over
 "reason → call tools → observe results" to read code, make precise edits,
 and run commands/tests for you.
 
-> **Status**: v0.9 · 0.9.0 · 2926 tests (2922 passing / 4 skipped) · 430 study notes ·
-> native exe 57.4MB (0.5.0 build, hot start 47-70ms)
+> **Status**: v0.9.0 · 2926 tests (2922 passing / 4 skipped) · 430 study notes ·
+> native exe 57.4MB (0.5.0 build, hot start 47-70ms; rebuild on a real terminal pending)
 >
 > This is a **docs-first, learning-driven** project: requirements in the
 > [SRS](docs/srs.md), design decisions in [ADRs](docs/design/),
@@ -22,13 +22,13 @@ and run commands/tests for you.
 | Category | Capabilities |
 |---|---|
 | **Interaction** | REPL + fullscreen TUI · mid-run steering · multi-line input (Alt+Enter / bracketed paste / REPL continuation) · ESC cancels the current turn mid-run (instant in model stream; at tool boundaries for the tool phase — Bash can be interrupted and its process tree killed; partial output kept) |
-| **Slash commands** | /rewind /restore /todo /tasks (with kill) /sessions (note/search/soft-delete) /export /effort /goal /models /status /usage /mode /history /init /theme /help and more, 28 in total (full list below) |
+| **Slash commands** | /rewind /restore /todo /tasks (with kill) /sessions (note/search/soft-delete) /export /effort /goal /models /status /usage /mode /history /init /theme /help /trust-* and more, 29 in total (full list below) |
 | **Input & knowledge** | @file mention expansion + image attachments (`@shot.png` / `@img:path`) · skills & custom commands · long-term memory · layered JCC.md conventions · permission audit log (off with JCC_AUDIT=0) |
 | **Sub-agents & hooks** | task sub-agents (serial/parallel/custom roles) · lifecycle hooks, six events (PreToolUse block / PostToolUse / Stop / UserPromptSubmit / PreCompact / SessionStart) |
 | **Protocol & integration** | headless 3 formats (text/json/stream-json) + --continue + --json-schema · --serve HTTP SSE · MCP (stdio/HTTP) · OAuth (PKCE+state) · WebFetch · WebSearch · Bash background tasks |
 | **Safety & permissions** | permission modes (acceptEdits/sandbox) · Bash hardening · project-level hooks/MCP/prompts require two-step trust authorization (/trust-hooks /trust-mcp /trust-prompts) + subprocess env sanitization — configs shipped with a repo are NOT executed by default |
 | **Robustness** | HTTP proxy · tiered timeouts + SSE idle watchdog + per-turn total-duration cap · usage/budget circuit breaker + prompt caching (JCC_PROMPT_CACHE) · file checkpoints /restore |
-| **Quality & evolution** | external review P0/P1 and all P3 leftovers closed, multiple re-review rounds (R493~R502, R517~R520) · **whole-project staged batch re-review closed out (four faces) plus two follow-up rounds** — R541~R544: security & permissions / loop & tools / LLM·network·MCP / interaction & session, P0×2 + P1×10 + P2×22 + P3×23 all fixed, every batch with mutation verification; R545~R546 collapsed four disciplines into single exits enforced by `SingleExitDisciplineTest` in CI · phases 10-12 complete (notes/378~395) + candidate-pool promotion batch (notes/396; only PreToolUse rewrite and REPL history recall remain in pool) |
+| **Quality & evolution** | multiple external review and staged batch re-review rounds (all P0/P1 closed, with behavioral regression tests and targeted mutation verification), four disciplines collapsed into single exits enforced by discipline tests in CI; open items in [OPEN-ITEMS.md](docs/OPEN-ITEMS.md) |
 
 ---
 
@@ -69,7 +69,7 @@ and run commands/tests for you.
 ### Prerequisites
 
 - **JDK 21+** (OpenJDK or GraalVM 21.0.12+ recommended)
-- **Maven 3.9+**
+- **Maven 3.9+** (optional: no pre-install needed when using the repo's Maven Wrapper `./mvnw`)
 
 ### Three steps
 
@@ -85,12 +85,13 @@ sha256sum target/jcc.jar
 # Windows PowerShell: Get-FileHash target\jcc.jar -Algorithm SHA256
 # Windows cmd:         certutil -hashfile target\jcc.jar SHA256
 
-# 2. Set API key (pick one)
-export OPENAI_API_KEY=sk-xxx        # OpenAI-compatible
-export OPENAI_BASE_URL=https://...  # compatible endpoint
-export ANTHROPIC_BASE_URL=https://...  # custom Anthropic endpoint (gateway/proxy, optional)
+# 2. Set API key (pick OpenAI or Anthropic)
+export OPENAI_API_KEY=sk-xxx        # OpenAI-compatible; for Anthropic set ANTHROPIC_API_KEY instead
 export OPENAI_MODEL=gpt-4o-mini
-export JCC_PROVIDER=openai
+export JCC_PROVIDER=openai          # or anthropic
+# Optional: custom endpoint / gateway (uncomment and fill a real URL)
+# export OPENAI_BASE_URL=https://your-endpoint/v1
+# export ANTHROPIC_BASE_URL=https://your-endpoint
 
 # 3. Launch
 java -jar target/jcc.jar
@@ -138,10 +139,10 @@ java -jar target/jcc.jar -p "run mvn test" --dangerously-skip-permissions
 git clone https://gitee.com/qixianchuan/j-claude-code.git
 cd j-claude-code
 
-# Build the JAR (shaded, ~5.30MB; measured 5,296,585 B)
+# Build the JAR (shaded, ~5.3MB)
 ./mvnw -q -DskipTests package
 
-# Run tests (2926 cases, 4 skipped)
+# Run tests (with coverage gate; current case count in the status line and OPEN-ITEMS.md)
 ./mvnw test
 ```
 
@@ -249,7 +250,6 @@ a local JSON Schema).
 | `/plan` | `/plan` | Enter/exit plan mode (read-only exploration) |
 | `/theme` | `/theme [plain\|default]` | Switch theme and persist it to `.jclaudecode/settings.json` (works in both REPL and TUI; TUI applies immediately) |
 | `/init` | `/init` | Create the `.jclaudecode/` skeleton (`settings.json` + `skills/` `commands/` `agents/`) and `.mcp.json` |
-| `ToolSearch` | `ToolSearch <keyword>` | Search tool capabilities (by name/description) |
 
 ### Permissions
 
@@ -445,7 +445,7 @@ Default on real tty:
 
 ### Coverage is not verification
 
-All 2926 tests run green (2922 passing, 4 skipped) and the JaCoCo gate enforces BUNDLE ≥75% (89.6% instruction coverage), yet the
+The test suite runs green (current case count in the status line and [OPEN-ITEMS.md](docs/OPEN-ITEMS.md)) and the JaCoCo gate enforces BUNDLE ≥75% (89.6% instruction coverage), yet the
 2026-10-01 review still found a defect that left **every** Anthropic streaming
 tool call without its arguments (`e305787`).
 
@@ -613,8 +613,9 @@ Full template in [`.env.example`](.env.example).
 │  ChatProvider ← Anthropic / OpenAI adapter  │
 │  (LLM abstraction + WithRetry)              │
 ├─────────────────────────────────────────────┤
-│  10 Tools: Bash/Read/Edit/Write/Glob/Grep/  │
-│  RepoMap/memory/task/ToolSearch + MCP wrap  │
+│  14 Tools: Bash/Read/Edit/Write/Glob/Grep/  │
+│  RepoMap/memory/Todo/WebFetch/WebSearch/    │
+│  task/goal/ToolSearch + MCP wrap            │
 ├─────────────────────────────────────────────┤
 │  MCP: McpClient + Transport (stdio/HTTP)    │
 │  (handshake + tools/resources/prompts)      │
@@ -636,23 +637,34 @@ Layered details, data flow and key invariants: [docs/ARCHITECTURE.md](docs/ARCHI
 
 ## Documentation map
 
+**Authoritative layer (read first)**
+
 | Doc | Description |
 |---|---|
 | [docs/README.md](docs/README.md) | Layered docs index (authoritative state / iteration logs / topic notes) |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Architecture: layering, data flow, concurrency model, invariants |
+| [docs/OPEN-ITEMS.md](docs/OPEN-ITEMS.md) | **Single source of open items** (unresolved / pending decisions / closed) — review reports are point-in-time snapshots; current state always comes from this file |
 | [docs/srs.md](docs/srs.md) | SRS (functional + non-functional requirements) |
-| [docs/design/](docs/design/) | ADR design decisions (001-012) |
-| [docs/notes/](docs/notes/) | Study & iteration notes (01-361, one per iteration round) |
-| [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md) | Complete per-iteration log (the canonical history) |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Architecture: layering, data flow, concurrency model, invariants |
+| [docs/开发指南.md](docs/开发指南.md) | Contributor guide: build / test / release / disciplines / known pitfalls |
+| [CHANGELOG.md](CHANGELOG.md) | Release notes by tag |
+
+**Iteration logs & topic notes**
+
+- Staged code reviews and improvement notes (batches 1-77, one per batch) — see
+  [docs/README.md](docs/README.md) for the unified index; old report bodies are kept
+  unchanged, conclusions are governed by [OPEN-ITEMS.md](docs/OPEN-ITEMS.md).
+- [docs/design/](docs/design/) — 12 ADR design decisions (001-013, 005 missing).
+- [docs/notes/](docs/notes/) — 430 study & iteration notes (00-450).
+- [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md) — complete per-iteration log.
 
 ---
 
 ## Roadmap
 
-- **v0.9 (current)**: post-0.8.0 quality closure (batches 26-77): graceful `--serve` shutdown, zero `-Xlint:all` warnings, single-source slash-command routing plus output-slot/shared-handler abstraction for 26 commands and the first `Cli` split steps (help text, `--serve`/`--resume` wiring and report/trust/session/status helpers moved out), a persisted usage ledger (per-call `usage` records plus `/usage --detail/--rebuild` per-session derived views; batch 65 tightened ordering, isolation and unknown-token reporting, batch 66 added boundary tests and notice/Javadoc polish, batch 67 added a per-file project-prompt trust gate under /trust-prompts, batch 68 hardened ledger session-id collisions/orphan usage anchors and moved Gitee Go CI to .workflow/master-pipeline.yml, batch 69 bounded derived-view filenames for long ids and Windows reserved device names), batch 71 moved the local `jclaude-batch-doc` improvement-note pipeline and 23 Python tests into `scripts/jclaude-batch-doc/` (Coze canvas factory/runner and other pipelines remain external), batches 72-73 added `OAuthTrigger` default-timeout overload, blocked-interrupt and normal-return coverage (67/67 instructions, 100% branches), batch 74 hardened `PathSafety` with targeted PIT tests (mutation detection 40%→87%) plus a fix for read-only temp leftovers on failed atomic replace, batch 75 redacted API-key logging and limited draft retries to token truncation (25 Python tests), batch 76 added staged document validation and no-clobber publication (30 Python tests), test/mutation hardening, and layered docs governance (2926 Java tests / 89.6% instruction coverage)
+- **v0.9 (current)**: batches 26-77 post-release quality closure — graceful `--serve` shutdown and startup token validation, single-source slash-command routing / output slot + `Cli` split, persisted usage ledger with `/usage --detail/--rebuild`, per-file project-prompt trust gate (`/trust-prompts`), test and targeted-PIT hardening, and layered docs governance; per-batch details in [docs/README.md](docs/README.md), unresolved items in [OPEN-ITEMS.md](docs/OPEN-ITEMS.md)
 - **v0.8**: v0.7 feature surface plus 25 batches of staged code review (all code-review technical items closed)
 - **v0.7**: ✅ fullscreen TUI ✅ GraalVM native build ✅ MCP (stdio/HTTP, dynamic tools/list_changed) ✅ MCP resources/prompts ✅ plan mode ✅ parallel tools ✅ error auto-retry ✅ mid-run steering ✅ /rewind ✅ /goal continuous execution ✅ task sub-agents (serial/parallel/custom roles) ✅ skills & custom commands ✅ long-term memory ✅ lifecycle hooks (six events, project-level requires /trust-hooks) ✅ file checkpoints /restore ✅ image input ✅ WebSearch/WebFetch ✅ Todo ✅ background Bash ✅ model discovery ✅ OAuth state CSRF ✅ headless 3 formats + --continue + --json-schema ✅ --serve HTTP SSE
-- **Next**: TUI polish (model panel, goal progress deepening) / packaging & signing / MCP push consumption (server-initiated requests) / dogfooding pass on restored API account
+- **Next**: native exe rebuild on a real terminal (`scripts/release.sh native`) / packaging & signing / candidate pool (worktree isolation, statusline & output-styles, MCP server→client responses, clipboard images) / full-chain dogfooding verification
 
 ---
 

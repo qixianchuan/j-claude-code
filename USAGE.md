@@ -6,14 +6,14 @@
 ## 环境要求
 
 - **JDK**: 21+(需要虚拟线程)
-- **Maven**: 3.9+(构建用)
+- **Maven**: 3.9+(构建用;或用仓库自带 `./mvnw` 免预装)
 
 ## 构建
 
 ```bash
 cd j-claude-code
 ./mvnw -q -DskipTests package
-# 产出 target/jcc.jar (~5.30MB,实测 5,296,585 B)
+# 产出 target/jcc.jar (~5.3MB)
 ```
 
 ## 快速上手
@@ -48,7 +48,7 @@ java -jar target/jcc.jar --model gpt-4o-mini
 - `/exit` 或 `quit` 退出(REPL 也接受 `/quit`,与 TUI 的别名一致)
 - `/compact` 手动压缩上下文(早期对话压成摘要,摘要前置 system,继续对话不受影响)
 - `/model` 查看当前模型;`/model <模型名>` 立即切换(会话与历史保留)
-- 完整命令面(28 条主名)见 [README 斜杠命令表](README.md#斜杠命令)
+- 完整命令面(29 条主名)见 [README 斜杠命令表](README.md#斜杠命令)
 
 ### 2.1 权限询问(交互四档)
 
@@ -133,7 +133,7 @@ java -jar target/jcc.jar --dangerously-skip-permissions
 - 运行中:ESC 取消当前轮(已生成的部分输出保留),直接输入文本即插话(steer);
   `/goal status|pause|stop` 仍可用,其余斜杠命令等本轮结束再执行
 - 工具面板:底部展示最近工具事件(黄色),**Tab 折叠/展开**
-- 斜杠命令:28 条主名全部可用,`/help` 输出完整索引(由 `SlashCommands.ALL` 生成)
+- 斜杠命令:29 条主名全部可用,`/help` 输出完整索引(由 `SlashCommands.ALL` 生成)
 - 权限询问:弹出提示行"允许执行 X? [y=一次 / s=会话 / p=永久(Bash) / n=拒绝]"
 - 主题:`JCC_THEME=plain` 或会话内 `/theme [default|plain]` 切换配色;Ctrl+L 强制重绘;窗口 resize 自动重建
 

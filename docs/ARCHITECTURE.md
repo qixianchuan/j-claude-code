@@ -64,7 +64,7 @@ jClaudeCode 是用 Java 复刻 Claude Code 的终端 AI 编码 Agent。三条贯
 
 | 包 | 职责 | 关键类 |
 |---|---|---|
-| `dev.jclaudecode` | 进程入口 | `Main`（参数透传、退出码）、`Cli`（REPL / headless / resume）、`SlashCommands`（28 条斜杠命令的单一来源，R527 起 REPL 与 TUI 共用） |
+| `dev.jclaudecode` | 进程入口 | `Main`（参数透传、退出码）、`Cli`（REPL / headless / resume）、`SlashCommands`（29 条斜杠命令的单一来源，R527 起 REPL 与 TUI 共用） |
 | `loop` | Agent 循环编排 | `AgentLoop`、`AutoCompactor`、`MicroCompactor`、`TokenEstimator`、`SystemPrompts` |
 | `llm` | 模型供应商抽象 | `ChatProvider`、`AnthropicProvider`、`OpenAICompatProvider`、`WithRetry` |
 | `tool` | 工具框架 + 内置工具 | `Tool`、`ToolRegistry`、`PermissionGate`、`PathSafety`、14 个内置工具(Bash/Read/Edit/Write/Glob/Grep/RepoMap/memory/Todo/WebFetch/WebSearch/task/Goal/ToolSearch;Goal 于 goal 模式激活时动态注册) |

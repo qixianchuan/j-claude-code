@@ -7,7 +7,7 @@
 用纯 Java 实现的**终端 AI 编程助手**(Java 版 Claude Code):在本地代码仓库里,通过多轮
 "思考 → 调用工具 → 看结果"的自主循环,帮你读代码、精确改文件、跑命令与测试。
 
-> **项目状态**:v0.9 · 0.9.0 · 2926 个测试(2922 通过 / 4 跳过)· 430 份笔记 · 原生 exe 57.4MB(0.5.0 产物,热启 47-70ms)
+> **项目状态**:v0.9.0 · 2926 个测试(2922 通过 / 4 跳过)· 430 份笔记 · 原生 exe 57.4MB(0.5.0 产物,热启 47-70ms;待真实终端重建)
 > 这是一个**文档先行、学习驱动**的项目:需求见 [SRS](docs/srs.md),设计决策见 [ADR](docs/design/),
 > 输入来源见[学习笔记](docs/notes/),逐轮明细见[工程记录](docs/工程记录-迭代过程.md)。
 
@@ -16,13 +16,13 @@
 | 类别 | 能力 |
 |---|---|
 | **交互** | REPL + 全屏 TUI · steer 插话 · 多行输入(Alt+Enter / 括号粘贴 / REPL 续行)· 运行中 ESC 取消当前轮(模型流内即时生效;工具阶段在工具边界生效,Bash 可打断并终止进程树;部分输出保留) |
-| **斜杠命令** | /rewind /restore /todo /tasks(含 kill) /sessions(备注/搜索/软删) /export /effort /goal /models /status /usage /mode /history /init /theme /help 等 28 条(完整列表见下文) |
+| **斜杠命令** | /rewind /restore /todo /tasks(含 kill) /sessions(备注/搜索/软删) /export /effort /goal /models /status /usage /mode /history /init /theme /help /trust-* 等 29 条(完整列表见下文) |
 | **输入与知识** | @文件 引用展开 + 图片附件(`@shot.png` / `@img:路径`) · Skills/自定义命令 · memory 记忆 · JCC.md 分层约定 · 权限审计日志(JCC_AUDIT=0 关) |
 | **子代理与 hooks** | task 子代理(串行/并行/自定义角色) · 生命周期 hooks 六事件(PreToolUse 阻断 / PostToolUse / Stop / UserPromptSubmit / PreCompact / SessionStart) |
 | **协议与集成** | 无头三格式(text/json/stream-json)+ --continue + --json-schema · --serve HTTP SSE · MCP(stdio/HTTP) · OAuth(PKCE+state) · WebFetch · WebSearch · Bash 后台任务 |
 | **安全与权限** | 权限模式(acceptEdits/sandbox) · Bash 安全加固 · 项目层 hooks/MCP/提示词需两步信任授权(/trust-hooks /trust-mcp /trust-prompts)+ 子进程环境变量净化——随仓库分发的配置不默认执行 |
 | **健壮性** | HTTP 代理 · 分层超时 + SSE 看门狗 + 单轮总时长熔断 · 用量/预算熔断 + 提示词缓存(JCC_PROMPT_CACHE) · 文件检查点 /restore |
-| **质量与演进** | 外部 review P0/P1 及 P3 遗留项全量核销、多轮复审闭环(R493~R502、R517~R520) · **全项目分期分批复审四面收官 + 两轮收口**(R541~R544:安全权限 / 循环与工具 / LLM·网络·MCP / 交互与会话,累计 P0×2+P1×10+P2×22+P3×23 全修，每批带变异验证;R545~R546 把四条纪律收口为单一出口并由 `SingleExitDisciplineTest` 在 CI 拦下) · 阶段十~十二收官(notes/378~395)+ 候选池转正批(notes/396;仅 PreToolUse 改写与 REPL 历史召回留池) |
+| **质量与演进** | 多轮外部 review 与分期分批复审闭环（P0/P1 全量核销，逐项配行为回归与定向变异验证），四条纪律收口为单一出口并由纪律测试在 CI 拦下；当前未结项见 [OPEN-ITEMS.md](docs/OPEN-ITEMS.md) |
 
 ---
 
@@ -63,7 +63,7 @@
 ### 前置要求
 
 - **JDK 21+** (推荐 OpenJDK 或 GraalVM 21.0.12+)
-- **Maven 3.9+**
+- **Maven 3.9+**（可选：用仓库自带的 Maven Wrapper `./mvnw` 时无需预装 Maven）
 
 ### 三步上手
 
@@ -81,12 +81,13 @@ sha256sum target/jcc.jar
 # Windows cmd:
 # certutil -hashfile target\jcc.jar SHA256
 
-# 2. 设置 API Key(二选一)
-export OPENAI_API_KEY=sk-xxx        # OpenAI 兼容
-export OPENAI_BASE_URL=https://...  # 兼容端点
-export ANTHROPIC_BASE_URL=https://...  # Anthropic 自定义端点(中转/代理网关,可选)
+# 2. 设置 API Key(OpenAI 与 Anthropic 二选一)
+export OPENAI_API_KEY=sk-xxx        # OpenAI 兼容;若用 Anthropic 则设 ANTHROPIC_API_KEY
 export OPENAI_MODEL=gpt-4o-mini
-export JCC_PROVIDER=openai
+export JCC_PROVIDER=openai          # 或 anthropic
+# 可选:自定义端点 / 中转代理网关(按需取消注释并填真实地址)
+# export OPENAI_BASE_URL=https://your-endpoint/v1
+# export ANTHROPIC_BASE_URL=https://your-endpoint
 
 # 3. 启动
 java -jar target/jcc.jar
@@ -135,10 +136,10 @@ java -jar target/jcc.jar -p "跑一下 mvn test" --dangerously-skip-permissions
 git clone https://gitee.com/qixianchuan/j-claude-code.git
 cd j-claude-code
 
-# 构建 JAR(约 5.30MB,实测 5,296,585 B)
+# 构建 JAR(约 5.3MB)
 ./mvnw -q -DskipTests package
 
-# 运行测试(当前 2926 用例:2922 通过 / 4 跳过;含覆盖率门禁)
+# 运行测试(含覆盖率门禁;当前用例数见状态行与 OPEN-ITEMS.md)
 ./mvnw test
 ```
 
@@ -162,7 +163,7 @@ cd j-claude-code
 ```bash
 # 需要 GraalVM JDK + VS2022 Build Tools (Windows) / gcc (Linux)
 ./mvnw -Pnative -DskipTests package
-# 产出 target/jcc.exe(冷启动 ~42ms)
+# 产出 target/jcc.exe(0.5.0 产物 57.4MB,热启 47-70ms;native exe 待真实终端重建)
 ```
 
 ### 环境变量快速配置
@@ -264,8 +265,6 @@ java -jar target/jcc.jar -p "任务描述" --model gpt-4o-mini
 | `/trust-hooks` | `/trust-hooks` / `/trust-hooks confirm` | 授权项目层 hooks(两步制;confirm 目前仅 REPL) |
 | `/trust-mcp` | `/trust-mcp` / `/trust-mcp confirm` | 授权项目层 MCP 配置(两步制;confirm 目前仅 REPL) |
 | `/trust-prompts` | `/trust-prompts` / `/trust-prompts confirm` | 授权项目层提示词注入面(JCC.md/skills/commands/agents/systemAppend;逐文件指纹两步制,confirm 仅 REPL) |
-| `ToolSearch` | `ToolSearch <关键词>` | 搜索工具能力(按名称/描述匹配) |
-| `ToolSearch` | `ToolSearch search` | 示例:搜索含 "search" 的工具 |
 
 REPL 与全屏 TUI **命令面一致**(notes/380 起拉平,此前 `/usage` `/mode` `/init` `/history` 只有 REPL、
 `/help` `/theme` 只有 TUI):上表命令两端皆可用,差异主要在呈现——REPL 输出多行、TUI 多数压成单行 notice
@@ -343,7 +342,7 @@ java -jar target/jcc.jar --model gpt-4o-mini
 
 ### 覆盖率不等于验证
 
-本轮 2926 个测试用例中，2922 个通过、4 个跳过，JaCoCo 全包覆盖率门禁为 75%（指令覆盖率 89.6%）。在 2026-10-01 那轮审查中
+当前测试全绿（用例数见状态行与 [OPEN-ITEMS.md](docs/OPEN-ITEMS.md)），JaCoCo 全包覆盖率门禁为 75%（指令覆盖率 89.6%）。在 2026-10-01 那轮审查中
 仍发现一个让**所有** Anthropic 流式工具调用拿不到参数的缺陷(`e305787`):
 
 `AnthropicProvider` 把 `content_block_start` 里的 `input:{}`(官方文档明示是**占位符**)
@@ -724,7 +723,8 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 │  (LLM 接口抽象 + WithRetry 重试)              │
 ├─────────────────────────────────────────────┤
 │  14 Tools: Bash/Read/Edit/Write/Glob/Grep/    │
-│  RepoMap/memory/task/ToolSearch + MCP 包装    │
+│  RepoMap/memory/Todo/WebFetch/WebSearch/      │
+│  task/goal/ToolSearch + MCP 包装              │
 ├─────────────────────────────────────────────┤
 │  MCP: McpClient + Transport(stdio/HTTP/SSE) │
 │  (握手 + tools/resources/prompts 消费)        │
@@ -741,101 +741,31 @@ java -jar target/jcc.jar --resume <会话ID或路径>
 
 ## 文档导航
 
+**当前权威层（先看这一层）**
+
 | 文档 | 说明 |
 |---|---|
 | [docs/README.md](docs/README.md) | **文档分层导航**（当前权威 / 迭代记录快照 / 专题笔记三层入口与维护规则） |
-| [CHANGELOG.md](CHANGELOG.md) | 版本更新日志（按 tag 汇总） |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 架构总览:分层、数据流、并发模型、不变量 |
+| [docs/OPEN-ITEMS.md](docs/OPEN-ITEMS.md) | **当前挂账单一来源**(待修项 / 待拍板决策 / 已收口；各审查报告正文是当时快照，当前态一律以本文件为准) |
 | [docs/srs.md](docs/srs.md) | SRS 需求规格说明书(功能需求 + 非功能需求) |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 架构总览:分层、数据流、并发模型、不变量 |
 | [docs/开发指南.md](docs/开发指南.md) | 开发者手册:构建/测试/扩展教程 |
-| [docs/design/](docs/design/) | ADR 设计决策记录(001~013,共 12 篇,缺 005) |
-| [docs/notes/](docs/notes/) | 学习笔记(00~450,共 430 篇) |
-| [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md) | 迭代过程完整记录 |
-| [docs/code-review-2026-11-14-批次1-挂账核实与修复.md](docs/code-review-2026-11-14-批次1-挂账核实与修复.md) | 分期分批审查 · 批次1:挂账核实与修复 |
-| [docs/code-review-2026-11-14-批次2-并发与生命周期.md](docs/code-review-2026-11-14-批次2-并发与生命周期.md) | 分期分批审查 · 批次2:并发与生命周期 |
-| [docs/code-review-2026-11-14-批次3-协议数据面与根治可行性.md](docs/code-review-2026-11-14-批次3-协议数据面与根治可行性.md) | 分期分批审查 · 批次3:协议数据面与 P0/P1 根治可行性 |
-| [docs/code-review-2026-11-14-批次4-文档口径与决策收口.md](docs/code-review-2026-11-14-批次4-文档口径与决策收口.md) | 批次4:文档口径与决策收口 |
-| [docs/code-review-2026-11-15-批次5-挂账清零与纪律固化.md](docs/code-review-2026-11-15-批次5-挂账清零与纪律固化.md) | 批次5:挂账清零与纪律固化 |
-| [docs/code-review-2026-11-15-批次6-Hooks外层注入.md](docs/code-review-2026-11-15-批次6-Hooks外层注入.md) | 批次6:Hooks 外层注入专项 |
-| [docs/code-review-2026-11-15-批次7-交接复核.md](docs/code-review-2026-11-15-批次7-交接复核.md) | 批次7:rawPost 限流 + 会话级 Hooks 上移(含两路独立复核附录) |
-| [docs/code-review-2026-11-15-批次8-有界读取收口与并发生命周期.md](docs/code-review-2026-11-15-批次8-有界读取收口与并发生命周期.md) | 批次8:有界读取统一出口与并发生命周期 |
-| [docs/code-review-2026-11-15-批次8-专家复核.md](docs/code-review-2026-11-15-批次8-专家复核.md) | 批次8:专家对抗式独立复核 |
-| [docs/code-review-2026-12-16-批次9-收尾提交复核与口径校准.md](docs/code-review-2026-12-16-批次9-收尾提交复核与口径校准.md) | 批次9:2026-11-27 收尾提交复核 + 口径校准 + 测试补强 |
-| [docs/code-review-2026-12-16-批次10-ProcessTree回退分支可测化.md](docs/code-review-2026-12-16-批次10-ProcessTree回退分支可测化.md) | 批次10(微批):§2.19 taskkill 失败回退分支可测化 |
-| [docs/code-review-2026-12-16-批次11-provider取消盲区三窗口收口.md](docs/code-review-2026-12-16-批次11-provider取消盲区三窗口收口.md) | 批次11:§1.2 provider 相位 ESC 取消盲区（a/b/c 三窗口）收口 |
-| [docs/code-review-2026-12-16-批次12-provider错误响应体读取盲区.md](docs/code-review-2026-12-16-批次12-provider错误响应体读取盲区.md) | 批次12:provider 错误响应体读取的空闲 / 取消盲区（§2.21） |
-| [docs/code-review-2026-12-16-批次13-剩余ofString调用点响应体时间界收口.md](docs/code-review-2026-12-16-批次13-剩余ofString调用点响应体时间界收口.md) | 批次13:剩余 `ofString` 调用点的响应体时间界收口（§2.22） |
-| [docs/code-review-2026-12-16-批次14-子进程输出抽干统一收口.md](docs/code-review-2026-12-16-批次14-子进程输出抽干统一收口.md) | 批次14:子进程输出抽干统一收口（增量解码 + 有界捕获，§2.23） |
-| [docs/code-review-2026-12-16-批次15-InputHistory无上限与净化收口.md](docs/code-review-2026-12-16-批次15-InputHistory无上限与净化收口.md) | 批次15:`InputHistory` 无上限 / 整读 / 不净化 / 权限收口（§2.24） |
-| [docs/code-review-2026-12-16-批次16-Session摘要列表去副作用与去整读.md](docs/code-review-2026-12-16-批次16-Session摘要列表去副作用与去整读.md) | 批次16:`Session.summaryLine` 列表路径去副作用 / 去整读（§2.25） |
-| [docs/code-review-2026-12-16-批次17-§5.5口径校准与Doctor注入化.md](docs/code-review-2026-12-16-批次17-§5.5口径校准与Doctor注入化.md) | 批次17:§5.5 口径校准 + `Doctor.hooksCheck` 注入化（§2.26） |
-| [docs/code-review-2026-12-16-批次18-8.4close有界超时兜底.md](docs/code-review-2026-12-16-批次18-8.4close有界超时兜底.md) | 批次18:8.4 `close()` 有界超时兜底（§1.1 / §3.3 决策②） |
-| [docs/code-review-2026-12-16-批次19-代理语义决策②未配置scheme回落JVM默认.md](docs/code-review-2026-12-16-批次19-代理语义决策②未配置scheme回落JVM默认.md) | 批次19:§3.2 代理语义决策②——未配置 scheme 回落 JVM 默认 |
-| [docs/code-review-2026-12-16-批次20-斜杠命令测试基建与逐命令矩阵.md](docs/code-review-2026-12-16-批次20-斜杠命令测试基建与逐命令矩阵.md) | 批次20:§5.5 测试基建——伪断言行为化 + 逐命令矩阵 |
-| [docs/code-review-2026-12-16-批次21-文本前缀有界读取收口.md](docs/code-review-2026-12-16-批次21-文本前缀有界读取收口.md) | 批次21:AtMention / ProjectContext 文本前缀有界读取收口（§2.27） |
-| [docs/code-review-2026-12-16-批次22-resume路径解析与展示健壮性.md](docs/code-review-2026-12-16-批次22-resume路径解析与展示健壮性.md) | 批次22:`--resume` 相对路径 / 跨盘符 / 非法字符健壮性（§2.28） |
-| [docs/code-review-2026-12-17-批次23-剩余挂账决策收口.md](docs/code-review-2026-12-17-批次23-剩余挂账决策收口.md) | 批次23:§2.4 / §2.6 `pollPush` / §2.8 剩余挂账决策收口 |
-| [docs/code-review-2026-12-17-批次24-CLI路径参数非法字符健壮性.md](docs/code-review-2026-12-17-批次24-CLI路径参数非法字符健壮性.md) | 批次24:CLI 路径参数非法字符健壮性——`--system-prompt` / `--json-schema` / `/export`（§2.29） |
-| [docs/code-review-2026-12-17-批次25-diff当前文件超大跳过整读.md](docs/code-review-2026-12-17-批次25-diff当前文件超大跳过整读.md) | 批次25:`/diff` 当前文件超 10MB 跳过整读（§2.30） |
-| [docs/改进记录-2026-12-17-发布后质量收口与serve优雅停机.md](docs/改进记录-2026-12-17-发布后质量收口与serve优雅停机.md) | 第26批:发布后文档/告警收口 + `--serve` 优雅停机 + CHANGELOG/Wrapper 校验 |
-| [docs/改进记录-2026-12-17-批次27-斜杠命令路由单一来源.md](docs/改进记录-2026-12-17-批次27-斜杠命令路由单一来源.md) | 第27批:§2.8 第一阶段——斜杠命令路由/别名/参数边界单一来源 |
-| [docs/改进记录-2026-12-17-批次28-测试覆盖补强WebSearch与OpenAI协议契约.md](docs/改进记录-2026-12-17-批次28-测试覆盖补强WebSearch与OpenAI协议契约.md) | 第28批:测试覆盖补强——WebSearch 91.8% / OpenAI 协议契约 93.3% |
-| [docs/改进记录-2026-12-17-批次29-定向变异测试与存活点补强.md](docs/改进记录-2026-12-17-批次29-定向变异测试与存活点补强.md) | 第29批:定向 PIT 变异验证——WebSearch 82% / OpenAI 87%（强度 89%） |
-| [docs/改进记录-2026-12-17-批次30-CancellableHttp直测补齐与变异验证.md](docs/改进记录-2026-12-17-批次30-CancellableHttp直测补齐与变异验证.md) | 第30批:CancellableHttp 直测补齐——覆盖率 98.9%，定向 PIT 11/11 detected（存活 0） |
-| [docs/改进记录-2026-12-17-批次31-OAuthTokenManager与McpResourceTool测试洼地补齐.md](docs/改进记录-2026-12-17-批次31-OAuthTokenManager与McpResourceTool测试洼地补齐.md) | 第31批:OAuth 刷新/MCP 资源工具补测——覆盖率均达 100%，PIT 94% / 100% |
-| [docs/改进记录-2026-12-17-批次32-Providers环境解析接缝与测试补强.md](docs/改进记录-2026-12-17-批次32-Providers环境解析接缝与测试补强.md) | 第32批:Providers 环境解析纯函数接缝——覆盖率 86.9%，定向 PIT 94% |
-| [docs/改进记录-2026-12-17-批次33-WebFetchTool契约与边界补测.md](docs/改进记录-2026-12-17-批次33-WebFetchTool契约与边界补测.md) | 第33批:WebFetch 契约与边界补测——覆盖率 92.3%，定向 PIT 85% |
-| [docs/改进记录-2026-12-17-批次34-McpTool与McpPromptTool补测.md](docs/改进记录-2026-12-17-批次34-McpTool与McpPromptTool补测.md) | 第34批:MCP 适配层补测——McpTool 94.5% / McpPromptTool 100%，PIT 94% / 86% |
-| [docs/改进记录-2026-12-17-批次35-Tui与Keys边界补测.md](docs/改进记录-2026-12-17-批次35-Tui与Keys边界补测.md) | 第35批:TUI 状态行与按键解析边界——Keys PIT 98%，Tui 状态行空白段修复 |
-| [docs/改进记录-2026-12-17-批次36-Glob与Read契约边界补测.md](docs/改进记录-2026-12-17-批次36-Glob与Read契约边界补测.md) | 第36批:Glob/Read 契约与边界补测——Read 99.3%，Glob PIT 89% |
-| [docs/改进记录-2026-12-17-批次37-Doctor自检契约边界补测.md](docs/改进记录-2026-12-17-批次37-Doctor自检契约边界补测.md) | 第37批:Doctor 自检契约与边界补测——覆盖率 93.7%，PIT 93% |
-| [docs/改进记录-2026-12-17-批次38-BashTool契约与流捕获边界补测.md](docs/改进记录-2026-12-17-批次38-BashTool契约与流捕获边界补测.md) | 第38批:Bash 契约/预算/流捕获边界——覆盖率 92.0% |
-| [docs/改进记录-2026-12-17-批次39-ChangeDiff契约与边界补测.md](docs/改进记录-2026-12-17-批次39-ChangeDiff契约与边界补测.md) | 第39批:ChangeDiff 契约与边界补测——覆盖率 97.1%，PIT 86% |
-| [docs/改进记录-2026-12-17-批次40-OAuthFlow契约与边界补测.md](docs/改进记录-2026-12-17-批次40-OAuthFlow契约与边界补测.md) | 第40批:OAuthFlow 契约与边界补测——覆盖率 93.9%，PIT 88% |
-| [docs/改进记录-2026-12-17-批次41-文档分层治理与索引.md](docs/改进记录-2026-12-17-批次41-文档分层治理与索引.md) | 第41批:文档分层治理——docs/README.md 三层索引 + 链接存在性纪律测试 |
-| [docs/改进记录-2026-12-17-批次42-0.9.0版本发布.md](docs/改进记录-2026-12-17-批次42-0.9.0版本发布.md) | 第42批:0.9.0 版本发布——版本/文档同步、release 构建与 `v0.9.0` tag |
-| [docs/改进记录-2026-12-18-批次43-斜杠命令输出槽与共享handler.md](docs/改进记录-2026-12-18-批次43-斜杠命令输出槽与共享handler.md) | 第43批:§2.8 第二阶段——斜杠命令输出槽抽象与 6 条命令共享 handler |
-| [docs/改进记录-2026-12-18-批次44-斜杠命令共享handler扩展.md](docs/改进记录-2026-12-18-批次44-斜杠命令共享handler扩展.md) | 第44批:§2.8 第二阶段扩展——再合并 10 条斜杠命令共享 handler |
-| [docs/改进记录-2026-12-18-批次45-斜杠命令共享handler续并.md](docs/改进记录-2026-12-18-批次45-斜杠命令共享handler续并.md) | 第45批:§2.8 第三阶段——合并 `/compact` `/status` `/init` 共享 handler |
-| [docs/改进记录-2026-12-18-批次46-diff共享handler与tasks参数边界.md](docs/改进记录-2026-12-18-批次46-diff共享handler与tasks参数边界.md) | 第46批:§2.8 第三阶段——`/diff` 共享 handler 与 `/tasks` 参数边界收紧 |
-| [docs/改进记录-2026-12-18-批次47-主题与模型列表共享handler.md](docs/改进记录-2026-12-18-批次47-主题与模型列表共享handler.md) | 第47批:§2.8 第三阶段——`/theme` 与 `/models` 共享格式化 |
-| [docs/改进记录-2026-12-18-批次48-版本回退单一来源修复.md](docs/改进记录-2026-12-18-批次48-版本回退单一来源修复.md) | 第48批:修复 `Cli.version()` 非打包回退残留 `0.8.0-dev` 常量 |
-| [docs/改进记录-2026-12-18-批次49-doctor共享handler.md](docs/改进记录-2026-12-18-批次49-doctor共享handler.md) | 第49批:§2.8 第三阶段——`/doctor` 静态项与参数校验共享 |
-| [docs/改进记录-2026-12-18-批次50-plan共享handler.md](docs/改进记录-2026-12-18-批次50-plan共享handler.md) | 第50批:§2.8 第三阶段——`/plan` 共享 handler 与路由注释校准 |
-| [docs/改进记录-2026-12-18-批次51-model解析与文案共享.md](docs/改进记录-2026-12-18-批次51-model解析与文案共享.md) | 第51批:§2.8 第三阶段——`/model` 解析与双端文案共享 |
-| [docs/改进记录-2026-12-18-批次52-goal校验器与控制分类收口.md](docs/改进记录-2026-12-18-批次52-goal校验器与控制分类收口.md) | 第52批:§2.8 第三阶段——`/goal` 校验器与控制命令分类收口 |
-| [docs/改进记录-2026-12-18-批次53-help索引生成收口.md](docs/改进记录-2026-12-18-批次53-help索引生成收口.md) | 第53批:§2.8 第三阶段——`/help` 命令索引生成收口 |
-| [docs/改进记录-2026-12-18-批次54-Cli拆分帮助文本外移.md](docs/改进记录-2026-12-18-批次54-Cli拆分帮助文本外移.md) | 第54批:§2.8 收尾——`Cli` 拆分第一步，帮助文本抽到 `CliHelp` |
-| [docs/改进记录-2026-12-18-批次55-serve装配外移.md](docs/改进记录-2026-12-18-批次55-serve装配外移.md) | 第55批:§2.8——`Cli` 拆分第二步，`--serve` 装配抽到 `ServeMode` |
-| [docs/改进记录-2026-12-19-批次56-会话装配外移与EOL校准.md](docs/改进记录-2026-12-19-批次56-会话装配外移与EOL校准.md) | 第56批:§2.8——`Cli` 拆分第三步，`--resume` 装配抽到 `CliResume` + EOL 校准 |
-| [docs/改进记录-2026-12-19-批次57-报告纯函数外移与文件数校准.md](docs/改进记录-2026-12-19-批次57-报告纯函数外移与文件数校准.md) | 第57批:§2.8——doctor/mcp/audit/usage 报告纯函数抽到 `CliReports` + 文件数校准 |
-| [docs/改进记录-2026-12-19-批次58-信任与会话报告外移.md](docs/改进记录-2026-12-19-批次58-信任与会话报告外移.md) | 第58批:§2.8——trust/sessions/cleanup 纯函数并入 `CliReports` |
-| [docs/改进记录-2026-12-19-批次59-状态主题与历史辅助外移.md](docs/改进记录-2026-12-19-批次59-状态主题与历史辅助外移.md) | 第59批:§2.8——status/theme/mode/history 辅助并入 `CliReports` |
-| [docs/改进记录-2026-12-19-批次60-LICENSE选型与GiteeGo流水线改写.md](docs/改进记录-2026-12-19-批次60-LICENSE选型与GiteeGo流水线改写.md) | 第60批:发布治理——MIT LICENSE + Gitee Go 流水线语法改写 |
-| [docs/改进记录-2026-12-19-批次61-PIT分片入口与会话包基线刷新.md](docs/改进记录-2026-12-19-批次61-PIT分片入口与会话包基线刷新.md) | 第61批:变异测试——`scripts/pitest.sh` 分片入口 + `session` 包实测 194/110/67% |
-| [docs/改进记录-2026-12-19-批次62-提示词内容信任边界声明.md](docs/改进记录-2026-12-19-批次62-提示词内容信任边界声明.md) | 第62批:安全边界——系统提示词追加项目内容信任边界声明 |
-| [docs/改进记录-2026-12-19-批次63-切换Apache-2.0许可.md](docs/改进记录-2026-12-19-批次63-切换Apache-2.0许可.md) | 第63批:许可治理——切换 Apache License 2.0 + NOTICE/pom 元数据 |
-| [docs/改进记录-2026-12-21-批次64-合入用量持久化账本.md](docs/改进记录-2026-12-21-批次64-合入用量持久化账本.md) | 第64批:用量账本——从远端 spike 分支合入逐调用用量持久化与 /usage --detail/--rebuild |
-| [docs/改进记录-2026-12-21-批次65-用量账本复核修正.md](docs/改进记录-2026-12-21-批次65-用量账本复核修正.md) | 第65批:复核修正——usage 时序交织、会话级派生视图、未知 token 单列与 /clear 文案 |
-| [docs/改进记录-2026-12-22-批次66-复核补强.md](docs/改进记录-2026-12-22-批次66-复核补强.md) | 第66批:复核补强——旧转写/多次压缩/相对路径边界测试、--detail all 提示与 Javadoc 补全 |
-| [docs/改进记录-2026-12-23-批次67-提示词硬信任门.md](docs/改进记录-2026-12-23-批次67-提示词硬信任门.md) | 第67批:提示词硬信任门——项目 JCC.md/skills/commands/agents/systemAppend 逐文件指纹授权与 /trust-prompts |
-| [docs/改进记录-2026-12-23-批次68-账本边界与CI路径收口.md](docs/改进记录-2026-12-23-批次68-账本边界与CI路径收口.md) | 第68批:账本边界与 CI 路径收口——sessionId 净化短哈希、孤儿 tool 修复锚点前移与 .workflow 流水线迁正 |
-| [docs/改进记录-2026-12-23-批次69-派生视图文件名可写性.md](docs/改进记录-2026-12-23-批次69-派生视图文件名可写性.md) | 第69批:派生视图文件名可写性——超长 sessionId 有界哈希命名与 Windows 保留设备名收口 |
-| [docs/改进记录-2026-12-23-批次70-PIT分片基线刷新.md](docs/改进记录-2026-12-23-批次70-PIT分片基线刷新.md) | 第70批:PIT `tool` / `loop` / `session` 分片完整实测——刷新 2649 个变异的可比基线，区分 KILLED / TIMED_OUT，全包未完成不冒充通过 |
-| [docs/改进记录-2026-12-25-批次71-改进记录流水线迁入仓库.md](docs/改进记录-2026-12-25-批次71-改进记录流水线迁入仓库.md) | 第71批:`jclaude-batch-doc` 本地流水线、校验同源副本与 23 个 Python 单测迁入 `scripts/jclaude-batch-doc/`，补齐使用说明与 `.secrets/` 忽略 |
-| [docs/改进记录-2026-12-25-批次72-OAuthTrigger覆盖补强.md](docs/改进记录-2026-12-25-批次72-OAuthTrigger覆盖补强.md) | 第72批:`OAuthTrigger` 默认超时重载与阻塞中断包装路径补测，类指令覆盖 77.6%→91.0% |
-| [docs/改进记录-2026-12-25-批次73-OAuthTrigger满覆盖.md](docs/改进记录-2026-12-25-批次73-OAuthTrigger满覆盖.md) | 第73批:全链路改走三参默认超时重载补齐正常返回路径，`OAuthTrigger` 指令/分支达 100% |
-| [docs/改进记录-2026-12-25-批次74-PathSafety定向变异补强.md](docs/改进记录-2026-12-25-批次74-PathSafety定向变异补强.md) | 第74批:`PathSafety` 定向 PIT 补测与只读临时文件清理修复，变异检出 40%→87% |
-| [docs/改进记录-2026-12-26-批次75-流水线审查修正与指标对齐.md](docs/改进记录-2026-12-26-批次75-流水线审查修正与指标对齐.md) | 第75批:审查 71~74 批增量，修复流水线密钥日志与重试边界，Python 单测 23→25，对齐当时 2925 例 Java 回归 |
-| [第 76 批改进记录](docs/改进记录-2026-12-26-批次76-改进记录发布保护.md) | 复核失败保留旧稿、并发发布保护与重试条件复验 |
-| [第 77 批改进记录](docs/改进记录-2026-12-26-批次77-服务启动前校验.md) | `--serve` 缺令牌不创建会话；`scripts/smoke-release.py` 离线检查与未验范围 |
-| [docs/OPEN-ITEMS.md](docs/OPEN-ITEMS.md) | **当前挂账单一来源**(待修项 / 待拍板决策 / 已收口) |
+| [CHANGELOG.md](CHANGELOG.md) | 版本更新日志（按 tag 汇总） |
+
+**迭代记录与专题层**
+
+- 分期 Code Review 与改进记录（第 1~77 批，每批一份）—— 按时间与批次在
+  [docs/README.md](docs/README.md) 统一索引（`code-review-*.md` / `改进记录-*.md`），
+  旧报告正文保留不删，结论以 [OPEN-ITEMS.md](docs/OPEN-ITEMS.md) 为准。
+- [docs/design/](docs/design/) — ADR 设计决策记录(001~013,共 12 篇,缺 005)。
+- [docs/notes/](docs/notes/) — 学习笔记(00~450,共 430 篇)。
+- [docs/工程记录-迭代过程.md](docs/工程记录-迭代过程.md) — 迭代过程完整记录。
 
 ---
 
 ## 路线图
 
-- **v0.9（当前）**: 0.8.0 后完成发布后质量收口（第 26~77 批）：`--serve` 优雅停机、javac `-Xlint:all` 告警清零、斜杠命令路由单一来源与输出槽/共享 handler 抽象（26 条命令）+ `Cli` 拆分起步（帮助文本、`--serve`、`--resume` 装配与报告/信任/会话/状态纯函数外移）、用量持久化账本（逐调用 `usage` 记录 + `/usage --detail/--rebuild` 会话级派生视图，第 65 批复核修正时序/隔离/未知值、第 66 批复核补强边界测试与提示文案、第 67 批项目提示词硬信任门（JCC.md/skills/commands/agents/systemAppend 逐文件授权）、第 68 批账本边界与 CI 路径收口、第 69 批派生视图文件名可写性收口）、测试/变异补强与文档分层治理（当前 2926 测试 / 89.6% 指令覆盖率）；第 71 批把 `jclaude-batch-doc` 改进记录本地流水线与 23 个 Python 单测迁入 `scripts/jclaude-batch-doc/`；第 72~73 批补 `OAuthTrigger` 默认超时重载、阻塞中断路径与正常返回链路，类覆盖达 100%；第 74 批对 `PathSafety` 做定向 PIT 补强并修复只读临时文件失败残留，变异检出 40%→87%；第 75 批修复改进记录流水线的密钥日志输出与错误重试边界，Python 单测增至 25 例
+- **v0.9（当前）**: 第 26~77 批发布后质量收口——`--serve` 优雅停机与启动前令牌校验、斜杠命令路由/输出槽单一来源 + `Cli` 拆分、用量持久化账本与 `/usage --detail/--rebuild`、项目提示词硬信任门（`/trust-prompts`）、测试/定向 PIT 补强与文档分层治理；逐批明细见 [docs/README.md](docs/README.md)，当前未结项见 [OPEN-ITEMS.md](docs/OPEN-ITEMS.md)
 - **v0.8**: 在 v0.7 全量功能面基础上完成第 1~25 批分期 Code Review（代码技术挂账清零）
 - **v0.7**: ✅ 全屏 TUI ✅ GraalVM 原生构建 ✅ MCP(stdio/HTTP,含动态 tools/list_changed) ✅ plan mode ✅ 并行工具执行 ✅ 错误自动重试 ✅ steer 插话 ✅ /rewind 回退 ✅ /goal 持续执行 ✅ task 子代理(串行/并行/自定义角色) ✅ Skills/自定义命令 ✅ 长期记忆 ✅ 模型发现 ✅ 生命周期 hooks(六事件,项目层需 /trust-hooks) ✅ 文件检查点 /restore ✅ 图片输入 ✅ WebSearch/WebFetch ✅ Todo ✅ Bash 后台任务 ✅ 无头三格式 ✅ OAuth state CSRF ✅ 无头三格式+--continue+--json-schema ✅ --serve HTTP SSE
 - **后续**: native exe 待真实终端重建(`scripts/release.sh native`) / 打包签名 / 候选池(worktree 隔离、statusline/output-styles、MCP server→client 响应、剪贴板图片) / dogfooding 全链路补验
