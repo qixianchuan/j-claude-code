@@ -10,8 +10,8 @@
 
 | 项 | 结果 |
 |---|---|
-| JAVA_HOME | `F:\environment\jdk-21.0.12`(标准 JDK,**bin 内无 native-image**) |
-| GraalVM | `F:\environment\graalvm-jdk-21_windows-x64_bin` 目录存在 |
+| JAVA_HOME | `<env-home>\jdk-21.0.12`(标准 JDK,**bin 内无 native-image**) |
+| GraalVM | `<env-home>\graalvm-jdk-21_windows-x64_bin` 目录存在 |
 | GraalVM bin 可访问性 | `/bin/java` 不可直连(路径结构待解压/确认) |
 | target/jcc.exe | **不存在**——round 30 后未重建(round 35~182 改动均未打入) |
 

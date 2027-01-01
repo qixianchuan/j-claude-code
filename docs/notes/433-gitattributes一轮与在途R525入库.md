@@ -63,8 +63,8 @@ mvnw.cmd LF=189/CRLF=189、build-native.bat LF=77/CRLF=77 —— 全部符合预
 ## 五、环境事实两条(记录避免后人重踩)
 
 1. **本机 git 不在 PATH**:PowerShell 报"无法将 git 项识别"。winget/注册表指向的
-   `D:\software\Git`(2.54.0)是**陈旧注册**,实际最新安装在 `F:\software\Git`(2.55.0.windows.3,
-   与 JDK 同在 F:\environment/F:\software 布局)。已把 `F:\software\Git\cmd;F:\software\Git\bin`
+   一处安装目录(2.54.0)是**陈旧注册**,实际最新安装在本机自定义安装目录(2.55.0.windows.3,
+   与 JDK 同在自定义的 env/software 布局)。已把该目录下的 `Git\cmd;Git\bin`
    持久写入用户 PATH,并 `git config --global core.quotepath false`(接手评估 §4.2 旧账一并清掉)。
 2. **Skipped 2→3 漂移根因**:PATH 无 git 时 `CliGitContextTest.gitRepoReturnsBranchInfo` 的
    `run()` 接住 `CreateProcess error=2` 返回 -1 → 按设计跳过。这是**正确的环境门控**,不是测试缺陷;
