@@ -275,4 +275,4 @@
 4. native 环境就绪度报告产出(成不成都能给出明确结论)
 5. FR-09 `/init`、FR-15 RepoMap、FR-16 TruncateService 按 SRS 规格实现并通过测试
 
-> 本计划已同步至 `C:\Users\75439\WorkBuddy\2026-09-09-16-37-14\` 项目日志。从 R264 开始执行。
+> 本计划已同步至 `C:\Users\<user>\WorkBuddy\2026-09-09-16-37-14\` 项目日志。从 R264 开始执行。

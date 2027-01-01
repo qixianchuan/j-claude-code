@@ -6,7 +6,7 @@
 >
 > 旧正文原样保留,不作当前态使用。
 
-> 审查对象:`C:\Users\ASUS\Desktop\code\j-claude-code`
+> 审查对象:`C:\Users\<user>\Desktop\code\j-claude-code`
 > 基线提交:`c5f8d7e`(docs: sync stale README.en/USAGE status lines + fix misplaced javadoc in McpClient)
 > 审查方式:git 状态核对 → 高危模式全量扫描(命令执行 / 进程 / 线程 / 网络 / 鉴权 / Locale)→ 关键文件精读 → 全量测试验证
 

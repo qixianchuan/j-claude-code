@@ -38,6 +38,10 @@ dist/
 
 # Local secrets (API keys, tokens; never commit)
 .secrets/
+.env
+*.pem
+*.key
+*.p12
 
 # Python cache (scripts/jclaude-batch-doc)
 __pycache__/
